@@ -122,7 +122,10 @@ const hostOf = (header: string | undefined): string => {
  */
 export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const { krama, config } = o;
-  const operations = new OperationRegistry(krama.ports.events, krama.ports.ids);
+  const operations = new OperationRegistry(
+    (orgId) => krama.forOrg(orgId).ports.events,
+    krama.ports.ids,
+  );
   const identity = o.identity ?? (await identityFromConfig(krama, config));
   const ctx: ApiContext = {
     krama,

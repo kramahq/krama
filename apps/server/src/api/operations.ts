@@ -38,7 +38,8 @@ export class OperationRegistry {
   private readonly ops = new Map<string, Record_>();
 
   constructor(
-    private readonly events: EventLog,
+    /** Where `operation.*` events go: one log, or the log of the organisation an operation belongs to. */
+    private readonly events: EventLog | ((orgId: OrgId) => EventLog),
     private readonly ids: IdGenerator,
     private readonly now: () => Date = () => new Date(),
   ) {}
@@ -111,17 +112,17 @@ export class OperationRegistry {
     }
   }
 
-  /** The operation, if `principal` may see it (its owner, or an admin). */
-  get(id: string, principal: Principal): Operation {
+  /** The operation, if `principal` may see it in `orgId` (its owner, or an admin there). One of another organisation is not found. */
+  get(id: string, principal: Principal, orgId: OrgId = ORG_LOCAL): Operation {
     const rec = this.ops.get(id);
-    if (!rec || !this.canSee(rec, principal)) throw notFound('Operation', id);
+    if (!rec || !this.canSee(rec, principal, orgId)) throw notFound('Operation', id);
     return structuredClone(rec.op);
   }
 
   /** Asks the work to stop. A finished operation cannot be canceled; canceling twice is harmless. */
-  async cancel(id: string, principal: Principal): Promise<Operation> {
+  async cancel(id: string, principal: Principal, orgId: OrgId = ORG_LOCAL): Promise<Operation> {
     const rec = this.ops.get(id);
-    if (!rec || !this.canSee(rec, principal)) throw notFound('Operation', id);
+    if (!rec || !this.canSee(rec, principal, orgId)) throw notFound('Operation', id);
     const { op } = rec;
     if (op.status === 'canceled') return structuredClone(op);
     if (op.status === 'succeeded' || op.status === 'failed')
@@ -134,13 +135,15 @@ export class OperationRegistry {
     return structuredClone(op);
   }
 
-  private canSee(rec: Record_, p: Principal): boolean {
-    return rec.owner === p.id || rolesIn(p, rec.orgId).includes('admin');
+  /** Only in the organisation it was made in: the same person acting in another organisation does not see it there. */
+  private canSee(rec: Record_, p: Principal, orgId: OrgId): boolean {
+    return rec.orgId === orgId && (rec.owner === p.id || rolesIn(p, rec.orgId).includes('admin'));
   }
 
   private async publish(type: string, rec: Record_): Promise<void> {
     try {
-      await this.events.append({
+      const log = typeof this.events === 'function' ? this.events(rec.orgId) : this.events;
+      await log.append({
         type,
         subject: { type: 'operation', id: rec.op.id },
         data: { operation: structuredClone(rec.op) },
@@ -161,7 +164,8 @@ export class OperationRegistry {
 
 export function operationHandlers(): Handlers {
   return {
-    getOperation: (req) => req.ctx.operations.get(req.params['id']!, req.principal),
-    cancelOperation: (req) => req.ctx.operations.cancel(req.params['id']!, req.principal),
+    getOperation: (req) => req.ctx.operations.get(req.params['id']!, req.principal, req.orgId),
+    cancelOperation: (req) =>
+      req.ctx.operations.cancel(req.params['id']!, req.principal, req.orgId),
   };
 }
