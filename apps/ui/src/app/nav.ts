@@ -3,6 +3,7 @@ import {
   Bot,
   CalendarClock,
   Cpu,
+  Gauge,
   Hammer,
   Inbox,
   Brain,
@@ -24,6 +25,8 @@ export interface NavItem {
   /** Whether this server offers the feature. A screen the server cannot back is not shown. */
   show: (c: Capabilities | undefined) => boolean;
   badge?: 'inbox';
+  /** Only for an administrator of the organisation (the menu hides it from everyone else). */
+  admin?: boolean;
 }
 
 export interface NavGroup {
@@ -77,6 +80,14 @@ export const NAV: NavGroup[] = [
         show: on((f) => f.schedules.enabled),
       },
       {
+        to: '/usage',
+        label: 'Usage & limits',
+        icon: Gauge,
+        built: true,
+        show: on(() => true),
+        admin: true,
+      },
+      {
         to: '/governance',
         label: 'Governance',
         icon: ShieldCheck,
@@ -88,5 +99,11 @@ export const NAV: NavGroup[] = [
 ];
 
 /** What the menu shows: screens that exist, and that this server can back. */
-export const visibleItems = (g: NavGroup, c: Capabilities | undefined): NavItem[] =>
-  g.items.filter((i) => i.built && i.show(c));
+export const visibleItems = (
+  g: NavGroup,
+  c: Capabilities | undefined,
+  roles: readonly string[] = [],
+): NavItem[] =>
+  g.items.filter(
+    (i) => i.built && i.show(c) && (!i.admin || roles.includes('admin') || roles.includes('owner')),
+  );

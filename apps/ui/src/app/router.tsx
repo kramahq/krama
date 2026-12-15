@@ -15,6 +15,7 @@ import { RunDetailPage, type RunTab } from '@/pages/run-detail';
 import { RunsPage } from '@/pages/runs';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
+import { UsagePage } from '@/pages/usage';
 import { Shell } from './shell';
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -128,6 +129,12 @@ const scheduleRoute = createRoute({
   component: ScheduleDetailPage,
 });
 
+const usageRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/usage',
+  component: UsagePage,
+});
+
 const tree = root.addChildren([
   index,
   inboxRoute,
@@ -141,6 +148,7 @@ const tree = root.addChildren([
   schedulesRoute,
   newScheduleRoute,
   scheduleRoute,
+  usageRoute,
   later(
     '/memory',
     'Memory',

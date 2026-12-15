@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Circle,
   CircleDot,
+  Hourglass,
   Loader2,
   MinusCircle,
   Moon,
@@ -457,6 +458,19 @@ export function RunDetailPage() {
         </div>
       )}
 
+      {r.status === 'queued' && (
+        <Banner
+          tone="info"
+          icon={<Hourglass className="size-5 text-info" aria-hidden />}
+          title="This run is waiting for a free slot"
+        >
+          {sentence(
+            r.statusReason ??
+              'Your organisation is at its limit of active runs; this one starts when one finishes',
+          )}{' '}
+          You do not need to do anything.
+        </Banner>
+      )}
       {r.status === 'interrupted' && (
         <Banner
           tone="warn"

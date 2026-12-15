@@ -35,6 +35,8 @@ export function invalidateFor(qc: QueryClient, e: EventEnvelope): void {
     t.startsWith('budget.')
   ) {
     void qc.invalidateQueries({ queryKey: ['runs'] });
+    // A run starting, queuing or ending changes what the organisation is using.
+    void qc.invalidateQueries({ queryKey: ['usage'] });
     if (e.runId) void qc.invalidateQueries({ queryKey: keys.run(e.runId) });
   }
   // A schedule changes by itself (it fires, pauses after running once), and a run it started changes its last run.

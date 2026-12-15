@@ -95,7 +95,16 @@ export function NewRunPage() {
         ...(budget !== '' ? { budget: { max: cap } } : {}),
       },
       {
-        onSuccess: (run) => void navigate({ to: '/runs/$runId', params: { runId: run.id } }),
+        onSuccess: (run) => {
+          // At its limit of active runs the organisation queues this one; say so in plain words, then show the run.
+          if (run.status === 'queued')
+            toast.show({
+              tone: 'info',
+              title: 'Your run is queued',
+              detail: run.statusReason,
+            });
+          void navigate({ to: '/runs/$runId', params: { runId: run.id } });
+        },
         onError: (e) => {
           // The server's word on the files goes next to them, not in a toast.
           const bad =
@@ -103,6 +112,8 @@ export function NewRunPage() {
             e.status === 422 &&
             e.problem?.errors?.find((x) => x.field.startsWith('input.attachments'));
           if (bad) setAttachError(bad.message);
+          else if (e instanceof ApiError && e.problem?.code === 'quota_exceeded')
+            toast.error('Your organisation is at a limit', e.message);
           else toast.error('Could not start the run', e.message);
         },
       },

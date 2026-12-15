@@ -4,6 +4,7 @@ export type Tone = 'neutral' | 'ok' | 'warn' | 'bad' | 'info';
 
 /** What a run status means to a person, in the words the product uses. */
 export const RUN_STATUS: Record<Run['status'], { label: string; tone: Tone; active: boolean }> = {
+  queued: { label: 'Queued', tone: 'neutral', active: true },
   planning: { label: 'Planning', tone: 'info', active: true },
   running: { label: 'Running', tone: 'info', active: true },
   paused: { label: 'Paused', tone: 'warn', active: true },
