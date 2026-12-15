@@ -1,0 +1,118 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { connectUrl, createDevRunner, parseDevArgs } from '../src/index.js';
+
+describe('connectUrl', () => {
+  it.each([
+    ['https://krama.example.com', 'wss://krama.example.com/api/v1/runners/connect'],
+    ['http://127.0.0.1:4747', 'ws://127.0.0.1:4747/api/v1/runners/connect'],
+    ['krama.example.com', 'wss://krama.example.com/api/v1/runners/connect'],
+    ['wss://krama.example.com/custom/path', 'wss://krama.example.com/custom/path'],
+  ])('%s -> %s', (given, want) => expect(connectUrl(given).href).toBe(want));
+
+  it('refuses another scheme', () =>
+    expect(() => connectUrl('ftp://x.test')).toThrow(/must start with https/));
+});
+
+describe('the command line', () => {
+  const args = ['--dev', '--server', 'http://127.0.0.1:4747'];
+
+  it('needs --dev, a server and a token', () => {
+    expect(() => parseDevArgs(['--server', 'x'], { KRAMA_TOKEN: 't' })).toThrow(
+      /not available yet/,
+    );
+    expect(() => parseDevArgs(['--dev'], { KRAMA_TOKEN: 't' })).toThrow(/--server is required/);
+    expect(() => parseDevArgs(args, {})).toThrow(/token is required/);
+  });
+
+  it('takes the token from the environment, so it stays out of the process list', () => {
+    expect(parseDevArgs(args, { KRAMA_TOKEN: 'from-env' }).options.token).toBe('from-env');
+    expect(
+      parseDevArgs([...args, '--token', 'flag'], { KRAMA_TOKEN: 'from-env' }).options.token,
+    ).toBe('flag');
+  });
+
+  it('reads the other options', () => {
+    const { options } = parseDevArgs(
+      [
+        ...args,
+        '--id',
+        'rnr_me',
+        '--name',
+        'Laptop',
+        '--ca-file',
+        'ca.pem',
+        '--proxy',
+        'http://p:3128',
+        '--run',
+        'a2a-x=/s/agent.js',
+        '--verbose',
+      ],
+      { KRAMA_TOKEN: 't' },
+    );
+    expect(options).toMatchObject({
+      runnerId: 'rnr_me',
+      name: 'Laptop',
+      caFile: 'ca.pem',
+      proxy: 'http://p:3128',
+      scripts: { 'a2a-x': '/s/agent.js' },
+      verbose: true,
+    });
+  });
+
+  it('rejects what it does not know and a malformed --run', () => {
+    expect(() => parseDevArgs([...args, '--bogus'], { KRAMA_TOKEN: 't' })).toThrow(/bogus/);
+    expect(() => parseDevArgs([...args, '--run', 'nope'], { KRAMA_TOKEN: 't' })).toThrow(
+      /<backend id>=<script>/,
+    );
+    expect(() =>
+      parseDevArgs([...args, '--backend', 'missing.json'], { KRAMA_TOKEN: 't' }),
+    ).toThrow(/Cannot read the backend file/);
+  });
+});
+
+describe('a runner that is turned away', () => {
+  let server: Server | undefined;
+  afterEach(async () => {
+    server?.closeAllConnections();
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+    server = undefined;
+  });
+
+  const refuse = async (status: number) => {
+    server = createServer();
+    server.on('upgrade', (_req, socket) =>
+      socket.end(`HTTP/1.1 ${status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`),
+    );
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    const lines: string[] = [];
+    const runner = createDevRunner({
+      server: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      token: 'secret-token-value',
+      env: {},
+      backoff: { initialMs: 5, maxMs: 10 },
+      log: (l) => lines.push(l),
+    });
+    void runner.start().catch(() => undefined);
+    for (let i = 0; i < 200 && lines.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    await runner.stop();
+    return lines;
+  };
+
+  it.each([
+    [401, /did not accept the token \(401\)/],
+    [403, /needs the admin role/],
+    [404, /--dev-runner-connect/],
+  ])('says in words what %s means, once, and never prints the token', async (status, text) => {
+    const lines = await refuse(status);
+    expect(lines.filter((l) => text.test(l))).toHaveLength(1);
+    expect(lines.join('\n')).not.toContain('secret-token-value');
+  });
+
+  it('rejects an id that is not a runner id', () => {
+    expect(() =>
+      createDevRunner({ server: 'http://127.0.0.1:1', token: 't', runnerId: 'laptop' }),
+    ).toThrow(/must look like rnr_/);
+  });
+});

@@ -494,6 +494,21 @@ importers:
         specifier: ^6.0.6
         version: 6.0.6
 
+  runner/runner-cli:
+    dependencies:
+      '@kramahq/agent-runtime':
+        specifier: workspace:*
+        version: link:../agent-runtime
+      '@kramahq/runner-core':
+        specifier: workspace:*
+        version: link:../runner-core
+      '@kramahq/runner-link':
+        specifier: workspace:*
+        version: link:../../protocol/runner-link
+      '@kramahq/runner-ws':
+        specifier: workspace:*
+        version: link:../../protocol/runner-ws
+
   runner/runner-core:
     dependencies:
       '@kramahq/agent-runtime':
