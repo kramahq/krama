@@ -1,4 +1,4 @@
-import type { Agent, AgentDefinition, Pack } from '@kramahq/contract';
+import { ORG_LOCAL, type Agent, type AgentDefinition, type Pack } from '@kramahq/contract';
 import { matchDefinitions } from '@kramahq/engine';
 import type { ApiContext, ApiRequest, Handlers } from './context.js';
 import {
@@ -62,9 +62,23 @@ export function catalogHandlers(): Handlers {
   /** The agent definitions of the caller's organisation: the shipped ones and the ones it installed. */
   const definitions = async (req: ApiRequest): Promise<AgentDefinition[]> =>
     (await req.ctx.krama.agentPoolFor(req.orgId)).list();
-  const agent = (ctx: ApiContext, id: string): Agent => {
-    const a = ctx.krama.runtime.get(id);
-    if (!a) throw notFound('Agent', id);
+  /**
+   * Whether an agent works for the caller's organisation. Agents run on one runtime for every organisation, and the
+   * only thing that ties one to an organisation is the run it works on: it is the organisation of that run. An agent
+   * with no run is the built-in organisation's.
+   */
+  const isMine = async (req: ApiRequest, a: Agent): Promise<boolean> =>
+    a.assignment
+      ? (await orgOf(req).ports.store.runs.get(a.assignment.runId)) !== undefined
+      : req.orgId === ORG_LOCAL;
+  const mine = async (req: ApiRequest, agents: Agent[]): Promise<Agent[]> => {
+    const keep = await Promise.all(agents.map((a) => isMine(req, a)));
+    return agents.filter((_, i) => keep[i]);
+  };
+  /** An agent of the caller's organisation; another's is not found. */
+  const agent = async (req: ApiRequest, id: string): Promise<Agent> => {
+    const a = req.ctx.krama.runtime.get(id);
+    if (!a || !(await isMine(req, a))) throw notFound('Agent', id);
     return a;
   };
 
@@ -150,18 +164,21 @@ export function catalogHandlers(): Handlers {
         throw new ApiProblem('validation_failed', 'Unknown status', {
           errors: bad.map((s) => ({ field: 'status', message: `"${s}" is not an agent status` })),
         });
-      const items = req.ctx.krama.runtime
-        .list({
-          ...(status ? { status: status as Agent['status'][] } : {}),
-          ...(q.role ? { role: q.role } : {}),
-          ...(q.runId ? { runId: q.runId } : {}),
-        })
-        .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+      const items = (
+        await mine(
+          req,
+          req.ctx.krama.runtime.list({
+            ...(status ? { status: status as Agent['status'][] } : {}),
+            ...(q.role ? { role: q.role } : {}),
+            ...(q.runId ? { runId: q.runId } : {}),
+          }),
+        )
+      ).sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
       return pickFieldsPage(paginate(items.map(presentAgent), q), q.fields);
     },
-    getAgent: async (req) => presentAgent(agent(req.ctx, req.params['id']!)),
+    getAgent: async (req) => presentAgent(await agent(req, req.params['id']!)),
     getAgentHealth: async (req) => {
-      const a = agent(req.ctx, req.params['id']!);
+      const a = await agent(req, req.params['id']!);
       return {
         status:
           a.status === 'stopped'
@@ -172,13 +189,13 @@ export function catalogHandlers(): Handlers {
       };
     },
     stopAgent: async (req, reply) => {
-      const a = agent(req.ctx, req.params['id']!);
+      const a = await agent(req, req.params['id']!);
       await req.ctx.krama.runtime.stop(a.id);
       reply.code(204);
       return undefined;
     },
     restartAgent: async (req) => {
-      const a = agent(req.ctx, req.params['id']!);
+      const a = await agent(req, req.params['id']!);
       return presentAgent(await req.ctx.krama.runtime.restart(a.id));
     },
     matchAgents: async (req) => {
@@ -200,7 +217,7 @@ export function catalogHandlers(): Handlers {
     },
     getFleetCapacity: async (req) => {
       const { runtime, backends } = req.ctx.krama;
-      const live = runtime.list().filter((a) => a.status !== 'stopped');
+      const live = (await mine(req, runtime.list())).filter((a) => a.status !== 'stopped');
       return {
         used: live.length,
         max: MAX_AGENTS,
