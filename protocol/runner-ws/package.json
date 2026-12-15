@@ -1,0 +1,36 @@
+{
+  "name": "@kramahq/runner-ws",
+  "version": "0.0.0",
+  "description": "The runner link over a WebSocket (ADR-0035): an outbound connector with proxy and custom CA support for runners, and the adapter the control plane uses for each accepted socket.",
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@kramahq/runner-link": "workspace:*",
+    "https-proxy-agent": "^7.0.6",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

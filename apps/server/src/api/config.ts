@@ -58,6 +58,12 @@ export interface ServerConfig {
   /** Files people attach to runs. */
   attachments: AttachmentsConfig;
   /**
+   * Development only (`--dev-runner-connect`, `KRAMA_DEV_RUNNER_CONNECT=1`): accept runner connections on
+   * `/api/v1/runners/connect` from a caller with an admin bearer token, and start agents on a connected runner in
+   * preference to the in-process one. Runner identity comes with ADR-0038; until then this is off.
+   */
+  devRunnerConnect: boolean;
+  /**
    * The address agents use to reach this server, when it is not the one it listens on (`--public-url`,
    * `KRAMA_PUBLIC_URL`): download links handed to agents on other machines are built from it.
    */
@@ -132,6 +138,7 @@ const OPTIONS = {
   attachments: { type: 'string' },
   'attachments-link': { type: 'boolean' },
   'public-url': { type: 'string' },
+  'dev-runner-connect': { type: 'boolean' },
   identity: { type: 'string' },
 } as const;
 
@@ -261,6 +268,14 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
   if (publicUrl && !/^https?:\/\//.test(publicUrl))
     throw new ConfigError('The public URL must start with http:// or https://');
 
+  const devRunnerConnect =
+    args['dev-runner-connect'] === true || env['KRAMA_DEV_RUNNER_CONNECT']?.trim() === '1';
+  // The runner presents an admin token. Over plain HTTP that is acceptable only on this machine.
+  if (devRunnerConnect && !isLoopback(host) && !publicUrl?.startsWith('https://'))
+    throw new ConfigError(
+      '--dev-runner-connect sends an admin token to this server: use it on loopback, or set --public-url to an https:// address',
+    );
+
   const explicitIdentity = (args.identity ?? env['KRAMA_IDENTITY_FILE'])?.trim();
   const identityPath = explicitIdentity ? resolve(explicitIdentity) : join(home, 'identity.json');
   let identity: ServerConfig['identity'];
@@ -306,6 +321,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     ...(publicUrl ? { publicUrl } : {}),
     ...(uiDir ? { uiDir } : {}),
     printLink: args['print-link'] === true,
+    devRunnerConnect,
     port,
     token,
     tokenGenerated,

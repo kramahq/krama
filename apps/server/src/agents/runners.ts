@@ -4,6 +4,7 @@ import type { BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
 import type { AgentRef } from '@kramahq/engine';
 import {
   RemoteAgentRuntime,
+  type RemoteAgentRuntimeOptions,
   RunnerHub,
   SecretBroker,
   type BrokerRecord,
@@ -35,6 +36,14 @@ export interface AgentRunners {
   close(): Promise<void>;
 }
 
+/** Development placement: a connected runner of a user's machine, else any connected one, else the first known. */
+const preferClient: NonNullable<RemoteAgentRuntimeOptions['place']> = (_spec, runners) =>
+  (
+    runners.find((r) => r.connected && r.kind === 'client') ??
+    runners.find((r) => r.connected) ??
+    runners[0]
+  )?.runnerId;
+
 const os = (): 'windows' | 'macos' | 'linux' =>
   platform() === 'win32' ? 'windows' : platform() === 'darwin' ? 'macos' : 'linux';
 
@@ -65,6 +74,8 @@ export function createAgentRunners(o: {
   maskSecret?: (value: string, ref: string) => void;
   /** Told which references the broker issued to which agent (never a value). */
   onSecretsIssued?: (r: BrokerRecord) => void;
+  /** Development: a connected runner of a user's machine is chosen before the in-process one. */
+  preferClientRunner?: boolean;
   onError?: (e: unknown, where: string) => void;
 }): AgentRunners {
   const hub = new RunnerHub({
@@ -89,6 +100,7 @@ export function createAgentRunners(o: {
     // The in-process runner shares this machine, so its agents' workspace path is known; browsing goes through the port.
     workspacePath: (runner, workspaceId) =>
       runner.kind === 'inprocess' ? join(workspaceRoot, ...workspaceId.split('/')) : undefined,
+    ...(o.preferClientRunner ? { place: preferClient } : {}),
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
     backendAuth: (b) => o.backends.get(b)?.auth,
     events: o.events,

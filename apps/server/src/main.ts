@@ -27,6 +27,10 @@ try {
     printLink: s.config.printLink,
   }))
     console.log(l);
+  if (s.config.devRunnerConnect)
+    console.log(
+      'Runner connections: ON, development only (an admin token connects a runner at /api/v1/runners/connect)',
+    );
   console.log(`Recovery after a restart: ${s.config.recovery}`);
   console.log(`Policy: ${s.config.policySources.join(' < ')}`);
   if (s.config.tokenGenerated)
