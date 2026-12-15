@@ -1,0 +1,82 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "handshake-features",
+  "title": "Only the features both ends know are turned on",
+  "description": "The runner offers two features and the control plane knows one of them. Only that one is in welcome; the other is ignored, not an error.",
+  "runnerKind": "client",
+  "subjects": ["runner", "server"],
+  "config": {
+    "server": {
+      "features": ["frames.binary"]
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["frames.binary", "x.unknown"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": ["frames.binary"],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    }
+  ]
+}

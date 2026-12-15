@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import * as rp from '../src/index.js';
 
 const dir = (name: string): string =>
-  fileURLToPath(new URL(`../fixtures/${name}/`, import.meta.url));
+  fileURLToPath(
+    new URL(`../${name.startsWith('conformance') ? name : `fixtures/${name}`}/`, import.meta.url),
+  );
 const load = <T>(name: string): [string, T][] =>
   readdirSync(dir(name))
     .filter((f) => f.endsWith('.json'))
@@ -20,15 +22,33 @@ interface InvalidFixture extends Fixture {
   why: string;
   expect: rp.InvariantRule[];
 }
+interface KitStep {
+  from?: 'runner' | 'server';
+  frame?: Record<string, unknown>;
+  raw?: string;
+  act?: string;
+  do?: string;
+  lost?: boolean;
+  invalid?: boolean;
+}
 interface Exchange {
+  id: string;
   description: string;
   runnerKind: rp.RunnerKind;
-  steps: { from: 'runner' | 'server'; frame: Record<string, unknown>; lost?: boolean }[];
+  subjects: string[];
+  wellFormed?: boolean;
+  steps: KitStep[];
 }
+/** The steps of an exchange that are frames, with the end that sends each. */
+const frameSteps = (ex: Exchange) =>
+  ex.steps.filter(
+    (s): s is KitStep & { from: 'runner' | 'server'; frame: Record<string, unknown> } =>
+      Boolean(s.frame && s.from),
+  );
 
 const valid = load<Fixture>('valid');
 const invalid = load<InvalidFixture>('invalid');
-const exchanges = load<Exchange>('exchanges');
+const exchanges = load<Exchange>('conformance/v1');
 const frameOf = (file: string): Record<string, unknown> =>
   structuredClone(valid.find(([f]) => f === file)![1].frame) as Record<string, unknown>;
 const rules = (check: rp.FrameCheck): rp.InvariantRule[] =>
@@ -339,69 +359,106 @@ describe('invariants', () => {
 
 describe('exchanges (sequencing and resume)', () => {
   for (const [file, ex] of exchanges) {
-    it(`${file}: every frame is valid and the numbering holds`, () => {
-      // What each end has received in order from the other, and the highest number it has ever sent.
-      const received = { runner: 0, server: 0 };
-      const sent = { runner: 0, server: 0 };
-      let resumed = false;
-      const never = new Set<string>();
-
-      for (const [i, step] of ex.steps.entries()) {
-        const at = `step ${i} (${step.from}: ${String(step.frame.t)})`;
-        const to = step.from === 'runner' ? 'server' : 'runner';
+    it(`${file}: the frames that are not marked invalid are valid`, () => {
+      expect(ex.id).toBe(file.replace(/\.json$/, ''));
+      for (const step of frameSteps(ex).filter((st) => !st.invalid)) {
         const check = rp.checkFrame(step.frame, {
           direction: step.from === 'runner' ? 'toServer' : 'toRunner',
           runnerKind: ex.runnerKind,
         });
-        if (!check.ok) throw new Error(`${at}: ${JSON.stringify(check.violations)}`);
-        const frame = check.frame;
-
-        if (frame.t === 'hello') {
-          // The runner states exactly what it has received; nothing more, nothing less.
-          expect(frame.resume?.lastReceivedSeq ?? 0, at).toBe(received.runner);
-          continue;
-        }
-        if (frame.t === 'welcome') {
-          const r = frame.session.resume;
-          resumed = r.status === 'resumed';
-          if (r.status === 'resumed') expect(r.lastReceivedSeq, at).toBe(received.server);
-          else {
-            received.runner = received.server = 0;
-            sent.runner = sent.server = 0;
-          }
-          continue;
-        }
-        if (frame.t === 'ack') {
-          // An end acknowledges only what it has received.
-          expect(frame.ack, at).toBeLessThanOrEqual(received[step.from]);
-          continue;
-        }
-        if (!rp.isSequenced(frame)) continue;
-
-        if (frame.seq <= sent[step.from]) {
-          // Sent before: allowed only after a resume, and only for what the other end did not get.
-          expect(resumed, `${at}: a number is used again only after a resume`).toBe(true);
-          expect(frame.seq, at).toBeGreaterThan(received[to]);
-        } else {
-          expect(frame.seq, `${at}: numbers have no gaps`).toBe(sent[step.from] + 1);
-          sent[step.from] = frame.seq;
-        }
-        if (frame.t === 'http.open' && frame.replay === 'never') {
-          // ADR-0030: a request that does something is opened once, in any session.
-          expect(never.has(frame.requestId), `${at}: opened twice`).toBe(false);
-          if (!step.lost) never.add(frame.requestId);
-        }
-        if (step.lost) continue;
-        expect(frame.seq, `${at}: arrives in order`).toBe(received[to] + 1);
-        received[to] = frame.seq;
+        if (!check.ok)
+          throw new Error(`${String(step.frame.t)}: ${JSON.stringify(check.violations)}`);
       }
     });
+
+    it.skipIf(ex.wellFormed === false)(
+      `${file}: every frame is valid and the numbering holds`,
+      () => {
+        // What each end has received in order from the other, and the highest number it has ever sent.
+        const received = { runner: 0, server: 0 };
+        const sent = { runner: 0, server: 0 };
+        let resumed = false;
+        const never = new Set<string>();
+
+        for (const [i, step] of frameSteps(ex).entries()) {
+          const at = `step ${i} (${step.from}: ${String(step.frame.t)})`;
+          const to = step.from === 'runner' ? 'server' : 'runner';
+          const check = rp.checkFrame(step.frame, {
+            direction: step.from === 'runner' ? 'toServer' : 'toRunner',
+            runnerKind: ex.runnerKind,
+          });
+          if (!check.ok) throw new Error(`${at}: ${JSON.stringify(check.violations)}`);
+          const frame = check.frame;
+
+          if (frame.t === 'hello') {
+            // The runner states exactly what it has received; nothing more, nothing less.
+            expect(frame.resume?.lastReceivedSeq ?? 0, at).toBe(received.runner);
+            continue;
+          }
+          if (frame.t === 'welcome') {
+            const r = frame.session.resume;
+            resumed = r.status === 'resumed';
+            if (r.status === 'resumed') expect(r.lastReceivedSeq, at).toBe(received.server);
+            else {
+              received.runner = received.server = 0;
+              sent.runner = sent.server = 0;
+            }
+            continue;
+          }
+          if (frame.t === 'ack') {
+            // An end acknowledges only what it has received.
+            expect(frame.ack, at).toBeLessThanOrEqual(received[step.from]);
+            continue;
+          }
+          if (!rp.isSequenced(frame)) continue;
+
+          if (frame.seq <= sent[step.from]) {
+            // Sent before: allowed only after a resume, and only for what the other end did not get.
+            expect(resumed, `${at}: a number is used again only after a resume`).toBe(true);
+            expect(frame.seq, at).toBeGreaterThan(received[to]);
+          } else {
+            expect(frame.seq, `${at}: numbers have no gaps`).toBe(sent[step.from] + 1);
+            sent[step.from] = frame.seq;
+          }
+          if (frame.t === 'http.open' && frame.replay === 'never') {
+            // ADR-0030: a request that does something is opened once, in any session.
+            expect(never.has(frame.requestId), `${at}: opened twice`).toBe(false);
+            if (!step.lost) never.add(frame.requestId);
+          }
+          if (step.lost) continue;
+          expect(frame.seq, `${at}: arrives in order`).toBe(received[to] + 1);
+          received[to] = frame.seq;
+        }
+      },
+    );
   }
+
+  it('every step of the kit is exactly one of a frame, raw text, an act or a do', () => {
+    for (const [file, ex] of exchanges)
+      for (const [i, step] of ex.steps.entries()) {
+        const kinds = [step.frame, step.raw, step.act, step.do].filter((k) => k !== undefined);
+        expect(kinds.length, `${file} step ${i}`).toBe(1);
+        if (step.frame || step.raw !== undefined)
+          expect(['runner', 'server'], `${file} step ${i}`).toContain(step.from);
+      }
+  });
 
   it('after a reset the send is not opened again; what follows is a read', () => {
     const ex = exchanges.find(([f]) => f === 'reset-then-observe.json')![1];
-    const opens = ex.steps.map((s) => s.frame).filter((f) => f.t === 'http.open');
+    const opens = frameSteps(ex)
+      .map((s) => s.frame)
+      .filter((f) => f.t === 'http.open');
     expect(opens.map((f) => f.replay)).toEqual(['never', 'idempotent']);
     expect(new Set(opens.map((f) => f.requestId)).size).toBe(2);
+  });
+});
+
+describe('the conformance kit documentation', () => {
+  it('lists every exchange of the kit', () => {
+    const readme = readFileSync(
+      fileURLToPath(new URL('../conformance/README.md', import.meta.url)),
+      'utf8',
+    );
+    for (const [file, ex] of exchanges) expect(readme, file).toContain(`\`${ex.id}\``);
   });
 });

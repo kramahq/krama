@@ -1,6 +1,11 @@
 {
-  "description": "A first connection: the handshake, a spawn by digest, the runner fetching the bundle, and the agent coming up.",
+  "kit": 1,
+  "protocol": 1,
+  "id": "connect-and-spawn",
+  "title": "A spawn by digest (transcript)",
+  "description": "A first connection: the handshake, a spawn by digest, the runner fetching the bundle, and the agent coming up. This exchange records the order of an application-level flow (it needs a runner core behind the link), so it is a transcript: its frames are checked against the schema and the numbering rules, and it is not played against an implementation.",
   "runnerKind": "client",
+  "subjects": [],
   "steps": [
     {
       "from": "runner",

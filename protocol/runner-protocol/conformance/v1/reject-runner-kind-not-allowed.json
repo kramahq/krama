@@ -1,0 +1,67 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "reject-runner-kind-not-allowed",
+  "title": "A runner is only what the control plane has on record",
+  "description": "The control plane has the runner on record as a client runner; its hello says it is hosted. The kind comes from the records, so the connection is refused with runner_kind_not_allowed.",
+  "runnerKind": "hosted",
+  "subjects": ["runner", "server"],
+  "config": {
+    "server": {
+      "identityKind": "client"
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "hosted",
+          "version": "0.4.0"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": []
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "reject",
+        "code": "runner_kind_not_allowed",
+        "message": "Refused."
+      },
+      "with": {
+        "message": "$any"
+      }
+    },
+    {
+      "do": "closed",
+      "by": "server"
+    },
+    {
+      "do": "quiet",
+      "ms": 5000
+    }
+  ]
+}

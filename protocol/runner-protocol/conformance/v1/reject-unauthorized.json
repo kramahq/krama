@@ -1,0 +1,68 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "reject-unauthorized",
+  "title": "The runner id must be the one the credential names",
+  "description": "The connection was authenticated as another runner than the hello claims. The answer is reject with unauthorized.",
+  "runnerKind": "client",
+  "subjects": ["runner", "server"],
+  "config": {
+    "server": {
+      "identityRunnerId": "rnr_somebody_else"
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": []
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "reject",
+        "code": "unauthorized",
+        "message": "Refused."
+      },
+      "with": {
+        "message": "$any"
+      }
+    },
+    {
+      "do": "closed",
+      "by": "server"
+    },
+    {
+      "do": "quiet",
+      "ms": 5000
+    }
+  ]
+}
