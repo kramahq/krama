@@ -8,6 +8,7 @@ export const RUN_STATUS: Record<Run['status'], { label: string; tone: Tone; acti
   running: { label: 'Running', tone: 'info', active: true },
   paused: { label: 'Paused', tone: 'warn', active: true },
   awaiting_decision: { label: 'Needs you', tone: 'warn', active: true },
+  waiting: { label: 'Sleeping', tone: 'neutral', active: true },
   blocked: { label: 'Blocked', tone: 'bad', active: true },
   completed: { label: 'Completed', tone: 'ok', active: false },
   failed: { label: 'Failed', tone: 'bad', active: false },

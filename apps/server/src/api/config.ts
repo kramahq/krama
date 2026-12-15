@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   policyFile,
@@ -35,6 +35,19 @@ export interface ServerConfig {
   corsOrigins: string[];
   /** Largest JSON body, in bytes. */
   bodyLimit: number;
+  /**
+   * A Postgres connection string. Absent (the default): the embedded database under `<home>/db`. It holds a password,
+   * so it is never logged or returned by the API.
+   */
+  databaseUrl?: string;
+  /**
+   * What to do with runs that were being driven when the process died. `auto` (default): mark them `interrupted` and restart
+   * their orchestrators with a note that this is a new process. `manual`: mark them `interrupted` and leave them for a person
+   * to resume. Set with `--recovery auto|manual` or `KRAMA_RECOVERY`.
+   */
+  recovery: 'auto' | 'manual';
+  /** Pack directories to load at start, besides the packs already installed under `<home>` (`--pack`, `KRAMA_PACKS`). Absolute. */
+  packs: string[];
 }
 
 export const DEFAULT_PORT = 4747;
@@ -49,6 +62,8 @@ export interface ConfigInput {
 
 const OPTIONS = {
   home: { type: 'string' },
+  'database-url': { type: 'string' },
+  pack: { type: 'string', multiple: true },
   host: { type: 'string' },
   port: { type: 'string' },
   token: { type: 'string' },
@@ -59,6 +74,7 @@ const OPTIONS = {
   'delegation-mode': { type: 'string' },
   'delegation-proxy': { type: 'string' },
   'external-hosts': { type: 'string' },
+  recovery: { type: 'string' },
 } as const;
 
 /**
@@ -146,12 +162,33 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     sources.push('command line');
   }
 
+  const rawRecovery = (args.recovery ?? env['KRAMA_RECOVERY'])?.trim().toLowerCase() || 'auto';
+  if (rawRecovery !== 'auto' && rawRecovery !== 'manual')
+    throw new ConfigError(`Invalid recovery mode "${rawRecovery}": use auto or manual`);
+
+  const databaseUrl = (args['database-url'] ?? env['KRAMA_DATABASE_URL'])?.trim() || undefined;
+  if (databaseUrl && !/^postgres(ql)?:\/\//.test(databaseUrl))
+    throw new ConfigError('The database URL must start with postgres:// or postgresql://');
+
+  // Flags first, then the environment's path list (`;` on Windows, `:` elsewhere); a directory named twice is loaded once.
+  const packs = [
+    ...new Set(
+      [...(args.pack ?? []), ...(env['KRAMA_PACKS']?.split(delimiter) ?? [])]
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p) => resolve(p)),
+    ),
+  ];
+
   return {
     home,
     host,
+    packs,
     port,
     token,
     tokenGenerated,
+    recovery: rawRecovery,
+    ...(databaseUrl ? { databaseUrl } : {}),
     policy: resolvePolicy(...layers),
     policySources: sources,
     corsOrigins: [

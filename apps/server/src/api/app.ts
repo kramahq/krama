@@ -15,6 +15,8 @@ import { etagOf, notModified, parseIfMatch, Versioned } from './helpers.js';
 import { IDEMPOTENCY_HEADER, IdempotencyStore } from './idempotency.js';
 import { Preferences, platformHandlers } from './platform.js';
 import { RawBody } from './raw.js';
+import { scheduleHandlers } from './schedules.js';
+import { registerWebhook } from './triggers.js';
 import { workHandlers } from './work.js';
 import { workspaceHandlers } from './workspaces.js';
 import { artifactHandlers } from './artifacts.js';
@@ -49,7 +51,7 @@ export interface ApiOptions {
   logger?: boolean;
 }
 
-const packageVersion = (): string => {
+export const packageVersion = (): string => {
   try {
     const p = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     return typeof p.version === 'string' ? p.version : '0.0.0';
@@ -87,6 +89,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...events.handlers,
     ...operationHandlers(),
     ...workHandlers({ autoStart: o.autoStartRuns ?? true }),
+    ...scheduleHandlers(),
     ...workspaceHandlers(),
     ...artifactHandlers(),
     ...transcriptHandlers(),
@@ -165,7 +168,9 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     return principal;
   };
 
-  for (const r of ROUTES) registerRoute(app, r);
+  // The webhook route reads its body raw, to check the signature over exactly the bytes sent, so it is registered on its own below.
+  for (const r of ROUTES) if (r.operationId !== 'receiveWebhook') registerRoute(app, r);
+  await registerWebhook(app, () => ctx);
 
   function registerRoute(a: FastifyInstance, r: RouteDef) {
     const url = `${API_BASE_PATH}${r.path.replace(/\{(\w+)\}/g, ':$1')}`;

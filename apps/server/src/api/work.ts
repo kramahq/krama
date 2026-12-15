@@ -84,7 +84,7 @@ const runLinks = (id: string): Run['links'] => ({
   events: { href: `${V1}/runs/${id}/events` },
 });
 
-const presentRun = (run: Run, withPhases: boolean): Run => {
+export const presentRun = (run: Run, withPhases: boolean): Run => {
   const out: Run = { ...run, links: { ...runLinks(run.id), ...run.links } };
   if (!withPhases) delete out.phases;
   return out;
@@ -339,15 +339,8 @@ export function workHandlers(o: WorkOptions): Handlers {
       const run = await krama.engine.runs.create(body, actorOf(req.principal), {
         ...(req.idempotencyKey ? { idempotencyKey: req.idempotencyKey } : {}),
       });
-      if (o.autoStart && run.status === 'planning') {
-        // The orchestrator takes a while to start; the caller gets the run now and follows it over events.
-        void krama.runner.start(run.id).catch((e: unknown) => {
-          const why = e instanceof Error ? e.message : 'unknown error';
-          return krama.engine.runs
-            .block(run.id, `Could not start the orchestrator: ${why}`)
-            .catch(() => undefined);
-        });
-      }
+      // The orchestrator takes a while to start; the caller gets the run now and follows it over events.
+      if (o.autoStart && run.status === 'planning') void krama.startRun(run);
       reply.header('location', `${V1}/runs/${run.id}`);
       return presentRun(run, true);
     },
@@ -420,7 +413,7 @@ export function workHandlers(o: WorkOptions): Handlers {
       const id = req.params['id']!;
       const run = (await loadRun(req.ctx, id)).value.run;
       assertMayControl(run, req.principal);
-      if (!['paused', 'interrupted', 'blocked'].includes(run.status))
+      if (!['paused', 'interrupted', 'blocked', 'waiting'].includes(run.status))
         throw new ApiProblem('conflict', `A run that is ${run.status} cannot be resumed`);
       // The runner moves the run back to `running` and picks the orchestrator's work up again.
       await krama.runner.resume(id, {

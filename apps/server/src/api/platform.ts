@@ -26,6 +26,9 @@ export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 export const MAX_RUNS_CONCURRENT = 8;
 export const MAX_AGENTS = 16;
 
+const schedulesAvailable = (k: ApiContext['krama']): boolean =>
+  Boolean(k.ports.store.jobs && k.ports.store.schedules && k.ports.fireTimes && k.ticker);
+
 /** What this server really offers, so the UI hides what is not there. Grows as milestones land. */
 export function buildCapabilities(c: ApiContext): Capabilities {
   const { krama } = c;
@@ -40,7 +43,10 @@ export function buildCapabilities(c: ApiContext): Capabilities {
       packInstallFromGit: false, // M9.1
       skills: false, // M9.3
       memory: { enabled: false, scopes: [], export: [], gitSync: false }, // M8
-      schedules: { enabled: false, triggers: [] }, // M11
+      // `event` triggers have no adapter yet, so they are not offered.
+      schedules: schedulesAvailable(krama)
+        ? { enabled: true, triggers: ['cron', 'interval', 'once', 'webhook'] }
+        : { enabled: false, triggers: [] },
       packTests: false, // M6.4
       builder: false, // M10
       typedArtifacts: true,

@@ -50,6 +50,23 @@ describe('loadConfig', () => {
     expect(existsSync(join(home, 'token'))).toBe(false);
   });
 
+  it('uses the embedded database unless a Postgres URL is given, and refuses anything else', () => {
+    const argv = ['--home', tmp(), '--token', TOKEN];
+    expect(loadConfig({ argv, env: {} }).databaseUrl).toBeUndefined();
+    expect(
+      loadConfig({ argv, env: { KRAMA_DATABASE_URL: 'postgres://u:p@db:5432/krama' } }).databaseUrl,
+    ).toBe('postgres://u:p@db:5432/krama');
+    expect(
+      loadConfig({
+        argv: [...argv, '--database-url', 'postgresql://u:p@other/krama'],
+        env: { KRAMA_DATABASE_URL: 'postgres://u:p@db:5432/krama' },
+      }).databaseUrl,
+    ).toBe('postgresql://u:p@other/krama');
+    expect(() => loadConfig({ argv: [...argv, '--database-url', 'mysql://x/y'], env: {} })).toThrow(
+      /postgres/,
+    );
+  });
+
   it('refuses a non-loopback host unless remote access is explicit', () => {
     const base = { argv: ['--home', tmp(), '--token', TOKEN] };
     expect(() =>

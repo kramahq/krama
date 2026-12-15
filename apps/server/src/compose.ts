@@ -8,7 +8,7 @@ import {
   type RuntimeOptions,
 } from '@kramahq/agents';
 import { Git, Sources, type SourceEvent } from '@kramahq/git';
-import type { ActorRef, AgentDefinition, Pack } from '@kramahq/contract';
+import type { ActorRef, AgentDefinition, Pack, Run } from '@kramahq/contract';
 import {
   AuditWriter,
   EnvSecretResolver,
@@ -19,6 +19,7 @@ import {
   UlidIdGenerator,
   createEngine,
   createGatewayTap,
+  type Clock,
   type Engine,
   type Policy,
   type Ports,
@@ -34,9 +35,14 @@ import {
   type AgentDirectory,
   type SubAgentsOptions,
 } from '@kramahq/orchestrator-mcp';
-import { PgStore, openPglite, type OpenedStore } from '@kramahq/store';
+import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq/scheduler';
+import { PgStore, openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
+import { recoverRuns, type RecoveryMode } from './recovery.js';
+
+/** Job kind of the record that a webhook delivery was seen (see `api/triggers.ts`). */
+export const WEBHOOK_SEEN_KIND = 'webhook.seen';
 
 /** An agent definition together with its persona text (the contents of its `prompt.md`). */
 export interface DefinitionBundle {
@@ -63,6 +69,8 @@ export interface KramaOptions {
    * on PGlite, which runs one query at a time, and not on Postgres).
    */
   auditStorage?: 'same' | 'separate';
+  /** A Postgres connection string. Absent: the embedded database under `<home>/db`. */
+  databaseUrl?: string;
   /** Git sources: which remotes may be used, which are trusted, and whether they must be signed. */
   sources?: {
     allow?: string[];
@@ -73,6 +81,15 @@ export interface KramaOptions {
   };
   /** This Krama's version, for each pack's `engine` range. */
   engineVersion?: string;
+  /** How often the timer loop looks for due jobs (ms). Default 1000. Tests make it short, or long and drive `ticker.tick()`. */
+  tickMs?: number;
+  /**
+   * What start-up does with runs that were being driven when the last process died. `auto` (default): their orchestrators
+   * are restarted with a note that this is a new process. `manual`: they are marked `interrupted` and wait for a person.
+   */
+  recovery?: RecoveryMode;
+  /** The platform's clock. Default: the system clock. Tests inject one to move time without waiting. */
+  clock?: Clock;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -97,7 +114,15 @@ export interface Krama {
   definitions: readonly DefinitionBundle[];
   /** Where agent workspaces live: `runs/<runId>/shared` and `runs/<runId>/agents/<agentId>` under it. */
   workspaceRoot: string;
-  /** Stops agents, the MCP endpoint and the database. Safe to call twice. */
+  /** The timer loop behind schedules, sleeping runs and decision deadlines. Already started; tests may call `tick()`. */
+  ticker: Ticker | undefined;
+  /**
+   * Hands a created run to the orchestrator and returns once it is started. It never rejects: a run that cannot start is
+   * failed (still `planning`, which cannot be blocked) or blocked (already running, so a person can resume it), and the
+   * reason is reported through `onError`.
+   */
+  startRun(run: Run): Promise<void>;
+  /** Stops the timer, agents, the MCP endpoint and the database. Safe to call twice. */
   close(): Promise<void>;
 }
 
@@ -107,10 +132,12 @@ export interface Krama {
  */
 export async function createKrama(o: KramaOptions): Promise<Krama> {
   const backends = o.backends ?? BackendRegistry.withBuiltins();
-  const db: OpenedStore = await openPglite(join(o.home, 'db'));
+  const db: OpenedStore = o.databaseUrl
+    ? await openPostgres(o.databaseUrl)
+    : await openPglite(join(o.home, 'db'));
   const auditDb: OpenedStore | undefined =
     o.auditStorage === 'separate' ? await openPglite(join(o.home, 'audit-db')) : undefined;
-  const clock = new SystemClock();
+  const clock = o.clock ?? new SystemClock();
   const ids = new UlidIdGenerator();
   // Secrets the platform knows about (the ones it passes to agents, the tokens it issues) are masked before anything is
   // recorded, so they never reach the ledger.
@@ -219,6 +246,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     gateway: new A2AGateway({ tap: createGatewayTap(transcript) }),
     backends,
     agents: runtime,
+    // Time triggers are worked out by the scheduler package; the engine owns no calendar maths.
+    fireTimes: { next: nextFireAt, validate: validateTrigger },
   };
   const agentPool = await AgentPool.open({
     dir: join(o.home, 'agent-pool'),
@@ -266,7 +295,29 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       return false;
     },
   });
-  const engine = createEngine(ports, o.policy ?? {});
+  // The runner exists only after the engine (it needs it), and a schedule can fire only once the ticker runs, after both.
+  const link: { runner?: OrchestratorRunner } = {};
+  const starting = new Set<Promise<void>>();
+  const startRun = (run: Run): Promise<void> => {
+    const attempt: Promise<void> = (async () => {
+      try {
+        await link.runner!.start(run.id);
+      } catch (e) {
+        const reason = `Could not start the orchestrator: ${e instanceof Error ? e.message : 'unknown error'}`;
+        o.onError?.(e, 'start-run');
+        // A run still planning cannot be blocked (the state machine only allows that from running); it can only fail.
+        const cur = await ports.store.runs.get(run.id);
+        await (
+          cur?.value.run.status === 'planning'
+            ? engine.runs.fail(run.id, reason)
+            : engine.runs.block(run.id, reason)
+        ).catch(() => undefined);
+      }
+    })().finally(() => starting.delete(attempt));
+    starting.add(attempt);
+    return attempt;
+  };
+  const engine = createEngine(ports, o.policy ?? {}, { startRun });
 
   const byId = new Map(o.definitions.map((b) => [b.definition.id, b]));
   const directory: AgentDirectory = {
@@ -303,8 +354,33 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.subAgents ? { subAgents: o.subAgents } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
+  link.runner = runner;
   ports.executor = runner; // the runner is told whenever a decision settles
   await runtime.start();
+  // Runs the last process was driving have nobody driving them now: mark them, settle their orphaned steps and (in `auto`)
+  // restart their orchestrators; runs asleep are watched, so their wake-up (and the note in it) reaches an orchestrator. This
+  // must come before the ticker: a wake-up job that is already due would otherwise run against a run nobody is watching.
+  await recoverRuns({
+    engine,
+    ports,
+    runner,
+    mode: o.recovery ?? 'auto',
+    onError: o.onError,
+  }).catch((e: unknown) => o.onError?.(e, 'recover'));
+  // Last, so a job that is already due starts against a complete server.
+  const jobs = ports.store.jobs;
+  const ticker = jobs
+    ? createTicker({
+        jobs,
+        clock,
+        // A `webhook.seen` row is a record that a delivery arrived; when it falls due the delivery is forgotten.
+        handlers: { ...engine.jobHandlers(), [WEBHOOK_SEEN_KIND]: async () => undefined },
+        intervalMs: o.tickMs ?? 1000,
+        onError: (job, e) => o.onError?.(e, `job:${job.kind}`),
+        onLoopError: (e) => o.onError?.(e, 'scheduler'),
+      })
+    : undefined;
+  ticker?.start();
 
   let closed = false;
   return {
@@ -315,6 +391,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     collector,
     runner,
     runtime,
+    ticker,
+    startRun,
     packs: packManager,
     agentPool,
     sources,
@@ -329,6 +407,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     async close() {
       if (closed) return;
       closed = true;
+      await ticker?.stop(); // first: nothing new may start while the rest shuts down
+      await Promise.allSettled([...starting]);
       await runner.shutdown();
       await mcp.close();
       await collector.close();
