@@ -21,6 +21,8 @@ export const TENANT_TABLES = [
   'identity_connections',
   'identity_connection_domains',
   'identity_memberships',
+  'org_quotas',
+  'org_counters',
 ] as const;
 
 /**

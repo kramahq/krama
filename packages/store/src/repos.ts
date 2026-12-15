@@ -6,6 +6,8 @@ import type {
   Organization,
   OrgId,
   Project,
+  QuotaOverrides,
+  RunStatus,
   Schedule,
   Step,
 } from '@kramahq/contract';
@@ -27,17 +29,20 @@ import {
   type OrganizationRepository,
   type Page,
   type ProjectRepository,
+  type QuotaRepository,
   type RunQuery,
   type RunRecord,
   type RunRepository,
   type ScheduleQuery,
   type ScheduleRepository,
   type StepRepository,
+  type UsageCounters,
   type UsageEntry,
   type UsageLedger,
   type Versioned,
 } from '@kramahq/engine';
 import { and, asc, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
+import { COUNTER } from '@kramahq/engine';
 import type { Db } from './db.js';
 import {
   artifacts,
@@ -45,6 +50,8 @@ import {
   decisions,
   jobs,
   memoryRecords,
+  orgCounters,
+  orgQuotas,
   organizations,
   projects,
   runs,
@@ -161,13 +168,27 @@ export class PgRuns implements RunRepository {
               .select()
               .from(runs)
               .where(cond)
-              .orderBy(desc(runs.createdAt), desc(runs.id))
+              .orderBy(
+                ...(q.oldestFirst
+                  ? [asc(runs.createdAt), asc(runs.id)]
+                  : [desc(runs.createdAt), desc(runs.id)]),
+              )
               .limit(limit)
               .offset(offset),
           )
         ).map((r) => ({ value: r.data as RunRecord, version: r.version })),
       q,
     );
+  }
+  async count(statuses: readonly RunStatus[]): Promise<number> {
+    if (statuses.length === 0) return 0;
+    const [row] = await this.s.run((db) =>
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(runs)
+        .where(and(eq(runs.orgId, this.s.orgId), inArray(runs.status, [...statuses]))),
+    );
+    return Number(row?.n ?? 0);
   }
 }
 
@@ -342,12 +363,19 @@ export class PgArtifactCatalog implements ArtifactCatalog {
       createdAt: a.createdAt,
       data: a,
     };
-    await this.s.run((db) =>
-      db
+    // The storage total changes by the difference to what the row held, in the same transaction as the row.
+    await this.s.transaction(async (db) => {
+      const [before] = await db
+        .select({ size: sql<number>`coalesce((${artifacts.data}->>'size')::bigint, 0)` })
+        .from(artifacts)
+        .where(and(eq(artifacts.orgId, this.s.orgId), eq(artifacts.id, a.id)));
+      await db
         .insert(artifacts)
         .values({ orgId: this.s.orgId, id: a.id, ...v })
-        .onConflictDoUpdate({ target: [artifacts.orgId, artifacts.id], set: v }),
-    );
+        .onConflictDoUpdate({ target: [artifacts.orgId, artifacts.id], set: v });
+      const delta = a.size - Number(before?.size ?? 0);
+      if (delta !== 0) await addCounter(db, this.s.orgId, COUNTER.storage, delta);
+    });
   }
   async get(id: string) {
     return (
@@ -876,5 +904,67 @@ export class PgOrganizations implements OrganizationRepository {
       .values({ id: org.id, name: org.name, createdAt: org.createdAt })
       .onConflictDoNothing();
     return (await this.get(org.id))!;
+  }
+}
+
+/** Adds to a counter (creating it), never going below 0, and returns the new total. */
+async function addCounter(db: Db, org: OrgId, key: string, delta: number): Promise<number> {
+  const [row] = await db
+    .insert(orgCounters)
+    .values({ orgId: org, key, value: Math.max(0, delta) })
+    .onConflictDoUpdate({
+      target: [orgCounters.orgId, orgCounters.key],
+      set: { value: sql`greatest(0, ${orgCounters.value} + ${delta})` },
+    })
+    .returning({ value: orgCounters.value });
+  return Number(row?.value ?? 0);
+}
+
+/** The limits set for one organisation (one row). */
+export class PgQuotas implements QuotaRepository {
+  constructor(private readonly s: OrgDb) {}
+  async get() {
+    const row = (
+      await this.s.run((db) => db.select().from(orgQuotas).where(eq(orgQuotas.orgId, this.s.orgId)))
+    )[0];
+    return row
+      ? {
+          overrides: row.overrides as QuotaOverrides,
+          updatedAt: row.updatedAt,
+          ...(row.updatedBy ? { updatedBy: row.updatedBy } : {}),
+        }
+      : undefined;
+  }
+  async put(overrides: QuotaOverrides, at: string, by?: string) {
+    const v = { overrides, updatedAt: at, updatedBy: by ?? null };
+    await this.s.run((db) =>
+      db
+        .insert(orgQuotas)
+        .values({ orgId: this.s.orgId, ...v })
+        .onConflictDoUpdate({ target: orgQuotas.orgId, set: v }),
+    );
+  }
+}
+
+/** One organisation's running totals: a row per counter, changed with one upsert. */
+export class PgCounters implements UsageCounters {
+  constructor(private readonly s: OrgDb) {}
+  async get(key: string) {
+    const row = (
+      await this.s.run((db) =>
+        db
+          .select({ value: orgCounters.value })
+          .from(orgCounters)
+          .where(and(eq(orgCounters.orgId, this.s.orgId), eq(orgCounters.key, key))),
+      )
+    )[0];
+    return Number(row?.value ?? 0);
+  }
+  add(key: string, delta: number) {
+    return this.s.run((db) => addCounter(db, this.s.orgId, key, delta));
+  }
+  /** Takes the row lock of the organisation's `lock` counter, held until the transaction ends. */
+  async lock() {
+    await this.s.run((db) => addCounter(db, this.s.orgId, 'lock', 0));
   }
 }

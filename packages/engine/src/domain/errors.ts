@@ -19,7 +19,8 @@ export type DomainErrorCode =
   | 'wake_cap_reached'
   | 'invalid_org'
   | 'not_a_member'
-  | 'org_unavailable';
+  | 'org_unavailable'
+  | 'quota_exceeded';
 
 /** Contract problem code a domain error maps to at the API edge. */
 const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
@@ -42,6 +43,7 @@ const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
   invalid_org: 'validation_failed',
   not_a_member: 'forbidden',
   org_unavailable: 'not_found',
+  quota_exceeded: 'quota_exceeded',
 };
 
 /** A rule of the platform was violated. Never thrown for ordinary outcomes (those are return values). */

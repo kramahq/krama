@@ -99,6 +99,15 @@ export interface RunnerHubOptions {
   secrets?: OrgSecretStore;
   /** How long a run's lease lasts without a renewal. Default 10 minutes. */
   leaseTtlMs?: number;
+  /**
+   * Decides whether a runner may connect, given how many other runners of its organisation are connected (the in-process
+   * runner is not counted). A reason refuses it: the connection is closed with that text before any runner message is read.
+   * It may answer later; what the runner sends meanwhile is held.
+   */
+  admit?: (
+    identity: RunnerIdentity,
+    connectedOthers: number,
+  ) => string | undefined | Promise<string | undefined>;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -115,6 +124,27 @@ export class RunnerUnavailableError extends Error {
 }
 
 const BUNDLE_LIMIT = 4096;
+
+/** The same transport, handing `held` (what arrived while it was being admitted) to the first listener that asks. */
+function replaying(inner: Transport, held: readonly string[]): Transport {
+  let replay: readonly string[] = held;
+  return {
+    get open() {
+      return inner.open;
+    },
+    send: (text) => inner.send(text),
+    close: (reason) => inner.close(reason),
+    onClose: (l) => inner.onClose(l),
+    onMessage(listener) {
+      const off = inner.onMessage(listener);
+      // Only the first listener (the one waiting for the runner's hello) is told what came before it.
+      const first = replay;
+      replay = [];
+      for (const text of first) queueMicrotask(() => listener(text));
+      return off;
+    },
+  };
+}
 
 /**
  * The control plane's end of the runner link (ADR-0035): accepts runners, keeps the registry of who is connected and
@@ -174,7 +204,44 @@ export class RunnerHub {
 
   /** Takes a connection from a runner whose identity the transport established (its credential). */
   accept(transport: Transport, identity: RunnerIdentity): void {
-    this.server.accept(transport, identity);
+    const admit = this.o.admit;
+    if (!admit) return this.server.accept(transport, identity);
+    let verdict: ReturnType<NonNullable<RunnerHubOptions['admit']>>;
+    try {
+      verdict = admit(identity, this.connectedOthers(identity));
+    } catch (e) {
+      this.o.onError?.(e, 'admit');
+      return transport.close('unavailable');
+    }
+    if (typeof verdict === 'string') return transport.close(verdict);
+    if (verdict === undefined) return this.server.accept(transport, identity);
+    // The answer takes a moment (it reads the organisation's limits): what the runner says first is kept until it is in.
+    const held: string[] = [];
+    const stopHolding = transport.onMessage((text) => held.push(text));
+    verdict.then(
+      (reason) => {
+        stopHolding();
+        if (reason !== undefined) return transport.close(reason);
+        this.server.accept(replaying(transport, held), identity);
+      },
+      (e: unknown) => {
+        stopHolding();
+        this.o.onError?.(e, 'admit');
+        transport.close('unavailable');
+      },
+    );
+  }
+
+  /** How many runners of the identity's organisation are connected, not counting itself or the server's own runner. */
+  private connectedOthers(identity: RunnerIdentity): number {
+    return this.runners({ orgId: identity.orgId, connected: true }).filter(
+      (r) => r.runnerId !== identity.runnerId && r.kind !== 'inprocess',
+    ).length;
+  }
+
+  /** How many runners of an organisation are connected now (the server's own in-process runner is not one of them). */
+  connectedCount(orgId: string): number {
+    return this.runners({ orgId, connected: true }).filter((r) => r.kind !== 'inprocess').length;
   }
 
   /** The runners the hub knows, connected or not. */

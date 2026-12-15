@@ -56,6 +56,7 @@ export type FireResult =
   | { outcome: 'failed'; error: string };
 
 const OPEN_STATUSES: RunStatus[] = [
+  'queued',
   'planning',
   'running',
   'paused',
@@ -298,7 +299,8 @@ export class ScheduleService {
       return { outcome: 'failed', error: e.message };
     }
     await this.recordFired(id, run, fireAt, manual, actor);
-    if (this.startRun) {
+    // A run that waits for a slot is started by the queue when one opens.
+    if (this.startRun && run.status === 'planning') {
       try {
         await this.startRun(run);
       } catch (e) {

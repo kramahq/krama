@@ -286,6 +286,32 @@ export const jobs = pgTable(
   ],
 );
 
+/**
+ * The limits set for an organisation (ADR-0036): the quotas it has its own value for, as a document (`null` is no limit,
+ * a quota not in it follows the deployment's default). One row per organisation, under the same row-level security.
+ */
+export const orgQuotas = pgTable('org_quotas', {
+  orgId: text('org_id').primaryKey(),
+  overrides: jsonb('overrides').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  updatedBy: text('updated_by'),
+});
+
+/**
+ * Running totals of an organisation, kept as work happens (runs created today, sandbox time this month, bytes of
+ * artifacts) so reading usage never scans runs or files. The key names the counter and its period. The row named `lock`
+ * is only ever locked: it serialises the decisions about free slots of one organisation.
+ */
+export const orgCounters = pgTable(
+  'org_counters',
+  {
+    orgId: orgId(),
+    key: text('key').notNull(),
+    value: bigint('value', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.key] })],
+);
+
 // ---- Identity (ADR-0038) ------------------------------------------------------------
 //
 // People, their memberships, the providers each organisation connects, sign-in sessions and attempts. Every table is

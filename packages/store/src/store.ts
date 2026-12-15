@@ -9,8 +9,10 @@ import {
   PgJobs,
   PgJobsAcrossOrgs,
   PgMemory,
+  PgCounters,
   PgOrganizations,
   PgProjects,
+  PgQuotas,
   PgRuns,
   PgSchedules,
   PgSteps,
@@ -33,6 +35,8 @@ export class PgStore implements Store {
   readonly usage: PgUsage;
   readonly schedules: PgSchedules;
   readonly jobs: PgJobs;
+  readonly quotas: PgQuotas;
+  readonly counters: PgCounters;
   readonly ledger: PgAuditLedger | undefined;
 
   constructor(
@@ -50,6 +54,8 @@ export class PgStore implements Store {
     this.usage = new PgUsage(scope);
     this.schedules = new PgSchedules(scope);
     this.jobs = new PgJobs(scope);
+    this.quotas = new PgQuotas(scope);
+    this.counters = new PgCounters(scope);
   }
 
   /**

@@ -256,5 +256,19 @@ export const MIGRATIONS: Migration[] = [
       "ALTER TABLE \"identity_sign_in_attempts\" FORCE ROW LEVEL SECURITY;",
       "-- An attempt is found by the digest of its cookie; the sweep sees expired ones; counting open attempts (to bound them)\n-- sees digests, encrypted blobs and times, nothing readable.\nCREATE POLICY \"identity_sign_in_attempts_lookup\" ON \"identity_sign_in_attempts\" USING (\"key\" = current_setting('app.attempt_key', true) OR \"expires_at\" <= NULLIF(current_setting('app.identity_sweep', true), '')::bigint OR current_setting('app.identity_attempts', true) = 'count') WITH CHECK (\"key\" = current_setting('app.attempt_key', true));"
     ]
+  },
+  {
+    "name": "0006_quotas",
+    "statements": [
+      "-- Quotas per organisation (ADR-0036): the limits an organisation has of its own, and the running totals the limits are\n-- checked against (runs created today, sandbox time this month, bytes of artifacts). Both tables follow app.org_id under\n-- forced row-level security like every tenant table. The storage total starts from what the artifacts already hold.\nCREATE TABLE \"org_counters\" (\n\t\"org_id\" text NOT NULL,\n\t\"key\" text NOT NULL,\n\t\"value\" bigint NOT NULL,\n\tCONSTRAINT \"org_counters_org_id_key_pk\" PRIMARY KEY(\"org_id\",\"key\")\n);",
+      "CREATE TABLE \"org_quotas\" (\n\t\"org_id\" text PRIMARY KEY NOT NULL,\n\t\"overrides\" jsonb NOT NULL,\n\t\"updated_at\" text NOT NULL,\n\t\"updated_by\" text\n);",
+      "ALTER TABLE \"org_quotas\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_quotas\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_quotas_org_isolation\" ON \"org_quotas\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));",
+      "ALTER TABLE \"org_counters\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_counters\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_counters_org_isolation\" ON \"org_counters\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));",
+      "INSERT INTO \"org_counters\" (\"org_id\", \"key\", \"value\") SELECT \"org_id\", 'storage.bytes', COALESCE(SUM((\"data\"->>'size')::bigint), 0) FROM \"artifacts\" GROUP BY \"org_id\";"
+    ]
   }
 ];

@@ -17,6 +17,7 @@ import type {
   Organization,
   Pack,
   Project,
+  QuotaOverrides,
   Run,
   RunStatus,
   Schedule,
@@ -98,6 +99,8 @@ export interface RunQuery extends ListOptions {
   packId?: string;
   projectId?: string;
   q?: string;
+  /** Oldest first instead of newest first (the order a queue is served in). */
+  oldestFirst?: boolean;
 }
 
 export interface RunRepository {
@@ -106,6 +109,8 @@ export interface RunRepository {
   put(record: RunRecord, expectedVersion?: number): Promise<Versioned<RunRecord>>;
   list(query?: RunQuery): Promise<Page<Versioned<RunRecord>>>;
   findByIdempotencyKey(key: string): Promise<Versioned<RunRecord> | undefined>;
+  /** How many runs are in these statuses, counted on the status index, without reading them. */
+  count(statuses: readonly RunStatus[]): Promise<number>;
 }
 
 export interface DecisionQuery extends ListOptions {
@@ -277,6 +282,28 @@ export interface FireTimes {
   validate(trigger: TimeTrigger): string | undefined;
 }
 
+/** The limits set for one organisation (quota by quota; a quota not set follows the deployment's default). */
+export interface QuotaRepository {
+  get(): Promise<{ overrides: QuotaOverrides; updatedAt: string; updatedBy?: string } | undefined>;
+  /** Replaces what was set. */
+  put(overrides: QuotaOverrides, at: string, by?: string): Promise<void>;
+}
+
+/**
+ * Running totals of one organisation, kept as work happens so reading them never scans runs or files. A counter that was
+ * never written is 0. Names are the engine's (`COUNTER` in the quota rules); periods are part of the name.
+ */
+export interface UsageCounters {
+  get(key: string): Promise<number>;
+  /** Adds `delta` (never below 0) and returns the new total. Inside a transaction it commits or rolls back with it. */
+  add(key: string, delta: number): Promise<number>;
+  /**
+   * Holds the organisation's quota lock until the transaction ends, so two requests deciding whether a slot is free
+   * cannot both see it free. A store that runs one transaction at a time need not do anything.
+   */
+  lock(): Promise<void>;
+}
+
 /**
  * The tenant data of **one organisation** (ADR-0036). A `Store` is only ever obtained from `TenantStore.forOrg`, and nothing
  * it returns or changes belongs to another organisation.
@@ -293,6 +320,10 @@ export interface Store {
   projects: ProjectRepository;
   audit: AuditLog;
   usage: UsageLedger;
+  /** The limits set for this organisation. */
+  quotas: QuotaRepository;
+  /** Running totals for the quotas (runs today, sandbox time this month, storage). */
+  counters: UsageCounters;
   /**
    * The audit ledger bound to this store. Inside a transaction its appends commit or roll back with it, and its
    * subscribers hear nothing until the commit. Absent on a store that cannot do that; the engine then uses `Ports.ledger`.
