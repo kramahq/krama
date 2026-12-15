@@ -18,6 +18,20 @@ export const TENANT_TABLES = [
   'audit_heads',
   'schedules',
   'jobs',
+  'identity_connections',
+  'identity_connection_domains',
+  'identity_memberships',
+] as const;
+
+/**
+ * The identity tables that belong to no one organisation, because sign-in reads them before it knows one: people,
+ * sessions and sign-in attempts. Each is under forced row-level security that shows only what a lookup names (migration
+ * 0005).
+ */
+export const IDENTITY_LOOKUP_TABLES = [
+  'identity_users',
+  'identity_sessions',
+  'identity_sign_in_attempts',
 ] as const;
 
 /** The role a connection that would bypass row-level security drops to inside every transaction. */
@@ -127,6 +141,24 @@ export function acrossOrgJobs<T>(root: Db, access: RlsAccess, fn: (db: Db) => Pr
   return root.transaction(async (t) => {
     const db = t as unknown as Db;
     await enter(db, access, { 'app.all_orgs': 'jobs' });
+    return fn(db);
+  });
+}
+
+/**
+ * A transaction under row-level security (the plain role, when needed) with these `app.*` settings and no organisation.
+ * For the identity lookups that run before an organisation is known; each setting opens exactly one narrow exception in
+ * one identity table's policy (see migration 0005), and none widens what a tenant table shows.
+ */
+export function withLookup<T>(
+  root: Db,
+  access: RlsAccess,
+  settings: Record<`app.${string}`, string>,
+  fn: (db: Db) => Promise<T>,
+): Promise<T> {
+  return root.transaction(async (t) => {
+    const db = t as unknown as Db;
+    await enter(db, access, settings);
     return fn(db);
   });
 }

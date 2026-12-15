@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_MAX_ATTACHMENTS, type StoredConnection } from '@kramahq/engine';
+import { SecretBox } from '@kramahq/store';
 import { IdentityFileError, readIdentityFile, type IdentityFile } from '../identity/directory.js';
 import {
   policyFile,
@@ -67,6 +68,11 @@ export interface ServerConfig {
    * logged or returned by the API.
    */
   identity?: { file: string; connections: StoredConnection[]; session?: IdentityFile['session'] };
+  /**
+   * The key that encrypts identity secrets in the database (`KRAMA_IDENTITY_KEY`, 32 bytes as base64). Absent:
+   * `<home>/identity.key`. Never logged or returned by the API.
+   */
+  identityKey?: Uint8Array;
 }
 
 export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
@@ -267,12 +273,21 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     }
     if (!identity.session) delete identity.session;
   }
+  let identityKey: Uint8Array | undefined;
+  const rawIdentityKey = env['KRAMA_IDENTITY_KEY']?.trim();
+  if (rawIdentityKey)
+    try {
+      identityKey = SecretBox.parseKey(rawIdentityKey);
+    } catch {
+      throw new ConfigError('KRAMA_IDENTITY_KEY must be 32 bytes written as base64');
+    }
 
   return {
     home,
     host,
     packs,
     ...(identity ? { identity } : {}),
+    ...(identityKey ? { identityKey } : {}),
     attachments: {
       maxUploadBytes: megabytes(
         args['max-upload-mb'] ?? env['KRAMA_MAX_UPLOAD_MB'],

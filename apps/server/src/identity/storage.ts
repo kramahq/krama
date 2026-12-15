@@ -1,0 +1,100 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { CredentialRef, StoredConnection } from '@kramahq/engine';
+import { SecretBox, pgIdentity, type OpenedStore, type PgIdentity } from '@kramahq/store';
+
+/** Where the key that encrypts identity secrets came from. */
+export type IdentityKeySource = 'environment' | 'file';
+
+/**
+ * The key that encrypts what identity keeps secret in the database (provider credentials, ID tokens, sign-in attempts):
+ * the one given (`KRAMA_IDENTITY_KEY`), else `<home>/identity.key`, created on first start and readable by its owner
+ * only. Every replica of a server that shares one database must be given the same key.
+ */
+export function identityKey(
+  home: string,
+  given?: Uint8Array,
+): { key: Uint8Array; source: IdentityKeySource } {
+  if (given) return { key: given, source: 'environment' };
+  const path = join(home, 'identity.key');
+  try {
+    writeFileSync(path, `${SecretBox.generateKey().toString('base64url')}\n`, {
+      flag: 'wx',
+      mode: 0o600,
+    });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+  }
+  return { key: SecretBox.parseKey(readFileSync(path, 'utf8')), source: 'file' };
+}
+
+const refKey = (ref: CredentialRef) =>
+  JSON.stringify(ref.env ? { env: ref.env } : { file: ref.file });
+
+/**
+ * The credentials of the identity file's connections, by reference: the values this process read at start (from the
+ * environment or a key file). The database keeps only the references.
+ */
+export class ConfigCredentials {
+  private readonly values = new Map<string, string>();
+
+  /** Learns the credentials of the identity file's connections, as read at start. */
+  add(connections: readonly StoredConnection[]): void {
+    for (const c of connections) {
+      if (!c.credentialRef) continue;
+      const value =
+        c.clientAuth === 'client_secret_basic'
+          ? c.clientSecret
+          : c.privateKeyJwk && JSON.stringify(c.privateKeyJwk);
+      if (value) this.values.set(refKey(c.credentialRef), value);
+    }
+  }
+
+  resolve = (ref: CredentialRef): string | undefined => this.values.get(refKey(ref));
+}
+
+export interface IdentityStorage extends PgIdentity {
+  keySource: IdentityKeySource;
+  /** What the database's references to identity-file credentials resolve to in this process. */
+  credentials: ConfigCredentials;
+}
+
+/** Identity on the server's database: people, connections, sessions and sign-in attempts. */
+export function openIdentity(
+  db: OpenedStore,
+  o: { home: string; key?: Uint8Array | undefined },
+): IdentityStorage {
+  const { key, source } = identityKey(o.home, o.key);
+  const credentials = new ConfigCredentials();
+  return {
+    ...pgIdentity(db.db, db.rls, { box: new SecretBox(key), resolveRef: credentials.resolve }),
+    keySource: source,
+    credentials,
+  };
+}
+
+const comparable = (c: StoredConnection) => {
+  const { createdAt, updatedAt, clientSecret, privateKeyJwk, ...rest } = c;
+  void [createdAt, updatedAt, clientSecret, privateKeyJwk];
+  return JSON.stringify(rest, Object.keys(rest).sort());
+};
+
+/**
+ * Brings the database in line with the server's identity file at start: its connections are written (credentials as
+ * references only), and connections from the file that it no longer names are removed, in whatever organisation. A
+ * connection that has not changed is left alone, so its `updatedAt` stays. Every replica sharing a database should be
+ * started with the same identity file.
+ */
+export async function syncIdentityFile(
+  storage: IdentityStorage,
+  connections: readonly StoredConnection[],
+): Promise<void> {
+  storage.credentials.add(connections);
+  await storage.directory.pruneConfigConnections(connections.map((c) => c.id));
+  for (const c of connections) {
+    const repo = storage.directory.connections(c.orgId);
+    const held = await repo.get(c.id);
+    if (held && held.source === 'config' && comparable(held) === comparable(c)) continue;
+    await repo.put({ ...c, createdAt: held?.createdAt ?? c.createdAt });
+  }
+}

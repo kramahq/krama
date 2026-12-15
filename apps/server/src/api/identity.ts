@@ -40,6 +40,7 @@ export function toApiConnection(c: StoredConnection): IdentityConnection {
     allowedDomains: c.allowedDomains,
     ...(c.defaultRole ? { defaultRole: c.defaultRole } : {}),
     ...(c.roleMapping ? { roleMapping: c.roleMapping } : {}),
+    trustUnverifiedEmail: c.trustUnverifiedEmail === true,
     enabled: c.enabled,
     source: c.source,
     createdAt: c.createdAt,
@@ -154,6 +155,15 @@ export function identityHandlers(o: {
     return { privateKeyJwk: k };
   };
 
+  /** An issuer Krama would never call (a literal private or metadata address) is refused when it is saved. */
+  const callableIssuer = (issuer: string) => {
+    const why = identity.issuerRefusal(issuer);
+    if (why)
+      throw new ApiProblem('validation_failed', 'Krama does not call this issuer', {
+        errors: [{ field: 'issuer', message: why }],
+      });
+  };
+
   const editable = async (orgId: OrgId, id: string | undefined) => {
     const c = await identity.directory.connections(orgId).get(connectionIdParam(id));
     if (!c) throw notFound('Identity connection', id);
@@ -174,7 +184,7 @@ export function identityHandlers(o: {
           ? { authenticated: true, method: 'token', signInAvailable }
           : { authenticated: false, signInAvailable };
       }
-      const found = identity.sessionFor(req.headers['cookie'] as string | undefined);
+      const found = await identity.sessionFor(req.headers['cookie'] as string | undefined);
       if (found && (await identity.principalOf(found.session)))
         return {
           authenticated: true,
@@ -187,7 +197,7 @@ export function identityHandlers(o: {
     },
 
     signOut: async (req, reply): Promise<SignOutResult> => {
-      const found = identity.sessionFor(req.headers['cookie'] as string | undefined);
+      const found = await identity.sessionFor(req.headers['cookie'] as string | undefined);
       reply.header('set-cookie', identity.clearCookie(identity.cookies.session));
       reply.header('cache-control', 'no-store');
       if (!found) return {};
@@ -211,6 +221,7 @@ export function identityHandlers(o: {
 
     createIdentityConnection: async (req) => {
       const b = req.body as z.output<typeof createConnectionBody>;
+      callableIssuer(b.issuer);
       const at = now();
       const c: StoredConnection = {
         id: o.ids.next('idp'),
@@ -224,6 +235,7 @@ export function identityHandlers(o: {
         allowedDomains: b.allowedDomains,
         ...(b.defaultRole ? { defaultRole: b.defaultRole } : {}),
         ...(b.roleMapping ? { roleMapping: b.roleMapping } : {}),
+        ...(b.trustUnverifiedEmail ? { trustUnverifiedEmail: true } : {}),
         enabled: b.enabled,
         source: 'api',
         createdAt: at,
@@ -236,6 +248,7 @@ export function identityHandlers(o: {
     updateIdentityConnection: async (req) => {
       const held = await editable(req.orgId, req.params['id']);
       const b = req.body as UpdateIdentityConnection;
+      if (b.issuer !== undefined) callableIssuer(b.issuer);
       const clientAuth = b.clientAuth ?? held.clientAuth;
       const next: StoredConnection = {
         ...held,
@@ -245,6 +258,9 @@ export function identityHandlers(o: {
         ...(b.scopes !== undefined ? { scopes: b.scopes } : {}),
         ...(b.allowedDomains !== undefined ? { allowedDomains: b.allowedDomains } : {}),
         ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
+        ...(b.trustUnverifiedEmail !== undefined
+          ? { trustUnverifiedEmail: b.trustUnverifiedEmail }
+          : {}),
         clientAuth,
         updatedAt: now(),
       };

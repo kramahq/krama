@@ -1,5 +1,12 @@
 import type { OrgId } from '@kramahq/contract';
-import type { IdentityDirectory, StoredConnection } from '../ports/identity.js';
+import type {
+  IdentityDirectory,
+  SessionStorage,
+  SignInAttemptStorage,
+  StoredConnection,
+  StoredSession,
+  StoredSignInAttempt,
+} from '../ports/identity.js';
 import type { Harness } from './contracts.js';
 
 const ORG_A = 'org_identityA' satisfies OrgId;
@@ -53,8 +60,21 @@ export function identityDirectoryContract(
       await expect(b.put(sampleConnection('idp_a1', ORG_B))).rejects.toThrow();
       await expect(b.put(sampleConnection('idp_a2', ORG_A))).rejects.toThrow();
       expect((await a.get('idp_a1'))?.orgId).toBe(ORG_A);
-      await a.put(sampleConnection('idp_a1', ORG_A, { name: 'Renamed' }));
-      expect((await a.get('idp_a1'))?.name).toBe('Renamed');
+      await a.put(
+        sampleConnection('idp_a1', ORG_A, {
+          name: 'Renamed',
+          trustUnverifiedEmail: true,
+          defaultRole: 'viewer',
+          roleMapping: { claim: 'groups', values: { ops: 'operator' } },
+        }),
+      );
+      expect(await a.get('idp_a1')).toMatchObject({
+        name: 'Renamed',
+        trustUnverifiedEmail: true,
+        defaultRole: 'viewer',
+        roleMapping: { claim: 'groups', values: { ops: 'operator' } },
+        clientSecret: 'placeholder',
+      });
       expect(await a.delete('idp_a1')).toBe(true);
       expect(await a.get('idp_a1')).toBeUndefined();
     });
@@ -112,6 +132,99 @@ export function identityDirectoryContract(
       expect(await d.memberships('usr_m')).toEqual([{ orgId: ORG_B, roles: ['admin'] }]);
       expect(await d.memberships('usr_other')).toHaveLength(0);
       await expect(d.setMembership('usr_m', 'nope' as OrgId, ['viewer'])).rejects.toThrow();
+    });
+  });
+}
+
+const session = (key: string, over: Partial<StoredSession> = {}): StoredSession => ({
+  key,
+  userId: 'usr_s1',
+  connectionId: 'idp_s1' as StoredSession['connectionId'],
+  orgId: ORG_A,
+  createdAt: 0,
+  expiresAt: 1000,
+  lastSeenAt: 0,
+  idleMs: 300,
+  ...over,
+});
+
+/** What every `SessionStorage` adapter must guarantee. */
+export function sessionStorageContract(
+  h: Harness,
+  make: () => SessionStorage | Promise<SessionStorage>,
+): void {
+  const { describe, it, expect } = h;
+  describe('SessionStorage contract', () => {
+    it('keeps a session until its longest life or idle time ends it', async () => {
+      const s = await make();
+      await s.create(session('k1', { idToken: 'header.payload.signature' }));
+      expect(await s.use('k1', 200)).toMatchObject({
+        key: 'k1',
+        userId: 'usr_s1',
+        orgId: ORG_A,
+        connectionId: 'idp_s1',
+        idToken: 'header.payload.signature',
+        expiresAt: 1000,
+      });
+      expect(await s.use('k1', 450)).toBeDefined();
+      expect(await s.use('k1', 800)).toBeUndefined(); // idle since 450
+      expect(await s.use('k1', 300)).toBeUndefined(); // and gone, whatever the clock says now
+      await s.create(session('k2', { createdAt: 800, lastSeenAt: 800, expiresAt: 1800 }));
+      for (let t = 900; t < 1800; t += 200) expect(await s.use('k2', t)).toBeDefined();
+      expect(await s.use('k2', 1800)).toBeUndefined();
+      expect(await s.use('nonsense', 0)).toBeUndefined();
+    });
+
+    it('ends one session, every session of a person, and those that have ended', async () => {
+      const s = await make();
+      await s.create(session('a1', { userId: 'usr_a' }));
+      await s.create(session('a2', { userId: 'usr_a', orgId: ORG_B }));
+      await s.create(session('b1', { userId: 'usr_b' }));
+      await s.create(session('old', { userId: 'usr_b', expiresAt: 100 }));
+      await s.delete('b1');
+      expect(await s.use('b1', 10)).toBeUndefined();
+      await s.deleteForUser('usr_a');
+      expect(await s.use('a1', 10)).toBeUndefined();
+      expect(await s.use('a2', 10)).toBeUndefined();
+      await s.create(session('live', { userId: 'usr_b', expiresAt: 10_000, idleMs: 10_000 }));
+      expect(await s.sweep(500)).toBe(1);
+      expect(await s.use('live', 600)).toBeDefined();
+    });
+  });
+}
+
+const attempt = (over: Partial<StoredSignInAttempt> = {}): StoredSignInAttempt => ({
+  connectionId: 'idp_s1' as StoredSignInAttempt['connectionId'],
+  orgId: ORG_A,
+  state: 'state-1',
+  nonce: 'nonce-1',
+  codeVerifier: 'verifier-1',
+  returnTo: '/runs',
+  expiresAt: 600,
+  ...over,
+});
+
+/** What every `SignInAttemptStorage` adapter must guarantee. */
+export function signInAttemptStorageContract(
+  h: Harness,
+  make: () => SignInAttemptStorage | Promise<SignInAttemptStorage>,
+): void {
+  const { describe, it, expect } = h;
+  describe('SignInAttemptStorage contract', () => {
+    it('hands an attempt out once, before it expires, and keeps only so many open', async () => {
+      const s = await make();
+      expect(await s.put('t1', attempt(), 0, 2)).toBe(true);
+      expect(await s.put('t2', attempt({ state: 'state-2' }), 0, 2)).toBe(true);
+      expect(await s.put('t3', attempt(), 0, 2)).toBe(false);
+      expect(await s.take('t1', 10)).toEqual(attempt());
+      expect(await s.take('t1', 10)).toBeUndefined();
+      expect(await s.put('t3', attempt({ expiresAt: 50 }), 10, 2)).toBe(true);
+      expect(await s.take('t2', 600)).toBeUndefined(); // expired
+      // Expired attempts do not count against the limit, and a sweep removes them.
+      expect(await s.put('t4', attempt({ expiresAt: 5000 }), 100, 2)).toBe(true);
+      expect(await s.sweep(100)).toBe(1);
+      expect(await s.take('t4', 200)).toMatchObject({ state: 'state-1', expiresAt: 5000 });
+      expect(await s.take('none', 0)).toBeUndefined();
     });
   });
 }

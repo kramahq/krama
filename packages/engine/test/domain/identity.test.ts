@@ -25,13 +25,43 @@ describe('signing in through a connection', () => {
       ok: false,
       reason: 'email_unverified',
     });
-    expect(r({ email: 'ana@evil.com' })).toMatchObject({ ok: false, reason: 'domain_not_allowed' });
-    expect(r({ email: 'ana@sub.example.com' })).toMatchObject({
+    expect(r({ email: 'ana@evil.com', email_verified: true })).toMatchObject({
       ok: false,
       reason: 'domain_not_allowed',
     });
-    // A provider that does not send `email_verified` is trusted for its own domains.
-    expect(r({ email: 'ana@example.com' })).toMatchObject({ ok: true, roles: ['viewer'] });
+    expect(r({ email: 'ana@sub.example.com', email_verified: true })).toMatchObject({
+      ok: false,
+      reason: 'domain_not_allowed',
+    });
+    expect(r({ email: 'ana@example.com', email_verified: 'no' })).toMatchObject({
+      ok: false,
+      reason: 'email_unverified',
+    });
+  });
+
+  it('refuses an address the provider says nothing about, unless the connection trusts it', () => {
+    const trusting = { ...policy, defaultRole: 'viewer' as const, trustUnverifiedEmail: true };
+    for (const claims of [
+      { email: 'ana@example.com' },
+      { email: 'ana@example.com', email_verified: null },
+    ])
+      expect(resolveSignIn({ ...policy, defaultRole: 'viewer' }, claims, undefined)).toEqual({
+        ok: false,
+        reason: 'email_verification_unknown',
+        revoke: false,
+      });
+    expect(resolveSignIn(trusting, { email: 'ana@example.com' }, undefined)).toMatchObject({
+      ok: true,
+      roles: ['viewer'],
+    });
+    expect(
+      resolveSignIn(trusting, { email: 'ana@example.com', email_verified: 'true' }, undefined),
+    ).toMatchObject({ ok: true });
+    // Trusting the silent provider never lets in an address it marks unverified.
+    for (const v of [false, 'false'])
+      expect(
+        resolveSignIn(trusting, { email: 'ana@example.com', email_verified: v }, undefined),
+      ).toMatchObject({ ok: false, reason: 'email_unverified' });
   });
 
   it('gives a newcomer the default role, and refuses one when there is none', () => {

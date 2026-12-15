@@ -70,6 +70,11 @@ export const identityConnection = z.object({
   /** The role given on first sign-in (just-in-time membership). Absent: only people already members, or mapped, get in. */
   defaultRole: orgRole.optional(),
   roleMapping: roleMapping.optional(),
+  /**
+   * Let people in whose provider does not say whether their address is verified (no `email_verified` claim). Off by
+   * default: such a sign-in is refused. An address the provider marks unverified is always refused.
+   */
+  trustUnverifiedEmail: z.boolean(),
   enabled: z.boolean(),
   /** `config`: from the server's identity file, read-only through the API. */
   source: z.enum(['api', 'config']),
@@ -96,6 +101,7 @@ const connectionFields = {
   allowedDomains: z.array(emailDomain).min(1).max(100),
   defaultRole: orgRole.optional(),
   roleMapping: roleMapping.optional(),
+  trustUnverifiedEmail: z.boolean(),
   enabled: z.boolean(),
 };
 
@@ -104,6 +110,7 @@ export const createIdentityConnection = z
   .object({
     ...connectionFields,
     scopes: connectionFields.scopes.default(['openid', 'email', 'profile']),
+    trustUnverifiedEmail: connectionFields.trustUnverifiedEmail.default(false),
     enabled: connectionFields.enabled.default(true),
   })
   .superRefine((c, ctx) => {
@@ -134,6 +141,7 @@ export const updateIdentityConnection = z.object({
   allowedDomains: connectionFields.allowedDomains.optional(),
   defaultRole: orgRole.nullable().optional(),
   roleMapping: roleMapping.nullable().optional(),
+  trustUnverifiedEmail: z.boolean().optional(),
   enabled: z.boolean().optional(),
 });
 export type UpdateIdentityConnection = z.input<typeof updateIdentityConnection>;
