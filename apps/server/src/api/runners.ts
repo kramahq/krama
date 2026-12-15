@@ -1,7 +1,7 @@
 import type { z } from 'zod';
 import type { createEnrolmentToken, updateRunnerSettings } from '@kramahq/contract';
 import type { Handlers } from './context.js';
-import { ApiProblem } from './problems.js';
+import { ApiProblem, notFound } from './problems.js';
 import { RunnerError, type RunnerService } from '../runner-auth/service.js';
 
 const problem = (e: unknown): never => {
@@ -9,7 +9,7 @@ const problem = (e: unknown): never => {
     const code = {
       forbidden: 'forbidden',
       not_found: 'not_found',
-      enrolment_disabled: 'forbidden',
+      enrolment_disabled: 'conflict',
       conflict: 'conflict',
       validation_failed: 'validation_failed',
       invalid_token: 'bad_request',
@@ -24,6 +24,12 @@ const problem = (e: unknown): never => {
  * to end it. Administrators see and revoke every runner; anyone else with the `operator` role only their own, and a runner
  * someone else attached looks like one that does not exist. Enrolment tokens and settings are administrators' only.
  */
+/** A runner's id has the shape of one; anything else (`connect`, say, the connect endpoint's own address) is simply not found. */
+const runnerIdParam = (id: string | undefined): string => {
+  if (!id || !/^rnr_[A-Za-z0-9_-]{1,100}$/.test(id)) throw notFound('Runner', id);
+  return id;
+};
+
 export function runnerHandlers(): Handlers {
   const svc = (req: {
     ctx: { runnerAuth?: { service: RunnerService } | undefined };
@@ -44,14 +50,14 @@ export function runnerHandlers(): Handlers {
       return { items };
     },
     getRunner: async (req) => {
+      const id = runnerIdParam(req.params['id']);
       const s = svc(req);
-      return s.get(req.orgId, req.params['id']!, req.principal).then((r) => s.summary(r), problem);
+      return s.get(req.orgId, id, req.principal).then((r) => s.summary(r), problem);
     },
     revokeRunner: async (req) => {
+      const id = runnerIdParam(req.params['id']);
       const s = svc(req);
-      return s
-        .revoke(req.orgId, req.params['id']!, req.principal)
-        .then((r) => s.summary(r), problem);
+      return s.revoke(req.orgId, id, req.principal).then((r) => s.summary(r), problem);
     },
     getRunnerSettings: async (req) => svc(req).settings(req.orgId),
     updateRunnerSettings: async (req) =>

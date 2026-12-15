@@ -352,7 +352,7 @@ const asyncOp: Opts = { status: 202, response: operation };
       response: enrolmentTokenCreated,
       status: 201,
       description:
-        "For unattended machines and fleets. Single use, valid for about an hour, and usable only together with the registering runner's new public key. Refused (`403`) until enrolment is turned on in the runner settings. The value is shown once.",
+        "For unattended machines and fleets. Single use, valid for about an hour, and usable only together with the registering runner's new public key. Refused (`409`) until enrolment is turned on in the runner settings. The value is shown once.",
     },
   );
 }

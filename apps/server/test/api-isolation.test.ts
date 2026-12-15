@@ -144,6 +144,15 @@ const CLASSIFIED: Record<string, Entry> = {
   getIdentityConnection: S(),
   updateIdentityConnection: S({ body: () => ({ name: 'renamed' }) }),
   deleteIdentityConnection: S(),
+  // Runners (ADR-0038): the list and the one runner are the organisation's; an administrator sees all of its runners.
+  listRunners: LIST,
+  getRunner: S(),
+  revokeRunner: S({ own: [200] }),
+  getRunnerSettings: LIST,
+  updateRunnerSettings: S({ list: true, body: () => ({ attachRole: 'operator' }) }),
+  listEnrolmentTokens: LIST,
+  // Off until the organisation turns enrolment on, which is the answer for its own data: 409, and nothing is made.
+  createEnrolmentToken: S({ list: true, body: () => ({}), own: [409] }),
   // Events
   streamEvents: BY('events: pages, topics and tickets'),
   createEventTicket: BY('events: pages, topics and tickets'),
@@ -388,6 +397,8 @@ interface Ids {
   /** The one made through the server of the person in both organisations (an operation lives in its server). */
   abOperation: string;
   connection: string;
+  /** A runner of this organisation (ADR-0038). */
+  runner: string;
   previewId: string;
   manifestDigest: string;
   agentPreviewId: string;
@@ -697,6 +708,26 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
     data: {},
   });
 
+  // A runner an administrator of this organisation attached: only its own organisation may see or end it.
+  const runner = `rnr_iso${tag}`;
+  await krama.identity.runners.forOrg(org).put({
+    id: runner,
+    orgId: org,
+    name: `mark-${tag} laptop`,
+    kind: 'client',
+    status: 'active',
+    attachedVia: 'browser',
+    ownerId: 'u_x',
+    key: {
+      thumbprint: `thumb${tag}`,
+      jwk: { kty: 'OKP', crv: 'Ed25519', x: `x${tag}` },
+      alg: 'EdDSA',
+      addedAt: '2026-12-16T00:00:00.000Z',
+    },
+    createdAt: '2026-12-16T00:00:00.000Z',
+    attachedAt: '2026-12-16T00:00:00.000Z',
+  });
+
   const out: Ids = {
     org,
     tag,
@@ -714,6 +745,7 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
     operation: op.operation,
     abOperation: abOp.operation,
     connection: connection.id,
+    runner,
     previewId: spare.previewId,
     manifestDigest: spare.manifestDigest,
     agentPreviewId: spareAgent.previewId,
@@ -735,6 +767,7 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
     out.agent,
     out.schedule,
     out.connection,
+    out.runner,
     out.operation,
     out.abOperation,
     out.blob,
@@ -779,7 +812,20 @@ beforeAll(async () => {
   });
   await krama.orgs.add({ id: ORG_A, name: 'A', createdAt: '2026-12-16T00:00:00.000Z' });
   await krama.orgs.add({ id: ORG_B, name: 'B', createdAt: '2026-12-16T00:00:01.000Z' });
-  const config = loadConfig({ argv: ['--home', home, '--token', TOKEN, '--port', '0'], env: {} });
+  // With a public URL the server has runner identity, so the runner routes are real.
+  const config = loadConfig({
+    argv: [
+      '--home',
+      home,
+      '--token',
+      TOKEN,
+      '--port',
+      '0',
+      '--public-url',
+      'https://krama.example',
+    ],
+    env: {},
+  });
   for (const [name, principal] of Object.entries(principals)) {
     apps[name] = await buildApi({
       krama,
@@ -817,6 +863,7 @@ function fill(r: RouteDef, i: Ids): string {
     schedules: i.schedule,
     operations: i.operation,
     identity: i.connection,
+    runners: i.runner,
     memory: 'mem_x',
     permissions: 'perm_x',
     backends: DEMO_BACKEND.id,
@@ -979,6 +1026,7 @@ describe.skipIf(!hasGit)('every route keeps organisations apart', () => {
         `/schedules/${i.schedule}`,
         `/agent-definitions/${enc(i.agentDef)}`,
         `/identity/connections/${i.connection}`,
+        `/runners/${i.runner}`,
       ]) {
         const res = await call(who, 'GET', path);
         if (res.statusCode !== 200) wrong.push(`${who} lost ${path}: ${res.statusCode}`);

@@ -244,7 +244,7 @@ describe.skipIf(process.env.KRAMA_SLOW_TESTS !== '1')('attaching a runner, end t
     expect((await api('ana', 'PUT', '/runner-settings', { enrolmentEnabled: true })).status).toBe(
       403,
     );
-    expect((await api('carol', 'POST', '/runner-enrolments', {})).status).toBe(403); // off
+    expect((await api('carol', 'POST', '/runner-enrolments', {})).status).toBe(409); // off
     expect((await api('carol', 'PUT', '/runner-settings', { attachRole: 'viewer' })).status).toBe(
       422,
     );
