@@ -7,3 +7,4 @@ export * from './spawn-mapping.js';
 export * from './remote-runtime.js';
 export * from './endpoints.js';
 export * from './workspaces.js';
+export * from './join-tokens.js';

@@ -1091,3 +1091,5 @@ export interface TenantPorts extends Omit<Ports, 'orgId' | TenantDataPort> {
   auditBlobs?: OrgScoped<AuditBlobs>;
   transcript?: OrgScoped<Transcript>;
 }
+
+export * from './provisioner.js';

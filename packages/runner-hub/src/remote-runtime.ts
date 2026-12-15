@@ -39,6 +39,11 @@ export interface RemoteAgentRuntimeOptions {
    */
   place?: (spec: SpawnSpec, runners: RunnerInfo[]) => string | undefined;
   /**
+   * Called before a runner is chosen, with the spec and the run. A server that places a run on a hosted sandbox starts
+   * the sandbox here (the provisioner) and returns when it is connected. A rejection fails the spawn.
+   */
+  beforePlace?: (spec: SpawnSpec, runId: string) => Promise<void>;
+  /**
    * How a backend authenticates, by backend id. The credential rule of placement needs it: an agent whose mode is a
    * subscription login is not started on a hosted runner. Without it a backend counts as one that declares nothing.
    */
@@ -175,10 +180,19 @@ export class RemoteAgentRuntime implements AgentRuntime {
     if (!runId) throw new RemoteAgentError('invalid_params', 'An agent is started for a run');
     const orgId = spec.orgId ?? this.o.orgId;
     const id = spec.instanceId ?? this.o.ids.next('agt');
-    const runners = this.o.hub.runners({ orgId });
+    if (this.o.beforePlace) await this.o.beforePlace(spec, runId);
+    // A sandbox admitted for one run serves that run only: it is never offered to another.
+    const runners = this.o.hub
+      .runners({ orgId })
+      .filter((r) => !r.runId || r.runId === runId);
     const runnerId = this.o.place
       ? this.o.place(spec, runners)
-      : (runners.find((r) => r.connected) ?? runners[0])?.runnerId;
+      : (
+          runners.find((r) => r.connected && r.runId === runId) ??
+          runners.find((r) => r.connected && !r.runId) ??
+          runners.find((r) => r.connected) ??
+          runners[0]
+        )?.runnerId;
     if (!runnerId)
       throw new RunnerUnavailableError(
         `No runner of ${orgId} is connected to start ${spec.definition.role}`,
@@ -186,6 +200,11 @@ export class RemoteAgentRuntime implements AgentRuntime {
     const hub = this.o.hub;
     // The engine's credential rule, before anything is sent or recorded: no subscription login on a hosted runner.
     const placed = hub.runners({ orgId }).find((r) => r.runnerId === runnerId);
+    if (placed?.runId && placed.runId !== runId)
+      throw new RemoteAgentError(
+        'invalid_params',
+        `Runner ${runnerId} was created for another run and does not take agents of ${runId}`,
+      );
     if (placed)
       assertCredentialPlacement({
         agent: { name: spec.definition.name },
