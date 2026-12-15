@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { DEFAULT_MAX_ATTACHMENTS } from '@kramahq/engine';
+import { DEFAULT_MAX_ATTACHMENTS, type StoredConnection } from '@kramahq/engine';
+import { IdentityFileError, readIdentityFile, type IdentityFile } from '../identity/directory.js';
 import {
   policyFile,
   policyFromEnv,
@@ -60,6 +61,12 @@ export interface ServerConfig {
    * `KRAMA_PUBLIC_URL`): download links handed to agents on other machines are built from it.
    */
   publicUrl?: string;
+  /**
+   * Sign-in with identity providers (ADR-0038), from the identity file (`--identity`, `KRAMA_IDENTITY_FILE`, else
+   * `<home>/identity.json` when present). Its connections hold credentials read from the environment, so this is never
+   * logged or returned by the API.
+   */
+  identity?: { file: string; connections: StoredConnection[]; session?: IdentityFile['session'] };
 }
 
 export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
@@ -119,6 +126,7 @@ const OPTIONS = {
   attachments: { type: 'string' },
   'attachments-link': { type: 'boolean' },
   'public-url': { type: 'string' },
+  identity: { type: 'string' },
 } as const;
 
 /** A positive number of megabytes from a flag or variable, as bytes. */
@@ -247,10 +255,24 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
   if (publicUrl && !/^https?:\/\//.test(publicUrl))
     throw new ConfigError('The public URL must start with http:// or https://');
 
+  const explicitIdentity = (args.identity ?? env['KRAMA_IDENTITY_FILE'])?.trim();
+  const identityPath = explicitIdentity ? resolve(explicitIdentity) : join(home, 'identity.json');
+  let identity: ServerConfig['identity'];
+  if (explicitIdentity || existsSync(identityPath)) {
+    try {
+      identity = { file: identityPath, ...readIdentityFile(identityPath, env) };
+    } catch (e) {
+      if (e instanceof IdentityFileError) throw new ConfigError(e.message);
+      throw e;
+    }
+    if (!identity.session) delete identity.session;
+  }
+
   return {
     home,
     host,
     packs,
+    ...(identity ? { identity } : {}),
     attachments: {
       maxUploadBytes: megabytes(
         args['max-upload-mb'] ?? env['KRAMA_MAX_UPLOAD_MB'],

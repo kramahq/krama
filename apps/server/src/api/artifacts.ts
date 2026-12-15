@@ -8,7 +8,6 @@ import {
 } from '@kramahq/engine';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Principal } from './auth.js';
-import { orgFor, satisfies } from './auth.js';
 import type { ApiContext, Handlers } from './context.js';
 import { paginate, pickFieldsPage } from './helpers.js';
 import { ApiProblem, notFound } from './problems.js';
@@ -137,7 +136,10 @@ export async function registerUpload(
   app: FastifyInstance,
   o: {
     ctx: () => ApiContext;
-    authenticate: (req: FastifyRequest) => Principal;
+    authorize: (
+      req: FastifyRequest,
+      perm: string,
+    ) => Promise<{ principal: Principal; orgId: OrgId }>;
     perm: string;
   },
 ): Promise<void> {
@@ -148,10 +150,7 @@ export async function registerUpload(
       method: 'POST',
       url: `${API_BASE_PATH}/artifacts`,
       onRequest: async (req) => {
-        const principal = o.authenticate(req);
-        const orgId = orgFor(principal);
-        if (!satisfies(principal, o.perm, orgId))
-          throw new ApiProblem('forbidden', `This needs the ${o.perm} role`);
+        const { principal, orgId } = await o.authorize(req, o.perm);
         (req as unknown as { principal: Principal; orgId: OrgId }).principal = principal;
         (req as unknown as { principal: Principal; orgId: OrgId }).orgId = orgId;
         // The media type is a label, so whatever the sender wrote (or nothing) is kept as one and the body is read as

@@ -12,7 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { signOut } from '@/api/auth';
+import { useQueryClient } from '@tanstack/react-query';
+import { chooseOrg, signOut } from '@/api/auth';
+import { endSession } from '@/api/session';
 import { useLiveStatus } from '@/api/live';
 import { useCapabilities, useDecisions, useMe } from '@/api/queries';
 import { Button } from '@/components/ui/primitives';
@@ -183,12 +185,40 @@ const THEMES: { value: ThemeChoice; icon: typeof Sun; label: string }[] = [
   { value: 'dark', icon: Moon, label: 'Dark' },
 ];
 
+/** Shown to a person who belongs to several organisations: the one the app acts in. */
+function OrgSwitcher() {
+  const me = useMe();
+  const qc = useQueryClient();
+  const orgs = me.data?.organizations ?? [];
+  if (orgs.length < 2 || !me.data) return null;
+  return (
+    <label className="flex items-center gap-2 px-1 text-sm">
+      <span className="text-ink3">Organisation</span>
+      <select
+        value={me.data.orgId}
+        onChange={(e) => {
+          chooseOrg(e.target.value);
+          void qc.resetQueries();
+        }}
+        className="min-w-0 flex-1 rounded-md border border-line bg-panel px-1.5 py-1"
+      >
+        {orgs.map((o) => (
+          <option key={o.orgId} value={o.orgId}>
+            {o.orgId}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function Footer() {
   const me = useMe();
   const [theme, setTheme] = useTheme();
   return (
     <div className="flex flex-col gap-2.5 border-t border-line px-2 pt-3 pb-2">
       <ConnectionStatus />
+      <OrgSwitcher />
       <div className="flex items-center gap-2 px-1">
         <span
           className="grid size-7 shrink-0 place-items-center rounded-full bg-hover text-xs font-semibold uppercase"
@@ -201,7 +231,7 @@ function Footer() {
           type="button"
           aria-label="Sign out"
           title="Sign out"
-          onClick={signOut}
+          onClick={() => void signOut(endSession)}
           className="grid size-7 shrink-0 place-items-center rounded-md text-ink3 hover:bg-hover hover:text-ink"
         >
           <LogOut className="size-4" aria-hidden />

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import cors from '@fastify/cors';
 import {
   API_BASE_PATH,
+  CSRF_HEADER,
+  ORG_HEADER,
   ORG_LOCAL,
   ROUTES,
   buildOpenApi,
@@ -33,6 +35,9 @@ import { agentPoolHandlers } from './agent-pool.js';
 import { transcriptHandlers } from './transcript.js';
 import { catalogHandlers } from './catalog.js';
 import { ApiProblem, toProblem, validationProblem } from './problems.js';
+import { identityHandlers, registerSignIn } from './identity.js';
+import { MemoryIdentityDirectory } from '../identity/directory.js';
+import { IdentityService } from '../identity/service.js';
 
 export interface ApiOptions {
   krama: Krama;
@@ -56,6 +61,28 @@ export interface ApiOptions {
   /** Reported as `engineVersion`; defaults to this package's version. */
   version?: string;
   logger?: boolean;
+  /**
+   * Sign-in with identity providers (ADR-0038). Default: one over an in-memory directory seeded from the configuration's
+   * identity file.
+   */
+  identity?: IdentityService;
+}
+
+/** The sign-in steps a browser follows; they answer with redirects and are registered on their own. */
+const SIGN_IN_ROUTES = new Set(['signIn', 'signInToOrganization', 'completeSignIn']);
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** Builds the identity service a configuration describes. */
+export function identityFromConfig(krama: Krama, config: ServerConfig): IdentityService {
+  const minutes = (m: number | undefined) => (m === undefined ? undefined : m * 60_000);
+  const maxAgeMs = minutes(config.identity?.session?.maxAgeMinutes);
+  const idleMs = minutes(config.identity?.session?.idleMinutes);
+  return new IdentityService({
+    directory: new MemoryIdentityDirectory({ connections: config.identity?.connections ?? [] }),
+    publicUrl: config.publicUrl,
+    ids: krama.ports.ids,
+    session: { ...(maxAgeMs ? { maxAgeMs } : {}), ...(idleMs ? { idleMs } : {}) },
+  });
 }
 
 export const packageVersion = (): string => {
@@ -82,7 +109,14 @@ const hostOf = (header: string | undefined): string => {
 export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const { krama, config } = o;
   const operations = new OperationRegistry(krama.ports.events, krama.ports.ids);
-  const ctx: ApiContext = { krama, config, version: o.version ?? packageVersion(), operations };
+  const identity = o.identity ?? identityFromConfig(krama, config);
+  const ctx: ApiContext = {
+    krama,
+    config,
+    version: o.version ?? packageVersion(),
+    operations,
+    identity,
+  };
   const tickets = krama.downloads.tickets;
   const events = eventStreams({
     tickets,
@@ -105,6 +139,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     // After the catalogue's, so the manifest is the installed one's.
     ...packHandlers(),
     ...agentPoolHandlers(),
+    ...identityHandlers({ identity, tokenAuth: auth, ids: krama.ports.ids }),
     ...(o.handlers ?? {}),
   };
   const streams: StreamHandlers = events.streams;
@@ -141,6 +176,8 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
       'last-event-id',
       'x-krama-filename',
       'x-krama-sha256',
+      CSRF_HEADER,
+      ORG_HEADER,
     ],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
@@ -161,13 +198,55 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     return reply.code(404).type('application/problem+json').send(p.problem);
   });
 
-  const authenticate = (req: FastifyRequest): Principal => {
-    const principal = auth.authenticate(req.headers.authorization);
-    if (!principal)
-      throw new ApiProblem('unauthenticated', 'A valid bearer token is required', {
-        headers: { 'www-authenticate': 'Bearer' },
-      });
+  const unauthenticated = () =>
+    new ApiProblem('unauthenticated', 'A valid bearer token or sign-in session is required', {
+      headers: { 'www-authenticate': 'Bearer' },
+    });
+
+  /**
+   * The caller: the bearer token when one is sent (it alone decides), else the sign-in session cookie. A request that
+   * changes something with the cookie must carry the session's CSRF token and come from no foreign origin.
+   */
+  const authenticate = async (req: FastifyRequest): Promise<Principal> => {
+    if (req.headers.authorization !== undefined) {
+      const principal = auth.authenticate(req.headers.authorization);
+      if (!principal) throw unauthenticated();
+      return principal;
+    }
+    const found = identity.sessionFor(req.headers.cookie);
+    if (!found) throw unauthenticated();
+    if (!SAFE_METHODS.has(req.method)) {
+      const origin = req.headers.origin;
+      if (origin !== undefined && !sameOrigin(origin))
+        throw new ApiProblem('forbidden', 'This request comes from another site');
+      if (!identity.csrfMatches(found.session, req.headers[CSRF_HEADER]))
+        throw new ApiProblem(
+          'forbidden',
+          `A request made with the session needs the ${CSRF_HEADER} header`,
+        );
+    }
+    const principal = await identity.principalOf(found.session);
+    if (!principal) throw unauthenticated();
     return principal;
+  };
+
+  /** Origins that may make requests with the session cookie: this server's own and the configured app origins. */
+  const sameOrigin = (origin: string): boolean => {
+    if (config.publicUrl && new URL(config.publicUrl).origin === origin) return true;
+    return LOOPBACK_ORIGIN.test(origin) || config.corsOrigins.includes(origin);
+  };
+
+  /** Authenticates, picks the organisation (`X-Krama-Org`) and checks the role the route needs there. */
+  const authorize = async (
+    req: FastifyRequest,
+    perm: string,
+    principal?: Principal,
+  ): Promise<{ principal: Principal; orgId: OrgId }> => {
+    const p = principal ?? (await authenticate(req));
+    const orgId = orgFor(p, req.headers[ORG_HEADER]);
+    if (!satisfies(p, perm, orgId))
+      throw new ApiProblem('forbidden', `This needs the ${perm} role`);
+    return { principal: p, orgId };
   };
 
   const ticketPrincipal = (ticket: string, scope?: string): Principal => {
@@ -182,10 +261,12 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   // The webhook route reads its body raw, to check the signature over exactly the bytes sent, and an upload streams its
   // body to the artifact store; both are registered on their own below.
   for (const r of ROUTES)
-    if (r.operationId !== 'receiveWebhook' && !r.rawBody) registerRoute(app, r);
+    if (r.operationId !== 'receiveWebhook' && !r.rawBody && !SIGN_IN_ROUTES.has(r.operationId))
+      registerRoute(app, r);
   await registerWebhook(app, () => ctx);
   const upload = ROUTES.find((r) => r.operationId === 'uploadArtifact')!;
-  await registerUpload(app, { ctx: () => ctx, authenticate, perm: upload.perm });
+  await registerUpload(app, { ctx: () => ctx, authorize, perm: upload.perm });
+  registerSignIn(app, identity);
 
   // Agents are handed download links built from the address the server really listens on, unless told otherwise.
   app.addHook('onListen', async () => {
@@ -215,15 +296,13 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
           r.operationId === 'getArtifactContent' && !req.headers.authorization
             ? (req.query as { ticket?: string }).ticket
             : undefined;
-        const principal =
+        const fromTicket =
           ticket !== undefined
             ? ticketPrincipal(ticket)
             : fileTicket !== undefined
               ? ticketPrincipal(fileTicket, `artifact:${(req.params as { id: string }).id}`)
-              : authenticate(req);
-        const orgId = orgFor(principal);
-        if (!satisfies(principal, r.perm, orgId))
-          throw new ApiProblem('forbidden', `This needs the ${r.perm} role`);
+              : undefined;
+        const { principal, orgId } = await authorize(req, r.perm, fromTicket);
         (req as unknown as { principal: Principal; orgId: OrgId }).principal = principal;
         (req as unknown as { principal: Principal; orgId: OrgId }).orgId = orgId;
       },
