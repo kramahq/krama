@@ -15,7 +15,10 @@ export type DomainErrorCode =
   | 'roster_unsatisfied'
   | 'invalid_graph'
   | 'triggers_unavailable'
-  | 'wake_cap_reached';
+  | 'wake_cap_reached'
+  | 'invalid_org'
+  | 'not_a_member'
+  | 'org_unavailable';
 
 /** Contract problem code a domain error maps to at the API edge. */
 const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
@@ -34,6 +37,9 @@ const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
   invalid_graph: 'validation_failed',
   triggers_unavailable: 'conflict',
   wake_cap_reached: 'conflict',
+  invalid_org: 'validation_failed',
+  not_a_member: 'forbidden',
+  org_unavailable: 'not_found',
 };
 
 /** A rule of the platform was violated. Never thrown for ordinary outcomes (those are return values). */

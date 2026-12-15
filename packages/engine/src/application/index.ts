@@ -5,10 +5,13 @@ import { IngestService } from './ingest-service.js';
 import { RunService } from './run-service.js';
 import { ScheduleService } from './schedule-service.js';
 import { StepService, type DeliveryPolicy } from './step-service.js';
-import type { Job, Ports } from '../ports/index.js';
-import type { Run } from '@kramahq/contract';
+import { requireOrgId } from '../domain/organization.js';
+import type { Job, Ports, TenantPorts } from '../ports/index.js';
+import type { OrgId, Run } from '@kramahq/contract';
+import { portsForOrg } from './tenancy.js';
 
 export * from './context.js';
+export * from './tenancy.js';
 export { RunService, type RunPatch, type CreateRunOptions } from './run-service.js';
 export {
   ScheduleService,
@@ -32,7 +35,12 @@ export {
   type DeliveryPolicy,
 } from './step-service.js';
 
+/** The use cases of **one organisation**: every one of them reads and writes that organisation's data only. */
 export interface Engine {
+  /** The organisation this engine acts in. */
+  orgId: OrgId;
+  /** That organisation's ports. */
+  ports: Ports;
   runs: RunService;
   decisions: DecisionService;
   budget: BudgetService;
@@ -48,7 +56,7 @@ export interface Engine {
   jobHandlers(): Record<string, (job: Job) => Promise<void>>;
 }
 
-/** Builds the use cases over a set of ports. Adapters implement the ports; the server wires them. */
+/** Builds the use cases of one organisation over its ports (`portsForOrg`). Adapters implement the ports; the server wires them. */
 export function createEngine(
   ports: Ports,
   policy: Policy = {},
@@ -64,6 +72,8 @@ export function createEngine(
   const runs = new RunService(ctx);
   const schedules = new ScheduleService(ctx, runs, options.startRun);
   return {
+    orgId: ports.orgId,
+    ports,
     runs,
     decisions,
     budget,
@@ -80,3 +90,51 @@ export function createEngine(
 export * from './audit-writer.js';
 export * from './transcript-recorder.js';
 export * from './gateway-tap.js';
+
+/** Every organisation's use cases. A command reaches them only by naming its organisation. */
+export interface TenantEngine {
+  /** The engine of one organisation; the same object for the same organisation. Throws for something not an org id. */
+  forOrg(orgId: OrgId): Engine;
+  /**
+   * What the timer loop calls for each kind of job. A job is handled in the organisation it carries (`job.orgId`, as
+   * `jobsAcrossOrgs` sets it); a job without one is refused, so it fails rather than act in some other organisation.
+   */
+  jobHandlers(): Record<string, (job: Job) => Promise<void>>;
+}
+
+/** Builds the use cases of every organisation over the root ports; each organisation's engine is made when first asked. */
+export function createTenantEngine(
+  root: TenantPorts,
+  policy: Policy = {},
+  options: {
+    delivery?: Partial<DeliveryPolicy>;
+    /** Starts the orchestrator of a run a schedule created, in that run's organisation. */
+    startRun?: (run: Run, orgId: OrgId) => Promise<void>;
+  } = {},
+): TenantEngine {
+  const engines = new Map<OrgId, Engine>();
+  const forOrg = (orgId: OrgId): Engine => {
+    const id = requireOrgId(orgId);
+    let engine = engines.get(id);
+    if (!engine) {
+      const startRun = options.startRun;
+      engine = createEngine(portsForOrg(root, id), policy, {
+        ...(options.delivery ? { delivery: options.delivery } : {}),
+        ...(startRun ? { startRun: (run: Run) => startRun(run, id) } : {}),
+      });
+      engines.set(id, engine);
+    }
+    return engine;
+  };
+  const KINDS = ['schedule.fire', 'run.wake', 'decision.expire'] as const;
+  return {
+    forOrg,
+    jobHandlers: () =>
+      Object.fromEntries(
+        KINDS.map((kind) => [
+          kind,
+          async (job: Job) => forOrg(requireOrgId(job.orgId)).jobHandlers()[kind]!(job),
+        ]),
+      ),
+  };
+}

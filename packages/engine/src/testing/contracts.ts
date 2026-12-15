@@ -19,6 +19,7 @@ export interface Expectation {
   toHaveLength(n: number): void;
   toBeGreaterThan(n: number): void;
   toContain(v: unknown): void;
+  toThrow(e?: unknown): void;
   not: { toBe(v: unknown): void };
   rejects: { toThrow(e?: unknown): Promise<void> };
 }

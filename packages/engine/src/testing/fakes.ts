@@ -12,8 +12,13 @@ import type {
   Schedule,
   Step,
   AuditEntry,
+  OrgId,
+  Organization,
 } from '@kramahq/contract';
+import { ORG_LOCAL } from '@kramahq/contract';
 import type { DecisionRecord } from '../domain/decision.js';
+import { LOCAL_ORGANIZATION, requireOrgId } from '../domain/organization.js';
+import { portsForOrg } from '../application/tenancy.js';
 import { InMemoryAuditBlobs, InMemoryAuditLedger } from './audit-fakes.js';
 import { FakeFireTimes } from './fire-times.js';
 import {
@@ -52,6 +57,8 @@ import {
   type MemoryQuery,
   type MemoryStore,
   type Notifier,
+  type OrgScoped,
+  type OrganizationRepository,
   type Page,
   type PackRepository,
   type Ports,
@@ -67,6 +74,8 @@ import {
   type SendMessage,
   type Store,
   type StepRepository,
+  type TenantPorts,
+  type TenantStore,
   type UsageEntry,
   type UsageLedger,
   type Versioned,
@@ -339,8 +348,11 @@ const isFinal = (j: Job) => j.status === 'done' || j.status === 'failed' || j.st
 /** Single-threaded, so every method here is atomic the way the real queue's single statements are. */
 class MemJobs implements JobQueue {
   private m = new Map<string, Job>();
-  private n = 0;
-  constructor(private readonly clock: Clock) {}
+  constructor(
+    private readonly clock: Clock,
+    /** Job ids; shared by every organisation of a tenant store, as real ids are unique across them. */
+    private readonly nextId: () => `job_${string}`,
+  ) {}
   snapshot() {
     return new Map([...this.m].map(([k, v]) => [k, structuredClone(v)]));
   }
@@ -353,7 +365,7 @@ class MemJobs implements JobQueue {
       if (held) return structuredClone(held);
     }
     const job: Job = {
-      id: `job_${String(++this.n).padStart(6, '0')}`,
+      id: this.nextId(),
       kind: d.kind,
       dueAt: jobTime(d.dueAt),
       payload: structuredClone(d.payload),
@@ -449,8 +461,9 @@ export class InMemoryStore implements Store {
   readonly jobs: MemJobs;
   private depth = 0;
 
-  constructor(clock: Clock = new FakeClock()) {
-    this.jobs = new MemJobs(clock);
+  constructor(clock: Clock = new FakeClock(), nextJobId?: () => `job_${string}`) {
+    let n = 0;
+    this.jobs = new MemJobs(clock, nextJobId ?? (() => `job_${String(++n).padStart(6, '0')}`));
   }
 
   async transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T> {
@@ -483,6 +496,60 @@ export class InMemoryStore implements Store {
     } finally {
       this.depth--;
     }
+  }
+}
+
+// ---- Organisations ---------------------------------------------------------
+
+/**
+ * The in-memory root of a tenant-data port: each organisation gets its own instance, made when first asked for, so the
+ * data of one organisation is invisible to every other by construction.
+ */
+export class InMemoryOrgScoped<T> implements OrgScoped<T> {
+  private readonly byOrg = new Map<OrgId, T>();
+  constructor(private readonly make: (orgId: OrgId) => T) {}
+  forOrg(orgId: OrgId): T {
+    const id = requireOrgId(orgId);
+    let v = this.byOrg.get(id);
+    if (v === undefined) {
+      v = this.make(id);
+      this.byOrg.set(id, v);
+    }
+    return v;
+  }
+}
+
+export class InMemoryOrganizations implements OrganizationRepository {
+  private readonly m = new Map<string, Organization>();
+  constructor(orgs: Organization[] = [LOCAL_ORGANIZATION]) {
+    for (const o of orgs) this.m.set(o.id, structuredClone(o));
+  }
+  add(org: Organization): void {
+    if (!this.m.has(org.id)) this.m.set(org.id, structuredClone(org));
+  }
+  async get(id: string) {
+    const o = this.m.get(id);
+    return o ? structuredClone(o) : undefined;
+  }
+  async list() {
+    return [...this.m.values()].map((o) => structuredClone(o));
+  }
+}
+
+/** In-memory `TenantStore`: one `InMemoryStore` per organisation. An organisation used for the first time is registered. */
+export class InMemoryTenantStore implements TenantStore {
+  readonly organizations = new InMemoryOrganizations();
+  private readonly stores: InMemoryOrgScoped<InMemoryStore>;
+  constructor(clock: Clock = new FakeClock()) {
+    let n = 0;
+    const nextJobId = (): `job_${string}` => `job_${String(++n).padStart(6, '0')}`;
+    this.stores = new InMemoryOrgScoped((orgId) => {
+      this.organizations.add({ id: orgId, name: orgId, createdAt: clock.now().toISOString() });
+      return new InMemoryStore(clock, nextJobId);
+    });
+  }
+  forOrg(orgId: OrgId): InMemoryStore {
+    return this.stores.forOrg(orgId);
   }
 }
 
@@ -916,6 +983,25 @@ export class FakeAgentRuntime implements AgentRuntime {
 
 // ---- Wiring ----------------------------------------------------------------
 
+/** In-memory root ports: every tenant-data port keeps each organisation's data apart. */
+export interface FakeTenantPorts extends TenantPorts {
+  store: InMemoryTenantStore;
+  events: InMemoryOrgScoped<InMemoryEventLog>;
+  artifacts: InMemoryOrgScoped<InMemoryArtifactStore>;
+  packs: InMemoryOrgScoped<FakePackRepository>;
+  memory: InMemoryOrgScoped<InMemoryMemoryStore>;
+  ledger: InMemoryOrgScoped<InMemoryAuditLedger>;
+  auditBlobs: InMemoryOrgScoped<InMemoryAuditBlobs>;
+  clock: FakeClock;
+  ids: SequentialIds;
+  notifier: RecordingNotifier;
+  executor: RecordingExecutor;
+  gateway: FakeAgentGateway;
+  agents: FakeAgentRuntime;
+  fireTimes: FakeFireTimes;
+}
+
+/** In-memory ports of one organisation (`org_local` from `createFakePorts`), with the root they came from. */
 export interface FakePorts extends Ports {
   store: InMemoryStore;
   events: InMemoryEventLog;
@@ -930,29 +1016,41 @@ export interface FakePorts extends Ports {
   ledger: InMemoryAuditLedger;
   auditBlobs: InMemoryAuditBlobs;
   fireTimes: FakeFireTimes;
+  /** The root: `tenant.forOrg(...)` and `portsForOrg(tenant, ...)` reach other organisations. */
+  tenant: FakeTenantPorts;
 }
 
-/** A complete set of in-memory ports for tests, demos and the walking skeleton. */
-export function createFakePorts(packs: Pack[] = []): FakePorts {
+/** In-memory root ports. `packs` are the packs of `org_local`; any other organisation starts with none. */
+export function createFakeTenantPorts(packs: Pack[] = []): FakeTenantPorts {
   const clock = new FakeClock();
   const ids = new SequentialIds();
   return {
-    store: new InMemoryStore(clock),
-    events: new InMemoryEventLog(clock),
-    artifacts: new InMemoryArtifactStore(clock, ids),
-    packs: new FakePackRepository(packs),
+    store: new InMemoryTenantStore(clock),
+    events: new InMemoryOrgScoped(() => new InMemoryEventLog(clock)),
+    artifacts: new InMemoryOrgScoped(() => new InMemoryArtifactStore(clock, ids)),
+    packs: new InMemoryOrgScoped((org) => new FakePackRepository(org === ORG_LOCAL ? packs : [])),
     clock,
     ids,
     notifier: new RecordingNotifier(),
     secrets: new StaticSecretResolver(),
     executor: new RecordingExecutor(),
-    memory: new InMemoryMemoryStore(),
-    ledger: new InMemoryAuditLedger(() => clock.now()),
-    auditBlobs: new InMemoryAuditBlobs(),
+    memory: new InMemoryOrgScoped(() => new InMemoryMemoryStore()),
+    ledger: new InMemoryOrgScoped(() => new InMemoryAuditLedger(() => clock.now())),
+    auditBlobs: new InMemoryOrgScoped(() => new InMemoryAuditBlobs()),
     gateway: new FakeAgentGateway(),
     agents: new FakeAgentRuntime(),
     fireTimes: new FakeFireTimes(),
   };
+}
+
+/** A complete set of in-memory ports of `org_local` for tests, demos and the walking skeleton. */
+export function createFakePorts(packs: Pack[] = []): FakePorts {
+  return fakePortsForOrg(createFakeTenantPorts(packs), ORG_LOCAL);
+}
+
+/** One organisation's in-memory ports from a fake root. */
+export function fakePortsForOrg(tenant: FakeTenantPorts, orgId: OrgId): FakePorts {
+  return Object.assign(portsForOrg(tenant, orgId), { tenant }) as FakePorts;
 }
 
 export type { Run };
