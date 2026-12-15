@@ -12,6 +12,10 @@ import {
 import { ORG_LOCAL } from '@kramahq/contract';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { openPglite, openPostgres, type OpenedStore } from '../src/index.js';
+import { openFresh } from './fast-pglite.js';
+
+/** Timing a cold start of the real database takes seconds: it runs with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slowIt = it.skipIf(process.env.KRAMA_SLOW_TESTS !== '1');
 
 const open: OpenedStore[] = [];
 const track = async (p: Promise<OpenedStore>) => {
@@ -38,7 +42,7 @@ afterEach(async () => {
 
 describe('PGlite (in-memory)', () => {
   storeContract({ describe, it, expect } as never, async () =>
-    (await track(openPglite())).store.forOrg(ORG_LOCAL),
+    (await track(openFresh())).store.forOrg(ORG_LOCAL),
   );
 });
 
@@ -60,9 +64,9 @@ describe('PGlite event log', () => {
   eventLogContract(
     { describe, it, expect } as never,
     async (o) =>
-      (
-        await track(openPglite(undefined, { retainCount: o?.retain ?? 100_000, retainMs: 0 }))
-      ).events.forOrg(ORG_LOCAL),
+      (await track(openFresh({ retainCount: o?.retain ?? 100_000, retainMs: 0 }))).events.forOrg(
+        ORG_LOCAL,
+      ),
     { supportsRetention: true },
   );
 });
@@ -142,7 +146,7 @@ describe('persistence', () => {
     }
   });
 
-  it('starts quickly once the data directory exists', async () => {
+  slowIt('starts quickly once the data directory exists', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama-start-'));
     try {
       await (await openPglite(dir)).close();
@@ -159,7 +163,7 @@ describe('persistence', () => {
 
 describe('concurrency', () => {
   it('lets exactly one of many concurrent writers win an optimistic update', async () => {
-    const store = (await track(openPglite())).store.local();
+    const store = (await track(openFresh())).store.local();
     const v1 = await store.runs.put(sampleRun('run_1'));
     const attempts = await Promise.allSettled(
       Array.from({ length: 12 }, (_, i) =>
@@ -176,7 +180,7 @@ describe('concurrency', () => {
   });
 
   it('serialises concurrent transactions without losing updates', async () => {
-    const store = (await track(openPglite())).store.local();
+    const store = (await track(openFresh())).store.local();
     await store.runs.put(sampleRun('run_1', { pendingDecisions: 0 }));
     const bump = () =>
       store.transaction(async (tx) => {
@@ -190,7 +194,7 @@ describe('concurrency', () => {
   });
 
   it('reports the current version in a conflict', async () => {
-    const store = (await track(openPglite())).store.local();
+    const store = (await track(openFresh())).store.local();
     const v1 = await store.runs.put(sampleRun('run_1'));
     await store.runs.put(v1.value, v1.version);
     await expect(store.runs.put(v1.value, v1.version)).rejects.toMatchObject({
@@ -206,7 +210,7 @@ describe('concurrency', () => {
 
 describe('engine on the real store', () => {
   it('runs a full plan → gate → resolve → complete on PGlite', async () => {
-    const store = (await track(openPglite())).store.local();
+    const store = (await track(openFresh())).store.local();
     const p = { ...createFakePorts([authorReviewerPack()]), store };
     const engine = createEngine(p);
     const me = { type: 'user' as const, id: 'u1', name: 'U1' };
@@ -227,7 +231,7 @@ describe('engine on the real store', () => {
 
 describe('memory placeholder', () => {
   it('stores and searches records by scope, status, tag and text', async () => {
-    const o = await track(openPglite());
+    const o = await track(openFresh());
     const rec = (id: string, over: object) =>
       ({
         id,

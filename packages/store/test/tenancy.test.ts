@@ -19,12 +19,12 @@ import {
   migrate,
   OrgDb,
   openOn,
-  openPglite,
   openPostgres,
   schema,
   type Db,
   type OpenedStore,
 } from '../src/index.js';
+import { openFresh } from './fast-pglite.js';
 
 const open: OpenedStore[] = [];
 const track = async (p: Promise<OpenedStore>) => {
@@ -77,7 +77,7 @@ const memory: MemoryRecord = {
 } as never;
 
 const targets: [string, () => Promise<OpenedStore>, boolean][] = [
-  ['PGlite', () => track(openPglite()), false],
+  ['PGlite', () => track(openFresh()), false],
   ['Postgres', async () => emptyPostgres(await trackPg(openPostgres(pgUrl!))), !pgUrl],
 ];
 
@@ -236,7 +236,7 @@ for (const [name, make, skip] of targets) {
 
 describe('organisations', () => {
   it('holds the built-in organisation and keeps those added', async () => {
-    const o = await track(openPglite());
+    const o = await track(openFresh());
     expect((await o.store.organizations.list()).map((x) => x.id)).toEqual([ORG_LOCAL]);
     await o.store.organizations.add({
       id: ORG_A,

@@ -16,7 +16,6 @@ import {
   TENANT_TABLES,
   migrate,
   openOn,
-  openPglite,
   openPostgres,
   pgIdentity,
   schema,
@@ -24,6 +23,7 @@ import {
   type OpenedStore,
   type PgIdentity,
 } from '../src/index.js';
+import { openFresh } from './fast-pglite.js';
 
 const ORG_A = 'org_idA' satisfies OrgId;
 const ORG_B = 'org_idB' satisfies OrgId;
@@ -69,7 +69,7 @@ const targets: [string, () => Promise<Opened>, boolean][] = [
   [
     'PGlite',
     async () => {
-      shared ??= openPglite().then((o) => (open.push(o), o));
+      shared ??= openFresh().then((o) => (open.push(o), o));
       const o = await emptied(await shared);
       return { o, id: identityOn(o) };
     },
