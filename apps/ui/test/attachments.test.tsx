@@ -253,6 +253,13 @@ describe('Attach files on the new run form', () => {
   });
 });
 
+// A plain stand-in: building a real Response from the test environment's Blob fails on Node 22.
+const fileResponse = (text: string) => ({
+  ok: true,
+  status: 200,
+  blob: async () => new Blob([text]),
+});
+
 describe('Attached files on the run page', () => {
   const withFiles = (ids: string[]) =>
     runs().get!.mockResolvedValue(run({ input: { text: 'Build it', attachments: ids as never } }));
@@ -268,7 +275,7 @@ describe('Attached files on the run page', () => {
 
   it('lists the files, uses a blob URL for a png and revokes it on unmount', async () => {
     withFiles(['art_img', 'art_svg', 'art_pdf']);
-    const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob(['png']), { status: 200 }));
+    const fetchMock = vi.fn().mockResolvedValue(fileResponse('png'));
     vi.stubGlobal('fetch', fetchMock);
     const { unmount } = renderApp('/runs/run_1');
     expect(await screen.findByText('shot.png')).toBeTruthy();
@@ -293,7 +300,7 @@ describe('Attached files on the run page', () => {
   it('opens an image in a dialog, closes on Escape and returns focus', async () => {
     const user = userEvent.setup();
     withFiles(['art_img']);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Blob(['png']))));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(fileResponse('png')));
     renderApp('/runs/run_1');
     const open = await screen.findByRole('button', { name: 'Open shot.png' });
     await user.click(open);
@@ -307,7 +314,7 @@ describe('Attached files on the run page', () => {
   it('downloads with the token and saves under the file name', async () => {
     const user = userEvent.setup();
     withFiles(['art_pdf']);
-    const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob(['pdf'])));
+    const fetchMock = vi.fn().mockResolvedValue(fileResponse('pdf'));
     vi.stubGlobal('fetch', fetchMock);
     let saved: string | undefined;
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
