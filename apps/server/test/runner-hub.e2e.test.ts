@@ -2,7 +2,7 @@
  * A2A through the runner hub, end to end over the in-memory link, against a scripted A2A agent: the gateway's transcript
  * tap, and a link that drops in the middle of a delegation. These take seconds (timers, reconnects), so they are opt-in:
  *
- *   KRAMA_E2E=1 pnpm -F @kramahq/server exec vitest run test/runner-hub.e2e.test.ts
+ *   KRAMA_SLOW_TESTS=1 pnpm -F @kramahq/server exec vitest run test/runner-hub.e2e.test.ts
  *
  * The default suite already sends every agent of the walking-skeleton runs through the hub (`demo.test.ts`).
  */
@@ -20,7 +20,7 @@ import type { AgentStreamOpen } from '@kramahq/runner-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakeA2A, status, task, text } from '../../../packages/gateway/test/fixtures/fake-a2a.js';
 
-const enabled = process.env.KRAMA_E2E === '1';
+const enabled = process.env.KRAMA_SLOW_TESTS === '1';
 const RUNNER = 'rnr_e2e';
 const ORG = 'org_local';
 
