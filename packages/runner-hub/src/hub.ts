@@ -12,6 +12,7 @@ import {
   type Transport,
 } from '@kramahq/runner-link';
 import {
+  SPAWN_INPUTS_FEATURE,
   authorizeEndpointStream,
   type EndpointStreamOpen,
   type LogicalEndpoint,
@@ -137,6 +138,7 @@ export class RunnerHub {
     this.endpoints = { ...(o.endpoints ?? {}) };
     this.server = new LinkServer({
       ...(o.link ?? {}),
+      features: [...new Set([SPAWN_INPUTS_FEATURE, ...(o.link?.features ?? [])])],
       replayGuards: (runnerId) => this.guardsOf(runnerId),
       handlers: {
         request: (session, req) => this.serveRequest(session, req.method, req.params),
@@ -188,6 +190,11 @@ export class RunnerHub {
 
   runner(runnerId: string): RunnerInfo | undefined {
     return this.runners().find((r) => r.runnerId === runnerId);
+  }
+
+  /** Whether the runner's live session has turned a feature on (it offered it, and this hub knows it). */
+  supports(runnerId: string, feature: string): boolean {
+    return this.session(runnerId)?.link.features.includes(feature) ?? false;
   }
 
   private session(runnerId: string): ServerSession | undefined {
