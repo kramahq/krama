@@ -1,5 +1,7 @@
-import { ConfigError, PolicyError, serve, type RunningServer } from '@kramahq/server';
+import { fileURLToPath } from 'node:url';
+import { ConfigError, PolicyError, accessLines, serve, type RunningServer } from '@kramahq/server';
 import type { Io } from '../cli.js';
+import { findBuiltUi } from '../ui-dir.js';
 
 export const SERVE_USAGE = `krama serve [server flags]
 
@@ -15,6 +17,9 @@ unchanged, so the server's own flags all work:
   --policy <file>       policy file (default <home>/policy.json)
   --pack <dir>          load the pack in this folder (repeatable; or KRAMA_PACKS)
   --recovery <mode>     after a crash: auto restarts interrupted runs (default), manual leaves them for a person
+  --ui-dir <dir>        serve the web app from this folder (or KRAMA_UI_DIR; default: apps/ui/dist of a checkout, if built)
+  --no-ui               do not serve the web app (or KRAMA_UI=0)
+  --print-link          print the sign-in link, with the token, even when the output is not a terminal
   --allowed-backends a,b  --cors <origin>  --external-hosts a,b  --delegation-mode <m>  --delegation-proxy <url>
 `;
 
@@ -26,7 +31,12 @@ export async function serveCommand(argv: string[], io: Io): Promise<number> {
   }
   let server: RunningServer;
   try {
-    server = await (io.serve ?? serve)({ argv, ...(io.env ? { env: io.env } : {}) });
+    const defaultUiDir = 'uiDir' in io ? io.uiDir : findBuiltUi(fileURLToPath(import.meta.url));
+    server = await (io.serve ?? serve)({
+      argv,
+      ...(io.env ? { env: io.env } : {}),
+      ...(defaultUiDir ? { defaultUiDir } : {}),
+    });
   } catch (e) {
     if (e instanceof ConfigError || e instanceof PolicyError) {
       io.err(`${e.message}\n`);
@@ -36,6 +46,16 @@ export async function serveCommand(argv: string[], io: Io): Promise<number> {
     return 1;
   }
   io.out(`Krama is running at ${server.url}\n`);
+  const lines = accessLines({
+    url: server.url,
+    host: server.config.host,
+    home: server.config.home,
+    token: server.config.token,
+    uiServed: server.uiServed,
+    isTTY: io.isTTY === true,
+    printLink: server.config.printLink === true,
+  });
+  for (const l of lines) io.out(`${l}\n`);
   io.out(`Home: ${server.config.home}\n`);
   // Only the host is shown: the connection string holds a password.
   if (server.config.databaseUrl)
