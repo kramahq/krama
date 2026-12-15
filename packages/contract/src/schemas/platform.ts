@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { actorRef, id, iso, jsonSchema, links, money, problem, spend } from './common.js';
 import { memoryScopeType, viewerId, trust } from './catalog.js';
 import { runStatus } from './work.js';
+import { orgId, orgMembership } from './organization.js';
 
 // ---- Memory ----------------------------------------------------------------
 
@@ -210,8 +211,12 @@ export const me = z.object({
   id: z.string(),
   name: z.string(),
   email: z.string().optional(),
+  /** The organisation this caller acts in; `roles` are the roles held there. */
+  orgId,
   roles: z.array(z.string()),
   permissions: z.array(z.string()),
+  /** Every organisation the caller belongs to, with the roles held in each. */
+  organizations: z.array(orgMembership),
   preferences: z.record(z.string(), z.unknown()),
 });
 export type Me = z.infer<typeof me>;

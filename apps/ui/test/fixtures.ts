@@ -7,8 +7,10 @@ export const me = {
   id: 'u_priya',
   name: 'Priya',
   email: 'p@example.com',
+  orgId: 'org_local',
   roles: ['admin'],
   permissions: ['*'],
+  organizations: [{ orgId: 'org_local', roles: ['admin'] }],
   preferences: { theme: 'system' },
 } as unknown as Me;
 
