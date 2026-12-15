@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BackendRegistry, validateOptions } from '@kramahq/agents';
+import { BackendRegistry, validateOptions } from '@kramahq/agent-runtime';
 import type { ActorRef, Pack } from '@kramahq/contract';
 import { Git, Sources } from '@kramahq/git';
 import { afterAll, describe, expect, it } from 'vitest';

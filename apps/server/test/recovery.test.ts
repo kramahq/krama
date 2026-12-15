@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { A2AGateway, BackendRegistry, ProcessAgentRuntime } from '@kramahq/agents';
+import { BackendRegistry, ProcessAgentRuntime } from '@kramahq/agent-runtime';
+import { A2AGateway } from '@kramahq/gateway';
 import { API_BASE_PATH, type Run } from '@kramahq/contract';
 import type { Clock } from '@kramahq/engine';
 import { firstMessage } from '@kramahq/orchestrator-mcp';

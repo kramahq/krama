@@ -1,5 +1,5 @@
 ---
-'@kramahq/agents': minor
+'@kramahq/agent-runtime': minor
 '@kramahq/orchestrator-mcp': minor
 ---
 

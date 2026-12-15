@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { A2A_VERSIONS } from '@kramahq/agents';
+import { A2A_VERSIONS } from '@kramahq/gateway';
 import {
   viewerId,
   type Capabilities,

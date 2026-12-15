@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import { FsArtifactStore, FsAuditBlobs } from '@kramahq/artifacts-fs';
 import {
-  A2AGateway,
   BackendRegistry,
   ProcessAgentRuntime,
   validateOptions,
   type RuntimeOptions,
-} from '@kramahq/agents';
+} from '@kramahq/agent-runtime';
+import { A2AGateway } from '@kramahq/gateway';
 import { Git, Sources, type SourceEvent } from '@kramahq/git';
 import {
   ORG_LOCAL,
@@ -55,6 +55,7 @@ import { TicketStore } from './api/tickets.js';
 import { localPrincipal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
+import { EngineAgentRuntime, runtimeEvents } from './agents/runtime-adapter.js';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 
 /** Job kind of the record that a webhook delivery was seen (see `api/triggers.ts`). */
@@ -143,7 +144,8 @@ export interface Krama {
   /** Where agents Krama does not call itself report their activity and usage (`POST /agent-events`). */
   collector: AgentEventCollector;
   runner: OrchestratorRunner;
-  runtime: ProcessAgentRuntime;
+  /** The agents this server started, through the agent runtime (in this process). */
+  runtime: EngineAgentRuntime;
   /** The packs on this machine: those shipped with this build and those installed from git. */
   packs: PackManager;
   /** Git-sourced reusable agent definitions, registered without starting a process. */
@@ -212,15 +214,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     redactor,
     ...(o.onError ? { onError: (e, where) => o.onError!(e, where) } : {}),
   });
-  const runtime = new ProcessAgentRuntime({
-    catalog: backends,
-    events: db.events.forOrg(ORG_LOCAL),
-    ids,
-    clock,
-    secrets,
-    dataDir: join(o.home, 'agents-data'),
-    ...(o.resolveCommand ? { resolveCommand: o.resolveCommand } : {}),
-  });
+  const runtime = new EngineAgentRuntime(
+    new ProcessAgentRuntime({
+      catalog: backends,
+      events: runtimeEvents(db.events.forOrg(ORG_LOCAL)),
+      ids,
+      clock,
+      secrets,
+      dataDir: join(o.home, 'agents-data'),
+      ...(o.resolveCommand ? { resolveCommand: o.resolveCommand } : {}),
+    }),
+  );
   const control = async (
     kind: string,
     actor: ActorRef,

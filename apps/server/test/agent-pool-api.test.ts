@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
-import { BackendRegistry, deriveLaunch } from '@kramahq/agents';
+import { BackendRegistry, deriveLaunch } from '@kramahq/agent-runtime';
 import {
   agentDefinition,
   agentPreview,

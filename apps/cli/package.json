@@ -24,7 +24,7 @@
     "kramahq": "./dist/main.js"
   },
   "dependencies": {
-    "@kramahq/agents": "workspace:*",
+    "@kramahq/agent-runtime": "workspace:*",
     "@kramahq/git": "workspace:*",
     "@kramahq/pack": "workspace:*",
     "@kramahq/sdk": "workspace:*",

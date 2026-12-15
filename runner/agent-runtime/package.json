@@ -1,0 +1,36 @@
+{
+  "name": "@kramahq/agent-runtime",
+  "version": "0.3.1",
+  "description": "The Krama agent runtime: starts and supervises A2A wrapper agents on one machine, for every runner placement (ADR-0035, ADR-0037).",
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./backends/*": "./src/backends/*"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint .",
+    "backend:scaffold": "node scripts/scaffold-backend.ts",
+    "backend:docs": "node scripts/gen-backend-docs.ts"
+  },
+  "dependencies": {
+    "cross-spawn": "^7.0.6",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "^6.0.6"
+  }
+}

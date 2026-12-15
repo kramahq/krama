@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BackendRegistry } from '@kramahq/agents';
+import { BackendRegistry } from '@kramahq/agent-runtime';
 import {
   API_BASE_PATH,
   operation,

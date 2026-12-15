@@ -1,5 +1,6 @@
 ---
-'@kramahq/agents': minor
+'@kramahq/gateway': minor
+'@kramahq/agent-runtime': minor
 '@kramahq/engine': minor
 '@kramahq/contract': minor
 ---

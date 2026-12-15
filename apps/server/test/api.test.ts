@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { A2A_VERSIONS } from '@kramahq/agents';
+import { A2A_VERSIONS } from '@kramahq/gateway';
 import {
   API_BASE_PATH,
   ROUTES,

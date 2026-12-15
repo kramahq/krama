@@ -1,0 +1,279 @@
+import { z } from 'zod';
+
+/**
+ * The agent runtime's own types. The runtime is used by every runner (in the server process, on a user's machine and
+ * in a hosted sandbox) and imports nothing of the control plane (ADR-0037). Where a shape is shared with the control
+ * plane's API (the backend descriptor, an agent's record) it is copied here; a server test checks the copies match, and
+ * the server adapts the runtime to the engine's ports.
+ */
+
+// ---- Backend descriptors ---------------------------------------------------
+
+/**
+ * A backend is one A2A wrapper (`a2a-claude`, `a2a-codex`, …). Every wrapper shares one core
+ * (agent card, server, session, timeouts, logging, MCP, memory, sub-agents) and adds its own
+ * provider section, auth, workspace key and prerequisites. A descriptor is the declarative record of
+ * both halves, so adding a provider means adding a file, never changing the engine.
+ */
+
+export const backendOptionType = z.enum([
+  'string',
+  'number',
+  'boolean',
+  'enum',
+  'string[]',
+  'object',
+  'any',
+]);
+
+export const backendOption = z.object({
+  /** Dotted path inside the provider section, e.g. `sandboxMode` or `provider.type`. */
+  key: z.string().min(1),
+  type: backendOptionType,
+  /** Allowed values when `type` is `enum`. */
+  values: z.array(z.string()).optional(),
+  description: z.string(),
+  default: z.unknown().optional(),
+  required: z.boolean().optional(),
+  /** The wrapper also reads this environment variable as a fallback. */
+  env: z.string().optional(),
+  /** Turning this on widens what the agent may do; the consent screen flags it. */
+  risk: z.enum(['low', 'medium', 'high']).optional(),
+  /** The value is a secret: pass it as a secret reference, never in the config file. */
+  secret: z.boolean().optional(),
+});
+export type BackendOption = z.infer<typeof backendOption>;
+
+export const backendEnvVar = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  required: z.boolean().default(false),
+  secret: z.boolean().default(false),
+  /** Variables sharing a group are alternatives (any one satisfies the group). */
+  group: z.string().optional(),
+});
+
+export const osHints = z.object({
+  any: z.string().optional(),
+  macos: z.string().optional(),
+  linux: z.string().optional(),
+  windows: z.string().optional(),
+});
+
+export const backendPrerequisite = z.object({
+  id: z.string(),
+  description: z.string(),
+  kind: z.enum(['binary', 'service', 'runtime', 'account']),
+  /** How `krama doctor` checks it. A command is run without a shell; a URL is probed with GET. */
+  check: z.union([
+    z.object({ command: z.array(z.string()).min(1), expect: z.string().optional() }),
+    z.object({ url: z.string() }),
+    z.object({ manual: z.literal(true) }),
+  ]),
+  /** Optional prerequisites degrade gracefully instead of failing the check. */
+  optional: z.boolean().optional(),
+  install: osHints.optional(),
+});
+export type BackendPrerequisite = z.infer<typeof backendPrerequisite>;
+
+/** Where Krama's common settings land inside the provider section (they differ per wrapper). */
+export const backendMapping = z.object({
+  /** Workspace directory the agent operates in. */
+  workspace: z.string(),
+  model: z.string().default('model'),
+  /** Persona or system prompt text. */
+  systemPrompt: z.string().optional(),
+  /** Where the provider's tool allow/deny lists live, if it has them. */
+  allowedTools: z.string().optional(),
+});
+
+export const backendCapabilities = z.object({
+  /** May act as the run's orchestrator (needs MCP tool calling). */
+  canOrchestrate: z.boolean(),
+  /** Whether the wrapper reports cost: `unknown` until verified for that wrapper (wrapper task W2). */
+  cost: z.enum(['reported', 'partial', 'not_reported', 'unknown']),
+  /** Streams thought/trace/tool-call events (the sideband). */
+  sideband: z.boolean(),
+  /** Conversations can be resumed by `contextId`. */
+  resumableSessions: z.boolean(),
+});
+
+export const backendDescriptor = z.object({
+  $schema: z.string().optional(),
+  /** Wrapper id; this is `AgentDefinition.backend.wrapper`. */
+  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string(),
+  description: z.string().optional(),
+  /** The npm package that ships the wrapper and its executable. */
+  package: z.object({
+    name: z.string(),
+    bin: z.string(),
+    install: z.string(),
+    docs: z.string().optional(),
+    minVersion: z.string().optional(),
+  }),
+  launch: z.object({
+    defaultPort: z.number().int().positive(),
+    /** GET path that answers once the wrapper is ready. */
+    readyPath: z.string().default('/.well-known/agent-card.json'),
+    startupTimeoutMs: z.number().int().positive().default(60_000),
+    /** Extra CLI args always passed (rare). */
+    extraArgs: z.array(z.string()).default([]),
+  }),
+  /** Key of the provider section in the wrapper config (`claude`, `codex`, …). */
+  providerKey: z.string(),
+  mapping: backendMapping,
+  options: z.array(backendOption),
+  env: z.array(backendEnvVar),
+  prerequisites: z.array(backendPrerequisite),
+  capabilities: backendCapabilities,
+  /** Suggested models for pickers. Any model string the wrapper accepts still works. */
+  models: z.array(z.string()).default([]),
+  /** Where this descriptor came from. Set by the loader, not by authors. */
+  origin: z.enum(['builtin', 'user', 'pack']).optional(),
+});
+export type BackendDescriptor = z.infer<typeof backendDescriptor>;
+export type BackendDescriptorInput = z.input<typeof backendDescriptor>;
+
+/** Settings every wrapper shares (the wrapper's core). Authors may set these per agent alongside provider options. */
+export const COMMON_CONFIG_SECTIONS = [
+  'session',
+  'features',
+  'timeouts',
+  'logging',
+  'mcp',
+  'memory',
+  'subAgents',
+  'events',
+  'interactions',
+] as const;
+
+/** Read access to the registered backends. */
+export interface BackendLookup {
+  list(): BackendDescriptor[];
+  get(id: string): BackendDescriptor | undefined;
+}
+
+// ---- Agents ----------------------------------------------------------------
+
+export type AgentStatus = 'starting' | 'idle' | 'busy' | 'unhealthy' | 'stopped';
+
+/** Who an agent is working for. The runtime only keeps it and filters by run. */
+export interface AgentAssignment {
+  runId: string;
+  phaseId?: string;
+  stepId?: string;
+}
+
+/** An agent process as the runtime reports it. */
+export interface RuntimeAgent {
+  id: string;
+  definitionId: string;
+  role: string;
+  variant?: string;
+  backend: string;
+  model?: string;
+  status: AgentStatus;
+  /** Loopback address of the wrapper. */
+  url: string;
+  port?: number;
+  pid?: number;
+  startedAt: string;
+  lastHealthAt?: string;
+  assignment?: AgentAssignment;
+  workspace?: { mode: 'isolated' | 'shared'; path: string };
+  session?: { contextId?: string; resumable: boolean };
+  /** The wrapper's agent card, as it served it once ready. */
+  card?: Record<string, unknown>;
+}
+
+/** The address of a running agent. */
+export interface RuntimeAgentRef {
+  id: string;
+  url: string;
+  role: string;
+  backend: string;
+}
+
+export type RuntimeAgentFilter = { status?: AgentStatus[]; role?: string; runId?: string };
+
+/** What the runtime needs of an agent definition. */
+export interface RuntimeDefinition {
+  id: string;
+  role: string;
+  variant?: string;
+  name: string;
+  description: string;
+  backend: {
+    /** Backend id from the registry, e.g. `a2a-codex`. */
+    wrapper: string;
+    model?: string | undefined;
+    /** Provider-specific options, validated against that backend's descriptor. */
+    options?: Record<string, unknown> | undefined;
+    /** Settings every wrapper shares (session, timeouts, logging, …). */
+    common?: Record<string, unknown> | undefined;
+    /** Environment variable name → secret reference. Values are never stored here. */
+    secrets?: Record<string, string> | undefined;
+  };
+}
+
+/** What to start. */
+export interface RuntimeSpawnSpec {
+  definition: RuntimeDefinition;
+  /** Reuse an id (restart); generated when omitted. */
+  instanceId?: string;
+  /** Start on this port when it is free: the address agents that call this one were configured with. */
+  preferredPort?: number;
+  assignment?: AgentAssignment;
+  /** `isolated`: a private directory for this agent. `shared`: one directory shared by `key` (usually a run id). */
+  workspace: { mode: 'isolated' | 'shared'; key: string };
+  /**
+   * Persona text, placed in the provider's own system-prompt key. When `baseConfig` is set the agent already has a
+   * prompt of its own, so this text is appended to it instead.
+   */
+  systemPrompt?: string;
+  /**
+   * Start from the agent's own wrapper config, kept verbatim, instead of building one from the definition. `json` is an
+   * embedded config; `dir` is a directory holding `config.json`, and the derived file is written next to it so relative
+   * paths keep working. The provider key in the config decides the backend.
+   */
+  baseConfig?: { json: Record<string, unknown> } | { dir: string };
+  /** Deep-merged over the config just before launch: live sub-agents, events, anything set for this run. */
+  overrides?: Record<string, unknown>;
+  allowedTools?: string[];
+  /** MCP servers for this agent, in the wrapper's `mcp` config format. */
+  mcp?: Record<string, unknown>;
+  /** Extra environment for this process (e.g. a scoped MCP token). Never logged. */
+  env?: Record<string, string>;
+}
+
+// ---- What the runtime is given ---------------------------------------------
+
+export interface RuntimeClock {
+  now(): Date;
+}
+
+/** Prefixed, sortable ids such as `agt_01J…`. */
+export interface RuntimeIds {
+  next<P extends string>(prefix: P): `${P}_${string}`;
+}
+
+/** Resolves a secret reference to its value. Values must never be logged or put in events. */
+export interface SecretSource {
+  resolve(ref: string): Promise<string | undefined>;
+}
+
+/** Something that happened to an agent: `agent.spawned`, `agent.idle`, `agent.busy`, `agent.unhealthy`, … */
+export interface RuntimeEvent {
+  type: string;
+  subject: { type: 'agent'; id: string };
+  data: { agentId: string; status: AgentStatus; role: string; backend: string } & Record<
+    string,
+    unknown
+  >;
+}
+
+/** Where the runtime reports what happened to its agents. A failure to record is ignored. */
+export interface RuntimeEventSink {
+  append(event: RuntimeEvent): Promise<unknown>;
+}

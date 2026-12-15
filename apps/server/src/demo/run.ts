@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { BackendRegistry } from '@kramahq/agents';
+import { BackendRegistry } from '@kramahq/agent-runtime';
 import type { DelegationMode, EventEnvelope, Run, Usage } from '@kramahq/contract';
 import { aggregateUsage } from '@kramahq/engine';
 import { createKrama, type Krama } from '../compose.js';
