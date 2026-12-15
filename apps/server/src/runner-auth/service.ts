@@ -373,8 +373,13 @@ export class RunnerService {
 
   /** Administrators see every runner of the organisation; anyone else the ones they attached. */
   async list(orgId: OrgId, p: Principal, status?: RunnerRecord['status']): Promise<RunnerRecord[]> {
+    const now = this.iso();
     return (await this.o.runners.forOrg(orgId).list()).filter(
-      (r) => this.canSee(p, orgId, r) && (!status || r.status === status),
+      (r) =>
+        this.canSee(p, orgId, r) &&
+        // An approval nobody registered under is not a runner: it is hidden once its time has run out.
+        (r.status !== 'pending' || (r.pendingUntil ?? '') > now) &&
+        (!status || r.status === status),
     );
   }
 

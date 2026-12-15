@@ -356,6 +356,30 @@ describe('attaching through the browser', () => {
     expect(attached).toMatchObject({ orgId: ORG_ACME, actor: { id: PEOPLE['ana']!.id } });
   });
 
+  it('lets an approval lapse after ten minutes: it cannot be registered under, and is not listed as a runner', async () => {
+    const carol = {
+      id: PEOPLE['carol']!.id,
+      name: 'Carol',
+      memberships: [{ orgId: ORG_ACME, roles: ['admin' as const] }],
+      permissions: [],
+    };
+    const pending = await env.auth.service.approveAttach({
+      orgId: ORG_ACME,
+      owner: carol,
+      grantId: 'grant_lapse_check',
+      machineName: 'Slow laptop',
+      via: 'browser',
+    });
+    expect((await env.auth.service.list(ORG_ACME, carol)).map((r) => r.id)).toContain(pending.id);
+    expect(await env.auth.service.pendingForGrant('grant_lapse_check')).toBeDefined();
+    env.clock.skew = 11 * 60_000;
+    expect(await env.auth.service.pendingForGrant('grant_lapse_check')).toBeUndefined();
+    expect((await env.auth.service.list(ORG_ACME, carol)).map((r) => r.id)).not.toContain(
+      pending.id,
+    );
+    env.clock.skew = 0;
+  });
+
   it('keeps the name the person approved, whatever the runner calls itself afterwards', async () => {
     const carol = {
       id: PEOPLE['carol']!.id,
