@@ -1,0 +1,8 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "ping",
+    "nonce": "p-7"
+  }
+}

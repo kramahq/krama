@@ -1,0 +1,14 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 2,
+    "stream": 0,
+    "id": "s-2",
+    "method": "agent.stop",
+    "params": {
+      "agentInstanceId": "agt_dev2"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "why": "The path is a path, not a URL.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 20,
+    "stream": 1,
+    "requestId": "req_01JSEND0001",
+    "replay": "never",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "runId": "run_01J9AIDLC",
+    "method": "POST",
+    "path": "http://169.254.169.254/latest/meta-data",
+    "headers": [
+      ["content-type", "application/json"],
+      ["accept", "text/event-stream"],
+      ["a2a-version", "1.0"]
+    ]
+  }
+}

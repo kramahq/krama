@@ -1,0 +1,10 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "credit",
+    "seq": 9,
+    "stream": 2,
+    "bytes": 131072
+  }
+}

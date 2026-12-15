@@ -1,0 +1,25 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "evt",
+    "seq": 13,
+    "stream": 0,
+    "event": "agent.status",
+    "data": {
+      "agent": {
+        "agentInstanceId": "agt_dev2",
+        "runId": "run_01J9AIDLC",
+        "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        "backend": "a2a-codex",
+        "role": "developer",
+        "status": "unhealthy",
+        "startedAt": "2026-12-16T09:05:00Z",
+        "restarts": 0,
+        "workspaceId": "shared",
+        "detail": "No answer from the wrapper for 30 s."
+      },
+      "at": "2026-12-16T09:05:00Z"
+    }
+  }
+}

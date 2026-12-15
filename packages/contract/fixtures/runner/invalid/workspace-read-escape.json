@@ -1,0 +1,18 @@
+{
+  "why": "A workspace path stays inside the workspace.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "req",
+    "seq": 8,
+    "stream": 0,
+    "id": "s-8",
+    "method": "workspace.read",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "workspaceId": "shared",
+      "path": "../../.ssh/id_ed25519"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "why": "Credentials do not cross the link as headers.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 20,
+    "stream": 1,
+    "requestId": "req_01JSEND0001",
+    "replay": "never",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "runId": "run_01J9AIDLC",
+    "method": "POST",
+    "path": "/",
+    "headers": [
+      ["authorization", "Bearer x"],
+      ["cookie", "a=b"]
+    ]
+  }
+}

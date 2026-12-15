@@ -1,0 +1,178 @@
+import { z } from 'zod';
+
+import { iso } from '../schemas/common.js';
+import {
+  RUNNER_PROTOCOL_SUPPORTED,
+  closeCode,
+  featureName,
+  humanMessage,
+  linkLimits,
+  orgId,
+  protocolRange,
+  runnerId,
+  runnerKind,
+  runnerSessionId,
+  seqPosition,
+  type ProtocolRange,
+} from './common.js';
+
+/**
+ * The handshake: the first frame in each direction on every connection. The runner sends `hello`; the control plane
+ * answers `welcome` or `reject`. These frames carry no sequence number. Who the runner is was already settled by the
+ * transport (its credential on the connection request); nothing here is a credential.
+ */
+
+/** How a backend may be given its credentials (ADR-0035: a subscription login is used only on the user's own machine). */
+export const backendAuthMode = z.enum(['apiKey', 'cloudCredential', 'subscriptionLogin']);
+export type BackendAuthMode = z.infer<typeof backendAuthMode>;
+
+/** One wrapper as the runner found it on its machine. */
+export const runnerBackend = z.object({
+  /** Backend id from the registry, e.g. `a2a-codex`. */
+  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  installed: z.boolean(),
+  /** Version of the wrapper package, when installed. */
+  version: z.string().max(64).optional(),
+  /** `unknown`: the runner could not tell (the backend has no check). */
+  signedIn: z.union([z.boolean(), z.literal('unknown')]),
+  /** The ways this backend can get credentials on this machine. */
+  authModes: z.array(backendAuthMode).default([]),
+  /** Why it is not usable, for a person. */
+  detail: z.string().max(500).optional(),
+});
+export type RunnerBackend = z.infer<typeof runnerBackend>;
+
+export const runnerCapacity = z.object({
+  /** Agents this runner will run at once. */
+  maxAgents: z.int().nonnegative(),
+  runningAgents: z.int().nonnegative(),
+  /** Runs it will hold at once, when it limits them. */
+  maxRuns: z.int().positive().optional(),
+});
+
+/** What a runner can do. Placement reads this; it is a statement by the runner, checked again when it is asked to spawn. */
+export const runnerCapabilities = z.object({
+  os: z.object({
+    platform: z.enum(['windows', 'macos', 'linux']),
+    arch: z.string().max(32),
+    release: z.string().max(128).optional(),
+  }),
+  backends: z.array(runnerBackend),
+  /** Free labels for placement (`laptop`, `gpu`, `team-a`). */
+  labels: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/)).max(64),
+  capacity: runnerCapacity,
+  /** Whether the machine's own policy lets it take runs nobody is watching. */
+  acceptsUnattended: z.boolean().default(false),
+});
+export type RunnerCapabilities = z.infer<typeof runnerCapabilities>;
+
+/** Asks to continue a session after a drop. */
+export const resumeRequest = z.object({
+  sessionId: runnerSessionId,
+  /** The highest sequence number the runner has received in order from the control plane. */
+  lastReceivedSeq: seqPosition,
+});
+
+export const hello = z.object({
+  t: z.literal('hello'),
+  /** The versions the runner can speak. */
+  protocol: protocolRange,
+  runner: z.object({
+    id: runnerId,
+    kind: runnerKind,
+    /** Version of the runner program. */
+    version: z.string().max(64),
+    /** A name a person gave the machine. */
+    name: z.string().max(128).optional(),
+  }),
+  capabilities: runnerCapabilities,
+  features: z.array(featureName).max(64).default([]),
+  resume: resumeRequest.optional(),
+});
+export type Hello = z.infer<typeof hello>;
+
+/** What became of the session. */
+export const sessionResume = z.discriminatedUnion('status', [
+  /** A first connection: both directions start at sequence number 1. */
+  z.object({ status: z.literal('new') }),
+  /** The session continues. Each end sends again everything after the other's `lastReceivedSeq`, with the same numbers. */
+  z.object({
+    status: z.literal('resumed'),
+    /** The highest sequence number the control plane has received in order from the runner. */
+    lastReceivedSeq: seqPosition,
+  }),
+  /**
+   * The old session could not be continued, so this is a new one: numbering starts again at 1, every stream and every
+   * unanswered request of the old session is gone, and nothing of it is sent again as it was.
+   */
+  z.object({
+    status: z.literal('reset'),
+    reason: z.enum(['unknown_session', 'expired', 'position_lost', 'server_restarted']),
+  }),
+]);
+export type SessionResume = z.infer<typeof sessionResume>;
+
+export const welcome = z.object({
+  t: z.literal('welcome'),
+  /** The version both ends will speak. */
+  protocol: z.int().positive(),
+  /** The offered features the control plane turned on. */
+  features: z.array(featureName).max(64).default([]),
+  /** The organisation the runner belongs to, as the control plane knows it. */
+  orgId,
+  runnerId,
+  session: z.object({ id: runnerSessionId, resume: sessionResume }),
+  limits: linkLimits,
+  heartbeat: z.object({
+    /** An end that has sent nothing for this long sends a `ping`. */
+    intervalMs: z.int().positive(),
+    /** An end that has received nothing for this long treats the connection as lost. */
+    timeoutMs: z.int().positive(),
+  }),
+  serverTime: iso,
+});
+export type Welcome = z.infer<typeof welcome>;
+
+/** The connection is refused; the control plane closes it after this frame. */
+export const reject = z.object({
+  t: z.literal('reject'),
+  code: closeCode,
+  message: humanMessage,
+  /** With `version_unsupported`: what the control plane can speak. */
+  supported: protocolRange.optional(),
+  /** Whether trying again can help, and how long to wait first. Absent means do not try again without a change. */
+  retryAfterMs: z.int().nonnegative().optional(),
+});
+export type Reject = z.infer<typeof reject>;
+
+/**
+ * The version two ends will speak: the highest in both ranges, or `undefined` when they share none (the control plane
+ * then answers `reject` with `version_unsupported`).
+ */
+export function negotiateProtocol(
+  offered: ProtocolRange,
+  supported: ProtocolRange = RUNNER_PROTOCOL_SUPPORTED,
+): number | undefined {
+  const version = Math.min(offered.max, supported.max);
+  return version >= offered.min && version >= supported.min ? version : undefined;
+}
+
+/** The `reject` a control plane sends when `negotiateProtocol` finds no common version. */
+export function versionMismatch(
+  offered: ProtocolRange,
+  supported: ProtocolRange = RUNNER_PROTOCOL_SUPPORTED,
+): Reject {
+  return {
+    t: 'reject',
+    code: 'version_unsupported',
+    message:
+      offered.max < supported.min
+        ? `The runner speaks protocol ${offered.min}-${offered.max}; this server needs ${supported.min} or later. Update the runner.`
+        : `The runner needs protocol ${offered.min} or later; this server speaks ${supported.min}-${supported.max}. Update the server.`,
+    supported: { ...supported },
+  };
+}
+
+/** The features both ends know, in the order the runner offered them. */
+export const negotiateFeatures = (offered: readonly string[], known: readonly string[]): string[] =>
+  offered.filter((f, i) => known.includes(f) && offered.indexOf(f) === i);

@@ -1,0 +1,14 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.head",
+    "seq": 25,
+    "stream": 2,
+    "status": 200,
+    "headers": [
+      ["content-type", "application/json"],
+      ["mcp-session-id", "sess-1"]
+    ]
+  }
+}

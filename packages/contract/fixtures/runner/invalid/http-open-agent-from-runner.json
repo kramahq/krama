@@ -1,0 +1,25 @@
+{
+  "why": "A runner cannot address an agent through the control plane in this version.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["stream_binding", "schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 33,
+    "stream": 2,
+    "requestId": "req_01JSEND0001",
+    "replay": "never",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "runId": "run_01J9AIDLC",
+    "method": "POST",
+    "path": "/",
+    "headers": [
+      ["content-type", "application/json"],
+      ["accept", "text/event-stream"],
+      ["a2a-version", "1.0"]
+    ]
+  }
+}

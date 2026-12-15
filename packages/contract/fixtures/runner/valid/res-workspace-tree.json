@@ -1,0 +1,27 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 9,
+    "stream": 0,
+    "id": "s-7",
+    "method": "workspace.tree",
+    "result": {
+      "entries": [
+        {
+          "name": "index.ts",
+          "path": "src/api/index.ts",
+          "type": "file",
+          "size": 812
+        },
+        {
+          "name": "routes",
+          "path": "src/api/routes",
+          "type": "dir"
+        }
+      ],
+      "truncated": false
+    }
+  }
+}

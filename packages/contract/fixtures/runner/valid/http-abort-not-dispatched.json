@@ -1,0 +1,12 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.abort",
+    "seq": 32,
+    "stream": 3,
+    "code": "agent_not_running",
+    "message": "The agent has stopped.",
+    "dispatched": false
+  }
+}

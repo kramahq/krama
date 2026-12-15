@@ -1,0 +1,16 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 10,
+    "stream": 0,
+    "id": "s-10",
+    "method": "workspace.diff",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "workspaceId": "shared",
+      "base": "HEAD"
+    }
+  }
+}

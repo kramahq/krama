@@ -1,0 +1,23 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.open",
+    "seq": 35,
+    "stream": 6,
+    "requestId": "req_01JART00001",
+    "replay": "idempotent",
+    "target": {
+      "kind": "endpoint",
+      "endpoint": "artifacts"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_dev2"
+    },
+    "method": "GET",
+    "path": "/api/v1/artifacts/art_01JSPEC/content?ticket=one-use-ticket",
+    "headers": [],
+    "noBody": true
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "why": "A stream to an agent names the run it is for.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["stream_binding", "schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 20,
+    "stream": 1,
+    "requestId": "req_01JSEND0001",
+    "replay": "never",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "method": "POST",
+    "path": "/",
+    "headers": [
+      ["content-type", "application/json"],
+      ["accept", "text/event-stream"],
+      ["a2a-version", "1.0"]
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 8,
+    "stream": 0,
+    "id": "s-6",
+    "method": "workspace.list",
+    "result": {
+      "workspaces": [
+        {
+          "id": "shared",
+          "mode": "shared",
+          "agents": ["agt_dev2"]
+        }
+      ]
+    }
+  }
+}

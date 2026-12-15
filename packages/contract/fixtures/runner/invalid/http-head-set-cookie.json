@@ -1,0 +1,13 @@
+{
+  "why": "Cookies do not cross the link.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.head",
+    "seq": 25,
+    "stream": 2,
+    "status": 200,
+    "headers": [["set-cookie", "a=b"]]
+  }
+}

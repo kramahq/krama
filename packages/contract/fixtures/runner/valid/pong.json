@@ -1,0 +1,8 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "pong",
+    "nonce": "p-7"
+  }
+}

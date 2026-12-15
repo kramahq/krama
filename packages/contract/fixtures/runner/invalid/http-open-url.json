@@ -1,0 +1,17 @@
+{
+  "why": "A stream names an agent instance, not a URL.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["no_arbitrary_target", "stream_binding"],
+  "frame": {
+    "t": "http.open",
+    "seq": 20,
+    "stream": 1,
+    "requestId": "req_01JSEND0001",
+    "replay": "never",
+    "url": "http://127.0.0.1:5432/",
+    "method": "POST",
+    "runId": "run_01J9AIDLC",
+    "headers": []
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "err",
+    "seq": 4,
+    "stream": 0,
+    "id": "s-1",
+    "method": "agent.spawn",
+    "error": {
+      "code": "consent_required",
+      "message": "This pack has not been approved on this machine. Run `krama runner approve`.",
+      "retryable": true,
+      "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+    }
+  }
+}

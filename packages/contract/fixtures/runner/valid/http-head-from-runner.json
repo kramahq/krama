@@ -1,0 +1,14 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.head",
+    "seq": 30,
+    "stream": 1,
+    "status": 200,
+    "headers": [
+      ["content-type", "text/event-stream"],
+      ["cache-control", "no-cache"]
+    ]
+  }
+}

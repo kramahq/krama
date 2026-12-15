@@ -1,0 +1,20 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.open",
+    "seq": 21,
+    "stream": 3,
+    "requestId": "req_01JCARD0001",
+    "replay": "idempotent",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "runId": "run_01J9AIDLC",
+    "method": "GET",
+    "path": "/.well-known/agent-card.json",
+    "headers": [["accept", "application/json"]],
+    "noBody": true
+  }
+}

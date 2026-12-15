@@ -1,0 +1,260 @@
+{
+  "description": "A first connection: the handshake, a spawn by digest, the runner fetching the bundle, and the agent coming up.",
+  "runnerKind": "client",
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "windows",
+            "arch": "x64",
+            "release": "10.0.26100"
+          },
+          "backends": [
+            {
+              "id": "a2a-claude",
+              "installed": true,
+              "version": "1.4.0",
+              "signedIn": true,
+              "authModes": ["subscriptionLogin", "apiKey"]
+            },
+            {
+              "id": "a2a-codex",
+              "installed": true,
+              "version": "0.9.2",
+              "signedIn": false,
+              "authModes": ["subscriptionLogin"],
+              "detail": "Run `codex login` on this machine."
+            },
+            {
+              "id": "a2a-copilot",
+              "installed": false,
+              "signedIn": "unknown",
+              "authModes": []
+            }
+          ],
+          "labels": ["laptop", "team-a"],
+          "capacity": {
+            "maxAgents": 6,
+            "runningAgents": 1
+          },
+          "acceptsUnattended": false
+        },
+        "features": []
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": [],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "req",
+        "seq": 1,
+        "stream": 0,
+        "id": "s-1",
+        "method": "agent.spawn",
+        "params": {
+          "orgId": "org_acme",
+          "runId": "run_01J9AIDLC",
+          "agentInstanceId": "agt_dev2",
+          "bundle": {
+            "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+            "kind": "pack",
+            "agentId": "developer/default",
+            "source": {
+              "type": "git",
+              "url": "https://github.com/kramahq/krama-packs",
+              "ref": "v1.2.0",
+              "name": "aidlc"
+            }
+          },
+          "backend": "a2a-codex",
+          "role": "developer",
+          "workspace": {
+            "mode": "shared",
+            "key": "run_01J9AIDLC"
+          },
+          "overlay": {
+            "model": "gpt-5-codex",
+            "systemPrompt": "You are the developer of this run.",
+            "allowedTools": ["Read", "Write"],
+            "config": {
+              "events": {
+                "enabled": true,
+                "httpUrl": "krama-standin://endpoint/events/agent-events"
+              },
+              "mcp": {
+                "krama": {
+                  "type": "http",
+                  "url": "krama-standin://endpoint/mcp/mcp"
+                }
+              },
+              "subAgents": {
+                "agents": [
+                  {
+                    "name": "reviewer",
+                    "agentCardUrl": "krama-standin://agent/agt_rev3/.well-known/agent-card.json"
+                  }
+                ]
+              }
+            }
+          },
+          "endpoints": ["mcp", "events"],
+          "peers": [
+            {
+              "name": "reviewer",
+              "agentInstanceId": "agt_rev3"
+            }
+          ],
+          "secrets": [
+            {
+              "env": "OPENAI_API_KEY",
+              "ref": "secret:openai-api-key"
+            }
+          ],
+          "env": {
+            "KRAMA_RUN_ID": "run_01J9AIDLC",
+            "A2A_MCP_PARENT_AGENT_ID": "agt_orch1"
+          },
+          "unattended": false,
+          "lease": {
+            "ttlMs": 900000
+          }
+        }
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "req",
+        "seq": 1,
+        "stream": 0,
+        "id": "r-1",
+        "method": "bundle.fetch",
+        "params": {
+          "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+          "offset": 0,
+          "maxBytes": 262144
+        }
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "res",
+        "seq": 2,
+        "stream": 0,
+        "id": "r-1",
+        "method": "bundle.fetch",
+        "result": {
+          "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+          "mediaType": "application/vnd.krama.bundle.v1.tar+gzip",
+          "sizeBytes": 21,
+          "offset": 0,
+          "data": "YnVuZGxlIGJ5dGVzIGdvIGhlcmUu",
+          "eof": true
+        }
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "ack",
+        "ack": 2
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "evt",
+        "seq": 2,
+        "stream": 0,
+        "event": "agent.status",
+        "data": {
+          "agent": {
+            "agentInstanceId": "agt_dev2",
+            "runId": "run_01J9AIDLC",
+            "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+            "backend": "a2a-codex",
+            "role": "developer",
+            "status": "starting",
+            "startedAt": "2026-12-16T09:05:00Z",
+            "restarts": 0,
+            "workspaceId": "shared"
+          },
+          "at": "2026-12-16T09:05:00Z"
+        }
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "res",
+        "seq": 3,
+        "stream": 0,
+        "id": "s-1",
+        "method": "agent.spawn",
+        "result": {
+          "agent": {
+            "agentInstanceId": "agt_dev2",
+            "runId": "run_01J9AIDLC",
+            "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+            "backend": "a2a-codex",
+            "role": "developer",
+            "status": "idle",
+            "startedAt": "2026-12-16T09:05:00Z",
+            "restarts": 0,
+            "workspaceId": "shared"
+          },
+          "alreadyRunning": false
+        }
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "ack",
+        "ack": 3
+      }
+    }
+  ]
+}

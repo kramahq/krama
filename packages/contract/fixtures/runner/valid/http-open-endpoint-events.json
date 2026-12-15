@@ -1,0 +1,22 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.open",
+    "seq": 34,
+    "stream": 4,
+    "requestId": "evt_01JEVENT001",
+    "replay": "idempotent",
+    "target": {
+      "kind": "endpoint",
+      "endpoint": "events"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_dev2"
+    },
+    "method": "POST",
+    "path": "/agent-events",
+    "headers": [["content-type", "application/json"]]
+  }
+}

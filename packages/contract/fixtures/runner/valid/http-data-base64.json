@@ -1,0 +1,11 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.data",
+    "seq": 31,
+    "stream": 1,
+    "encoding": "base64",
+    "data": "ZGF0YTogeyJraW5kIjoic3RhdHVzLXVwZGF0ZSJ9Cgo="
+  }
+}

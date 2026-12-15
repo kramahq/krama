@@ -1,0 +1,18 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 10,
+    "stream": 0,
+    "id": "s-8",
+    "method": "workspace.read",
+    "result": {
+      "sizeBytes": 24,
+      "offset": 0,
+      "data": "ZXhwb3J0IGNvbnN0IG9rID0gdHJ1ZTsK",
+      "eof": true,
+      "mediaType": "text/plain"
+    }
+  }
+}

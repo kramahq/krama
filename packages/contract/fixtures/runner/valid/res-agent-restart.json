@@ -1,0 +1,24 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 5,
+    "stream": 0,
+    "id": "s-3",
+    "method": "agent.restart",
+    "result": {
+      "agent": {
+        "agentInstanceId": "agt_dev2",
+        "runId": "run_01J9AIDLC",
+        "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        "backend": "a2a-codex",
+        "role": "developer",
+        "status": "starting",
+        "startedAt": "2026-12-16T09:05:00Z",
+        "restarts": 1,
+        "workspaceId": "shared"
+      }
+    }
+  }
+}

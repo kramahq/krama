@@ -1,0 +1,19 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 11,
+    "stream": 0,
+    "id": "r-1",
+    "method": "bundle.fetch",
+    "result": {
+      "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+      "mediaType": "application/vnd.krama.bundle.v1.tar+gzip",
+      "sizeBytes": 21,
+      "offset": 0,
+      "data": "YnVuZGxlIGJ5dGVzIGdvIGhlcmUu",
+      "eof": true
+    }
+  }
+}
