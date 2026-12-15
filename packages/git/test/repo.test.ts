@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Git, GitError, Repo, redactUrls, type Person, type RepoEvent } from '../src/index.js';
 
+/** Multi-step flows over real `git` processes take seconds each on Windows: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slowIt = it.skipIf(process.env.KRAMA_SLOW_TESTS !== '1');
+
 const hasGit = (() => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -71,7 +74,7 @@ describe.skipIf(!hasGit)('an authored repository', () => {
       expect(log[0]!.parents).toEqual([log[1]!.sha]);
     });
 
-    it('keeps production untouched, and a second draft apart from the first', async () => {
+    slowIt('keeps production untouched, and a second draft apart from the first', async () => {
       const repo = await newRepo();
       const a = await repo.createDraft('a', ann);
       const b = await repo.createDraft('b', ann);
@@ -83,7 +86,7 @@ describe.skipIf(!hasGit)('an authored repository', () => {
       expect((await repo.log('main')).length).toBe(1);
     });
 
-    it('takes only a sound draft name, and only once', async () => {
+    slowIt('takes only a sound draft name, and only once', async () => {
       const repo = await newRepo();
       for (const bad of ['', 'Has Space', '../escape', '-lead', 'x'.repeat(64)])
         await expect(repo.createDraft(bad, ann)).rejects.toMatchObject({ code: 'invalid' });
@@ -119,7 +122,7 @@ describe.skipIf(!hasGit)('an authored repository', () => {
       expect(await draft.save(ann)).toMatchObject({ files: 3 });
     });
 
-    it('serialises saves that arrive together', async () => {
+    slowIt('serialises saves that arrive together', async () => {
       const repo = await newRepo();
       const a = await repo.createDraft('a', ann);
       const b = await repo.createDraft('b', ann);
@@ -132,7 +135,7 @@ describe.skipIf(!hasGit)('an authored repository', () => {
       expect((await b.log()).length).toBe(2);
     });
 
-    it('can throw a draft away', async () => {
+    slowIt('can throw a draft away', async () => {
       const repo = await newRepo();
       const d = await repo.createDraft('gone', ann);
       put(d.dir, 'x', '1');
@@ -174,19 +177,22 @@ describe.skipIf(!hasGit)('an authored repository', () => {
       await expect(repo.createRevision('nope', ann)).rejects.toMatchObject({ code: 'not_found' });
     });
 
-    it('does not count a tag that is not an annotated revision, and numbers concurrent ones apart', async () => {
-      const repo = await newRepo();
-      await git.run(['tag', 'rev/7'], { cwd: repo.dir });
-      expect(await repo.revisions()).toEqual([]);
-      const d = await repo.createDraft('d', ann);
-      const shas: string[] = [];
-      for (const n of ['a', 'b', 'c']) {
-        put(d.dir, n, n);
-        shas.push((await d.save(ann))!.sha);
-      }
-      const made = await Promise.all(shas.map((s) => repo.createRevision(s, ann)));
-      expect(new Set(made.map((m) => m.revision.name)).size).toBe(3);
-    });
+    slowIt(
+      'does not count a tag that is not an annotated revision, and numbers concurrent ones apart',
+      async () => {
+        const repo = await newRepo();
+        await git.run(['tag', 'rev/7'], { cwd: repo.dir });
+        expect(await repo.revisions()).toEqual([]);
+        const d = await repo.createDraft('d', ann);
+        const shas: string[] = [];
+        for (const n of ['a', 'b', 'c']) {
+          put(d.dir, n, n);
+          shas.push((await d.save(ann))!.sha);
+        }
+        const made = await Promise.all(shas.map((s) => repo.createRevision(s, ann)));
+        expect(new Set(made.map((m) => m.revision.name)).size).toBe(3);
+      },
+    );
   });
 
   describe('production', () => {
@@ -216,45 +222,53 @@ describe.skipIf(!hasGit)('an authored repository', () => {
       await expect(repo.promote(9, ann)).rejects.toMatchObject({ code: 'not_found' });
     });
 
-    it('refuses a revision that is not ahead of production, until its draft has caught up', async () => {
-      const { repo, d } = await twoRevisions();
-      const other = await repo.createDraft('other', bo);
-      put(other.dir, 'other.md', 'x');
-      await other.save(bo);
-      const rOther = (await repo.createRevision(other.branch, bo)).revision;
-      await repo.promote(2, ann);
-      // `other` was made from the old production; production has moved on.
-      await expect(repo.promote(rOther.n, ann)).rejects.toMatchObject({ code: 'not_fast_forward' });
-      expect(await other.catchUp(bo)).toEqual({ merged: true, conflicts: [] });
-      expect(await other.catchUp(bo)).toEqual({ merged: false, conflicts: [] });
-      const caught = (await repo.createRevision(other.branch, bo)).revision;
-      await repo.promote(caught.n, bo);
-      expect(readFileSync(join(repo.dir, 'other.md'), 'utf8')).toBe('x');
-      expect(readFileSync(join(repo.dir, 'extra.md'), 'utf8')).toBe('added later');
-      void d;
-    });
+    slowIt(
+      'refuses a revision that is not ahead of production, until its draft has caught up',
+      async () => {
+        const { repo, d } = await twoRevisions();
+        const other = await repo.createDraft('other', bo);
+        put(other.dir, 'other.md', 'x');
+        await other.save(bo);
+        const rOther = (await repo.createRevision(other.branch, bo)).revision;
+        await repo.promote(2, ann);
+        // `other` was made from the old production; production has moved on.
+        await expect(repo.promote(rOther.n, ann)).rejects.toMatchObject({
+          code: 'not_fast_forward',
+        });
+        expect(await other.catchUp(bo)).toEqual({ merged: true, conflicts: [] });
+        expect(await other.catchUp(bo)).toEqual({ merged: false, conflicts: [] });
+        const caught = (await repo.createRevision(other.branch, bo)).revision;
+        await repo.promote(caught.n, bo);
+        expect(readFileSync(join(repo.dir, 'other.md'), 'utf8')).toBe('x');
+        expect(readFileSync(join(repo.dir, 'extra.md'), 'utf8')).toBe('added later');
+        void d;
+      },
+    );
 
-    it('reports a conflict when catching up, names the files, and leaves the draft as it was', async () => {
-      const { repo } = await twoRevisions();
-      const x = await repo.createDraft('x', bo);
-      put(x.dir, 'krama-pack.yaml', 'x wants this\n');
-      await x.save(bo);
-      await repo.promote(2, ann);
-      const before = (await x.log())[0]!.sha;
-      const r = await x.catchUp(bo);
-      expect(r.merged).toBe(false);
-      expect(r.conflicts).toEqual(['krama-pack.yaml']);
-      expect((await x.log())[0]!.sha).toBe(before);
-      expect(await x.isClean()).toBe(true);
-    });
+    slowIt(
+      'reports a conflict when catching up, names the files, and leaves the draft as it was',
+      async () => {
+        const { repo } = await twoRevisions();
+        const x = await repo.createDraft('x', bo);
+        put(x.dir, 'krama-pack.yaml', 'x wants this\n');
+        await x.save(bo);
+        await repo.promote(2, ann);
+        const before = (await x.log())[0]!.sha;
+        const r = await x.catchUp(bo);
+        expect(r.merged).toBe(false);
+        expect(r.conflicts).toEqual(['krama-pack.yaml']);
+        expect((await x.log())[0]!.sha).toBe(before);
+        expect(await x.isClean()).toBe(true);
+      },
+    );
 
-    it('will not move while production has uncommitted changes', async () => {
+    slowIt('will not move while production has uncommitted changes', async () => {
       const { repo } = await twoRevisions();
       put(repo.dir, 'stray.txt', 'someone edited production by hand');
       await expect(repo.promote(1, ann)).rejects.toMatchObject({ code: 'conflict' });
     });
 
-    it('rolls back by adding a commit and a new revision, never by rewriting', async () => {
+    slowIt('rolls back by adding a commit and a new revision, never by rewriting', async () => {
       const events: RepoEvent[] = [];
       const { repo } = await twoRevisions(events);
       await repo.promote(2, ann);

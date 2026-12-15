@@ -7,6 +7,10 @@ import { Git, Sources } from '@kramahq/git';
 import { loadPackDir, type PackLoadEnv } from '@kramahq/pack';
 import { afterAll, describe, expect, it } from 'vitest';
 
+/** Flows over real `git` processes take seconds each on Windows: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 const hasGit = (() => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -159,34 +163,37 @@ agents:
       expect(again.digest).toBe(load.digest);
     });
 
-    it('is unchanged by what later happens to the repositories until someone updates, and then shows what would change', async () => {
-      const { packs, wrappers } = await setup();
-      const sources = await Sources.open({ root: join(tmp(), 'sources'), git });
-      const pack = await sources.resolve({ url: packs.url, ref: 'v0.1.0', path: '' });
-      const before = await loadPackDir(pack.dir, loadEnv(sources));
+    slowIt(
+      'is unchanged by what later happens to the repositories until someone updates, and then shows what would change',
+      async () => {
+        const { packs, wrappers } = await setup();
+        const sources = await Sources.open({ root: join(tmp(), 'sources'), git });
+        const pack = await sources.resolve({ url: packs.url, ref: 'v0.1.0', path: '' });
+        const before = await loadPackDir(pack.dir, loadEnv(sources));
 
-      // Someone also follows the wrapper project's branch directly.
-      await sources.resolve({ url: wrappers.url, ref: 'main', path: 'agents/reviewer' });
-      // The wrapper project moves its branch on, and the remote it came from disappears for good measure.
-      await wrappers.commit(
-        { 'agents/reviewer/memory/instructions.md': 'now with a checklist' },
-        'update the reviewer',
-      );
-      await git.run(['push', '-q', wrappers.url, 'main'], { cwd: wrappers.work });
-      const preview = await sources.preview({
-        url: wrappers.url,
-        ref: 'main',
-        path: 'agents/reviewer',
-      });
-      expect(preview.changes).toEqual([
-        { status: 'added', path: 'agents/reviewer/memory/instructions.md' },
-      ]);
-      rmSync(wrappers.url, { recursive: true, force: true });
+        // Someone also follows the wrapper project's branch directly.
+        await sources.resolve({ url: wrappers.url, ref: 'main', path: 'agents/reviewer' });
+        // The wrapper project moves its branch on, and the remote it came from disappears for good measure.
+        await wrappers.commit(
+          { 'agents/reviewer/memory/instructions.md': 'now with a checklist' },
+          'update the reviewer',
+        );
+        await git.run(['push', '-q', wrappers.url, 'main'], { cwd: wrappers.work });
+        const preview = await sources.preview({
+          url: wrappers.url,
+          ref: 'main',
+          path: 'agents/reviewer',
+        });
+        expect(preview.changes).toEqual([
+          { status: 'added', path: 'agents/reviewer/memory/instructions.md' },
+        ]);
+        rmSync(wrappers.url, { recursive: true, force: true });
 
-      const after = await loadPackDir(pack.dir, loadEnv(sources));
-      expect(after.ok).toBe(true);
-      expect(after.digest).toBe(before.digest);
-    });
+        const after = await loadPackDir(pack.dir, loadEnv(sources));
+        expect(after.ok).toBe(true);
+        expect(after.digest).toBe(before.digest);
+      },
+    );
 
     it('reports a pack whose agent source cannot be reached, with the path of the agent', async () => {
       const { packs } = await setup();

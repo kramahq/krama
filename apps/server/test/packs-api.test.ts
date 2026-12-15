@@ -16,6 +16,10 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
 
+/** Flows over real `git` processes take seconds each on Windows: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 const hasGit = (() => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -241,7 +245,7 @@ describe.skipIf(!hasGit)('the pack routes', { timeout: 120_000 }, () => {
     ).toEqual([expect.objectContaining({ version: '0.1.0', action: 'install', current: true })]);
   });
 
-  it('refuses what it should, each with its own problem', async () => {
+  slowIt('refuses what it should, each with its own problem', async () => {
     // Not found, a pack that does not validate, one that needs a newer Krama, a source nobody allowed.
     expect((await call('admin', 'GET', '/packs/pack_nope')).statusCode).toBe(404);
     expect((await call('admin', 'POST', '/packs/pack_nope/disable')).statusCode).toBe(404);
@@ -325,73 +329,76 @@ describe.skipIf(!hasGit)('the pack routes', { timeout: 120_000 }, () => {
       ).toBe(403);
   });
 
-  it('updates with a diff, rolls back, disables, enables and uninstalls, and every step is on the audit record', async () => {
-    await agents.commit(
-      { 'agents/writer/config.json': agentConfig('writer', { claude: { model: 'next' } }) },
-      'writer moves on',
-    );
-    await packs.commit({ 'notes/krama-pack.yaml': packText(agents.url, '0.2.0') });
-    await packs.tag('v0.2.0');
+  slowIt(
+    'updates with a diff, rolls back, disables, enables and uninstalls, and every step is on the audit record',
+    async () => {
+      await agents.commit(
+        { 'agents/writer/config.json': agentConfig('writer', { claude: { model: 'next' } }) },
+        'writer moves on',
+      );
+      await packs.commit({ 'notes/krama-pack.yaml': packText(agents.url, '0.2.0') });
+      await packs.tag('v0.2.0');
 
-    const upOp = await finished(
-      'admin',
-      await call('admin', 'POST', '/packs/pack_notes/update/preview', { ref: 'v0.2.0' }),
-    );
-    expect(upOp.status).toBe('succeeded');
-    const up = packPreview.parse(upOp.result);
-    expect(up.diff!.changed).toEqual(
-      expect.arrayContaining([{ path: 'version', summary: '0.1.0 to 0.2.0' }]),
-    );
-    const updated = await call('admin', 'POST', '/packs/pack_notes/update', {
-      previewId: up.previewId,
-      manifestDigest: up.manifestDigest,
-      consent,
-    });
-    expect(updated.json()).toMatchObject({ version: '0.2.0' });
-    const first = (
-      (await call('admin', 'GET', '/packs/pack_notes/versions')).json() as {
-        items: { sha: string; action: string }[];
-      }
-    ).items.find((v) => v.action === 'install')!;
+      const upOp = await finished(
+        'admin',
+        await call('admin', 'POST', '/packs/pack_notes/update/preview', { ref: 'v0.2.0' }),
+      );
+      expect(upOp.status).toBe('succeeded');
+      const up = packPreview.parse(upOp.result);
+      expect(up.diff!.changed).toEqual(
+        expect.arrayContaining([{ path: 'version', summary: '0.1.0 to 0.2.0' }]),
+      );
+      const updated = await call('admin', 'POST', '/packs/pack_notes/update', {
+        previewId: up.previewId,
+        manifestDigest: up.manifestDigest,
+        consent,
+      });
+      expect(updated.json()).toMatchObject({ version: '0.2.0' });
+      const first = (
+        (await call('admin', 'GET', '/packs/pack_notes/versions')).json() as {
+          items: { sha: string; action: string }[];
+        }
+      ).items.find((v) => v.action === 'install')!;
 
-    expect(
-      (await call('admin', 'POST', '/packs/pack_notes/rollback', { sha: first.sha })).json(),
-    ).toMatchObject({ version: '0.1.0' });
-    expect(
-      (await call('admin', 'POST', '/packs/pack_notes/rollback', { sha: first.sha })).statusCode,
-    ).toBe(409);
-    expect(
-      (await call('admin', 'POST', '/packs/pack_notes/rollback', { sha: 'deadbeef' })).statusCode,
-    ).toBe(404);
-    expect((await call('admin', 'POST', '/packs/pack_notes/disable')).json()).toMatchObject({
-      status: 'disabled',
-    });
-    expect((await call('admin', 'POST', '/packs/pack_notes/enable')).json()).toMatchObject({
-      status: 'installed',
-    });
-    expect((await call('admin', 'DELETE', '/packs/pack_notes')).statusCode).toBe(204);
-    expect((await call('admin', 'GET', '/packs/pack_notes')).statusCode).toBe(404);
+      expect(
+        (await call('admin', 'POST', '/packs/pack_notes/rollback', { sha: first.sha })).json(),
+      ).toMatchObject({ version: '0.1.0' });
+      expect(
+        (await call('admin', 'POST', '/packs/pack_notes/rollback', { sha: first.sha })).statusCode,
+      ).toBe(409);
+      expect(
+        (await call('admin', 'POST', '/packs/pack_notes/rollback', { sha: 'deadbeef' })).statusCode,
+      ).toBe(404);
+      expect((await call('admin', 'POST', '/packs/pack_notes/disable')).json()).toMatchObject({
+        status: 'disabled',
+      });
+      expect((await call('admin', 'POST', '/packs/pack_notes/enable')).json()).toMatchObject({
+        status: 'installed',
+      });
+      expect((await call('admin', 'DELETE', '/packs/pack_notes')).statusCode).toBe(204);
+      expect((await call('admin', 'GET', '/packs/pack_notes')).statusCode).toBe(404);
 
-    const trail = (
-      (await call('admin', 'GET', '/audit?action=pack&limit=50')).json() as {
-        items: { action: string; actor: { id: string }; subject: { id: string } }[];
-      }
-    ).items;
-    expect(
-      trail
-        .filter((e) => e.subject.id === 'pack_notes')
-        .map((e) => e.action)
-        .reverse(),
-    ).toEqual([
-      'pack.installed',
-      'pack.updated',
-      'pack.rolled_back',
-      'pack.disabled',
-      'pack.enabled',
-      'pack.uninstalled',
-    ]);
-    expect(trail.find((e) => e.action === 'pack.updated')!.actor.id).toBe('u_admin');
-  });
+      const trail = (
+        (await call('admin', 'GET', '/audit?action=pack&limit=50')).json() as {
+          items: { action: string; actor: { id: string }; subject: { id: string } }[];
+        }
+      ).items;
+      expect(
+        trail
+          .filter((e) => e.subject.id === 'pack_notes')
+          .map((e) => e.action)
+          .reverse(),
+      ).toEqual([
+        'pack.installed',
+        'pack.updated',
+        'pack.rolled_back',
+        'pack.disabled',
+        'pack.enabled',
+        'pack.uninstalled',
+      ]);
+      expect(trail.find((e) => e.action === 'pack.updated')!.actor.id).toBe('u_admin');
+    },
+  );
 
   describe('browsing an installed pack', () => {
     const install = async () => {
@@ -405,7 +412,7 @@ describe.skipIf(!hasGit)('the pack routes', { timeout: 120_000 }, () => {
       );
     };
 
-    it('lists a directory and reads a file, read-only', async () => {
+    slowIt('lists a directory and reads a file, read-only', async () => {
       await install();
       const root = (await call('viewer', 'GET', '/packs/pack_notes/files')).json() as {
         entries: { name: string; type: string }[];
@@ -492,26 +499,29 @@ describe.skipIf(!hasGit)('the pack routes', { timeout: 120_000 }, () => {
   });
 
   describe('consent', () => {
-    it('refuses an install whose consent leaves something unanswered or declines something', async () => {
-      await call('admin', 'DELETE', '/packs/pack_notes'); // whatever an earlier test left installed
-      const p = packPreview.parse((await preview('admin', src())).result);
-      const post = (consent: object, key: string) =>
-        call(
-          'admin',
-          'POST',
-          '/packs',
-          { previewId: p.previewId, manifestDigest: p.manifestDigest, consent },
-          { 'idempotency-key': key },
-        );
-      const unanswered = await post({ granted: [], declined: [] }, 'k-unanswered');
-      expect(unanswered.statusCode).toBe(422);
-      expect(JSON.stringify(unanswered.json())).toContain('not been answered');
-      const [first, ...rest] = all(p).granted;
-      const declined = await post({ granted: rest, declined: [first] }, 'k-declined');
-      expect(declined.statusCode).toBe(403);
-      expect(JSON.stringify(declined.json())).toContain('everything it asks for');
-      // The preview is still good for a consent that answers everything.
-      expect((await post(all(p), 'k-answered')).statusCode).toBeLessThan(300);
-    });
+    slowIt(
+      'refuses an install whose consent leaves something unanswered or declines something',
+      async () => {
+        await call('admin', 'DELETE', '/packs/pack_notes'); // whatever an earlier test left installed
+        const p = packPreview.parse((await preview('admin', src())).result);
+        const post = (consent: object, key: string) =>
+          call(
+            'admin',
+            'POST',
+            '/packs',
+            { previewId: p.previewId, manifestDigest: p.manifestDigest, consent },
+            { 'idempotency-key': key },
+          );
+        const unanswered = await post({ granted: [], declined: [] }, 'k-unanswered');
+        expect(unanswered.statusCode).toBe(422);
+        expect(JSON.stringify(unanswered.json())).toContain('not been answered');
+        const [first, ...rest] = all(p).granted;
+        const declined = await post({ granted: rest, declined: [first] }, 'k-declined');
+        expect(declined.statusCode).toBe(403);
+        expect(JSON.stringify(declined.json())).toContain('everything it asks for');
+        // The preview is still good for a consent that answers everything.
+        expect((await post(all(p), 'k-answered')).statusCode).toBeLessThan(300);
+      },
+    );
   });
 });

@@ -16,6 +16,7 @@ import {
   type PgAuditLedger,
   type PgStore,
 } from '../src/index.js';
+import { openFresh, openMigratedIn } from './fast-pglite.js';
 
 const open: Pick<OpenedStore, 'close'>[] = [];
 const track = async <T extends Pick<OpenedStore, 'close'>>(p: Promise<T>) => {
@@ -221,14 +222,14 @@ function suites(name: string, open: () => Promise<OpenedStore>, skip = false) {
   });
 }
 
-suites('PGlite', () => track(openPglite()));
+suites('PGlite', () => track(openFresh()));
 suites('Postgres', () => trackPg(openPostgres(pgUrl!)), !pgUrl);
 
 describe('audit ledger persistence', () => {
   it('survives a restart: records, heads and chain order', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama audit with spaces-'));
     try {
-      const a = local(await openPglite(dir));
+      const a = local(await openMigratedIn(dir));
       await a.ledger.append(d('run:r1', { payload: { n: 1 } }));
       const last = (await a.ledger.append(d('run:r1', { payload: { n: 2 } }))).record;
       await a.close();
@@ -318,5 +319,5 @@ function transactional(name: string, openIt: () => Promise<OpenedStore>, skip = 
   });
 }
 
-transactional('PGlite', () => openPglite());
+transactional('PGlite', () => openFresh());
 transactional('Postgres', () => trackPg(openPostgres(pgUrl!)), !pgUrl);

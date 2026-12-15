@@ -132,6 +132,10 @@ const until = async (cond: () => boolean, ms = 5000) => {
   expect(cond()).toBe(true);
 };
 
+/** Spool retries, waits and restarts take seconds each: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 describe('runner core', () => {
   it('starts an agent whose config names loopback stand-ins instead of stand-in references', async () => {
     const { core } = rig();
@@ -272,7 +276,7 @@ describe('runner core', () => {
     expect(core.stats().spool).toMatchObject({ queued: 1, refused: 1 });
   });
 
-  it('sends a spooled event again after the control plane failed on it', async () => {
+  slowIt('sends a spooled event again after the control plane failed on it', async () => {
     let fail = 2;
     const received: number[] = [];
     const { core } = rig({
@@ -292,7 +296,7 @@ describe('runner core', () => {
     expect(received).toEqual([7]);
   });
 
-  it('lets an MCP call wait for the control plane, up to a limit', async () => {
+  slowIt('lets an MCP call wait for the control plane, up to a limit', async () => {
     const { core, upstream } = rig({ upstreamWaitMs: 300 });
     const agent = await core.spawn({ runId: 'run_1', spec: spec(), endpoints: ['mcp', 'events'] });
     upstream.setAvailable(false);
@@ -330,7 +334,7 @@ describe('runner core', () => {
     ]);
   });
 
-  it('keeps an agent’s stand-in across a restart, so its config stays right', async () => {
+  slowIt('keeps an agent’s stand-in across a restart, so its config stays right', async () => {
     const { core, received } = rig();
     const agent = await core.spawn({ runId: 'run_1', spec: spec(), endpoints: ['events', 'mcp'] });
     const again = await core.restart(agent.id);
@@ -349,29 +353,32 @@ describe('runner core', () => {
     expect(core.runtime.list()).toEqual([]);
   });
 
-  it('gives an agent the address of a peer of the same run on this runner, and no other', async () => {
-    const { core } = rig();
-    const a = await core.spawn({
-      runId: 'run_1',
-      spec: spec({ overrides: {} }),
-    });
-    const peerRef = `krama-standin://agent/${a.id}/.well-known/agent-card.json`;
-    const b = await core.spawn({
-      runId: 'run_1',
-      spec: spec({ overrides: { subAgents: [{ agentCardUrl: peerRef }] } }),
-      peers: [a.id],
-    });
-    const { config } = await debug(b.url);
-    expect(config.subAgents).toEqual([{ agentCardUrl: `${a.url}/.well-known/agent-card.json` }]);
-
-    await expect(
-      core.spawn({
-        runId: 'run_2',
+  slowIt(
+    'gives an agent the address of a peer of the same run on this runner, and no other',
+    async () => {
+      const { core } = rig();
+      const a = await core.spawn({
+        runId: 'run_1',
+        spec: spec({ overrides: {} }),
+      });
+      const peerRef = `krama-standin://agent/${a.id}/.well-known/agent-card.json`;
+      const b = await core.spawn({
+        runId: 'run_1',
         spec: spec({ overrides: { subAgents: [{ agentCardUrl: peerRef }] } }),
         peers: [a.id],
-      }),
-    ).rejects.toMatchObject({ code: 'not_found' });
-  });
+      });
+      const { config } = await debug(b.url);
+      expect(config.subAgents).toEqual([{ agentCardUrl: `${a.url}/.well-known/agent-card.json` }]);
+
+      await expect(
+        core.spawn({
+          runId: 'run_2',
+          spec: spec({ overrides: { subAgents: [{ agentCardUrl: peerRef }] } }),
+          peers: [a.id],
+        }),
+      ).rejects.toMatchObject({ code: 'not_found' });
+    },
+  );
 
   it('enforces the local policy on backends and folders', async () => {
     const allowed = rig({ policy: { allowedBackends: ['a2a-claude'] } });

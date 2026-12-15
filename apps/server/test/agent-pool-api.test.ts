@@ -117,6 +117,10 @@ afterAll(async () => {
   cleanup();
 });
 
+/** Flows over real `git` processes take seconds each on Windows: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 describe.skipIf(!hasGit)('the Git agent pool over HTTP', { timeout: 120_000 }, () => {
   it('allows author previews and admin installs, and rejects viewers and invalid source paths', async () => {
     expect(
@@ -238,63 +242,72 @@ describe.skipIf(!hasGit)('the Git agent pool over HTTP', { timeout: 120_000 }, (
     await krama.engine.runs.stop(created.id, admin, 'test complete');
   });
 
-  it('supports typed SDK updates and rollback, records the actor, and survives restart with the remote gone', async () => {
-    const config = loadConfig({ argv: ['--home', home, '--token', TOKEN, '--port', '0'], env: {} });
-    const first = krama.agentPool.get(agentId)!.source.sha!;
-    await repo.commit({
-      'reviewer/config.json': agentConfig('reviewer', { claude: { model: 'second' } }),
-    });
-    await apps.admin!.listen({ host: '127.0.0.1', port: 0 });
-    const address = apps.admin!.server.address() as { port: number };
-    const client = createClient({
-      baseUrl: `http://127.0.0.1:${address.port}/api/v1`,
-      token: TOKEN,
-    });
-    const op = await client.api.previewAgentDefinitionUpdate({ params: { id: agentId }, body: {} });
-    let result: AgentPreview | undefined;
-    for (let i = 0; i < 400; i++) {
-      const state = await client.api.getOperation({ params: { id: op.id } });
-      if (state.status === 'succeeded') {
-        result = agentPreview.parse(state.result);
-        break;
+  slowIt(
+    'supports typed SDK updates and rollback, records the actor, and survives restart with the remote gone',
+    async () => {
+      const config = loadConfig({
+        argv: ['--home', home, '--token', TOKEN, '--port', '0'],
+        env: {},
+      });
+      const first = krama.agentPool.get(agentId)!.source.sha!;
+      await repo.commit({
+        'reviewer/config.json': agentConfig('reviewer', { claude: { model: 'second' } }),
+      });
+      await apps.admin!.listen({ host: '127.0.0.1', port: 0 });
+      const address = apps.admin!.server.address() as { port: number };
+      const client = createClient({
+        baseUrl: `http://127.0.0.1:${address.port}/api/v1`,
+        token: TOKEN,
+      });
+      const op = await client.api.previewAgentDefinitionUpdate({
+        params: { id: agentId },
+        body: {},
+      });
+      let result: AgentPreview | undefined;
+      for (let i = 0; i < 400; i++) {
+        const state = await client.api.getOperation({ params: { id: op.id } });
+        if (state.status === 'succeeded') {
+          result = agentPreview.parse(state.result);
+          break;
+        }
+        if (state.status === 'failed') throw new Error(JSON.stringify(state.error));
+        await new Promise((r) => setTimeout(r, 10));
       }
-      if (state.status === 'failed') throw new Error(JSON.stringify(state.error));
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    expect(result).toBeDefined();
-    expect(
-      (await client.api.updateAgentDefinition({ params: { id: agentId }, body: review(result!) }))
-        .backend.model,
-    ).toBe('second');
-    const rollback = await client.api.rollbackAgentDefinition({
-      params: { id: agentId },
-      body: { sha: first },
-    });
-    expect(rollback.backend.model).toBe('first');
-    expect(
-      (await client.api.listAgentDefinitionVersions({ params: { id: agentId } })).items.map(
-        (v) => v.action,
-      ),
-    ).toEqual(['rollback', 'update', 'install']);
-    const audit = (await call('admin', 'GET', '/audit?action=agent_definition')).json() as {
-      items: { action: string; actor: { id: string } }[];
-    };
-    expect(audit.items.map((v) => v.action).reverse()).toEqual([
-      'agent_definition.installed',
-      'agent_definition.updated',
-      'agent_definition.rolled_back',
-    ]);
-    expect(audit.items.every((v) => v.actor.id === 'u_admin')).toBe(true);
-    for (const app of Object.values(apps)) await app.close();
-    await krama.close();
-    rmSync(repo.url, { recursive: true });
-    krama = await createKrama({ home, packs: [pack], definitions: [], sources: { git } });
-    apps.admin = await buildApi({ krama, config, validateResponses: true, autoStartRuns: false });
-    expect((await call('admin', 'GET', `/agent-definitions/${encoded}`)).json()).toMatchObject({
-      id: agentId,
-      backend: { model: 'first' },
-    });
-    expect((await call('admin', 'DELETE', `/agent-definitions/${encoded}`)).statusCode).toBe(204);
-    expect((await call('admin', 'GET', `/agent-definitions/${encoded}`)).statusCode).toBe(404);
-  });
+      expect(result).toBeDefined();
+      expect(
+        (await client.api.updateAgentDefinition({ params: { id: agentId }, body: review(result!) }))
+          .backend.model,
+      ).toBe('second');
+      const rollback = await client.api.rollbackAgentDefinition({
+        params: { id: agentId },
+        body: { sha: first },
+      });
+      expect(rollback.backend.model).toBe('first');
+      expect(
+        (await client.api.listAgentDefinitionVersions({ params: { id: agentId } })).items.map(
+          (v) => v.action,
+        ),
+      ).toEqual(['rollback', 'update', 'install']);
+      const audit = (await call('admin', 'GET', '/audit?action=agent_definition')).json() as {
+        items: { action: string; actor: { id: string } }[];
+      };
+      expect(audit.items.map((v) => v.action).reverse()).toEqual([
+        'agent_definition.installed',
+        'agent_definition.updated',
+        'agent_definition.rolled_back',
+      ]);
+      expect(audit.items.every((v) => v.actor.id === 'u_admin')).toBe(true);
+      for (const app of Object.values(apps)) await app.close();
+      await krama.close();
+      rmSync(repo.url, { recursive: true });
+      krama = await createKrama({ home, packs: [pack], definitions: [], sources: { git } });
+      apps.admin = await buildApi({ krama, config, validateResponses: true, autoStartRuns: false });
+      expect((await call('admin', 'GET', `/agent-definitions/${encoded}`)).json()).toMatchObject({
+        id: agentId,
+        backend: { model: 'first' },
+      });
+      expect((await call('admin', 'DELETE', `/agent-definitions/${encoded}`)).statusCode).toBe(204);
+      expect((await call('admin', 'GET', `/agent-definitions/${encoded}`)).statusCode).toBe(404);
+    },
+  );
 });

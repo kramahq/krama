@@ -96,6 +96,10 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmQuietly(d);
 });
 
+/** Supervision, restart and port-reuse flows start several real wrapper processes each: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 describe('spawning a backend that exists only as data', () => {
   it('starts the wrapper, waits until it answers, and reports a running agent', async () => {
     const { rt, events } = rig();
@@ -117,29 +121,32 @@ describe('spawning a backend that exists only as data', () => {
     expect(rt.ref(a.id)).toEqual({ id: a.id, url: a.url, role: 'developer', backend: 'a2a-fake' });
   });
 
-  it('writes the wrapper config with common settings mapped to the provider keys and runs in a path with spaces', async () => {
-    const { rt, dir } = rig();
-    const a = await rt.spawn({
-      definition: definition(),
-      workspace: { mode: 'isolated', key: 'run_1' },
-      systemPrompt: 'Be careful.',
-    });
-    const d = await debug(a.url);
-    expect(d.config.fake).toMatchObject({
-      model: 'm-1',
-      persona: 'Be careful.',
-      cwd: a.workspace!.path,
-    });
-    expect(d.config.server).toMatchObject({ port: a.port, hostname: '127.0.0.1' });
-    expect(d.argv).toEqual(
-      expect.arrayContaining(['--config', '--port', String(a.port), '--hostname', '127.0.0.1']),
-    );
-    expect(a.workspace!.path).toContain('krama agents');
-    expect(a.workspace!.path.startsWith(dir)).toBe(true);
-    expect(realpathEq(d.cwd, a.workspace!.path)).toBe(true);
-  });
+  slowIt(
+    'writes the wrapper config with common settings mapped to the provider keys and runs in a path with spaces',
+    async () => {
+      const { rt, dir } = rig();
+      const a = await rt.spawn({
+        definition: definition(),
+        workspace: { mode: 'isolated', key: 'run_1' },
+        systemPrompt: 'Be careful.',
+      });
+      const d = await debug(a.url);
+      expect(d.config.fake).toMatchObject({
+        model: 'm-1',
+        persona: 'Be careful.',
+        cwd: a.workspace!.path,
+      });
+      expect(d.config.server).toMatchObject({ port: a.port, hostname: '127.0.0.1' });
+      expect(d.argv).toEqual(
+        expect.arrayContaining(['--config', '--port', String(a.port), '--hostname', '127.0.0.1']),
+      );
+      expect(a.workspace!.path).toContain('krama agents');
+      expect(a.workspace!.path.startsWith(dir)).toBe(true);
+      expect(realpathEq(d.cwd, a.workspace!.path)).toBe(true);
+    },
+  );
 
-  it('gives the child only declared secrets and a minimal base environment', async () => {
+  slowIt('gives the child only declared secrets and a minimal base environment', async () => {
     const { rt } = rig();
     const def = definition(
       {},
@@ -162,7 +169,7 @@ describe('spawning a backend that exists only as data', () => {
     ).not.toContain('top-secret-value');
   });
 
-  it('allocates a distinct free port per agent and releases it on stop', async () => {
+  slowIt('allocates a distinct free port per agent and releases it on stop', async () => {
     const ports = new PortAllocator();
     const { rt } = rig({ ports });
     const [a, b] = await Promise.all(
@@ -177,7 +184,7 @@ describe('spawning a backend that exists only as data', () => {
     expect(ports.has(b!.port!)).toBe(true);
   });
 
-  it('shares one workspace per run for `shared` and isolates `isolated`', async () => {
+  slowIt('shares one workspace per run for `shared` and isolates `isolated`', async () => {
     const { rt } = rig();
     const s1 = await rt.spawn({
       definition: definition(),
@@ -195,7 +202,7 @@ describe('spawning a backend that exists only as data', () => {
     expect(i1.workspace!.path).not.toBe(s1.workspace!.path);
   });
 
-  it('tracks assignment as busy and idle with events', async () => {
+  slowIt('tracks assignment as busy and idle with events', async () => {
     const { rt, events } = rig();
     const a = await rt.spawn({
       definition: definition(),
@@ -334,21 +341,24 @@ describe('supervision', () => {
     expect((await fetch(`${now.url}/.well-known/agent-card.json`)).status).toBe(200);
   });
 
-  it('brings a crashed agent back on the same port, so agents given its address keep working', async () => {
-    const { rt, events } = rig({ restart: { max: 1, backoffMs: 10 } });
-    const a = await rt.spawn({
-      definition: definition(),
-      workspace: { mode: 'isolated', key: 'r' },
-    });
-    await fetch(`${a.url}/debug/crash`);
-    await until(async () => (await eventTypes(events)).includes('agent.restarted'));
-    const now = rt.get(a.id)!;
-    expect(now.port).toBe(a.port);
-    expect(now.url).toBe(a.url);
-    expect((await fetch(`${a.url}/.well-known/agent-card.json`)).status).toBe(200);
-  });
+  slowIt(
+    'brings a crashed agent back on the same port, so agents given its address keep working',
+    async () => {
+      const { rt, events } = rig({ restart: { max: 1, backoffMs: 10 } });
+      const a = await rt.spawn({
+        definition: definition(),
+        workspace: { mode: 'isolated', key: 'r' },
+      });
+      await fetch(`${a.url}/debug/crash`);
+      await until(async () => (await eventTypes(events)).includes('agent.restarted'));
+      const now = rt.get(a.id)!;
+      expect(now.port).toBe(a.port);
+      expect(now.url).toBe(a.url);
+      expect((await fetch(`${a.url}/.well-known/agent-card.json`)).status).toBe(200);
+    },
+  );
 
-  it('keeps the port on an explicit restart too', async () => {
+  slowIt('keeps the port on an explicit restart too', async () => {
     const { rt } = rig();
     const a = await rt.spawn({
       definition: definition(),
@@ -359,21 +369,24 @@ describe('supervision', () => {
     expect(again.url).toBe(a.url);
   });
 
-  it('asks for a given port when starting afresh, and takes another when it is gone', async () => {
-    const taken = new PortAllocator();
-    const first = await taken.allocate();
-    taken.release(first);
-    // Free again: the same port comes back.
-    expect(await taken.allocate(first)).toBe(first);
-    // Held by someone: a different one is picked rather than failing.
-    const other = await taken.allocate(first);
-    expect(other).not.toBe(first);
-    // Not bindable (another process has it): likewise.
-    const busy = new PortAllocator({ probe: async (p) => p !== 4242 });
-    expect(await busy.allocate(4242)).not.toBe(4242);
-  });
+  slowIt(
+    'asks for a given port when starting afresh, and takes another when it is gone',
+    async () => {
+      const taken = new PortAllocator();
+      const first = await taken.allocate();
+      taken.release(first);
+      // Free again: the same port comes back.
+      expect(await taken.allocate(first)).toBe(first);
+      // Held by someone: a different one is picked rather than failing.
+      const other = await taken.allocate(first);
+      expect(other).not.toBe(first);
+      // Not bindable (another process has it): likewise.
+      const busy = new PortAllocator({ probe: async (p) => p !== 4242 });
+      expect(await busy.allocate(4242)).not.toBe(4242);
+    },
+  );
 
-  it('marks the agent stopped with its last output when restarts are exhausted', async () => {
+  slowIt('marks the agent stopped with its last output when restarts are exhausted', async () => {
     const { rt, events } = rig({ restart: { max: 0, backoffMs: 5 } });
     const a = await rt.spawn({
       definition: definition(),
@@ -386,32 +399,35 @@ describe('supervision', () => {
     expect(String(stopped.data.reason)).toContain('exited with code 1');
   });
 
-  it('flags an unhealthy agent, recovers it, and replaces it after repeated failures', async () => {
-    const { rt, events } = rig({
-      health: { intervalMs: 0, timeoutMs: 500, maxFailures: 3 },
-      restart: { max: 1, backoffMs: 10 },
-    });
-    const a = await rt.spawn({
-      definition: definition(),
-      workspace: { mode: 'isolated', key: 'r' },
-    });
-    await fetch(`${a.url}/debug/sick`);
-    await rt.checkHealth();
-    expect(rt.get(a.id)?.status).toBe('unhealthy');
-    await fetch(`${a.url}/debug/well`);
-    await rt.checkHealth();
-    expect(rt.get(a.id)?.status).toBe('idle');
-    const oldPid = a.pid!;
-    await fetch(`${a.url}/debug/sick`);
-    await rt.checkHealth();
-    await rt.checkHealth();
-    await rt.checkHealth();
-    expect(await eventTypes(events)).toContain('agent.restarted');
-    expect(rt.get(a.id)?.pid).not.toBe(oldPid);
-    expect(rt.get(a.id)?.status).toBe('idle');
-  });
+  slowIt(
+    'flags an unhealthy agent, recovers it, and replaces it after repeated failures',
+    async () => {
+      const { rt, events } = rig({
+        health: { intervalMs: 0, timeoutMs: 500, maxFailures: 3 },
+        restart: { max: 1, backoffMs: 10 },
+      });
+      const a = await rt.spawn({
+        definition: definition(),
+        workspace: { mode: 'isolated', key: 'r' },
+      });
+      await fetch(`${a.url}/debug/sick`);
+      await rt.checkHealth();
+      expect(rt.get(a.id)?.status).toBe('unhealthy');
+      await fetch(`${a.url}/debug/well`);
+      await rt.checkHealth();
+      expect(rt.get(a.id)?.status).toBe('idle');
+      const oldPid = a.pid!;
+      await fetch(`${a.url}/debug/sick`);
+      await rt.checkHealth();
+      await rt.checkHealth();
+      await rt.checkHealth();
+      expect(await eventTypes(events)).toContain('agent.restarted');
+      expect(rt.get(a.id)?.pid).not.toBe(oldPid);
+      expect(rt.get(a.id)?.status).toBe('idle');
+    },
+  );
 
-  it('stops idle unassigned agents after the TTL and later forgets them', async () => {
+  slowIt('stops idle unassigned agents after the TTL and later forgets them', async () => {
     const { rt } = rig({ idleTtlMs: 50, stoppedTtlMs: 50 });
     const idle = await rt.spawn({
       definition: definition(),
@@ -447,20 +463,23 @@ describe('crash recovery of orphaned wrappers', () => {
     await until(() => !alive(a.pid!));
   });
 
-  it('leaves alone a recorded pid that no longer answers like an agent (pid reuse)', async () => {
-    const dir = tmp();
-    const ledger = new Ledger(join(dir, 'agents', 'ledger.json'));
-    await ledger.add({ id: 'agt_x', pid: process.pid, port: 9, startedAt: 'now' });
-    const killed: number[] = [];
-    const reaped = await ledger.reapOrphans({
-      isAlive: () => true,
-      answers: async () => false,
-      kill: async (p) => void killed.push(p),
-    });
-    expect(reaped).toEqual([]);
-    expect(killed).toEqual([]);
-    expect(ledger.entries()).toEqual([]);
-  });
+  slowIt(
+    'leaves alone a recorded pid that no longer answers like an agent (pid reuse)',
+    async () => {
+      const dir = tmp();
+      const ledger = new Ledger(join(dir, 'agents', 'ledger.json'));
+      await ledger.add({ id: 'agt_x', pid: process.pid, port: 9, startedAt: 'now' });
+      const killed: number[] = [];
+      const reaped = await ledger.reapOrphans({
+        isAlive: () => true,
+        answers: async () => false,
+        kill: async (p) => void killed.push(p),
+      });
+      expect(reaped).toEqual([]);
+      expect(killed).toEqual([]);
+      expect(ledger.entries()).toEqual([]);
+    },
+  );
 });
 
 describe('process tree termination', () => {

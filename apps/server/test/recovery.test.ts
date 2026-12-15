@@ -147,6 +147,10 @@ const asleepFor = async (k: Krama, id: string, ms: number, note?: string) =>
     SYSTEM,
   );
 
+/** Restart flows each start and stop a server twice: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 describe('a run that was running when the server died', () => {
   it('is marked interrupted and restarted with the brief that says it is a new process (auto, the default)', async () => {
     const k1 = await boot();
@@ -200,108 +204,123 @@ describe('a run that was running when the server died', () => {
     expect(sentTo(id)[0]!.text).toBe(firstMessage('resume'));
   });
 
-  it('settles the steps that were in flight (their agents are gone), in either mode, and sends nothing again', async () => {
-    for (const mode of ['auto', 'manual'] as const) {
+  slowIt(
+    'settles the steps that were in flight (their agents are gone), in either mode, and sends nothing again',
+    async () => {
+      for (const mode of ['auto', 'manual'] as const) {
+        const k1 = await boot();
+        const id = await newRunning(k1);
+        const run = await runOf(k1, id);
+        const stepId = k1.ports.ids.next('step') as `step_${string}`;
+        await k1.ports.store.steps.put({
+          id: stepId,
+          runId: run.id,
+          phaseId: run.currentPhaseIds[0] ?? 'main',
+          agent: { id: 'agt_gone' as `agt_${string}`, role: 'author', backend: 'a2a-demo' },
+          summary: 'write the notes',
+          status: 'working',
+          a2a: { resumed: false, taskId: 'task-1', delivery: 'sent' },
+          startedAt: clock.now().toISOString(),
+        });
+        await crash(k1);
+
+        const k2 = await boot(mode);
+        await until(
+          async () => (await k2.ports.store.steps.listByRun(id))[0]?.status === 'failed',
+          'the orphaned step to be failed',
+        );
+        expect((await k2.ports.store.steps.listByRun(id))[0]!.endedAt).toBeDefined();
+        await crash(k2);
+      }
+    },
+  );
+
+  slowIt(
+    'does not restart a run it never marked: paused, blocked and finished runs stay as they are',
+    async () => {
       const k1 = await boot();
-      const id = await newRunning(k1);
-      const run = await runOf(k1, id);
-      const stepId = k1.ports.ids.next('step') as `step_${string}`;
-      await k1.ports.store.steps.put({
-        id: stepId,
-        runId: run.id,
-        phaseId: run.currentPhaseIds[0] ?? 'main',
-        agent: { id: 'agt_gone' as `agt_${string}`, role: 'author', backend: 'a2a-demo' },
-        summary: 'write the notes',
-        status: 'working',
-        a2a: { resumed: false, taskId: 'task-1', delivery: 'sent' },
-        startedAt: clock.now().toISOString(),
-      });
+      const paused = await newRunning(k1, 'p');
+      await k1.engine.runs.pause(paused, user);
+      const blocked = await newRunning(k1, 'b');
+      await k1.engine.runs.block(blocked, 'needs a person');
+      const stopped = await newRunning(k1, 's');
+      await k1.engine.runs.stop(stopped, user);
       await crash(k1);
 
-      const k2 = await boot(mode);
-      await until(
-        async () => (await k2.ports.store.steps.listByRun(id))[0]?.status === 'failed',
-        'the orphaned step to be failed',
-      );
-      expect((await k2.ports.store.steps.listByRun(id))[0]!.endedAt).toBeDefined();
-      await crash(k2);
-    }
-  });
-
-  it('does not restart a run it never marked: paused, blocked and finished runs stay as they are', async () => {
-    const k1 = await boot();
-    const paused = await newRunning(k1, 'p');
-    await k1.engine.runs.pause(paused, user);
-    const blocked = await newRunning(k1, 'b');
-    await k1.engine.runs.block(blocked, 'needs a person');
-    const stopped = await newRunning(k1, 's');
-    await k1.engine.runs.stop(stopped, user);
-    await crash(k1);
-
-    const k2 = await boot();
-    await quiet();
-    expect(await statusOf(k2, paused)).toBe('paused');
-    expect(await statusOf(k2, blocked)).toBe('blocked');
-    expect(await statusOf(k2, stopped)).toBe('stopped');
-    expect(sent).toEqual([]);
-  });
+      const k2 = await boot();
+      await quiet();
+      expect(await statusOf(k2, paused)).toBe('paused');
+      expect(await statusOf(k2, blocked)).toBe('blocked');
+      expect(await statusOf(k2, stopped)).toBe('stopped');
+      expect(sent).toEqual([]);
+    },
+  );
 });
 
 describe('a run that was asleep when the server died', () => {
-  it('whose wake time passed while the server was down is woken after the restart, and the orchestrator gets its note', async () => {
-    const k1 = await boot();
-    const id = await newRunning(k1);
-    await asleepFor(k1, id, HOUR, 'Check the deployment, then publish');
-    await crash(k1);
-    clock.advance(2 * HOUR);
+  slowIt(
+    'whose wake time passed while the server was down is woken after the restart, and the orchestrator gets its note',
+    async () => {
+      const k1 = await boot();
+      const id = await newRunning(k1);
+      await asleepFor(k1, id, HOUR, 'Check the deployment, then publish');
+      await crash(k1);
+      clock.advance(2 * HOUR);
 
-    const k2 = await boot();
-    // Asleep still: it was not marked interrupted (that would cost it the note), and nothing is sent before the loop looks.
-    expect(await statusOf(k2, id)).toBe('waiting');
-    await quiet();
-    expect(sent).toEqual([]);
+      const k2 = await boot();
+      // Asleep still: it was not marked interrupted (that would cost it the note), and nothing is sent before the loop looks.
+      expect(await statusOf(k2, id)).toBe('waiting');
+      await quiet();
+      expect(sent).toEqual([]);
 
-    await k2.ticker!.tick();
-    await until(() => sentTo(id).length === 1, 'the wake-up message');
-    const text = sentTo(id)[0]!.text;
-    expect(text).toContain('Check the deployment, then publish');
-    expect(text).toContain('as planned');
-    expect(await statusOf(k2, id)).toBe('running');
-    expect(errors).toEqual([]);
-  });
+      await k2.ticker!.tick();
+      await until(() => sentTo(id).length === 1, 'the wake-up message');
+      const text = sentTo(id)[0]!.text;
+      expect(text).toContain('Check the deployment, then publish');
+      expect(text).toContain('as planned');
+      expect(await statusOf(k2, id)).toBe('running');
+      expect(errors).toEqual([]);
+    },
+  );
 
-  it('whose time has not come stays asleep, and the loop wakes it later with its note', async () => {
-    const k1 = await boot();
-    const id = await newRunning(k1);
-    await asleepFor(k1, id, 3 * HOUR, 'Look at the nightly build');
-    await crash(k1);
-    clock.advance(HOUR);
+  slowIt(
+    'whose time has not come stays asleep, and the loop wakes it later with its note',
+    async () => {
+      const k1 = await boot();
+      const id = await newRunning(k1);
+      await asleepFor(k1, id, 3 * HOUR, 'Look at the nightly build');
+      await crash(k1);
+      clock.advance(HOUR);
 
-    const k2 = await boot();
-    await k2.ticker!.tick();
-    await quiet();
-    expect(await statusOf(k2, id)).toBe('waiting');
-    expect(sent).toEqual([]);
+      const k2 = await boot();
+      await k2.ticker!.tick();
+      await quiet();
+      expect(await statusOf(k2, id)).toBe('waiting');
+      expect(sent).toEqual([]);
 
-    clock.advance(2 * HOUR + 1000);
-    await k2.ticker!.tick();
-    await until(() => sentTo(id).length === 1, 'the wake-up message');
-    expect(sentTo(id)[0]!.text).toContain('Look at the nightly build');
-    expect(await statusOf(k2, id)).toBe('running');
-  });
+      clock.advance(2 * HOUR + 1000);
+      await k2.ticker!.tick();
+      await until(() => sentTo(id).length === 1, 'the wake-up message');
+      expect(sentTo(id)[0]!.text).toContain('Look at the nightly build');
+      expect(await statusOf(k2, id)).toBe('running');
+    },
+  );
 
-  it('is watched in manual mode too, so a wake-up does not leave the run running with nobody behind it', async () => {
-    const k1 = await boot();
-    const id = await newRunning(k1);
-    await asleepFor(k1, id, HOUR, 'Manual mode note');
-    await crash(k1);
-    clock.advance(2 * HOUR);
+  slowIt(
+    'is watched in manual mode too, so a wake-up does not leave the run running with nobody behind it',
+    async () => {
+      const k1 = await boot();
+      const id = await newRunning(k1);
+      await asleepFor(k1, id, HOUR, 'Manual mode note');
+      await crash(k1);
+      clock.advance(2 * HOUR);
 
-    const k2 = await boot('manual');
-    await k2.ticker!.tick();
-    await until(() => sentTo(id).length === 1, 'the wake-up message');
-    expect(sentTo(id)[0]!.text).toContain('Manual mode note');
-  });
+      const k2 = await boot('manual');
+      await k2.ticker!.tick();
+      await until(() => sentTo(id).length === 1, 'the wake-up message');
+      expect(sentTo(id)[0]!.text).toContain('Manual mode note');
+    },
+  );
 });
 
 describe('a run that was waiting for a person when the server died', () => {
@@ -327,7 +346,7 @@ describe('a run that was waiting for a person when the server died', () => {
       },
     });
 
-  it.each(['auto', 'manual'] as const)(
+  it.each(slow ? (['auto', 'manual'] as const) : (['auto'] as const))(
     'stays awaiting_decision, and the answer given after the restart reaches a restarted orchestrator (%s)',
     async (mode) => {
       const k1 = await boot();
@@ -354,29 +373,32 @@ describe('a run that was waiting for a person when the server died', () => {
 });
 
 describe('a run that keeps crashing', () => {
-  it(`is restarted ${MAX_AUTO_RECOVERIES} times, and the next crash leaves it for a person with the reason`, async () => {
-    let k = await boot();
-    const id = await newRunning(k);
-    for (let i = 1; i <= MAX_AUTO_RECOVERIES; i++) {
+  slowIt(
+    `is restarted ${MAX_AUTO_RECOVERIES} times, and the next crash leaves it for a person with the reason`,
+    async () => {
+      let k = await boot();
+      const id = await newRunning(k);
+      for (let i = 1; i <= MAX_AUTO_RECOVERIES; i++) {
+        await crash(k);
+        k = await boot();
+        await until(() => sentTo(id).length === i, `restart ${i}`);
+        expect(await statusOf(k, id)).toBe('running');
+      }
       await crash(k);
       k = await boot();
-      await until(() => sentTo(id).length === i, `restart ${i}`);
-      expect(await statusOf(k, id)).toBe('running');
-    }
-    await crash(k);
-    k = await boot();
-    await quiet();
-    const run = await runOf(k, id);
-    expect(run.status).toBe('blocked');
-    expect(run.statusReason).toContain('not restarted again');
-    expect(sentTo(id)).toHaveLength(MAX_AUTO_RECOVERIES);
+      await quiet();
+      const run = await runOf(k, id);
+      expect(run.status).toBe('blocked');
+      expect(run.statusReason).toContain('not restarted again');
+      expect(sentTo(id)).toHaveLength(MAX_AUTO_RECOVERIES);
 
-    // A person can still resume it.
-    await k.runner.resume(id, user);
-    await until(() => sentTo(id).length === MAX_AUTO_RECOVERIES + 1, 'the manual resume');
-  });
+      // A person can still resume it.
+      await k.runner.resume(id, user);
+      await until(() => sentTo(id).length === MAX_AUTO_RECOVERIES + 1, 'the manual resume');
+    },
+  );
 
-  it('starts counting again once a phase has an outcome between two crashes', async () => {
+  slowIt('starts counting again once a phase has an outcome between two crashes', async () => {
     let k = await boot();
     const id = await newRunning(k);
     for (let i = 1; i <= MAX_AUTO_RECOVERIES; i++) {

@@ -6,6 +6,9 @@ import type { OrgId } from '@kramahq/contract';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Git, OrgSources, type SourceEvent } from '../src/index.js';
 
+/** Multi-step flows over real `git` processes take seconds each on Windows: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slowIt = it.skipIf(process.env.KRAMA_SLOW_TESTS !== '1');
+
 const hasGit = (() => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -51,40 +54,43 @@ async function remote(files: Record<string, string>) {
 }
 
 describe.skipIf(!hasGit)('git sources per organisation', () => {
-  it('gives each organisation its own mirror, work tree and lock file, even for the same remote', async () => {
-    const r = await remote({ 'pack/pack.yaml': 'name: x' });
-    const base = tmp();
-    const events: [OrgId, SourceEvent][] = [];
-    const orgs = new OrgSources({
-      rootFor: (org) => join(base, org, 'sources'),
-      common: { git },
-      onEvent: (org, e) => events.push([org, e]),
-    });
-    const src = { url: r.url, ref: 'main', path: 'pack' };
+  slowIt(
+    'gives each organisation its own mirror, work tree and lock file, even for the same remote',
+    async () => {
+      const r = await remote({ 'pack/pack.yaml': 'name: x' });
+      const base = tmp();
+      const events: [OrgId, SourceEvent][] = [];
+      const orgs = new OrgSources({
+        rootFor: (org) => join(base, org, 'sources'),
+        common: { git },
+        onEvent: (org, e) => events.push([org, e]),
+      });
+      const src = { url: r.url, ref: 'main', path: 'pack' };
 
-    const a = await (await orgs.forOrg(ORG_A)).resolve(src);
-    // B has not fetched anything: nothing of A's mirror, tree or pin is there for it.
-    expect(existsSync(join(base, ORG_B))).toBe(false);
-    const sourcesB = await orgs.forOrg(ORG_B);
-    expect(await sourcesB.lockfile()).toEqual({});
-    expect(readdirSync(join(base, ORG_B, 'sources', 'mirrors'))).toEqual([]);
-    expect(readdirSync(join(base, ORG_B, 'sources', 'worktrees'))).toEqual([]);
-    await expect(sourcesB.at(src, a.entry.sha)).resolves.toBeTypeOf('string'); // it fetches its own copy
+      const a = await (await orgs.forOrg(ORG_A)).resolve(src);
+      // B has not fetched anything: nothing of A's mirror, tree or pin is there for it.
+      expect(existsSync(join(base, ORG_B))).toBe(false);
+      const sourcesB = await orgs.forOrg(ORG_B);
+      expect(await sourcesB.lockfile()).toEqual({});
+      expect(readdirSync(join(base, ORG_B, 'sources', 'mirrors'))).toEqual([]);
+      expect(readdirSync(join(base, ORG_B, 'sources', 'worktrees'))).toEqual([]);
+      await expect(sourcesB.at(src, a.entry.sha)).resolves.toBeTypeOf('string'); // it fetches its own copy
 
-    const b = await sourcesB.resolve(src);
-    expect(b.entry.sha).toBe(a.entry.sha);
-    expect(b.dir).not.toBe(a.dir);
-    expect(b.dir.startsWith(join(base, ORG_B))).toBe(true);
-    expect(a.dir.startsWith(join(base, ORG_A))).toBe(true);
-    expect(Object.keys(await (await orgs.forOrg(ORG_A)).lockfile())).toHaveLength(1);
-    expect(readdirSync(join(base, ORG_A, 'sources', 'mirrors'))).toHaveLength(1);
-    expect(readdirSync(join(base, ORG_B, 'sources', 'mirrors'))).toHaveLength(1);
-    // What each did is told with its own organisation.
-    expect(events.filter(([, e]) => e.type === 'source.pinned').map(([o]) => o)).toEqual([
-      ORG_A,
-      ORG_B,
-    ]);
-  });
+      const b = await sourcesB.resolve(src);
+      expect(b.entry.sha).toBe(a.entry.sha);
+      expect(b.dir).not.toBe(a.dir);
+      expect(b.dir.startsWith(join(base, ORG_B))).toBe(true);
+      expect(a.dir.startsWith(join(base, ORG_A))).toBe(true);
+      expect(Object.keys(await (await orgs.forOrg(ORG_A)).lockfile())).toHaveLength(1);
+      expect(readdirSync(join(base, ORG_A, 'sources', 'mirrors'))).toHaveLength(1);
+      expect(readdirSync(join(base, ORG_B, 'sources', 'mirrors'))).toHaveLength(1);
+      // What each did is told with its own organisation.
+      expect(events.filter(([, e]) => e.type === 'source.pinned').map(([o]) => o)).toEqual([
+        ORG_A,
+        ORG_B,
+      ]);
+    },
+  );
 
   it('does not serve one organisation a remote another can reach and it cannot', async () => {
     const r = await remote({ 'a/config.json': '{}' });

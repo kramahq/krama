@@ -8,6 +8,10 @@ const quiet = { approve: 'auto' as const, out: () => undefined, timeoutMs: 100_0
 const tokens = (u: { unit: string; quantity: number }[]) =>
   u.find((x) => x.unit === 'tokens')?.quantity ?? 0;
 
+/** The second delegation mode and the second transcript variant repeat the first with more real processes: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 describe('the walking skeleton', () => {
   it(
     'runs a two-role pack to completion with the orchestrator calling workers itself (native)',
@@ -35,7 +39,7 @@ describe('the walking skeleton', () => {
     SLOW,
   );
 
-  it(
+  slowIt(
     'runs the same pack with Krama relaying every delegation (krama) and sees worker usage per step',
     async () => {
       const r = await runDemo({ ...quiet, mode: 'krama' });
@@ -55,7 +59,7 @@ describe('the walking skeleton', () => {
   );
 });
 
-describe('the run transcript', () => {
+describe.skipIf(!slow)('the run transcript', () => {
   // The runner closes the run's transcript when the run ends (it writes what is missing and a summary). Wait for it to,
   // rather than doing it here, so the test shows that it happens.
   const readChain = async (k: import('../src/index.js').Krama, runId: string) => {

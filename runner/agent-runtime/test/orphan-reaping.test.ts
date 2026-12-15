@@ -352,8 +352,11 @@ const answersOn = (port: number) =>
   );
 
 describe('a crash that leaves only the real process behind', () => {
+  // Slow (a real process, found through a real shim): it runs with KRAMA_SLOW_TESTS=1.
   // Not on CI: the process query takes over a minute on hosted Windows runners (kramahq/krama#77).
-  it.skipIf(process.platform !== 'win32' || !!process.env['CI'])(
+  it.skipIf(
+    process.platform !== 'win32' || !!process.env['CI'] || process.env['KRAMA_SLOW_TESTS'] !== '1',
+  )(
     'is found by port and config path and killed, through a real .cmd shim',
     async () => {
       const dir = tmp();
