@@ -36,8 +36,8 @@ import { transcriptHandlers } from './transcript.js';
 import { catalogHandlers } from './catalog.js';
 import { ApiProblem, toProblem, validationProblem } from './problems.js';
 import { identityHandlers, registerSignIn } from './identity.js';
-import { MemoryIdentityDirectory } from '../identity/directory.js';
 import { IdentityService } from '../identity/service.js';
+import { syncIdentityFile } from '../identity/storage.js';
 
 export interface ApiOptions {
   krama: Krama;
@@ -62,8 +62,8 @@ export interface ApiOptions {
   version?: string;
   logger?: boolean;
   /**
-   * Sign-in with identity providers (ADR-0038). Default: one over an in-memory directory seeded from the configuration's
-   * identity file.
+   * Sign-in with identity providers (ADR-0038). Default: one over the database (`krama.identity`), with the identity
+   * file's connections written into it at start.
    */
   identity?: IdentityService;
 }
@@ -72,18 +72,32 @@ export interface ApiOptions {
 const SIGN_IN_ROUTES = new Set(['signIn', 'signInToOrganization', 'completeSignIn']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-/** Builds the identity service a configuration describes. */
-export function identityFromConfig(krama: Krama, config: ServerConfig): IdentityService {
+/**
+ * Builds the identity service a configuration describes, over the database: people, connections, sessions and sign-in
+ * attempts outlive a restart and are shared by every replica. The identity file's connections are synchronised in first.
+ */
+export async function identityFromConfig(
+  krama: Krama,
+  config: ServerConfig,
+): Promise<IdentityService> {
   const minutes = (m: number | undefined) => (m === undefined ? undefined : m * 60_000);
   const maxAgeMs = minutes(config.identity?.session?.maxAgeMinutes);
   const idleMs = minutes(config.identity?.session?.idleMinutes);
+  await syncIdentityFile(krama.identity, config.identity?.connections ?? []);
   return new IdentityService({
-    directory: new MemoryIdentityDirectory({ connections: config.identity?.connections ?? [] }),
+    directory: krama.identity.directory,
+    sessions: krama.identity.sessions,
+    attempts: krama.identity.attempts,
     publicUrl: config.publicUrl,
     ids: krama.ports.ids,
     session: { ...(maxAgeMs ? { maxAgeMs } : {}), ...(idleMs ? { idleMs } : {}) },
+    // A provider on loopback is reachable only when the server itself is a loopback (local) install.
+    allowLoopbackProviders: isLoopback(config.host),
   });
 }
+
+/** How often ended sessions and expired sign-in attempts are removed. */
+const IDENTITY_SWEEP_MS = 10 * 60_000;
 
 export const packageVersion = (): string => {
   try {
@@ -109,7 +123,7 @@ const hostOf = (header: string | undefined): string => {
 export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const { krama, config } = o;
   const operations = new OperationRegistry(krama.ports.events, krama.ports.ids);
-  const identity = o.identity ?? identityFromConfig(krama, config);
+  const identity = o.identity ?? (await identityFromConfig(krama, config));
   const ctx: ApiContext = {
     krama,
     config,
@@ -155,6 +169,14 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   // An open event stream is an in-flight request, and `onClose` waits for those, so streams are ended earlier, in
   // `preClose`; otherwise closing the server would wait for them forever.
   app.addHook('preClose', async () => events.closeAll());
+
+  // Sessions and attempts also end when touched; this removes those nobody comes back for.
+  const sweeper = setInterval(
+    () => void identity.sweep().catch(() => undefined),
+    IDENTITY_SWEEP_MS,
+  );
+  sweeper.unref();
+  app.addHook('onClose', async () => clearInterval(sweeper));
 
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-request-id', req.id);
@@ -213,7 +235,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
       if (!principal) throw unauthenticated();
       return principal;
     }
-    const found = identity.sessionFor(req.headers.cookie);
+    const found = await identity.sessionFor(req.headers.cookie);
     if (!found) throw unauthenticated();
     if (!SAFE_METHODS.has(req.method)) {
       const origin = req.headers.origin;

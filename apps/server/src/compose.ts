@@ -60,6 +60,7 @@ import { EngineAgentRuntime, runtimeEvents } from './agents/runtime-adapter.js';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
 import { migrateLocalStorage, orgStorePath } from './storage.js';
+import { openIdentity, type IdentityStorage } from './identity/storage.js';
 
 /** Job kind of the record that a webhook delivery was seen (see `api/triggers.ts`). */
 export const WEBHOOK_SEEN_KIND = 'webhook.seen';
@@ -121,6 +122,11 @@ export interface KramaOptions {
   };
   /** The address agents use to reach this server's API, when it is not the one it listens on. */
   publicUrl?: string;
+  /**
+   * The key that encrypts identity secrets in the database (`KRAMA_IDENTITY_KEY`). Absent: `<home>/identity.key`, made on
+   * first start. Replicas sharing a database must share it.
+   */
+  identityKey?: Uint8Array;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -144,6 +150,8 @@ export interface Krama {
    */
   engine: Engine;
   ports: Ports;
+  /** People, provider connections, sessions and sign-in attempts, in the database (ADR-0038). */
+  identity: IdentityStorage;
   /** The built-in organisation's recorder, which writes everything said and done in a run to the audit ledger, with secrets masked first. */
   transcript: TranscriptRecorder;
   /** The recorder of every organisation (`transcripts.forOrg(orgId)`), each writing to its own organisation's ledger and blobs. */
@@ -203,6 +211,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     : await openPglite(join(o.home, 'db'));
   const auditDb: OpenedStore | undefined =
     o.auditStorage === 'separate' ? await openPglite(join(o.home, 'audit-db')) : undefined;
+  const identity = openIdentity(db, { home: o.home, key: o.identityKey });
   const clock = o.clock ?? new SystemClock();
   const ids = new UlidIdGenerator();
   // What a server kept before organisations had places of their own is the built-in organisation's: move it there.
@@ -555,6 +564,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     forOrg: (orgId) => engines.forOrg(orgId),
     engine,
     ports,
+    identity,
     transcript,
     transcripts,
     mcp,

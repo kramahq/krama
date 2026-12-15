@@ -5,11 +5,14 @@ import {
   resolveSignIn,
   type IdGenerator,
   type IdentityDirectory,
+  type SessionStorage,
+  type SignInAttemptStorage,
   type SignInRefusal,
   type StoredConnection,
 } from '@kramahq/engine';
 import { importJWK } from 'jose';
 import * as oidc from 'openid-client';
+import { checkProviderUrl, providerFetch } from './egress.js';
 import {
   DEFAULT_SESSION_TIMES,
   SessionStore,
@@ -82,6 +85,17 @@ export interface IdentityServiceOptions {
   ids: IdGenerator;
   session?: Partial<SessionTimes> | undefined;
   now?: () => number;
+  /** Where sessions live. Default: this process's memory (one server, gone on restart); the server uses its database. */
+  sessions?: SessionStorage | undefined;
+  /** Where sign-in attempts live. Default: this process's memory. */
+  attempts?: SignInAttemptStorage | undefined;
+  /**
+   * Let calls to providers reach loopback addresses: only when this server itself runs on loopback (a local install, a
+   * provider on the same machine). Private, link-local and metadata addresses are refused whatever this says.
+   */
+  allowLoopbackProviders?: boolean | undefined;
+  /** The `fetch` provider calls go through. Default: one with the address guard of `egress.ts`. */
+  fetch?: typeof fetch | undefined;
 }
 
 /** The cookies, named for whether they can be `Secure` (then with the `__Host-` prefix, which pins them to this host). */
@@ -106,13 +120,37 @@ export class IdentityService {
     { key: string; config: Promise<oidc.Configuration> }
   >();
   private readonly publicUrl: URL | undefined;
+  private readonly fetch: typeof fetch;
 
   constructor(private readonly o: IdentityServiceOptions) {
     this.directory = o.directory;
     const now = o.now ?? Date.now;
-    this.sessions = new SessionStore({ ...DEFAULT_SESSION_TIMES, ...(o.session ?? {}) }, now);
-    this.attempts = new SignInAttempts(10_000, now);
+    this.sessions = new SessionStore(
+      { ...DEFAULT_SESSION_TIMES, ...(o.session ?? {}) },
+      now,
+      o.sessions,
+    );
+    this.attempts = new SignInAttempts(10_000, now, o.attempts);
     this.publicUrl = o.publicUrl ? new URL(o.publicUrl) : undefined;
+    this.fetch = o.fetch ?? providerFetch({ allowLoopback: !!o.allowLoopbackProviders });
+  }
+
+  /**
+   * Why Krama would refuse to call this issuer, judged from the URL alone (a literal private address, say); `undefined`
+   * when it may try. Names are checked again, address by address, when a call connects.
+   */
+  issuerRefusal(issuer: string): string | undefined {
+    try {
+      checkProviderUrl(issuer, !!this.o.allowLoopbackProviders);
+      return undefined;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+
+  /** Removes ended sessions and expired sign-in attempts. */
+  async sweep(): Promise<{ sessions: number; attempts: number }> {
+    return { sessions: await this.sessions.sweep(), attempts: await this.attempts.sweep() };
   }
 
   /** Cookies are `Secure` unless the app is served over plain http on loopback (local development). */
@@ -214,8 +252,10 @@ export class IdentityService {
       const issuer = new URL(c.issuer);
       // Plain http is accepted only for a provider on this machine (the contract refuses it elsewhere).
       const insecure = issuer.protocol === 'http:' && LOOPBACK.has(issuer.hostname);
+      // Every call to the provider (Discovery, JWKS, token, UserInfo) goes through the address guard.
       return oidc.discovery(issuer, c.clientId, undefined, auth, {
         timeout: 10,
+        [oidc.customFetch]: this.fetch as oidc.CustomFetch,
         ...(insecure ? { execute: [oidc.allowInsecureRequests] } : {}),
       });
     })();
@@ -249,7 +289,7 @@ export class IdentityService {
     const codeVerifier = oidc.randomPKCECodeVerifier();
     const state = oidc.randomState();
     const nonce = oidc.randomNonce();
-    const cookie = this.attempts.start({
+    const cookie = await this.attempts.start({
       connectionId: c.id,
       orgId: c.orgId,
       state,
@@ -283,7 +323,7 @@ export class IdentityService {
     const bad = this.unusable();
     if (bad) throw new SignInError(bad);
     // No attempt (no cookie, a used or an expired one): the answer was not asked for by this browser.
-    const attempt = this.attempts.take(attemptCookie);
+    const attempt = await this.attempts.take(attemptCookie);
     if (!attempt) throw new SignInError('expired');
     const c = await this.directory.connections(attempt.orgId).get(attempt.connectionId);
     if (!c || !c.enabled) throw new SignInError('no_connection');
@@ -356,7 +396,7 @@ export class IdentityService {
     await this.directory.putUser(user);
     await this.directory.setMembership(user.id, c.orgId, outcome.roles);
 
-    const { cookie, session } = this.sessions.create({
+    const { cookie, session } = await this.sessions.create({
       userId: user.id,
       connectionId: c.id,
       orgId: c.orgId,
@@ -368,9 +408,11 @@ export class IdentityService {
   // ---- Sessions -------------------------------------------------------------------
 
   /** The live session named by a request's cookies, with the cookie value. */
-  sessionFor(cookieHeader: string | undefined): { session: Session; cookie: string } | undefined {
+  async sessionFor(
+    cookieHeader: string | undefined,
+  ): Promise<{ session: Session; cookie: string } | undefined> {
     const cookie = parseCookies(cookieHeader).get(this.cookies.session);
-    const session = this.sessions.get(cookie);
+    const session = await this.sessions.get(cookie);
     return session && cookie ? { session, cookie } : undefined;
   }
 
@@ -408,8 +450,8 @@ export class IdentityService {
    * Ends a session. Returns the provider's end-session URL (RP-initiated logout) when it has one, to sign out there too.
    */
   async signOut(cookie: string): Promise<string | undefined> {
-    const session = this.sessions.get(cookie);
-    this.sessions.delete(cookie);
+    const session = await this.sessions.get(cookie);
+    await this.sessions.delete(cookie);
     if (!session) return undefined;
     const c = await this.directory.connections(session.orgId).get(session.connectionId);
     if (!c) return undefined;

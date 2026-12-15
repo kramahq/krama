@@ -155,6 +155,15 @@ export function identityHandlers(o: {
     return { privateKeyJwk: k };
   };
 
+  /** An issuer Krama would never call (a literal private or metadata address) is refused when it is saved. */
+  const callableIssuer = (issuer: string) => {
+    const why = identity.issuerRefusal(issuer);
+    if (why)
+      throw new ApiProblem('validation_failed', 'Krama does not call this issuer', {
+        errors: [{ field: 'issuer', message: why }],
+      });
+  };
+
   const editable = async (orgId: OrgId, id: string | undefined) => {
     const c = await identity.directory.connections(orgId).get(connectionIdParam(id));
     if (!c) throw notFound('Identity connection', id);
@@ -175,7 +184,7 @@ export function identityHandlers(o: {
           ? { authenticated: true, method: 'token', signInAvailable }
           : { authenticated: false, signInAvailable };
       }
-      const found = identity.sessionFor(req.headers['cookie'] as string | undefined);
+      const found = await identity.sessionFor(req.headers['cookie'] as string | undefined);
       if (found && (await identity.principalOf(found.session)))
         return {
           authenticated: true,
@@ -188,7 +197,7 @@ export function identityHandlers(o: {
     },
 
     signOut: async (req, reply): Promise<SignOutResult> => {
-      const found = identity.sessionFor(req.headers['cookie'] as string | undefined);
+      const found = await identity.sessionFor(req.headers['cookie'] as string | undefined);
       reply.header('set-cookie', identity.clearCookie(identity.cookies.session));
       reply.header('cache-control', 'no-store');
       if (!found) return {};
@@ -212,6 +221,7 @@ export function identityHandlers(o: {
 
     createIdentityConnection: async (req) => {
       const b = req.body as z.output<typeof createConnectionBody>;
+      callableIssuer(b.issuer);
       const at = now();
       const c: StoredConnection = {
         id: o.ids.next('idp'),
@@ -238,6 +248,7 @@ export function identityHandlers(o: {
     updateIdentityConnection: async (req) => {
       const held = await editable(req.orgId, req.params['id']);
       const b = req.body as UpdateIdentityConnection;
+      if (b.issuer !== undefined) callableIssuer(b.issuer);
       const clientAuth = b.clientAuth ?? held.clientAuth;
       const next: StoredConnection = {
         ...held,

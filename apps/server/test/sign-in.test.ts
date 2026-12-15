@@ -16,6 +16,7 @@ import { exportJWK, generateKeyPair } from 'jose';
 import Provider, { type Configuration } from 'oidc-provider';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
+import { IdentityService } from '../src/identity/service.js';
 import { DEMO_BACKEND, DEMO_DEFINITIONS, DEMO_PACK } from '../src/demo/pack.js';
 
 const TOKEN = 'test-token-0123456789abcdef';
@@ -38,6 +39,10 @@ const accounts: Record<string, Record<string, unknown>> = {
   dave: { email: 'dave@example.com', email_verified: true, name: 'Dave', groups: ['krama-admins'] },
   eve: { email: 'eve@elsewhere.org', email_verified: true, name: 'Eve', groups: [] },
   unverified: { email: 'una@example.com', email_verified: false, name: 'Una', groups: [] },
+  /** Providers that say nothing about verification: no `email_verified` claim at all. */
+  silent: { email: 'sid@example.com', name: 'Sid', groups: [] },
+  quiet: { email: 'quinn@acme.test', name: 'Quinn', groups: [] },
+  unverifiedAcme: { email: 'uma@acme.test', email_verified: false, name: 'Uma', groups: [] },
 };
 /** Who signs in at the provider's login step. */
 let loginAs = 'ana';
@@ -59,6 +64,8 @@ interface Answer {
 
 class Browser {
   readonly jar = new Map<string, Map<string, string>>();
+  /** The Krama server this browser reaches (default: the one under test); replicas share one address. */
+  via?: FastifyInstance;
 
   private store(host: string, setCookies: string[]) {
     const jar = this.jar.get(host) ?? new Map<string, string>();
@@ -86,7 +93,7 @@ class Browser {
     const url = new URL(href, KRAMA);
     const cookie = this.cookieHeader(url.host);
     if (url.origin === KRAMA) {
-      const res = await app.inject({
+      const res = await (this.via ?? app).inject({
         method: 'GET',
         url: `${url.pathname}${url.search}`,
         headers: { host: '127.0.0.1:4747', ...(cookie ? { cookie } : {}) },
@@ -134,7 +141,7 @@ class Browser {
     payload?: object,
   ) {
     const cookie = this.cookieHeader(new URL(KRAMA).host);
-    return app.inject({
+    return (this.via ?? app).inject({
       method,
       url: `${V1}${path}`,
       headers: {
@@ -312,26 +319,39 @@ beforeAll(async () => {
           privateKeyFile: keyFile,
           allowedDomains: ['acme.test', 'shared.test'],
           defaultRole: 'requester',
+          // Acme's provider does not send email_verified; Acme opts in to trusting it for its own domains.
+          trustUnverifiedEmail: true,
         },
       ],
     }),
   );
 
+  ({ krama, app } = await startKrama());
+}, 60_000);
+
+/** Starts Krama on the test's home (its database, identity file and key), as a server process would. */
+async function startKrama(): Promise<{ krama: Krama; app: FastifyInstance }> {
   const backends = BackendRegistry.withBuiltins();
   backends.register(DEMO_BACKEND, 'user');
-  krama = await createKrama({ home, packs: [DEMO_PACK], definitions: DEMO_DEFINITIONS, backends });
+  const k = await createKrama({
+    home,
+    packs: [DEMO_PACK],
+    definitions: DEMO_DEFINITIONS,
+    backends,
+  });
   const serverConfig = loadConfig({
     argv: ['--home', home, '--token', TOKEN, '--port', '0', '--public-url', KRAMA],
     env: { KRAMA_TEST_LOCAL_SECRET: LOCAL_CLIENT_SECRET },
   });
-  app = await buildApi({
-    krama,
+  const a = await buildApi({
+    krama: k,
     config: serverConfig,
     validateResponses: true,
     autoStartRuns: false,
   });
-  await app.ready();
-}, 60_000);
+  await a.ready();
+  return { krama: k, app: a };
+}
 
 afterAll(async () => {
   await app?.close();
@@ -580,6 +600,26 @@ describe('signing in with an OpenID Connect provider', () => {
       );
     });
 
+    it('an address the provider does not say is verified, unless the connection opts in', async () => {
+      // org_local's connection does not opt in: a provider that sends no email_verified is not taken at its word.
+      await refused(
+        await signIn('silent', `${V1}/orgs/${ORG_LOCAL}/sign-in`),
+        'email_verification_unknown',
+      );
+      // Acme's does, so the same silence lets Quinn in there ...
+      const quinn = await signIn('quiet', `${V1}/orgs/${ORG_ACME}/sign-in`);
+      expect(quinn.end.location).toBe('/');
+      expect((await quinn.browser.api('GET', '/me')).json()).toMatchObject({
+        email: 'quinn@acme.test',
+        orgId: ORG_ACME,
+      });
+      // ... but an address the provider marks unverified is refused even there.
+      await refused(
+        await signIn('unverifiedAcme', `${V1}/orgs/${ORG_ACME}/sign-in`),
+        'email_unverified',
+      );
+    });
+
     it('an address no organisation takes', async () => {
       const flow = await signIn('ana', `${V1}/auth/sign-in?email=ana@nowhere.test`);
       expect(errorOf(flow.end)).toBe('no_connection');
@@ -649,7 +689,16 @@ describe('provider connections through the API', () => {
       credentialSet: true,
       source: 'api',
       enabled: true,
+      trustUnverifiedEmail: false,
     });
+    // The secret is kept encrypted; reading it back through the API still shows only that one is set.
+    expect((await admin('GET', `/identity/connections/${c.id}`)).json()).toMatchObject({
+      credentialSet: true,
+    });
+    const trusting = await admin('PATCH', `/identity/connections/${c.id}`, {
+      trustUnverifiedEmail: true,
+    });
+    expect(trusting.json().trustUnverifiedEmail).toBe(true);
     expect(c.id).toMatch(/^idp_/);
 
     const changed = await admin('PATCH', `/identity/connections/${c.id}`, {
@@ -698,6 +747,25 @@ describe('provider connections through the API', () => {
     expect((await admin('GET', '/identity/connections/idp_acme')).statusCode).toBe(404);
   });
 
+  it('refuses a connection to an issuer Krama would never call', async () => {
+    for (const issuer of [
+      'https://169.254.169.254',
+      'https://10.0.0.1',
+      'https://[fd00:ec2::254]',
+    ]) {
+      const r = await admin('POST', '/identity/connections', {
+        name: 'x',
+        issuer,
+        clientId: 'c',
+        clientAuth: 'client_secret_basic',
+        clientSecret: 'placeholder',
+        allowedDomains: ['example.net'],
+      });
+      expect(r.statusCode, issuer).toBe(422);
+      expect(r.json().errors[0].field).toBe('issuer');
+    }
+  });
+
   it('refuses a connection to a provider over plain http elsewhere than loopback', async () => {
     const r = await admin('POST', '/identity/connections', {
       name: 'x',
@@ -708,5 +776,77 @@ describe('provider connections through the API', () => {
       allowedDomains: ['example.net'],
     });
     expect(r.statusCode).toBe(422);
+  });
+});
+
+/** Restarts and a second server take seconds: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+describe.skipIf(process.env.KRAMA_SLOW_TESTS !== '1')('sessions in the database', () => {
+  it('outlive a restart of the server on the same database', async () => {
+    const { browser } = await signIn('ana', `${V1}/auth/sign-in?email=ana@example.com`);
+    const before = (await browser.api('GET', '/me')).json();
+    expect(before.email).toBe('ana@example.com');
+    const csrf = await csrfOf(browser);
+
+    // The server stops and starts again on the same home (database, identity file, key).
+    await app.close();
+    await krama.close();
+    ({ krama, app } = await startKrama());
+
+    const me = await browser.api('GET', '/me');
+    expect(me.statusCode).toBe(200);
+    expect(me.json()).toMatchObject({ id: before.id, orgId: ORG_LOCAL, roles: ['viewer'] });
+    // The CSRF token is the same (it is derived from the cookie), and signing out still reaches the provider with the
+    // ID token, which was kept encrypted.
+    expect(await csrfOf(browser)).toBe(csrf);
+    const out = await browser.api('POST', '/auth/sign-out', { 'x-krama-csrf': csrf });
+    expect(new URL(out.json().redirectTo).searchParams.get('id_token_hint')).toMatch(/^eyJ/);
+    expect((await browser.api('GET', '/me')).statusCode).toBe(401);
+  });
+
+  it('are shared by two servers on one database: begun on one, finished and ended on the other', async () => {
+    // A second replica: its own identity service (its own caches, nothing shared in memory) over the same database.
+    const replica = await buildApi({
+      krama,
+      config: loadConfig({
+        argv: ['--home', home, '--token', TOKEN, '--port', '0', '--public-url', KRAMA],
+        env: { KRAMA_TEST_LOCAL_SECRET: LOCAL_CLIENT_SECRET },
+      }),
+      validateResponses: true,
+      autoStartRuns: false,
+      identity: new IdentityService({
+        directory: krama.identity.directory,
+        sessions: krama.identity.sessions,
+        attempts: krama.identity.attempts,
+        publicUrl: KRAMA,
+        ids: krama.ports.ids,
+        allowLoopbackProviders: true,
+      }),
+    });
+    await replica.ready();
+    try {
+      loginAs = 'ana';
+      const browser = new Browser();
+      // Sign-in starts on the first server ...
+      const first = await browser.get(`${V1}/auth/sign-in?email=ana@example.com`);
+      expect(first.status).toBe(303);
+      const back = await browser.throughProvider(new URL(first.location!, KRAMA).href);
+      // ... and the provider's answer arrives at the second.
+      browser.via = replica;
+      const end = await browser.get(back);
+      expect(end.location).toBe('/');
+      expect((await browser.api('GET', '/me')).statusCode).toBe(200);
+      browser.via = app;
+      expect((await browser.api('GET', '/me')).json().email).toBe('ana@example.com');
+      // Signing out on one ends the session on both.
+      browser.via = replica;
+      const csrf = await csrfOf(browser);
+      expect(
+        (await browser.api('POST', '/auth/sign-out', { 'x-krama-csrf': csrf })).statusCode,
+      ).toBe(200);
+      browser.via = app;
+      expect((await browser.api('GET', '/me')).statusCode).toBe(401);
+    } finally {
+      await replica.close();
+    }
   });
 });
