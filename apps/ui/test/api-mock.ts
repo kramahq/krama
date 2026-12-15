@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { capabilities, decision, me, packs, projects, run } from './fixtures';
+import { capabilities, decision, me, packs, projects, run, schedule } from './fixtures';
 
 type Fn = ReturnType<typeof vi.fn>;
 const page = <T>(items: T[]) => ({ items, total: items.length });
@@ -68,6 +68,21 @@ export function resetApi(): void {
       rollbackAgentDefinition: vi.fn(),
       uninstallAgentDefinition: vi.fn(),
       getOperation: vi.fn(),
+      listSchedules: vi.fn().mockResolvedValue(page([schedule()])),
+      getSchedule: vi
+        .fn()
+        .mockImplementation(async ({ params }: { params: { id: string } }) =>
+          schedule({ id: params.id as never }),
+        ),
+      createSchedule: vi.fn().mockResolvedValue(schedule({ id: 'sch_new', name: 'Created' })),
+      pauseSchedule: vi.fn().mockResolvedValue(schedule({ status: 'paused' })),
+      resumeSchedule: vi.fn().mockResolvedValue(schedule()),
+      fireSchedule: vi.fn().mockResolvedValue(run({ id: 'run_fired' })),
+      deleteSchedule: vi.fn().mockResolvedValue(undefined),
+      listScheduleRuns: vi.fn().mockResolvedValue(page([])),
+      previewSchedule: vi.fn().mockResolvedValue({
+        fireTimes: [1, 2, 3].map((d) => new Date(Date.now() + d * 86_400_000).toISOString()),
+      }),
     },
     events: vi
       .fn()

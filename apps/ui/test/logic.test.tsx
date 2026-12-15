@@ -144,8 +144,14 @@ describe('live events', () => {
     expect(spy.mock.calls.map((c) => (c[0] as { queryKey: unknown[] }).queryKey[0])).toEqual([
       'runs',
       'run',
+      'schedules',
       'decisions',
       'run-decisions',
+    ]);
+    spy.mockClear();
+    invalidateFor(qc, env('schedule.fired', {}));
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: unknown[] }).queryKey[0])).toEqual([
+      'schedules',
     ]);
     spy.mockClear();
     invalidateFor(qc, env('agent.spawned', {}));

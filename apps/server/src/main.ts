@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { ConfigError } from './api/config.js';
 import { PolicyError } from './api/policy.js';
+import { accessLines } from './api/ui.js';
 import { serve } from './serve.js';
 
 try {
@@ -15,6 +16,16 @@ try {
       ? `Packs: ${packs.map((p) => p.id).join(', ')}`
       : 'Packs: none (install one, or start with --pack <dir>)',
   );
+  for (const l of accessLines({
+    url: s.url,
+    host: s.config.host,
+    home: s.config.home,
+    token: s.config.token,
+    uiServed: s.uiServed,
+    isTTY: process.stdout.isTTY === true,
+    printLink: s.config.printLink,
+  }))
+    console.log(l);
   console.log(`Recovery after a restart: ${s.config.recovery}`);
   console.log(`Policy: ${s.config.policySources.join(' < ')}`);
   if (s.config.tokenGenerated)

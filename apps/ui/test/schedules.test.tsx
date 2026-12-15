@@ -1,0 +1,380 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ApiError } from '@kramahq/sdk';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { browserZone } from '@/lib/schedule';
+import { apiMock, resetApi } from './api-mock';
+import { capabilities, inFuture, run, schedule } from './fixtures';
+import { renderApp } from './render';
+
+vi.mock('@/api/client', async () => {
+  const m = await import('./api-mock');
+  return { api: m.apiMock, API_BASE: '/api/v1' };
+});
+
+type Spies = Record<string, ReturnType<typeof vi.fn>>;
+const calls = () => apiMock.api as Spies;
+const page = <T,>(items: T[]) => ({ items, total: items.length });
+const problem = (status: number, errors?: { field: string; message: string }[]) =>
+  new ApiError('The body is not valid', status, {
+    type: 'x',
+    title: 'Invalid',
+    status,
+    code: status === 422 ? 'validation_failed' : 'conflict',
+    ...(errors ? { errors } : {}),
+  });
+
+beforeEach(() => {
+  resetApi();
+  localStorage.clear();
+});
+
+const several = [
+  schedule({ id: 'sch_a', name: 'Active one' }),
+  schedule({
+    id: 'sch_b',
+    name: 'Paused one',
+    status: 'paused',
+    nextFireAt: undefined as never,
+    trigger: { type: 'interval', everySeconds: 900 },
+  }),
+  schedule({
+    id: 'sch_c',
+    name: 'Proposed one',
+    status: 'proposed',
+    nextFireAt: undefined as never,
+    lastRun: undefined as never,
+    trigger: { type: 'webhook', url: '/api/v1/triggers/webhooks/sch_c', secretRef: 'hook' },
+  }),
+  schedule({ id: 'sch_d', name: 'Broken one', status: 'error', nextFireAt: undefined as never }),
+  schedule({
+    id: 'sch_e',
+    name: 'Spent one',
+    status: 'budget_exhausted',
+    nextFireAt: undefined as never,
+    trigger: { type: 'once', at: inFuture(600) },
+  }),
+];
+const rowOf = (name: string) => screen.getByText(name).closest('li')!;
+
+describe('Schedules list', () => {
+  beforeEach(() => calls().listSchedules!.mockResolvedValue(page(several)));
+
+  it('shows each status in words, the trigger in plain words, and when it runs next', async () => {
+    renderApp('/schedules');
+    await screen.findByText('Active one');
+    expect(within(rowOf('Active one')).getByText('Active')).toBeTruthy();
+    expect(within(rowOf('Active one')).getByText('Cron 0 9 * * 1-5 · Europe/London')).toBeTruthy();
+    expect(within(rowOf('Active one')).getByText(/Next run in \d+ hr/)).toBeTruthy();
+    expect(await within(rowOf('Active one')).findByText(/^AI-DLC · payments/)).toBeTruthy();
+    expect(within(rowOf('Active one')).getByRole('link', { name: /Completed/ })).toBeTruthy();
+    expect(within(rowOf('Paused one')).getByText('Paused')).toBeTruthy();
+    expect(within(rowOf('Paused one')).getByText('every 15 min')).toBeTruthy();
+    expect(within(rowOf('Proposed one')).getByText('Proposed')).toBeTruthy();
+    expect(within(rowOf('Proposed one')).getByText('Webhook')).toBeTruthy();
+    expect(within(rowOf('Proposed one')).getByText('Not run yet')).toBeTruthy();
+    expect(within(rowOf('Broken one')).getByText('Error')).toBeTruthy();
+    expect(within(rowOf('Spent one')).getByText('Budget used up')).toBeTruthy();
+    expect(within(rowOf('Spent one')).getByText(/^once at /)).toBeTruthy();
+  });
+
+  it('filters by status, with counts', async () => {
+    const user = userEvent.setup();
+    renderApp('/schedules');
+    await screen.findByText('Active one');
+    expect(screen.getByRole('radio', { name: /Needs attention\s*2/ })).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: /^Paused/ }));
+    await waitFor(() => expect(screen.queryByText('Active one')).toBeNull());
+    expect(screen.getByText('Paused one')).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: /Needs attention/ }));
+    expect(await screen.findByText('Broken one')).toBeTruthy();
+    expect(screen.getByText('Spent one')).toBeTruthy();
+  });
+
+  it('pauses an active schedule, resumes a paused one, and runs one now', async () => {
+    const user = userEvent.setup();
+    renderApp('/schedules');
+    await screen.findByText('Active one');
+    await user.click(screen.getByRole('button', { name: 'Pause: Active one' }));
+    await waitFor(() =>
+      expect(calls().pauseSchedule).toHaveBeenCalledWith({ params: { id: 'sch_a' } }),
+    );
+    expect(await screen.findByText('Schedule paused')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Resume: Paused one' }));
+    await waitFor(() =>
+      expect(calls().resumeSchedule).toHaveBeenCalledWith({ params: { id: 'sch_b' } }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Run now: Active one' }));
+    await waitFor(() =>
+      expect(calls().fireSchedule).toHaveBeenCalledWith({ params: { id: 'sch_a' } }),
+    );
+    expect(await screen.findByText('Run started')).toBeTruthy();
+    // A schedule that is neither active nor proposed is resumed, not paused.
+    expect(screen.queryByRole('button', { name: 'Pause: Paused one' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Resume: Broken one' })).toBeTruthy();
+  });
+
+  it('says why a run could not start', async () => {
+    const user = userEvent.setup();
+    calls().fireSchedule!.mockRejectedValue(problem(409));
+    renderApp('/schedules');
+    await user.click(await screen.findByRole('button', { name: 'Run now: Active one' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not start a run');
+  });
+
+  it('asks before deleting, and deletes only when confirmed', async () => {
+    const user = userEvent.setup();
+    renderApp('/schedules');
+    await user.click(await screen.findByRole('button', { name: 'Delete: Active one' }));
+    expect(calls().deleteSchedule).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByRole('button', { name: 'Delete: Active one' })).toBeTruthy();
+    expect(calls().deleteSchedule).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Delete: Active one' }));
+    await user.click(screen.getByRole('button', { name: 'Delete schedule' }));
+    await waitFor(() =>
+      expect(calls().deleteSchedule).toHaveBeenCalledWith({ params: { id: 'sch_a' } }),
+    );
+    expect(await screen.findByText('Schedule deleted')).toBeTruthy();
+  });
+
+  it('says a proposed schedule waits in the Inbox, and offers no Run now, Pause or Resume', async () => {
+    renderApp('/schedules');
+    await screen.findByText('Proposed one');
+    const row = rowOf('Proposed one');
+    expect(within(row).getByText('Waiting for your confirmation in the Inbox.')).toBeTruthy();
+    expect(within(row).getByRole('link', { name: 'Open the Inbox' }).getAttribute('href')).toBe(
+      '/inbox',
+    );
+    expect(within(row).queryByRole('button', { name: /Run now/ })).toBeNull();
+    expect(within(row).queryByRole('button', { name: /Pause|Resume/ })).toBeNull();
+    expect(within(row).getByRole('button', { name: 'Delete: Proposed one' })).toBeTruthy();
+  });
+
+  it('has an empty state with a way to start', async () => {
+    calls().listSchedules!.mockResolvedValue(page([]));
+    renderApp('/schedules');
+    expect(await screen.findByText('No schedules yet')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create your first schedule' })).toBeTruthy();
+  });
+});
+
+describe('Schedule detail', () => {
+  it('shows the fields, policies, budget, instructions and the runs it started', async () => {
+    calls().listScheduleRuns!.mockResolvedValue(
+      page([run({ id: 'run_9', title: 'Dependency run', status: 'completed' })]),
+    );
+    renderApp('/schedules/sch_1');
+    expect(await screen.findByRole('heading', { name: 'Nightly check' })).toBeTruthy();
+    expect(screen.getByText('Check the dependencies')).toBeTruthy();
+    expect(screen.getByText('Skip it while the last run is still going')).toBeTruthy();
+    expect(screen.getByText('Run once when the server is back')).toBeTruthy();
+    expect(screen.getByText('$5.00')).toBeTruthy();
+    const link = await screen.findByRole('link', { name: /Dependency run/ });
+    expect(link.getAttribute('href')).toBe('/runs/run_9');
+    expect(calls().listScheduleRuns).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { id: 'sch_1' } }),
+    );
+    expect(screen.queryByText('Webhook')).toBeNull();
+  });
+
+  it('says when it has started nothing yet', async () => {
+    renderApp('/schedules/sch_1');
+    expect(await screen.findByText('This schedule has not started a run yet.')).toBeTruthy();
+  });
+
+  it('explains how to call a webhook, by name of secret and headers, and shows no secret', async () => {
+    calls().getSchedule!.mockResolvedValue(
+      schedule({
+        id: 'sch_w',
+        name: 'On push',
+        trigger: {
+          type: 'webhook',
+          url: '/api/v1/triggers/webhooks/sch_w',
+          secretRef: 'github-hook',
+        },
+        nextFireAt: undefined as never,
+      }),
+    );
+    renderApp('/schedules/sch_w');
+    expect(await screen.findByText('/api/v1/triggers/webhooks/sch_w')).toBeTruthy();
+    expect(screen.getByText('github-hook')).toBeTruthy();
+    expect(screen.getByText('x-krama-signature')).toBeTruthy();
+    expect(screen.getByText('x-krama-timestamp')).toBeTruthy();
+    expect(screen.getByText(/value is never shown here/)).toBeTruthy();
+  });
+
+  it('deletes from the detail page and goes back to the list', async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp('/schedules/sch_1');
+    await user.click(await screen.findByRole('button', { name: 'Delete: Nightly check' }));
+    await user.click(screen.getByRole('button', { name: 'Delete schedule' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/schedules'));
+  });
+
+  it('shows a proposed schedule’s note and not its Run now', async () => {
+    calls().getSchedule!.mockResolvedValue(
+      schedule({ status: 'proposed', nextFireAt: undefined as never }),
+    );
+    renderApp('/schedules/sch_1');
+    expect(await screen.findByText('Waiting for your confirmation in the Inbox.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Run now/ })).toBeNull();
+  });
+});
+
+describe('New schedule', () => {
+  async function fillBasics(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(await screen.findByLabelText('Name'), 'Weekday report');
+    await user.type(screen.getByLabelText('What should the team do?'), 'Summarise yesterday');
+    await user.type(screen.getByLabelText('Budget per run (USD)'), '5');
+  }
+
+  it('creates a cron schedule, previews its next times, and opens it', async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp('/schedules/new');
+    await fillBasics(user);
+    const create = screen.getByRole('button', { name: 'Create schedule' }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true); // no trigger yet
+    await user.type(screen.getByLabelText('Cron expression'), '0 9 * * 1-5');
+    expect((screen.getByLabelText('Time zone') as HTMLInputElement).value).toBe(browserZone());
+
+    const times = await screen.findByRole('list', { name: 'Next fire times' });
+    expect(within(times).getAllByRole('listitem')).toHaveLength(3);
+    await waitFor(() =>
+      expect(calls().previewSchedule).toHaveBeenLastCalledWith({
+        body: {
+          trigger: { type: 'cron', expression: '0 9 * * 1-5', timezone: browserZone() },
+          count: 5,
+        },
+      }),
+    );
+    // Typing letter by letter did not ask once per letter.
+    expect(calls().previewSchedule!.mock.calls.length).toBeLessThan(4);
+
+    expect(create.disabled).toBe(false);
+    await user.click(create);
+    await waitFor(() =>
+      expect(calls().createSchedule).toHaveBeenCalledWith({
+        body: {
+          name: 'Weekday report',
+          pack: { id: 'pack_a', pin: 'latest' },
+          trigger: { type: 'cron', expression: '0 9 * * 1-5', timezone: browserZone() },
+          input: { text: 'Summarise yesterday' },
+          policies: { overlap: 'skip', missedFire: 'catch_up', maxConcurrent: 1 },
+          budget: { perRun: { amount: 5, currency: 'USD' } },
+        },
+      }),
+    );
+    expect(await screen.findByText('Schedule created')).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/schedules/sch_new'));
+  });
+
+  it('sends the chosen pack, policies and an interval in seconds', async () => {
+    const user = userEvent.setup();
+    renderApp('/schedules/new');
+    await fillBasics(user);
+    await user.selectOptions(screen.getByLabelText('Pack'), 'pack_b');
+    await user.selectOptions(screen.getByLabelText('If the last run is still going'), 'allow');
+    await user.selectOptions(screen.getByLabelText('If fires were missed'), 'drop');
+    await user.click(screen.getByRole('radio', { name: 'Interval' }));
+    await user.selectOptions(screen.getByLabelText('Unit'), 'hr');
+    await user.clear(screen.getByLabelText('Every'));
+    await user.type(screen.getByLabelText('Every'), '2');
+    await user.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(calls().createSchedule).toHaveBeenCalled());
+    const body = calls().createSchedule!.mock.calls[0]![0].body;
+    expect(body.pack).toEqual({ id: 'pack_b', pin: 'latest' });
+    expect(body.trigger).toEqual({ type: 'interval', everySeconds: 7200 });
+    expect(body.policies).toEqual({ overlap: 'allow', missedFire: 'drop', maxConcurrent: 1 });
+  });
+
+  it('takes a webhook by the name of its secret, and previews nothing for it', async () => {
+    const user = userEvent.setup();
+    renderApp('/schedules/new');
+    await fillBasics(user);
+    await user.click(screen.getByRole('radio', { name: 'Webhook' }));
+    expect(screen.getByText(/A webhook has no fire times/)).toBeTruthy();
+    await user.type(screen.getByLabelText('Secret name'), 'github-hook');
+    await user.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(calls().createSchedule).toHaveBeenCalled());
+    expect(calls().createSchedule!.mock.calls[0]![0].body.trigger).toEqual({
+      type: 'webhook',
+      url: '',
+      secretRef: 'github-hook',
+    });
+    expect(calls().previewSchedule).not.toHaveBeenCalled();
+  });
+
+  it('shows what the server refused next to the field it is about', async () => {
+    const user = userEvent.setup();
+    calls().createSchedule!.mockRejectedValue(
+      problem(422, [{ field: 'trigger.expression', message: 'Not a valid cron expression' }]),
+    );
+    renderApp('/schedules/new');
+    await fillBasics(user);
+    await user.type(screen.getByLabelText('Cron expression'), '99 * * * *');
+    await user.click(screen.getByRole('button', { name: 'Create schedule' }));
+    const message = await screen.findByText('Not a valid cron expression');
+    const field = screen.getByLabelText('Cron expression');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(field.getAttribute('aria-describedby')).toBe(message.id);
+    expect(screen.getByText('Could not create the schedule')).toBeTruthy();
+    // Typing in the field takes its message away.
+    await user.type(field, '1');
+    await waitFor(() => expect(screen.queryByText('Not a valid cron expression')).toBeNull());
+  });
+
+  it('shows the preview’s validation error under the trigger fields', async () => {
+    const user = userEvent.setup();
+    calls().previewSchedule!.mockRejectedValue(
+      problem(422, [{ field: 'trigger', message: 'The cron expression has 3 fields, not 5' }]),
+    );
+    renderApp('/schedules/new');
+    await user.type(await screen.findByLabelText('Cron expression'), '* * *');
+    expect(await screen.findByText('The cron expression has 3 fields, not 5')).toBeTruthy();
+  });
+
+  it('offers only the trigger types this server can start', async () => {
+    (apiMock.capabilities as ReturnType<typeof vi.fn>).mockResolvedValue(
+      capabilities({ schedules: { enabled: true, triggers: ['cron', 'once'] } as never }),
+    );
+    renderApp('/schedules/new');
+    await screen.findByRole('radio', { name: 'Cron' });
+    await waitFor(() => expect(screen.queryByRole('radio', { name: 'Webhook' })).toBeNull());
+    expect(screen.queryByRole('radio', { name: 'Interval' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Once' })).toBeTruthy();
+  });
+});
+
+describe('the menu', () => {
+  it('shows only screens that are built, and keeps the routes of the others', async () => {
+    renderApp('/runs');
+    await screen.findByRole('link', { name: 'Schedules' });
+    for (const name of ['Memory', 'Studio', 'Fleet', 'Governance'])
+      expect(screen.queryByRole('link', { name })).toBeNull();
+    for (const name of ['Inbox', 'Runs', 'Packs', 'Agents'])
+      expect(screen.getByRole('link', { name: new RegExp(name) })).toBeTruthy();
+  });
+
+  it('still opens an unbuilt screen by its address', async () => {
+    renderApp('/fleet');
+    expect(await screen.findByText('Not built in this preview yet')).toBeTruthy();
+  });
+});
+
+describe('a sleeping run', () => {
+  it('says when it wakes, and why', async () => {
+    (apiMock.runs as Spies).get!.mockResolvedValue(
+      run({
+        status: 'waiting',
+        wake: { at: inFuture(90), note: 'Waiting for the nightly build', count: 1 },
+      }),
+    );
+    renderApp('/runs/run_1');
+    expect(await screen.findByText(/This run is sleeping and wakes in/)).toBeTruthy();
+    expect(screen.getByText(/Waiting for the nightly build\./)).toBeTruthy();
+  });
+});

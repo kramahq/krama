@@ -178,7 +178,8 @@ export function NewRunPage() {
               </div>
             )}
           </fieldset>
-          {pack && (
+          {/* A pack that declares no inputs needs only the request text: no empty JSON box. */}
+          {pack && Object.keys(pack.inputsSchema ?? {}).length > 0 && (
             <PackInputs
               model={model}
               draft={draft}

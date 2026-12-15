@@ -46,6 +46,10 @@ export interface Io {
   /** Starts the server for `krama serve`. */
   serve?: (input: Parameters<typeof serve>[0]) => Promise<RunningServer>;
   /** Resolves when `krama serve` should stop (default: Ctrl-C or SIGTERM). */
+  /** Whether the output is a terminal (decides if `krama serve` prints the sign-in link with the token). */
+  isTTY?: boolean;
+  /** Where the built web app is, when no flag or variable says (default: looked up next to the CLI's code). */
+  uiDir?: string | undefined;
   untilStopped?: () => Promise<void>;
 }
 

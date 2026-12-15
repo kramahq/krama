@@ -4,6 +4,7 @@ import {
   ChevronsUpDown,
   FolderKanban,
   Laptop,
+  LogOut,
   Menu,
   Moon,
   Plus,
@@ -11,11 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { signOut } from '@/api/auth';
 import { useLiveStatus } from '@/api/live';
 import { useCapabilities, useDecisions, useMe } from '@/api/queries';
 import { Button } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
-import { NAV } from './nav';
+import { NAV, visibleItems } from './nav';
 import { PopoverPanel, usePopover } from './popover';
 import { ALL_PROJECTS, useProject } from './project';
 import { useTheme, type ThemeChoice } from './theme';
@@ -113,7 +115,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
       className="flex flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 scroll-thin"
     >
       {NAV.map((g) => {
-        const items = g.items.filter((i) => i.show(caps.data));
+        const items = visibleItems(g, caps.data);
         if (items.length === 0) return null;
         return (
           <div key={g.label} className="flex flex-col gap-0.5">
@@ -195,6 +197,15 @@ function Footer() {
           {me.data?.name.slice(0, 1) ?? '·'}
         </span>
         <span className="min-w-0 flex-1 truncate text-sm">{me.data?.name ?? 'Signing in…'}</span>
+        <button
+          type="button"
+          aria-label="Sign out"
+          title="Sign out"
+          onClick={signOut}
+          className="grid size-7 shrink-0 place-items-center rounded-md text-ink3 hover:bg-hover hover:text-ink"
+        >
+          <LogOut className="size-4" aria-hidden />
+        </button>
         <div
           role="radiogroup"
           aria-label="Theme"

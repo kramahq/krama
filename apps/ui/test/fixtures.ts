@@ -1,4 +1,4 @@
-import type { Capabilities, Decision, Me, Pack, Project, Run } from '@kramahq/contract';
+import type { Capabilities, Decision, Me, Pack, Project, Run, Schedule } from '@kramahq/contract';
 
 const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
@@ -22,7 +22,7 @@ export const capabilities = (over: Partial<Capabilities['features']> = {}): Capa
       decisions: true,
       packs: true,
       memory: { enabled: true, scopes: ['project'], export: [], gitSync: false },
-      schedules: { enabled: true, triggers: ['cron'] },
+      schedules: { enabled: true, triggers: ['cron', 'interval', 'once', 'webhook'] },
       builder: true,
       multiProject: true,
       eventReplay: true,
@@ -160,6 +160,25 @@ export const decision = (over: Partial<Omit<Decision, 'id'>> & { id?: string } =
     links: {},
     ...over,
   }) as unknown as Decision;
+
+export const schedule = (over: Partial<Schedule> = {}): Schedule =>
+  ({
+    id: 'sch_1',
+    name: 'Nightly check',
+    pack: { id: 'pack_a', pin: 'latest' },
+    projectId: 'proj_pay',
+    trigger: { type: 'cron', expression: '0 9 * * 1-5', timezone: 'Europe/London' },
+    input: { text: 'Check the dependencies' },
+    policies: { overlap: 'skip', missedFire: 'catch_up', maxConcurrent: 1 },
+    budget: { perRun: { amount: 5, currency: 'USD' } },
+    status: 'active',
+    nextFireAt: later(90),
+    lastRun: { runId: 'run_1', status: 'completed', at: at(60) },
+    owner: { type: 'user', id: 'u_priya', name: 'Priya' },
+    createdAt: at(1000),
+    links: {},
+    ...over,
+  }) as unknown as Schedule;
 
 export const inFuture = later;
 export const ago = at;

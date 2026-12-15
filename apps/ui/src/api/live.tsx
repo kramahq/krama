@@ -37,6 +37,10 @@ export function invalidateFor(qc: QueryClient, e: EventEnvelope): void {
     void qc.invalidateQueries({ queryKey: ['runs'] });
     if (e.runId) void qc.invalidateQueries({ queryKey: keys.run(e.runId) });
   }
+  // A schedule changes by itself (it fires, pauses after running once), and a run it started changes its last run.
+  if (t.startsWith('schedule.') || t.startsWith('run.')) {
+    void qc.invalidateQueries({ queryKey: keys.schedules });
+  }
   if (t.startsWith('decision.') || t.startsWith('run.')) {
     void qc.invalidateQueries({ queryKey: ['decisions'] });
     void qc.invalidateQueries({ queryKey: ['run-decisions'] });
@@ -103,6 +107,11 @@ export function activityFromEvent(e: EventEnvelope): ActivityItem | undefined {
     ...(typeof d.toolName === 'string' ? { toolName: d.toolName } : {}),
     ...(typeof d.isError === 'boolean' ? { isError: d.isError } : {}),
     ...(typeof d.durationMs === 'number' ? { durationMs: d.durationMs } : {}),
+    // The same `data` the activity list carries (tool, server and agent lifecycle live in `raw`), so the Live view reads a
+    // row that arrived by the stream exactly as one that was fetched.
+    ...(d.raw !== undefined
+      ? { data: { ...(d.channel !== undefined ? { channel: d.channel } : {}), raw: d.raw } }
+      : {}),
   };
 }
 
@@ -113,6 +122,9 @@ export function activityFromEvent(e: EventEnvelope): ActivityItem | undefined {
 export function useActivity(runId: string): {
   items: ActivityItem[];
   loading: boolean;
+  /** Set when the first load failed; `retry` asks again. */
+  error: Error | null;
+  retry: () => void;
   status: StreamStatus;
   reason?: string | undefined;
 } {
@@ -146,5 +158,11 @@ export function useActivity(runId: string): {
   }, [qc, runId, key]);
 
   const items = useMemo(() => snapshot.data?.items ?? [], [snapshot.data]);
-  return { items, loading: snapshot.isLoading, ...conn };
+  return {
+    items,
+    loading: snapshot.isLoading,
+    error: snapshot.error,
+    retry: () => void snapshot.refetch(),
+    ...conn,
+  };
 }

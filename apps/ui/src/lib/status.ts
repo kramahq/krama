@@ -1,4 +1,4 @@
-import type { DecisionKind, Run } from '@kramahq/contract';
+import type { DecisionKind, Run, Schedule } from '@kramahq/contract';
 
 export type Tone = 'neutral' | 'ok' | 'warn' | 'bad' | 'info';
 
@@ -38,3 +38,12 @@ export const KIND_ORDER: DecisionKind[] = [
   'memory',
   'publish',
 ];
+
+/** What a schedule's status means to a person. `proposed` is the one that needs them. */
+export const SCHEDULE_STATUS: Record<Schedule['status'], { label: string; tone: Tone }> = {
+  active: { label: 'Active', tone: 'ok' },
+  paused: { label: 'Paused', tone: 'neutral' },
+  proposed: { label: 'Proposed', tone: 'warn' },
+  error: { label: 'Error', tone: 'bad' },
+  budget_exhausted: { label: 'Budget used up', tone: 'bad' },
+};

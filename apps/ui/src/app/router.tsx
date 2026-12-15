@@ -9,10 +9,12 @@ import {
 import { InboxPage } from '@/pages/inbox';
 import { NewRunPage } from '@/pages/new-run';
 import { NotFound, RouteError } from '@/pages/errors';
+import { NewSchedulePage } from '@/pages/new-schedule';
 import { Placeholder } from '@/pages/placeholder';
 import { RunDetailPage, type RunTab } from '@/pages/run-detail';
 import { RunsPage } from '@/pages/runs';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
+import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { Shell } from './shell';
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -109,6 +111,23 @@ const agentDetailRoute = createRoute({
   component: AgentDetailPage,
 });
 
+export const schedulesRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/schedules',
+  component: SchedulesPage,
+  validateSearch: (s: Record<string, unknown>): { view?: string } => given('view', s.view),
+});
+const newScheduleRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/schedules/new',
+  component: NewSchedulePage,
+});
+const scheduleRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/schedules/$scheduleId',
+  component: ScheduleDetailPage,
+});
+
 const tree = root.addChildren([
   index,
   inboxRoute,
@@ -119,6 +138,9 @@ const tree = root.addChildren([
   packDetailRoute,
   agentsRoute,
   agentDetailRoute,
+  schedulesRoute,
+  newScheduleRoute,
+  scheduleRoute,
   later(
     '/memory',
     'Memory',
@@ -139,13 +161,6 @@ const tree = root.addChildren([
     'The agents that are running, and how each backend is doing',
     'U5',
     'Instances, backend load, health and cost where reported, and the playground.',
-  ),
-  later(
-    '/schedules',
-    'Schedules',
-    'Runs that start on their own',
-    'U5',
-    'Cron and one-shot schedules, enable and disable.',
   ),
   later(
     '/governance',
