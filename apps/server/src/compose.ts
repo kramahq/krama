@@ -262,6 +262,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     },
     endpoints: () => listening,
     events: (e) => db.events.forOrg(ORG_LOCAL).append(e),
+    // The built-in organisation's store is the environment; another organisation has none until M13.4c.
+    secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),
+    maskSecret: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const runtime = runners.runtime;

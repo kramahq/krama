@@ -8,6 +8,7 @@ import {
   checkBackend,
   extractOptions,
   validateOptions,
+  backendAuth,
   backendDescriptor,
   type BackendDescriptor,
   type Prober,
@@ -574,5 +575,49 @@ describe('scaffold from a wrapper schema', () => {
     expect(byKey.apiToken?.secret).toBe(true);
     expect(byKey.dangerouslySkipChecks?.risk).toBe('high');
     expect(byKey.dirs?.type).toBe('string[]');
+  });
+});
+
+describe('credential modes of the built-in backends', () => {
+  const reg = BackendRegistry.withBuiltins();
+  const modes = (id: string) => reg.get(id)!.auth!.modes.map((m) => m.mode);
+
+  it('declares modes for every built-in backend, with a default among them', () => {
+    for (const d of reg.list()) {
+      expect(d.auth, d.id).toBeDefined();
+      expect(modes(d.id), d.id).toContain(d.auth!.default);
+    }
+  });
+
+  it('names the environment each key mode needs', () => {
+    const env = (id: string, mode: string) =>
+      reg.get(id)!.auth!.modes.find((m) => m.mode === mode)?.env;
+    expect(env('a2a-claude', 'apiKey')).toEqual(['ANTHROPIC_API_KEY']);
+    expect(env('a2a-codex', 'apiKey')).toEqual(['OPENAI_API_KEY']);
+    expect(env('a2a-antigravity', 'apiKey')).toEqual(['GEMINI_API_KEY']);
+    expect(env('a2a-antigravity', 'cloudCredential')).toEqual(['GOOGLE_APPLICATION_CREDENTIALS']);
+  });
+
+  it("a local install works with no configuration: the default is the backend's own login", () => {
+    for (const id of ['a2a-claude', 'a2a-codex', 'a2a-copilot', 'a2a-opencode'])
+      expect(reg.get(id)!.auth!.default, id).toBe('subscriptionLogin');
+  });
+
+  it('every variable a mode names that the descriptor lists is a secret', () => {
+    for (const d of reg.list())
+      for (const m of d.auth!.modes)
+        for (const name of m.env) {
+          const listed = d.env.find((e) => e.name === name);
+          if (listed && m.mode !== 'subscriptionLogin')
+            expect(listed.secret || m.mode === 'cloudCredential', `${d.id} ${name}`).toBe(true);
+        }
+  });
+
+  it('refuses a default that the backend does not list', () => {
+    const bad = {
+      default: 'apiKey',
+      modes: [{ mode: 'subscriptionLogin', description: 'x' }],
+    };
+    expect(backendAuth.safeParse(bad).success).toBe(false);
   });
 });

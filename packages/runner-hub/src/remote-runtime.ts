@@ -1,5 +1,11 @@
-import type { Agent } from '@kramahq/contract';
-import type { AgentFilter, AgentRef, AgentRuntime, SpawnSpec } from '@kramahq/engine';
+import type { Agent, BackendAuth } from '@kramahq/contract';
+import {
+  assertCredentialPlacement,
+  type AgentFilter,
+  type AgentRef,
+  type AgentRuntime,
+  type SpawnSpec,
+} from '@kramahq/engine';
 import { ControlRequestError } from '@kramahq/runner-link';
 import type { RunnerAgent as ProtocolAgent } from '@kramahq/runner-protocol';
 import { agentAddress, hubTransport, type HubTransport } from './a2a.js';
@@ -26,6 +32,11 @@ export interface RemoteAgentRuntimeOptions {
    * in-process runner).
    */
   place?: (spec: SpawnSpec, runners: RunnerInfo[]) => string | undefined;
+  /**
+   * How a backend authenticates, by backend id. The credential rule of placement needs it: an agent whose mode is a
+   * subscription login is not started on a hosted runner. Without it a backend counts as one that declares nothing.
+   */
+  backendAuth?: (backend: string) => BackendAuth | undefined;
   /** The base URLs of the control plane's endpoints as specs name them, so they become stand-in references. */
   endpoints: () => { mcp?: string | undefined; events?: string | undefined };
   /** The overlay keys this organisation lets a spawn set (default `*`). */
@@ -108,6 +119,18 @@ export class RemoteAgentRuntime implements AgentRuntime {
         `No runner of ${this.o.orgId} is connected to start ${spec.definition.role}`,
       );
     const hub = this.o.hub;
+    // The engine's credential rule, before anything is sent or recorded: no subscription login on a hosted runner.
+    const placed = hub.runners({ orgId: this.o.orgId }).find((r) => r.runnerId === runnerId);
+    if (placed)
+      assertCredentialPlacement({
+        agent: { name: spec.definition.name },
+        backend: {
+          id: spec.definition.backend.wrapper,
+          auth: this.o.backendAuth?.(spec.definition.backend.wrapper),
+        },
+        mode: spec.definition.backend.authMode,
+        runner: placed.kind,
+      });
     const mapped = toSpawnParams(spec, {
       orgId: this.o.orgId,
       runId,

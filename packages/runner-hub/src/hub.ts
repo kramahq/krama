@@ -20,6 +20,7 @@ import {
   type RunnerKind,
   type ServerMethod,
 } from '@kramahq/runner-protocol';
+import { SecretBroker, type OrgSecretStore } from './broker.js';
 import { RunReplayGuard } from './replay.js';
 
 /** A runner the hub knows: who it is (from its credential), what it said it can do, and whether it is connected. */
@@ -81,8 +82,12 @@ export interface RunnerHubOptions {
   link?: Omit<LinkServerOptions, 'handlers' | 'replayGuards'>;
   /** The control plane's endpoints that agents reach through their stand-ins. */
   endpoints?: Partial<Record<LogicalEndpoint, HubEndpointHandler>>;
-  /** Resolves a secret reference for a hosted runner. Without it, `secret.request` is refused. */
-  secrets?: (orgId: string, ref: string) => Promise<string | undefined>;
+  /**
+   * Answers `secret.request` for hosted runners. Without it (and without `secrets`), `secret.request` is refused.
+   */
+  broker?: SecretBroker;
+  /** Shorthand for a broker over an organisation's store, with no masking or record. */
+  secrets?: OrgSecretStore;
   /** How long a run's lease lasts without a renewal. Default 10 minutes. */
   leaseTtlMs?: number;
   onError?: (e: unknown, where: string) => void;
@@ -116,8 +121,10 @@ export class RunnerHub {
   private readonly guards = new Map<string, { opened: RunReplayGuard; received: RunReplayGuard }>();
   private readonly listeners = new Map<keyof HubEvents, Set<(v: never) => void>>();
   private readonly endpoints: Partial<Record<LogicalEndpoint, HubEndpointHandler>>;
+  private readonly broker: SecretBroker | undefined;
 
   constructor(private readonly o: RunnerHubOptions = {}) {
+    this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
     this.endpoints = { ...(o.endpoints ?? {}) };
     this.server = new LinkServer({
       ...(o.link ?? {}),
@@ -310,33 +317,21 @@ export class RunnerHub {
       }
       case 'secret.request': {
         const p = params as { runId: string; agentInstanceId: string; refs: string[] };
-        if (session.identity.kind !== 'hosted' || !this.o.secrets)
+        if (!this.broker)
           throw new ControlFailure({
             code: 'secret_values_forbidden',
             message: 'This runner resolves secret references itself',
             retryable: false,
           });
-        const b = this.bindings.get(p.agentInstanceId);
-        if (!b || b.runnerId !== session.runnerId || b.runId !== p.runId)
-          throw new ControlFailure({
-            code: 'forbidden',
-            message: 'Not an agent of this runner',
-            retryable: false,
-          });
-        const secrets: { ref: string; secretValue: string }[] = [];
-        const missing: string[] = [];
-        for (const ref of p.refs) {
-          if (!b.secretRefs.includes(ref))
-            throw new ControlFailure({
-              code: 'forbidden',
-              message: `The spawn did not name ${ref}`,
-              retryable: false,
-            });
-          const v = await this.o.secrets(b.orgId, ref);
-          if (v === undefined) missing.push(ref);
-          else secrets.push({ ref, secretValue: v });
-        }
-        return { secrets, missing };
+        return await this.broker.answer(
+          {
+            runnerId: session.runnerId,
+            orgId: session.identity.orgId,
+            kind: session.identity.kind,
+          },
+          p,
+          this.bindings.get(p.agentInstanceId),
+        );
       }
       case 'lease.renew': {
         const p = params as { runIds: string[] };

@@ -41,6 +41,7 @@ export function toPack(load: PackLoad, info: InstallInfo): Pack {
       ...(a.external ? { external: a.external } : {}),
       ...(r.git ? { git: formatGitSource(r.git) } : {}),
       ...(a.config ? { config: a.config } : {}),
+      ...(a.authMode ? { authMode: a.authMode } : {}),
       ...(a.secrets ? { secrets: a.secrets } : {}),
       ...(a.subAgents ? { subAgents: a.subAgents } : {}),
     };

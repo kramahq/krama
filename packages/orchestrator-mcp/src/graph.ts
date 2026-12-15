@@ -235,7 +235,11 @@ function managed(
         name: id,
         description:
           spec.description ?? (typeof card?.description === 'string' ? card.description : id),
-        backend: { wrapper: backend, ...(spec.secrets ? { secrets: spec.secrets } : {}) },
+        backend: {
+          wrapper: backend,
+          ...(spec.secrets ? { secrets: spec.secrets } : {}),
+          ...(spec.authMode ? { authMode: spec.authMode } : {}),
+        },
         skills: [],
         mcpServers: [],
         permissions: { tools: {} },

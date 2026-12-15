@@ -5,6 +5,9 @@ import type { AgentRef } from '@kramahq/engine';
 import {
   RemoteAgentRuntime,
   RunnerHub,
+  SecretBroker,
+  type BrokerRecord,
+  type OrgSecretStore,
   forwardToHttp,
   type RemoteAgentEvent,
 } from '@kramahq/runner-hub';
@@ -45,9 +48,23 @@ export function createAgentRunners(o: {
   endpoints: () => { mcp?: string | undefined; events?: string | undefined };
   /** Where `agent.*` events are recorded. */
   events: (e: RemoteAgentEvent) => unknown;
+  /**
+   * The organisations' secret stores, for the broker that answers a hosted runner's `secret.request`. Until the per-org
+   * encrypted store (M13.4c) this is the server's own secret resolver.
+   */
+  secretStore: OrgSecretStore;
+  /** Told each value the broker hands over, so the server masks it in what it records. */
+  maskSecret?: (value: string, ref: string) => void;
+  /** Told which references the broker issued to which agent (never a value). */
+  onSecretsIssued?: (r: BrokerRecord) => void;
   onError?: (e: unknown, where: string) => void;
 }): AgentRunners {
   const hub = new RunnerHub({
+    broker: new SecretBroker({
+      store: o.secretStore,
+      ...(o.maskSecret ? { mask: o.maskSecret } : {}),
+      ...(o.onSecretsIssued ? { record: o.onSecretsIssued } : {}),
+    }),
     endpoints: {
       mcp: forwardToHttp(() => o.endpoints().mcp),
       events: forwardToHttp(() => o.endpoints().events),
@@ -64,6 +81,7 @@ export function createAgentRunners(o: {
     workspacePath: (runner, workspaceId) =>
       runner.kind === 'inprocess' ? join(workspaceRoot, ...workspaceId.split('/')) : undefined,
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
+    backendAuth: (b) => o.backends.get(b)?.auth,
     events: o.events,
     ...(o.onError ? { onError: o.onError } : {}),
   });

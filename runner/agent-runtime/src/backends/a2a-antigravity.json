@@ -153,5 +153,22 @@
     "sideband": true,
     "resumableSessions": true
   },
+  "auth": {
+    "default": "apiKey",
+    "modes": [
+      {
+        "mode": "apiKey",
+        "description": "A Gemini API key.",
+        "env": ["GEMINI_API_KEY"],
+        "confirmed": true
+      },
+      {
+        "mode": "cloudCredential",
+        "description": "Google Application Default Credentials (a service account or workload identity).",
+        "env": ["GOOGLE_APPLICATION_CREDENTIALS"],
+        "confirmed": true
+      }
+    ]
+  },
   "models": ["gemini-3"]
 }

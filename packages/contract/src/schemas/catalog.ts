@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { decisionKind } from './work.js';
+import { backendAuthMode } from './backends.js';
 import { id, iso, jsonSchema, links, money, spend } from './common.js';
 
 export const memoryScopeType = z.enum(['agent', 'role', 'project', 'pack', 'org', 'orchestrator']);
@@ -141,6 +142,8 @@ export const packAgent = z.object({
   definition: z.string().optional(),
   git: z.string().optional(),
   /** Environment variable name -> secret reference. Values are never stored here. */
+  /** How this agent authenticates to its model provider. Absent: what the backend's own local login provides. */
+  authMode: backendAuthMode.optional(),
   secrets: z.record(z.string(), z.string()).optional(),
   subAgents: z.array(subAgentRef).optional(),
 });
@@ -248,6 +251,8 @@ export const agentDefinition = z.object({
     common: z.record(z.string(), z.unknown()).optional(),
     /** Environment variable name → secret reference. Values are never stored here. */
     secrets: z.record(z.string(), z.string()).optional(),
+    /** How this agent authenticates to its model provider. Absent: what the backend's own local login provides. */
+    authMode: backendAuthMode.optional(),
   }),
   skills: z.array(skillRef),
   mcpServers: z.array(z.string()),
