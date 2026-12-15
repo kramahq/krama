@@ -677,6 +677,7 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
 
   // A process of an agent working on the run.
   const agent = await krama.runtime.spawn({
+    orgId: org,
     definition: DEMO_DEFINITIONS[1]!.definition,
     workspace: { mode: 'isolated', key: `iso-${tag}` },
     assignment: { runId: run.id as never },
@@ -767,6 +768,7 @@ beforeAll(async () => {
     // The scripted demo agent, built with the server, stands for an agent process.
     resolveCommand: () => ({ command: process.execPath, args: [DEMO_AGENT] }),
     tickMs: 3_600_000, // the timer loop never wakes by itself here
+    inProcessOrgs: [ORG_A, ORG_B],
   });
   await krama.orgs.add({ id: ORG_A, name: 'A', createdAt: '2026-12-16T00:00:00.000Z' });
   await krama.orgs.add({ id: ORG_B, name: 'B', createdAt: '2026-12-16T00:00:01.000Z' });
@@ -1219,8 +1221,8 @@ describe.skipIf(!hasGit)('every route keeps organisations apart', () => {
     expect(await answer(ids.A.schedule)).toEqual(none);
     expect(await answer(ids.B.schedule)).toEqual(none);
 
-    // A webhook schedule of an organisation, signed with its secret, is not served from the built-in organisation's
-    // store: it starts nothing there, and nothing anywhere else.
+    // A webhook schedule of an organisation, signed with its secret, fires in that organisation: the run is its own, and
+    // nothing starts anywhere else.
     process.env['KRAMA_SECRET_ISO_HOOK'] = 'whsec-iso-0123456789abcdef';
     try {
       const made = await call('b', 'POST', '/schedules', {
@@ -1254,9 +1256,9 @@ describe.skipIf(!hasGit)('every route keeps organisations apart', () => {
       const after = (await call('b', 'GET', `/schedules/${sch.id}/runs`)).json() as {
         items: unknown[];
       };
-      expect(after.items).toHaveLength(before.items.length);
+      expect(res.statusCode).toBe(202);
+      expect(after.items).toHaveLength(before.items.length + 1);
       expect((await call('a', 'GET', `/schedules/${sch.id}/runs`)).statusCode).toBe(404);
-      expect(res.statusCode).not.toBe(200);
     } finally {
       delete process.env['KRAMA_SECRET_ISO_HOOK'];
     }

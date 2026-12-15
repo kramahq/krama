@@ -172,7 +172,7 @@ describe.skipIf(!slow)('the run transcript', () => {
 
 // Real scripted agent processes in another organisation: slow, so only with KRAMA_SLOW_TESTS=1 (the quick version of this,
 // with stand-in agents, is in `runs-per-org.test.ts`).
-describe.skipIf(!process.env['KRAMA_SLOW_TESTS'])('the demo pack in another organisation', () => {
+describe.skipIf(!slow)('the demo pack in another organisation', () => {
   it.each(['native', 'krama'] as const)(
     'completes on real agent processes, recording only in that organisation (%s)',
     async (mode) => {
