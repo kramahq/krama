@@ -228,6 +228,10 @@ describe('the prompt follows the mode', () => {
   it('tells a native orchestrator how to handle long jobs and that calls are not de-duplicated', () => {
     const text = renderOrchestratorPrompt({ run: run('native'), pack: pack(), roster });
     expect(text).toContain('task handle');
+    // Waiting is done by the result call itself, so the model must not poll in a loop.
+    expect(text).toContain('already waits');
+    expect(text).toContain('do not call the task status tool in a loop');
+    expect(text).not.toMatch(/poll it with the task status/);
     expect(text).toContain('does not de-duplicate');
     expect(text).toContain('**author** — Writes');
   });

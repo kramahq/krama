@@ -102,7 +102,11 @@ describe('an MCP client drives a whole run', () => {
       'query_agents',
       'record_phase_outcome',
       'request_decision',
+      'schedule_cancel',
+      'schedule_create',
+      'schedule_list',
       'set_plan',
+      'sleep_until',
       'store_artifact',
     ]);
   });
@@ -155,7 +159,7 @@ describe('an MCP client drives a whole run', () => {
     expect(d1.artifacts).toHaveLength(1);
     expect(r.p.agents.spawned[0]).toMatchObject({
       workspace: { mode: 'shared', key: r.runId },
-      systemPrompt: 'You write.',
+      systemPrompt: expect.stringMatching(/^You write\.\n\n# Krama guide v1\n/),
     });
 
     const advanced = (

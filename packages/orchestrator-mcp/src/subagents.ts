@@ -20,7 +20,12 @@ export interface SubAgentsConfig {
 export interface SubAgentsOptions {
   /** How long skillmap waits for an agent card at startup. Default 5 s. */
   probeTimeoutMs?: number;
-  /** How long a call blocks before skillmap returns a task handle to poll. Default 30 s. */
+  /**
+   * How long a call blocks before skillmap returns a task handle. Default 30 s. The same budget is how long each
+   * `task_result` / `task_status` call waits for the task (skillmap has no separate wait argument), so a tiny value
+   * makes those calls return at once and the model loop on them. Keep it well under the backend's own limit on how long
+   * one tool call may take.
+   */
   syncBudgetMs?: number;
 }
 

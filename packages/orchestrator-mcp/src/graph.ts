@@ -1,4 +1,4 @@
-import type { AgentDefinition, Pack, PackAgent, Run } from '@kramahq/contract';
+import type { AgentDefinition, DelegationMode, Pack, PackAgent, Run } from '@kramahq/contract';
 import {
   DomainError,
   resolveAgentGraph,
@@ -10,7 +10,8 @@ import {
   type SpawnSpec,
 } from '@kramahq/engine';
 import type { EventClaims } from './collector.js';
-import { renderAgentsSection, type AgentLine } from './hints.js';
+import { kramaGuide, kramaToolNames, type GuideContext } from './guide.js';
+import type { AgentLine } from './hints.js';
 import type { OrchestratorMcp } from './server.js';
 import {
   cardUrl,
@@ -345,15 +346,48 @@ export function graphRoles(
   return roles;
 }
 
+/** The name the wrappers give the MCP server that bridges to an agent's sub-agents. */
+export const SUBAGENTS_MCP_SERVER = 'a2a-subagents';
+
+/** The environment variable a2a-mcp-skillmap reads for `propagation.parentAgentId`. */
+export const PARENT_AGENT_ENV = 'A2A_MCP_PARENT_AGENT_ID';
+
 export interface SpecExtras {
-  /** Text placed before the agent's hints: for the orchestrator, the core protocol and the run's request. */
+  /** Run-specific text placed after the Krama guide: for the orchestrator, the run's request, methodology and roster. */
   prompt?: string | undefined;
-  /** Add the "Agents you can call" section. The orchestrator's prompt already carries its own. Default true. */
+  /** Put the callees' hints in the guide. The orchestrator's run text already lists its agents. Default true. */
   hints?: boolean;
+  /** How the orchestrator reaches its agents; decides which Krama tools it has. Default: the run's own setting, else `krama`. */
+  delegation?: DelegationMode | undefined;
   mcp?: Record<string, unknown> | undefined;
   env?: Record<string, string> | undefined;
   /** Give the agent Krama's own MCP server, in the shape its backend reads (see `mcpEntryFor`). */
   governance?: { baseUrl: string; token: string } | undefined;
+}
+
+/** What the guide needs to know about one agent of a run. All agents share the run's workspace and ask their caller or a person. */
+export function guideContextFor(
+  run: Run,
+  isOrchestrator: boolean,
+  delegation: DelegationMode,
+  tools: readonly string[],
+  lines: readonly AgentLine[],
+): GuideContext {
+  return {
+    role: isOrchestrator ? 'orchestrator' : 'worker',
+    delegation,
+    tools,
+    callees: lines.map((l) => ({
+      id: l.id,
+      role: l.description ?? '',
+      ...(l.hint ? { hint: l.hint } : {}),
+    })),
+    canSleep: tools.includes('sleep_until'),
+    canSchedule: tools.includes('schedule_create'),
+    mode: run.mode,
+    sharedWorkspace: true,
+    asksPeople: true,
+  };
 }
 
 /** Everything needed to start one agent of the graph, given what it may call. */
@@ -374,12 +408,24 @@ export async function specFor(
     const v = await env.ports.secrets.resolve(ref);
     if (v !== undefined) childEnv[name] = v;
   }
-  const hints = extra.hints === false ? '' : renderAgentsSection(children.lines);
+  // Only an agent given Krama's MCP server has Krama tools; a worker normally has none.
+  const delegation = extra.delegation ?? run.orchestrator.delegation ?? 'krama';
+  const tools = extra.governance ? kramaToolNames(delegation) : [];
+  const guide = kramaGuide(
+    guideContextFor(
+      run,
+      id === plan.orchestrator,
+      delegation,
+      tools,
+      extra.hints === false ? [] : children.lines,
+    ),
+  );
   // A config with its own prompt gets ours appended; a definition's persona text comes first.
   const persona = baseConfig ? '' : env.directory.systemPrompt(definition.id);
-  const systemPrompt = [persona, extra.prompt, hints].filter(Boolean).join('\n\n');
+  const systemPrompt = [persona, guide, extra.prompt].filter(Boolean).join('\n\n');
   const hasOwnSubAgents = baseConfig !== undefined && 'subAgents' in baseConfig.json;
   const instanceId = env.events && id !== plan.orchestrator ? env.ports.ids.next('agt') : undefined;
+  const callers = instanceId ? (graphOf(plan).parents[id] ?? []) : [];
   if (env.events && instanceId)
     env.ports.transcript?.expectSink(run.id, { id: instanceId, role: definition.role });
   const sink =
@@ -396,6 +442,7 @@ export async function specFor(
               agent: id,
               role: definition.role,
               backend: definition.backend.wrapper,
+              ...(callers.length > 0 ? { parents: callers } : {}),
             })}`,
           },
           httpTimeout: 5000,
@@ -417,7 +464,23 @@ export async function specFor(
       )
     : undefined;
   const mcp = { ...(ext?.mcp ?? {}), ...(gov?.mcp ?? {}), ...(extra.mcp ?? {}) };
-  const spawnEnv = { ...(ext?.env ?? {}), ...childEnv, ...(gov?.env ?? {}), ...(extra.env ?? {}) };
+  // A backend that asks before each tool call (Claude) denies a call nobody can approve. The servers Krama itself gives
+  // the agent, and the bridge to the agents it may call, are allowed up front: seen on a real run 2026-12-15, where the
+  // orchestrator's every `get_run` and `set_plan` was denied and the run blocked. Backends without such a list ignore it.
+  const allowedTools = [
+    ...Object.keys(mcp),
+    ...(overrides.subAgents ? [SUBAGENTS_MCP_SERVER] : []),
+  ].map((server) => `mcp__${server}`);
+  // The sub-agent bridge reads its caller's name from this variable and stamps it on the calls it makes. The wrapper
+  // writes the bridge config itself and has no field for it; whether the variable reaches the bridge depends on the backend.
+  const callerEnv: Record<string, string> = overrides.subAgents ? { [PARENT_AGENT_ENV]: id } : {};
+  const spawnEnv = {
+    ...(ext?.env ?? {}),
+    ...childEnv,
+    ...callerEnv,
+    ...(gov?.env ?? {}),
+    ...(extra.env ?? {}),
+  };
   return {
     definition,
     workspace: { mode: 'shared', key: run.id },
@@ -427,6 +490,7 @@ export async function specFor(
     ...(baseConfig ? { baseConfig } : {}),
     ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
     ...(Object.keys(mcp).length > 0 ? { mcp } : {}),
+    ...(allowedTools.length > 0 ? { allowedTools } : {}),
     ...(Object.keys(spawnEnv).length > 0 ? { env: spawnEnv } : {}),
   };
 }

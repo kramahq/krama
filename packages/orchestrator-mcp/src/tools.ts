@@ -15,6 +15,8 @@ import {
 import { z } from 'zod';
 import { ScopeError, type ToolErrorBody } from './errors.js';
 import { graphRoles, type GraphRole } from './graph.js';
+import { registerGuideTools } from './guide.js';
+import { WAKING_TOOLS } from './waking.js';
 import { ensureWorker } from './workers.js';
 import type { Scope } from './tokens.js';
 
@@ -610,7 +612,12 @@ export const TOOLS = [
       };
     },
   }),
+
+  ...WAKING_TOOLS,
 ] as const;
+
+// The guide lists these tools from their own descriptions; handing them over here keeps the guide free of this module.
+registerGuideTools(TOOLS, KRAMA_MODE_ONLY_TOOLS);
 
 export type ToolName = (typeof TOOLS)[number]['name'];
 export type { ToolErrorBody };

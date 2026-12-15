@@ -91,6 +91,38 @@ describe('what the event sink puts on the record', () => {
     ).toBeDefined();
   });
 
+  describe('who called the agent', () => {
+    const wireOf = async (t: Awaited<ReturnType<typeof make>>, auth: string, e: unknown) => {
+      expect((await t.post(e, `Bearer ${auth}`)).status).toBe(202);
+      const [r] = (await t.chain()).filter((x) => x.kind === 'tool.call').slice(-1);
+      return (r!.payload as { wire: Record<string, unknown> }).wire;
+    };
+
+    it('takes the caller from the token when the event names none and one agent can call it', async () => {
+      const t = await make();
+      const token = t.c.tokens.issue({ ...t.claims, parents: ['planner'] });
+      const wire = await wireOf(t, token, ev('tool_call_start', { toolName: 'a' }));
+      expect(wire).toMatchObject({ parentAgentId: 'planner', parentAgentIdSource: 'token' });
+      expect(wire.traceId).toBe('trace_1'); // the event's own trace id is left as it was
+    });
+
+    it('keeps the caller the event names, and adds none when several agents could be the caller', async () => {
+      const t = await make();
+      const one = t.c.tokens.issue({ ...t.claims, parents: ['planner'] });
+      const named = await wireOf(
+        t,
+        one,
+        ev('tool_call_start', { toolName: 'a' }, { parentAgentId: 'orchestrator' }),
+      );
+      expect(named.parentAgentId).toBe('orchestrator');
+      expect(named).not.toHaveProperty('parentAgentIdSource');
+
+      const many = t.c.tokens.issue({ ...t.claims, parents: ['planner', 'reviewer'] });
+      const unknown = await wireOf(t, many, ev('tool_call_start', { toolName: 'b' }));
+      expect(unknown).not.toHaveProperty('parentAgentId');
+    });
+  });
+
   it('records a retried POST once, and once more across a restart of the collector', async () => {
     const t = await make();
     const e = ev('tool_call_start', { toolName: 'a' }, { eventId: 'ev_retry' });

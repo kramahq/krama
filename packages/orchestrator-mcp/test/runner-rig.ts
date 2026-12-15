@@ -13,6 +13,7 @@ import {
   OrchestratorMcp,
   OrchestratorRunner,
   type AgentDirectory,
+  type RunnerOptions,
 } from '../src/index.js';
 import { call, connect, def, pack } from './rig.js';
 
@@ -38,6 +39,7 @@ export async function system(
   withCollector = false,
   agentFiles?: (pack: Pack, agentId: string) => { config: Record<string, unknown> } | undefined,
   definitionConfig?: AgentDirectory['definitionConfig'],
+  runnerOptions: Partial<RunnerOptions> = {},
 ): Promise<System> {
   const base = shared ?? createFakePorts(packs);
   const p: FakePorts = shared ? { ...base, agents: new FakeAgentRuntime() } : base;
@@ -71,6 +73,7 @@ export async function system(
     ...(collector ? { collector } : {}),
     onError: (e) => errors.push(e),
     maxNudges: 2,
+    ...runnerOptions,
   });
   p.executor = runner; // the runner is told whenever a decision settles
   return {
