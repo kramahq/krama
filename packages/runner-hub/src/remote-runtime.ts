@@ -19,6 +19,8 @@ import { toSpawnParams } from './spawn-mapping.js';
 /** What happened to an agent, in the shape the event log records (`agent.spawned`, `agent.idle`, …). */
 export interface RemoteAgentEvent {
   type: string;
+  /** The organisation of the agent, whose event log records it. */
+  orgId: string;
   subject: { type: 'agent'; id: string };
   data: { agentId: string; status: Agent['status']; role: string; backend: string } & Record<
     string,
@@ -29,7 +31,7 @@ export interface RemoteAgentEvent {
 export interface RemoteAgentRuntimeOptions {
   hub: RunnerHub;
   ids: { next<P extends string>(prefix: P): `${P}_${string}` };
-  /** The organisation the agents are started for. */
+  /** The organisation an agent is started for when its spec names none (a local install has only the built-in one). */
   orgId: string;
   /**
    * Which runner starts this agent. Default: the first connected runner of the organisation (in a local install, the
@@ -101,6 +103,8 @@ const STATUS_EVENT: Record<Agent['status'], string> = {
 
 interface Mirror {
   agent: Agent;
+  /** The organisation the agent works for. */
+  orgId: string;
   runnerId: string;
   restarts: number;
   /** The run it was started for (the assignment is dropped when it stops). */
@@ -169,18 +173,19 @@ export class RemoteAgentRuntime implements AgentRuntime {
   async spawn(spec: SpawnSpec): Promise<Agent> {
     const runId = spec.assignment?.runId;
     if (!runId) throw new RemoteAgentError('invalid_params', 'An agent is started for a run');
+    const orgId = spec.orgId ?? this.o.orgId;
     const id = spec.instanceId ?? this.o.ids.next('agt');
-    const runners = this.o.hub.runners({ orgId: this.o.orgId });
+    const runners = this.o.hub.runners({ orgId });
     const runnerId = this.o.place
       ? this.o.place(spec, runners)
       : (runners.find((r) => r.connected) ?? runners[0])?.runnerId;
     if (!runnerId)
       throw new RunnerUnavailableError(
-        `No runner of ${this.o.orgId} is connected to start ${spec.definition.role}`,
+        `No runner of ${orgId} is connected to start ${spec.definition.role}`,
       );
     const hub = this.o.hub;
     // The engine's credential rule, before anything is sent or recorded: no subscription login on a hosted runner.
-    const placed = hub.runners({ orgId: this.o.orgId }).find((r) => r.runnerId === runnerId);
+    const placed = hub.runners({ orgId }).find((r) => r.runnerId === runnerId);
     if (placed)
       assertCredentialPlacement({
         agent: { name: spec.definition.name },
@@ -198,7 +203,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
         `Runner ${runnerId} cannot receive attached files (it lacks ${SPAWN_INPUTS_FEATURE}); update it.`,
       );
     const mapped = toSpawnParams(spec, {
-      orgId: this.o.orgId,
+      orgId,
       runId,
       agentInstanceId: id,
       endpoints: this.o.endpoints(),
@@ -213,7 +218,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
     hub.bind({
       agentInstanceId: id,
       runnerId,
-      orgId: this.o.orgId,
+      orgId,
       runId,
       endpoints: mapped.params.endpoints ?? [],
       digest,
@@ -251,7 +256,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       ...this.session(result.agent.backend),
       links: {},
     };
-    this.agents.set(id, { agent, runnerId, restarts: result.agent.restarts, runId });
+    this.agents.set(id, { agent, orgId, runnerId, restarts: result.agent.restarts, runId });
     // The card is read through the link, as the gateway reads it, so `Agent.card` says what the agent says.
     const card = await this.readCard(agent).catch(() => undefined);
     if (card) agent.card = card;
@@ -303,6 +308,11 @@ export class RemoteAgentRuntime implements AgentRuntime {
     return structuredClone(m.agent);
   }
 
+  /** The organisation an agent works for, as recorded when it was started. */
+  orgOf(id: string): string | undefined {
+    return this.agents.get(id)?.orgId;
+  }
+
   get(id: string): Agent | undefined {
     const m = this.agents.get(id);
     return m ? structuredClone(m.agent) : undefined;
@@ -310,6 +320,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
 
   list(f: AgentFilter = {}): Agent[] {
     return [...this.agents.values()]
+      .filter((m) => !f.orgId || m.orgId === f.orgId)
       .map((m) => m.agent)
       .filter(
         (a) =>
@@ -414,6 +425,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
     try {
       const r = this.o.events({
         type,
+        orgId: m.orgId,
         subject: { type: 'agent', id: m.agent.id },
         data: {
           agentId: m.agent.id,
