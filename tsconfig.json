@@ -3,6 +3,7 @@
   "references": [
     { "path": "protocol/runner-protocol" },
     { "path": "protocol/runner-link" },
+    { "path": "protocol/runner-ws" },
     { "path": "runner/agent-runtime" },
     { "path": "runner/runner-core" },
     { "path": "packages/contract" },

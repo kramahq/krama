@@ -1,0 +1,40 @@
+# @kramahq/runner-ws
+
+The runner link over a WebSocket ([ADR-0035](https://github.com/kramahq/krama-docs/blob/main/adr/0035-agents-run-under-runners-that-dial-out.md)).
+It imports only `@kramahq/runner-link`, `ws` and `https-proxy-agent` (no native modules).
+
+## Runner side
+
+```ts
+import { webSocketConnector } from '@kramahq/runner-ws';
+
+const connect = webSocketConnector({
+  url: 'wss://krama.example.com/api/v1/runners/connect',
+  headers: () => ({ authorization: `Bearer ${token()}` }),
+  onError: (e) => console.error(e.message), // why an attempt failed; the link retries by itself
+});
+// pass `connect` to RunnerLink / LinkedRunner
+```
+
+- **Outbound only.** Nothing listens.
+- **Proxies.** `HTTPS_PROXY` (`HTTP_PROXY` for `ws://`), `ALL_PROXY` and `NO_PROXY` are read from the environment, in
+  upper or lower case; `proxy:` overrides them (`false`: none). The proxy must speak HTTP CONNECT (an `http://` or
+  `https://` address, with `user:password@` when it needs it). SOCKS is not supported. `NO_PROXY` takes `*`, host names
+  (subdomains included), IP addresses and `:port`; not address ranges.
+- **Certificates are always checked.** A private authority is added to the usual ones with `ca` or `caFile`, or with
+  Node's `NODE_EXTRA_CA_CERTS` (and `NODE_USE_SYSTEM_CA=1` for the operating system's store). There is no way to switch
+  checking off.
+- **Plain `ws://`** is accepted only for loopback, unless `allowInsecure` is set.
+- **Keep-alive.** A ping every 20 s; the socket is cut when nothing arrives for 60 s.
+- **Failures** reject with `WebSocketConnectError`: a message that says what to do, the HTTP status, and `retryable`
+  (false for a refused credential, an unknown address or an untrusted certificate).
+
+## Control plane side
+
+```ts
+import { webSocketTransport } from '@kramahq/runner-ws';
+hub.accept(webSocketTransport(socket), identity); // `socket` is an accepted `ws` WebSocket
+```
+
+Messages are text only (a binary message closes the socket with 1003). Close, error and a cut connection all end in one
+`onClose` with a reason.
