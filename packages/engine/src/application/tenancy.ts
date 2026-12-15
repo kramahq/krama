@@ -80,6 +80,34 @@ export function singleOrg<T>(value: T, orgId: OrgId = ORG_LOCAL): OrgScoped<T> {
   };
 }
 
+/**
+ * The root of a port whose adapter keeps each organisation's data in a place of its own (a directory, a key prefix, a
+ * mirror): `make` builds the view of one organisation, once, the first time it is asked for. The organisation id is
+ * checked before anything is made, so it can name no path outside its own. With `known`, an organisation the server does
+ * not hold is refused with `org_unavailable` instead of getting a place made for it.
+ */
+export function perOrg<T>(
+  make: (orgId: OrgId) => T,
+  options: { known?: (orgId: OrgId) => boolean } = {},
+): OrgScoped<T> {
+  const views = new Map<OrgId, T>();
+  return {
+    forOrg(asked: OrgId): T {
+      const id = requireOrgId(asked);
+      let view = views.get(id);
+      if (view === undefined) {
+        if (options.known && !options.known(id))
+          throw new DomainError('org_unavailable', `This server does not know organisation ${id}`, {
+            orgId: id,
+          });
+        view = make(id);
+        views.set(id, view);
+      }
+      return view;
+    },
+  };
+}
+
 /** An organisation repository that holds the given organisations and nothing else (by default, `org_local`). */
 export function fixedOrganizations(
   orgs: readonly Organization[] = [LOCAL_ORGANIZATION],

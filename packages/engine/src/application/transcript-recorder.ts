@@ -1,7 +1,15 @@
 import type { AuditActor } from '@kramahq/contract';
 import { Redactor } from '../domain/redactor.js';
-import type { Transcript, TranscriptWrite } from '../ports/index.js';
-import type { AuditWriter } from './audit-writer.js';
+import type { OrgId } from '@kramahq/contract';
+import type {
+  AuditBlobs,
+  AuditLedger,
+  OrgScoped,
+  Transcript,
+  TranscriptWrite,
+} from '../ports/index.js';
+import { AuditWriter } from './audit-writer.js';
+import { perOrg } from './tenancy.js';
 
 export interface TranscriptStats {
   written: number;
@@ -210,5 +218,53 @@ export class TranscriptRecorder implements Transcript {
   /** Closes every run still open (server shutdown). */
   async closeAll(): Promise<void> {
     for (const id of [...this.runs.keys()]) await this.closeRun(id);
+  }
+}
+
+export interface OrgTranscriptsOptions {
+  /** Each organisation's audit ledger and blob store: what a run's record is written to. */
+  ledger: OrgScoped<AuditLedger>;
+  blobs: OrgScoped<AuditBlobs>;
+  /** Masks secrets before anything is recorded. One for the server: a secret is a secret in every organisation. */
+  redactor?: Redactor;
+  strict?: boolean;
+  onError?: (e: unknown, where: string) => void;
+  /** Refuses an organisation the server does not hold (see `perOrg`). */
+  known?: (orgId: OrgId) => boolean;
+}
+
+/**
+ * The transcript of every organisation: one recorder per organisation, writing to that organisation's ledger and blob
+ * store, so a run's record is in the chain and the blobs of the organisation that owns it and nowhere else.
+ */
+export class OrgTranscripts implements OrgScoped<TranscriptRecorder> {
+  readonly redactor: Redactor;
+  private readonly recorders = new Map<OrgId, TranscriptRecorder>();
+  private readonly root: OrgScoped<TranscriptRecorder>;
+
+  constructor(o: OrgTranscriptsOptions) {
+    this.redactor = o.redactor ?? new Redactor();
+    this.root = perOrg(
+      (orgId) => {
+        const recorder = new TranscriptRecorder({
+          writer: new AuditWriter(o.ledger.forOrg(orgId), o.blobs.forOrg(orgId)),
+          redactor: this.redactor,
+          ...(o.strict ? { strict: true } : {}),
+          ...(o.onError ? { onError: o.onError } : {}),
+        });
+        this.recorders.set(orgId, recorder);
+        return recorder;
+      },
+      o.known ? { known: o.known } : {},
+    );
+  }
+
+  forOrg(orgId: OrgId): TranscriptRecorder {
+    return this.root.forOrg(orgId);
+  }
+
+  /** Closes every run still open in every organisation (server shutdown). */
+  async closeAll(): Promise<void> {
+    for (const r of this.recorders.values()) await r.closeAll();
   }
 }

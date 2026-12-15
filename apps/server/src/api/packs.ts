@@ -52,7 +52,7 @@ async function inside(root: string, rel: string): Promise<string> {
 
 /** The pack routes that install, update and take back what comes from git (M9.1). Listing and reading stay in the catalogue. */
 export function packHandlers(): Handlers {
-  const manager = (req: ApiRequest) => req.ctx.krama.packs;
+  const manager = (req: ApiRequest) => req.ctx.krama.packsFor(req.orgId);
   const actor = (req: ApiRequest): ActorRef => actorOf(req.principal, req.orgId);
 
   return {
@@ -68,7 +68,7 @@ export function packHandlers(): Handlers {
         },
         async () => {
           try {
-            return { ...(await manager(req).preview(source)) } as Record<string, unknown>;
+            return { ...(await (await manager(req)).preview(source)) } as Record<string, unknown>;
           } catch (e) {
             throw toProblem(e, req.requestId);
           }
@@ -89,7 +89,9 @@ export function packHandlers(): Handlers {
         async () => {
           try {
             return {
-              ...(await manager(req).previewUpdate(id, body.ref ? { ref: body.ref } : undefined)),
+              ...(await (
+                await manager(req)
+              ).previewUpdate(id, body.ref ? { ref: body.ref } : undefined)),
             } as Record<string, unknown>;
           } catch (e) {
             throw toProblem(e, req.requestId);
@@ -97,28 +99,34 @@ export function packHandlers(): Handlers {
         },
       );
     },
-    installPack: (req) => manager(req).install(req.body as Review, actor(req)),
-    updatePack: (req) => manager(req).update(req.params['id']!, req.body as Review, actor(req)),
-    rollbackPack: (req) =>
-      manager(req).rollback(req.params['id']!, (req.body as { sha: string }).sha, actor(req)),
-    disablePack: (req) => manager(req).setEnabled(req.params['id']!, false, actor(req)),
-    enablePack: (req) => manager(req).setEnabled(req.params['id']!, true, actor(req)),
+    installPack: async (req) => (await manager(req)).install(req.body as Review, actor(req)),
+    updatePack: async (req) =>
+      (await manager(req)).update(req.params['id']!, req.body as Review, actor(req)),
+    rollbackPack: async (req) =>
+      (await manager(req)).rollback(
+        req.params['id']!,
+        (req.body as { sha: string }).sha,
+        actor(req),
+      ),
+    disablePack: async (req) =>
+      (await manager(req)).setEnabled(req.params['id']!, false, actor(req)),
+    enablePack: async (req) => (await manager(req)).setEnabled(req.params['id']!, true, actor(req)),
     uninstallPack: async (req, reply) => {
-      await manager(req).uninstall(req.params['id']!, actor(req));
+      await (await manager(req)).uninstall(req.params['id']!, actor(req));
       reply.code(204);
       return undefined;
     },
-    getPackManifest: async (req) => manager(req).manifest(req.params['id']!),
+    getPackManifest: async (req) => (await manager(req)).manifest(req.params['id']!),
     listPackVersions: async (req) => {
       const id = req.params['id']!;
-      const pack = await manager(req).get(id);
+      const pack = await (await manager(req)).get(id);
       if (!pack) throw new PackError('not_found', `Pack ${id} not found`);
-      const versions = manager(req).versions(id);
+      const versions = (await manager(req)).versions(id);
       return { items: versions.map((v) => presentVersion(v, pack.source.sha)) };
     },
     // A read-only browser over the checkout: a directory lists its entries, a file gives its text (cut at 256 KB).
     getPackFiles: async (req) => {
-      const root = await manager(req).rootOf(req.params['id']!);
+      const root = await (await manager(req)).rootOf(req.params['id']!);
       const rel = String((req.query as { path?: string }).path ?? '').replace(/^\/+/, '');
       const target = await inside(root, rel);
       const st = await lstat(target);

@@ -67,7 +67,7 @@ describe('organisations on a local server', () => {
     expect(body.organizations).toEqual([{ orgId: ORG_LOCAL, roles: ['admin'] }]);
   });
 
-  it('acts in the caller’s organisation, and holds only the built-in one', async () => {
+  it('acts in the caller’s organisation, and knows only the built-in one unless told of another', async () => {
     const created = await call('local', 'POST', '/runs', {
       packId: DEMO_PACK.id,
       input: { text: 'in org_local' },
@@ -75,7 +75,7 @@ describe('organisations on a local server', () => {
     expect(created.statusCode).toBe(201);
     const runId = (created.json() as { id: string }).id;
     expect(await krama.forOrg(ORG_LOCAL).ports.store.runs.get(runId)).toBeDefined();
-    expect(() => krama.forOrg('org_elsewhere')).toThrow(/only organisation org_local/);
+    expect(() => krama.forOrg('org_elsewhere')).toThrow(/does not know organisation org_elsewhere/);
 
     // An admin of another organisation is an admin there, and sees nothing here.
     const listed = await call('outsider', 'GET', '/runs');

@@ -13,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { Artifact } from '@kramahq/contract';
+import type { Artifact, OrgId } from '@kramahq/contract';
 import {
   ArtifactDigestMismatchError,
   ArtifactTooLargeError,
@@ -24,6 +24,8 @@ import {
   type ByteRange,
   type Clock,
   type IdGenerator,
+  type OrgScoped,
+  perOrg,
   type PutArtifact,
   type PutArtifactStream,
 } from '@kramahq/engine';
@@ -322,4 +324,42 @@ async function hashFile(path: string): Promise<string> {
   const h = createHash('sha256');
   for await (const chunk of createReadStream(path)) h.update(chunk as Buffer);
   return h.digest('hex');
+}
+
+export interface FsArtifactRootOptions {
+  /** The directory of one organisation's blobs. Different organisations must never get the same one. */
+  dirFor: (orgId: OrgId) => string;
+  /** One organisation's artifact catalogue (the store's `forOrg(org).artifacts`), where the metadata lives. */
+  catalogFor: (orgId: OrgId) => ArtifactCatalog;
+  ids: IdGenerator;
+  clock: Clock;
+  maxBytes?: number;
+  materializeMode?: 'copy' | 'link';
+  /** Refuses an organisation the server does not hold (`org_unavailable`), so no directory is made for it. */
+  known?: (orgId: OrgId) => boolean;
+}
+
+/**
+ * The artifact store of every organisation: its blobs in a directory of its own and its catalogue in its own part of the
+ * database. Reads and Range streaming are those of `FsArtifactStore`, unchanged.
+ */
+export class FsArtifactRoot implements OrgScoped<FsArtifactStore> {
+  private readonly root: OrgScoped<FsArtifactStore>;
+  constructor(o: FsArtifactRootOptions) {
+    this.root = perOrg(
+      (orgId) =>
+        new FsArtifactStore({
+          dir: o.dirFor(orgId),
+          catalog: o.catalogFor(orgId),
+          ids: o.ids,
+          clock: o.clock,
+          ...(o.maxBytes !== undefined ? { maxBytes: o.maxBytes } : {}),
+          ...(o.materializeMode ? { materializeMode: o.materializeMode } : {}),
+        }),
+      o.known ? { known: o.known } : {},
+    );
+  }
+  forOrg(orgId: OrgId): FsArtifactStore {
+    return this.root.forOrg(orgId);
+  }
 }

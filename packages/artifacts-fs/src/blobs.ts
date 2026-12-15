@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AuditBlobRef } from '@kramahq/contract';
-import type { AuditBlobs } from '@kramahq/engine';
+import { perOrg, type AuditBlobs, type OrgScoped } from '@kramahq/engine';
+import type { OrgId } from '@kramahq/contract';
 import { renameWithRetry } from './store.js';
 
 const SHA = /^[0-9a-f]{64}$/;
@@ -58,5 +59,29 @@ export class FsAuditBlobs implements AuditBlobs {
       () => true,
       () => false,
     );
+  }
+}
+
+export interface FsAuditBlobsRootOptions {
+  /** The directory of one organisation's blobs. Different organisations must never get the same one. */
+  dirFor: (orgId: OrgId) => string;
+  /** Refuses an organisation the server does not hold (`org_unavailable`), so no directory is made for it. */
+  known?: (orgId: OrgId) => boolean;
+}
+
+/**
+ * The audit blob store of every organisation: each has a directory of its own, so identical bytes in two organisations are
+ * two files, and a hash that is known in one is not found in another.
+ */
+export class FsAuditBlobsRoot implements OrgScoped<FsAuditBlobs> {
+  private readonly root: OrgScoped<FsAuditBlobs>;
+  constructor(o: FsAuditBlobsRootOptions) {
+    this.root = perOrg(
+      (orgId) => new FsAuditBlobs(o.dirFor(orgId)),
+      o.known ? { known: o.known } : {},
+    );
+  }
+  forOrg(orgId: OrgId): FsAuditBlobs {
+    return this.root.forOrg(orgId);
   }
 }

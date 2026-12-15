@@ -776,6 +776,10 @@ export class InMemoryArtifactStore implements ArtifactStore {
 
 export class FakePackRepository implements PackRepository {
   constructor(private readonly packs: Pack[]) {}
+  /** Installs a pack (a version of it). */
+  add(pack: Pack): void {
+    this.packs.push(pack);
+  }
   /** Several versions of one pack may be held; without a `sha` the last is the current one. */
   async get(id: string, sha?: string) {
     const all = this.packs.filter((p) => p.id === id);
