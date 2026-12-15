@@ -120,6 +120,9 @@ importers:
       '@kramahq/pack':
         specifier: workspace:*
         version: link:../../packages/pack
+      '@kramahq/runner-cli':
+        specifier: workspace:*
+        version: link:../../runner/runner-cli
       '@kramahq/runner-core':
         specifier: workspace:*
         version: link:../../runner/runner-core

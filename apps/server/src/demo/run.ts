@@ -1,12 +1,17 @@
 #!/usr/bin/env node
-import { mkdtemp, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { BackendRegistry } from '@kramahq/agent-runtime';
 import type { DelegationMode, EventEnvelope, Run, Usage } from '@kramahq/contract';
 import { aggregateUsage } from '@kramahq/engine';
+import type { FastifyInstance } from 'fastify';
+import { buildApi } from '../api/app.js';
+import { loadConfig } from '../api/config.js';
 import { createKrama, type Krama } from '../compose.js';
 import { DEMO_BACKEND, DEMO_DEFINITIONS, DEMO_PACK } from './pack.js';
 
@@ -19,6 +24,18 @@ export interface DemoOptions {
   out?: (line: string) => void;
   /** Give up after this long. */
   timeoutMs?: number;
+  /**
+   * Development: serve the API on this machine and run the agents in a separate process, a runner connected over a
+   * WebSocket (M13.3a). The run waits until one connects; `onListening` tells how to start it.
+   */
+  remote?: {
+    /** Port to listen on; 0 (default) picks a free one. */
+    port?: number;
+    /** Told once the server listens: its address, the token, and the command that starts the runner. */
+    onListening?: (info: { url: string; token: string; runnerCommand: string }) => void;
+    /** How long to wait for a runner to connect. Default 5 minutes. */
+    waitMs?: number;
+  };
   /** Called when the run has settled and before the server closes, with the live server (tests read the transcript here). */
   inspect?: (k: Krama, runId: string) => Promise<void>;
 }
@@ -90,7 +107,9 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
     packs: [DEMO_PACK],
     definitions: DEMO_DEFINITIONS,
     backends,
-    resolveCommand: () => ({ command: process.execPath, args: [AGENT] }),
+    ...(o.remote
+      ? { preferClientRunner: true }
+      : { resolveCommand: () => ({ command: process.execPath, args: [AGENT] }) }),
     policy: {
       defaultOrchestrator: { definitionId: 'orchestrator/default', backend: 'a2a-demo' },
       defaultDelegation: o.mode,
@@ -106,8 +125,10 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
     out(full);
   };
 
+  let api: FastifyInstance | undefined;
   try {
     out(`Krama walking skeleton (${o.mode} delegation)\n`);
+    if (o.remote) api = await startRemote(k, home, o.remote, out);
     const actor = { type: 'user' as const, id: 'demo', name: 'Demo user' };
     const run = await k.engine.runs.create(
       {
@@ -207,9 +228,69 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
       })),
     };
   } finally {
+    await api?.close();
     await k.close();
     if (ownHome) await rm(home, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+// ---- runner in another process ------------------------------------------------------------------
+
+/**
+ * Serves the API with the development runner endpoint, writes what a runner needs to play the demo agents, says how to
+ * start it, and waits for it to connect. Nothing here is a path to production: the endpoint is development only (M13.3a).
+ */
+async function startRemote(
+  k: Krama,
+  home: string,
+  remote: NonNullable<DemoOptions['remote']>,
+  out: (line: string) => void,
+): Promise<FastifyInstance> {
+  // Hex, so it never starts with a dash that an option parser would take for another option.
+  const token = randomBytes(24).toString('hex');
+  const config = loadConfig({
+    argv: [
+      '--home',
+      home,
+      '--token',
+      token,
+      '--port',
+      String(remote.port ?? 0),
+      '--no-ui',
+      '--dev-runner-connect',
+    ],
+    env: {},
+  });
+  const api = await buildApi({ krama: k, config });
+  const url = await api.listen({ host: config.host, port: config.port });
+  const dir = join(home, 'demo-runner');
+  await mkdir(dir, { recursive: true });
+  const backendFile = join(dir, 'a2a-demo.json');
+  await writeFile(backendFile, JSON.stringify(DEMO_BACKEND, null, 2));
+  const quote = (s: string) => (/[\s"]/.test(s) ? `"${s}"` : s);
+  let bin = 'krama-runner';
+  try {
+    bin = `node ${quote(join(dirname(createRequire(import.meta.url).resolve('@kramahq/runner-cli')), 'bin.js'))}`;
+  } catch {
+    /* Not resolvable from here: the command name is enough when it is installed. */
+  }
+  const runnerCommand = `${bin} connect --dev --server ${url} --token ${token} --backend ${quote(backendFile)} --run a2a-demo=${quote(AGENT)}`;
+  out(`Listening on ${url} (development runner endpoint)`);
+  out('Start the runner that will run the agents, in another terminal:');
+  out(`  ${runnerCommand}`);
+  remote.onListening?.({ url, token, runnerCommand });
+  k.runners.hub.on('session', ({ runnerId, status }) => {
+    out(`runner ${runnerId} connected (${status})`);
+  });
+  const stop = Date.now() + (remote.waitMs ?? 300_000);
+  while (!k.runners.hub.runners({ connected: true }).some((r) => r.kind === 'client')) {
+    if (Date.now() > stop) {
+      await api.close();
+      throw new Error('No runner connected in time');
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return api;
 }
 
 // ---- command line -------------------------------------------------------------------------------
@@ -220,11 +301,15 @@ async function main(): Promise<void> {
   const value = (n: string) => args[args.indexOf(n) + 1];
   const mode = (flag('--mode') ? value('--mode') : 'native') as DelegationMode;
   if (mode !== 'native' && mode !== 'krama') {
-    console.error('Usage: krama-demo [--mode native|krama] [--yes] [--home <dir>]');
+    console.error(
+      'Usage: krama-demo [--mode native|krama] [--yes] [--home <dir>] [--remote-runner [--port <n>]]',
+    );
     process.exit(2);
   }
   const home = flag('--home') ? value('--home') : undefined;
+  const port = flag('--port') ? Number(value('--port')) : undefined;
   const r = await runDemo({
+    ...(flag('--remote-runner') ? { remote: { ...(port !== undefined ? { port } : {}) } } : {}),
     mode,
     approve: flag('--yes') || !process.stdin.isTTY ? 'auto' : 'prompt',
     ...(home ? { home } : {}),
