@@ -8,6 +8,8 @@ type Review = {
   manifestDigest: string;
   consent: { granted: string[]; declined: string[] };
 };
+/** The agent pool of the caller's organisation. */
+const pool = (req: ApiRequest) => req.ctx.krama.agentPoolFor(req.orgId);
 const id = (req: ApiRequest): string => decodeURIComponent(req.params['id']!);
 
 export function agentPoolHandlers(): Handlers {
@@ -22,7 +24,7 @@ export function agentPoolHandlers(): Handlers {
         },
         async () => {
           try {
-            return { ...(await req.ctx.krama.agentPool.preview(req.body as AgentPreviewRequest)) };
+            return { ...(await (await pool(req)).preview(req.body as AgentPreviewRequest)) };
           } catch (e) {
             throw toProblem(e, req.requestId);
           }
@@ -39,7 +41,9 @@ export function agentPoolHandlers(): Handlers {
         async () => {
           try {
             return {
-              ...(await req.ctx.krama.agentPool.previewUpdate(
+              ...(await (
+                await pool(req)
+              ).previewUpdate(
                 id(req),
                 (req.body ?? {}) as { ref?: string; secrets?: Record<string, string> },
               )),
@@ -49,24 +53,20 @@ export function agentPoolHandlers(): Handlers {
           }
         },
       ),
-    installAgentDefinition: (req) =>
-      req.ctx.krama.agentPool.install(req.body as Review, actorOf(req.principal, req.orgId)),
-    updateAgentDefinition: (req) =>
-      req.ctx.krama.agentPool.update(
-        id(req),
-        req.body as Review,
-        actorOf(req.principal, req.orgId),
-      ),
-    rollbackAgentDefinition: (req) =>
-      req.ctx.krama.agentPool.rollback(
+    installAgentDefinition: async (req) =>
+      (await pool(req)).install(req.body as Review, actorOf(req.principal, req.orgId)),
+    updateAgentDefinition: async (req) =>
+      (await pool(req)).update(id(req), req.body as Review, actorOf(req.principal, req.orgId)),
+    rollbackAgentDefinition: async (req) =>
+      (await pool(req)).rollback(
         id(req),
         (req.body as { sha: string }).sha,
         actorOf(req.principal, req.orgId),
         (req.body as { digest?: string }).digest,
       ),
-    listAgentDefinitionVersions: (req) => ({ items: req.ctx.krama.agentPool.versions(id(req)) }),
+    listAgentDefinitionVersions: async (req) => ({ items: (await pool(req)).versions(id(req)) }),
     uninstallAgentDefinition: async (req, reply) => {
-      await req.ctx.krama.agentPool.uninstall(id(req), actorOf(req.principal, req.orgId));
+      await (await pool(req)).uninstall(id(req), actorOf(req.principal, req.orgId));
       reply.code(204);
       return undefined;
     },

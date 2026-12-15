@@ -1,6 +1,6 @@
 import type { Agent, AgentDefinition, Pack } from '@kramahq/contract';
 import { matchDefinitions } from '@kramahq/engine';
-import type { ApiContext, Handlers } from './context.js';
+import type { ApiContext, ApiRequest, Handlers } from './context.js';
 import {
   clampLimit,
   csvParam,
@@ -59,8 +59,9 @@ const usableBackend = (ctx: ApiContext) => (d: AgentDefinition) => {
 const AGENT_STATUS = ['starting', 'idle', 'busy', 'unhealthy', 'stopped'] as const;
 
 export function catalogHandlers(): Handlers {
-  const definitions = (ctx: ApiContext): AgentDefinition[] =>
-    ctx.krama.definitions.map((b) => b.definition);
+  /** The agent definitions of the caller's organisation: the shipped ones and the ones it installed. */
+  const definitions = async (req: ApiRequest): Promise<AgentDefinition[]> =>
+    (await req.ctx.krama.agentPoolFor(req.orgId)).list();
   const agent = (ctx: ApiContext, id: string): Agent => {
     const a = ctx.krama.runtime.get(id);
     if (!a) throw notFound('Agent', id);
@@ -111,7 +112,7 @@ export function catalogHandlers(): Handlers {
         pack?: string;
         backend?: string;
       };
-      const items = definitions(req.ctx)
+      const items = (await definitions(req))
         .filter(
           (d) =>
             (!q.role || d.role === q.role) &&
@@ -125,7 +126,7 @@ export function catalogHandlers(): Handlers {
     },
     getAgentDefinition: async (req) => {
       const id = decodeId(req.params['id']!);
-      const d = definitions(req.ctx).find((x) => x.id === id);
+      const d = (await definitions(req)).find((x) => x.id === id);
       if (!d) throw notFound('Agent definition', id);
       return d;
     },
@@ -183,7 +184,7 @@ export function catalogHandlers(): Handlers {
     matchAgents: async (req) => {
       const body = req.body as { capabilities: string[]; backend?: string; maxCost?: number };
       const candidates = matchDefinitions(
-        definitions(req.ctx),
+        await definitions(req),
         {
           capabilities: body.capabilities,
           ...(body.backend ? { backend: body.backend } : {}),

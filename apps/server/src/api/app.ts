@@ -244,6 +244,9 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   ): Promise<{ principal: Principal; orgId: OrgId }> => {
     const p = principal ?? (await authenticate(req));
     const orgId = orgFor(p, req.headers[ORG_HEADER]);
+    // An organisation created since start-up (by another process on the same database) is picked up here; one the
+    // database does not hold stays unknown, and its first use answers `org_unavailable`.
+    await krama.orgs.ensure(orgId);
     if (!satisfies(p, perm, orgId))
       throw new ApiProblem('forbidden', `This needs the ${perm} role`);
     return { principal: p, orgId };

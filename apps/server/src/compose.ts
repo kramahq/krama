@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { FsArtifactStore, FsAuditBlobs } from '@kramahq/artifacts-fs';
+import { FsArtifactRoot, FsAuditBlobsRoot } from '@kramahq/artifacts-fs';
 import {
   BackendRegistry,
   ProcessAgentRuntime,
@@ -7,7 +7,7 @@ import {
   type RuntimeOptions,
 } from '@kramahq/agent-runtime';
 import { A2AGateway } from '@kramahq/gateway';
-import { Git, Sources, type SourceEvent } from '@kramahq/git';
+import { Git, OrgSources, type Sources, type SourceEvent } from '@kramahq/git';
 import {
   ORG_LOCAL,
   type ActorRef,
@@ -17,22 +17,23 @@ import {
   type Run,
 } from '@kramahq/contract';
 import {
-  AuditWriter,
   EnvSecretResolver,
   NullNotifier,
+  OrgTranscripts,
   Redactor,
   SystemClock,
-  TranscriptRecorder,
+  type TranscriptRecorder,
   UlidIdGenerator,
   DEFAULT_MAX_ATTACHMENTS,
   DEFAULT_MAX_ATTACHMENT_BYTES,
   createGatewayTap,
   createTenantEngine,
   jobsAcrossOrgs,
-  singleOrg,
+  perOrg,
   type Clock,
   type Engine,
   type Policy,
+  type PackRepository,
   type Ports,
   type SecretResolver,
   type TenantEngine,
@@ -57,6 +58,8 @@ import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
 import { EngineAgentRuntime, runtimeEvents } from './agents/runtime-adapter.js';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
+import { OrgRegistry } from './orgs.js';
+import { migrateLocalStorage, orgStorePath } from './storage.js';
 
 /** Job kind of the record that a webhook delivery was seen (see `api/triggers.ts`). */
 export const WEBHOOK_SEEN_KIND = 'webhook.seen';
@@ -124,13 +127,16 @@ export interface KramaOptions {
 export interface Krama {
   /**
    * The root ports. The database adapters (store, events, memory, audit ledger) hold every organisation, each row under
-   * row-level security; the adapters outside the database (artifacts, audit blobs, packs, transcript) still hold the
-   * built-in organisation only and refuse any other, so this server serves `org_local` until they do too (M13.0d).
+   * row-level security; the adapters outside the database (artifacts, audit blobs, packs, transcript) keep each
+   * organisation's data in a place of its own under `<home>/orgs/<orgId>/` (see `storage.ts`). Both refuse an
+   * organisation this server does not know (`orgs`) with `org_unavailable`.
    */
   tenant: TenantPorts;
+  /** The organisations this server holds. Add one here before its first request; an unknown one is refused everywhere. */
+  orgs: OrgRegistry;
   /** The use cases of every organisation; `forOrg` is the way to one. */
   engines: TenantEngine;
-  /** The engine of one organisation, with its ports (`engine.ports`). Throws for an organisation this server does not hold. */
+  /** The engine of one organisation, with its ports (`engine.ports`). Throws `org_unavailable` for an organisation this server does not know. */
   forOrg(orgId: OrgId): Engine;
   /**
    * The built-in organisation's engine and ports. The parts that are not yet per organisation (the orchestrator runner,
@@ -138,20 +144,28 @@ export interface Krama {
    */
   engine: Engine;
   ports: Ports;
-  /** Writes everything said and done in a run to the audit ledger, with secrets masked first. */
+  /** The built-in organisation's recorder, which writes everything said and done in a run to the audit ledger, with secrets masked first. */
   transcript: TranscriptRecorder;
+  /** The recorder of every organisation (`transcripts.forOrg(orgId)`), each writing to its own organisation's ledger and blobs. */
+  transcripts: OrgTranscripts;
   mcp: OrchestratorMcp;
   /** Where agents Krama does not call itself report their activity and usage (`POST /agent-events`). */
   collector: AgentEventCollector;
   runner: OrchestratorRunner;
   /** The agents this server started, through the agent runtime (in this process). */
   runtime: EngineAgentRuntime;
-  /** The packs on this machine: those shipped with this build and those installed from git. */
+  /** The built-in organisation's packs: those shipped with this build, those named at start-up and those installed from git. */
   packs: PackManager;
-  /** Git-sourced reusable agent definitions, registered without starting a process. */
+  /** The packs of one organisation: the shipped ones (shared, read-only) and those it installed from git. */
+  packsFor(orgId: OrgId): Promise<PackManager>;
+  /** The built-in organisation's git-sourced reusable agent definitions, registered without starting a process. */
   agentPool: AgentPool;
-  /** Other people's repositories: mirrors, pinned work trees and the lock file. */
+  /** One organisation's agent pool: the shipped definitions and the ones it installed. */
+  agentPoolFor(orgId: OrgId): Promise<AgentPool>;
+  /** The built-in organisation's other people's repositories: mirrors, pinned work trees and the lock file. */
   sources: Sources;
+  /** One organisation's mirrors, work trees and lock file. Never shared: a remote private to one organisation stays so. */
+  sourcesFor(orgId: OrgId): Promise<Sources>;
   backends: BackendRegistry;
   /** The agent definitions this server was started with (from its packs and local files). */
   definitions: readonly DefinitionBundle[];
@@ -191,6 +205,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     o.auditStorage === 'separate' ? await openPglite(join(o.home, 'audit-db')) : undefined;
   const clock = o.clock ?? new SystemClock();
   const ids = new UlidIdGenerator();
+  // What a server kept before organisations had places of their own is the built-in organisation's: move it there.
+  await migrateLocalStorage(o.home);
+  const orgs = new OrgRegistry(db.store.organizations);
+  await orgs.load();
+  const known = (orgId: OrgId): boolean => orgs.has(orgId);
   // Secrets the platform knows about (the ones it passes to agents, the tokens it issues) are masked before anything is
   // recorded, so they never reach the ledger.
   const redactor = new Redactor();
@@ -204,16 +223,21 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       return v;
     },
   };
-  // The audit ledger keeps each organisation's chains apart; what the server itself records (its control chain, the
-  // transcript) is the built-in organisation's until those writers act per organisation (M13.0d).
+  // The audit ledger keeps each organisation's chains apart, and so do the blob store and the transcript: a run is
+  // recorded in the ledger and blobs of the organisation it belongs to.
   const ledgers = (auditDb ?? db).ledger;
-  const ledger = ledgers.forOrg(ORG_LOCAL);
-  const auditBlobs = new FsAuditBlobs(join(o.home, 'audit-blobs'));
-  const transcript = new TranscriptRecorder({
-    writer: new AuditWriter(ledger, auditBlobs),
+  const auditBlobs = new FsAuditBlobsRoot({
+    dirFor: (orgId) => orgStorePath(o.home, orgId, 'audit-blobs'),
+    known,
+  });
+  const transcripts = new OrgTranscripts({
+    ledger: ledgers,
+    blobs: auditBlobs,
     redactor,
+    known,
     ...(o.onError ? { onError: (e, where) => o.onError!(e, where) } : {}),
   });
+  const transcript = transcripts.forOrg(ORG_LOCAL);
   const runtime = new EngineAgentRuntime(
     new ProcessAgentRuntime({
       catalog: backends,
@@ -225,34 +249,42 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       ...(o.resolveCommand ? { resolveCommand: o.resolveCommand } : {}),
     }),
   );
-  const control = async (
-    kind: string,
-    actor: ActorRef,
-    subject: { type: string; id: string },
-    detail: Record<string, unknown>,
-  ): Promise<void> => {
-    await ledger.append({
-      chain: 'control',
-      actor: {
-        type: actor.type === 'schedule' ? 'system' : actor.type,
-        id: actor.id,
-        ...(actor.role ? { role: actor.role } : {}),
-      },
-      kind,
-      source: actor.type === 'system' ? 'system' : 'api',
-      sourceEventId: ids.next('aud'),
-      payload: { subject, ...(actor.name ? { actorName: actor.name } : {}), detail },
-    });
-  };
-  const sources = await Sources.open({
-    root: join(o.home, 'sources'),
-    ...(o.sources?.git ? { git: o.sources.git } : {}),
-    ...(o.sources?.allow ? { allow: o.sources.allow } : {}),
-    ...(o.sources?.requireSigned ? { requireSigned: true } : {}),
+  /** Records what the server itself did (an install, an update) on an organisation's control chain. */
+  const controlFor =
+    (orgId: OrgId) =>
+    async (
+      kind: string,
+      actor: ActorRef,
+      subject: { type: string; id: string },
+      detail: Record<string, unknown>,
+    ): Promise<void> => {
+      await ledgers.forOrg(orgId).append({
+        chain: 'control',
+        actor: {
+          type: actor.type === 'schedule' ? 'system' : actor.type,
+          id: actor.id,
+          ...(actor.role ? { role: actor.role } : {}),
+        },
+        kind,
+        source: actor.type === 'system' ? 'system' : 'api',
+        sourceEventId: ids.next('aud'),
+        payload: { subject, ...(actor.name ? { actorName: actor.name } : {}), detail },
+      });
+    };
+  // Each organisation has mirrors, work trees and a lock file of its own: never shared, so a private repository one
+  // organisation can fetch is never fetched into, or served from, another's (ADR-0015, ADR-0036).
+  const orgSources = new OrgSources({
+    rootFor: (orgId) => orgStorePath(o.home, orgId, 'sources'),
+    common: {
+      ...(o.sources?.git ? { git: o.sources.git } : {}),
+      ...(o.sources?.allow ? { allow: o.sources.allow } : {}),
+      ...(o.sources?.requireSigned ? { requireSigned: true } : {}),
+    },
+    known,
     // What the platform does with other people's repositories is part of the record, whoever asked.
-    onEvent: (e: SourceEvent) => {
+    onEvent: (orgId, e: SourceEvent) => {
       if (e.type === 'source.fetched') return;
-      void control(
+      void controlFor(orgId)(
         e.type,
         { type: 'system', id: 'engine' },
         { type: 'source', id: 'url' in e ? e.url : e.entry.url },
@@ -260,108 +292,148 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       ).catch((err: unknown) => o.onError?.(err, 'sources'));
     },
   });
-  const packManager = await PackManager.open({
-    dir: join(o.home, 'packs'),
-    sources,
-    backends,
-    secrets,
-    checkProviderConfig: (d, section) =>
-      validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
-    allowedBackends: o.policy?.allowedBackends,
-    trusted: o.sources?.trusted,
-    engineVersion: o.engineVersion ?? '0.0.0',
-    builtin: o.packs,
-    audit: control,
-    activeRuns: async (packId) =>
-      (
-        await ports.store.runs.list({
-          packId,
-          status: ['planning', 'running', 'paused', 'awaiting_decision', 'blocked', 'interrupted'],
-          limit: 100,
-        })
-      ).items.length,
+  const ACTIVE = [
+    'planning',
+    'running',
+    'paused',
+    'awaiting_decision',
+    'blocked',
+    'interrupted',
+  ] as const;
+  interface OrgHome {
+    sources: Sources;
+    packs: PackManager;
+    agentPool: AgentPool;
+  }
+  // Opened the first time an organisation needs them (the built-in one's at start-up). Packs that ship with this build
+  // (`o.packs`) and definitions that ship with it (`o.definitions`) are the same for every organisation and read-only;
+  // what an organisation installs is its own.
+  const homes = new Map<OrgId, Promise<OrgHome>>();
+  const homeOf = (orgId: OrgId): Promise<OrgHome> => {
+    let home = homes.get(orgId);
+    if (!home) {
+      home = (async (): Promise<OrgHome> => {
+        const sources = await orgSources.forOrg(orgId);
+        const audit = controlFor(orgId);
+        const packs = await PackManager.open({
+          dir: orgStorePath(o.home, orgId, 'packs'),
+          sources,
+          backends,
+          secrets,
+          checkProviderConfig: (d, section) =>
+            validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
+          allowedBackends: o.policy?.allowedBackends,
+          trusted: o.sources?.trusted,
+          engineVersion: o.engineVersion ?? '0.0.0',
+          builtin: o.packs,
+          audit,
+          activeRuns: async (packId) =>
+            (
+              await engines
+                .forOrg(orgId)
+                .ports.store.runs.list({ packId, status: [...ACTIVE], limit: 100 })
+            ).items.length,
+        });
+        const agentPool = await AgentPool.open({
+          dir: orgStorePath(o.home, orgId, 'agent-pool'),
+          sources,
+          backends,
+          secrets,
+          checkProviderConfig: (d, section) =>
+            validateOptions(d, section, { workspaceProvided: true }).map((i) => ({
+              path: i.path,
+              message: i.message,
+            })),
+          allowedBackends: o.policy?.allowedBackends,
+          trusted: o.sources?.trusted,
+          builtin: o.definitions.map((b) => b.definition),
+          audit,
+          inUse: (definition) => definitionInUse(orgId, definition),
+        });
+        return { sources, packs, agentPool };
+      })();
+      home.catch(() => homes.delete(orgId)); // an organisation whose open failed is tried again next time
+      homes.set(orgId, home);
+    }
+    return home;
+  };
+  const definitionInUse = async (orgId: OrgId, definition: AgentDefinition): Promise<boolean> => {
+    const { ports } = engines.forOrg(orgId);
+    if (runtime.list().some((a) => a.definitionId === definition.id && a.status !== 'stopped'))
+      return true;
+    let cursor: string | undefined;
+    do {
+      const page = await ports.store.runs.list({
+        status: [...ACTIVE],
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const {
+        value: { run },
+      } of page.items) {
+        if (run.orchestrator.definitionId === definition.id) return true;
+        const pack = await ports.packs.get(run.pack.id, run.pack.sha);
+        if (Object.values(pack?.agents ?? {}).some((a) => a.definition === definition.id))
+          return true;
+        // Legacy rosters can select definitions later, when a worker first starts.
+        if (
+          pack?.roster?.some(
+            (r) =>
+              r.select.definitionId === definition.id ||
+              (!r.select.definitionId && r.role === definition.role),
+          )
+        )
+          return true;
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+    return false;
+  };
+  const localHome = await homeOf(ORG_LOCAL);
+  const packManager = localHome.packs;
+  const sources = localHome.sources;
+  const agentPool = localHome.agentPool;
+  /** An organisation's packs as the engine's port: opened on first use, and refused for an organisation not known. */
+  const packRepository = (orgId: OrgId): PackRepository => ({
+    get: async (id, sha) => (await homeOf(orgId)).packs.get(id, sha),
+    list: async () => (await homeOf(orgId)).packs.list(),
   });
   const maxPerRun = o.attachments?.maxPerRun ?? DEFAULT_MAX_ATTACHMENTS;
   const maxTotalBytes = o.attachments?.maxTotalBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
   // The database adapters (store, events, memory, audit ledger) keep every row with its organisation, under row-level
-  // security, and hand out any organisation's view. The adapters outside the database (artifact and audit-blob files,
-  // packs, the transcript) still hold the built-in organisation's data only (M13.0d); `singleOrg` hands them out for
-  // that organisation and refuses every other.
+  // security, and hand out any organisation's view. The adapters outside the database keep each organisation's data in a
+  // place of its own (artifact and audit-blob directories, the pack registry, the transcript's chains) and make it the
+  // first time that organisation is asked for, only for an organisation this server knows.
   const tenant: TenantPorts = {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
     store: auditDb ? db.store.withoutLedger() : db.store,
     events: db.events,
-    artifacts: singleOrg(
-      new FsArtifactStore({
-        dir: join(o.home, 'artifacts'),
-        catalog: db.store.forOrg(ORG_LOCAL).artifacts,
-        ids,
-        clock,
-        // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
-        materializeMode: o.attachments?.link ? 'link' : 'copy',
-      }),
-    ),
-    packs: singleOrg(packManager),
+    artifacts: new FsArtifactRoot({
+      dirFor: (orgId) => orgStorePath(o.home, orgId, 'artifacts'),
+      catalogFor: (orgId) => db.store.forOrg(orgId).artifacts,
+      ids,
+      clock,
+      // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
+      materializeMode: o.attachments?.link ? 'link' : 'copy',
+      known,
+    }),
+    packs: perOrg(packRepository, { known }),
     clock,
     ids,
     notifier: new NullNotifier(),
     secrets,
     memory: db.memory,
     ledger: ledgers,
-    auditBlobs: singleOrg(auditBlobs),
-    transcript: singleOrg(transcript),
-    gateway: new A2AGateway({ tap: createGatewayTap(transcript) }),
+    auditBlobs,
+    transcript: transcripts,
+    // The orchestrator, the MCP endpoint and the collector act in the built-in organisation until the runner hub
+    // (M13.2d) makes them per organisation, so what the gateway sees of a run is recorded there.
+    gateway: new A2AGateway({ tap: createGatewayTap(() => transcripts.forOrg(ORG_LOCAL)) }),
     backends,
     agents: runtime,
     // Time triggers are worked out by the scheduler package; the engine owns no calendar maths.
     fireTimes: { next: nextFireAt, validate: validateTrigger },
   };
-  const agentPool = await AgentPool.open({
-    dir: join(o.home, 'agent-pool'),
-    sources,
-    backends,
-    secrets,
-    checkProviderConfig: (d, section) =>
-      validateOptions(d, section, { workspaceProvided: true }).map((i) => ({
-        path: i.path,
-        message: i.message,
-      })),
-    allowedBackends: o.policy?.allowedBackends,
-    trusted: o.sources?.trusted,
-    builtin: o.definitions.map((b) => b.definition),
-    audit: control,
-    inUse: async (definition) => {
-      if (runtime.list().some((a) => a.definitionId === definition.id && a.status !== 'stopped'))
-        return true;
-      let cursor: string | undefined;
-      do {
-        const page = await ports.store.runs.list({
-          status: ['planning', 'running', 'paused', 'awaiting_decision', 'blocked', 'interrupted'],
-          limit: 100,
-          ...(cursor ? { cursor } : {}),
-        });
-        for (const {
-          value: { run },
-        } of page.items) {
-          if (run.orchestrator.definitionId === definition.id) return true;
-          const pack = await ports.packs.get(run.pack.id, run.pack.sha);
-          if (Object.values(pack?.agents ?? {}).some((a) => a.definition === definition.id))
-            return true;
-          // Legacy rosters can select definitions later, when a worker first starts.
-          if (
-            pack?.roster?.some(
-              (r) =>
-                r.select.definitionId === definition.id ||
-                (!r.select.definitionId && r.role === definition.role),
-            )
-          )
-            return true;
-        }
-        cursor = page.nextCursor;
-      } while (cursor);
-      return false;
-    },
-  });
   // The runner exists only after the engine (it needs it), and a schedule can fire only once the ticker runs, after both.
   const link: { runner?: OrchestratorRunner } = {};
   const starting = new Set<Promise<void>>();
@@ -478,11 +550,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   let closed = false;
   return {
     tenant,
+    orgs,
     engines,
     forOrg: (orgId) => engines.forOrg(orgId),
     engine,
     ports,
     transcript,
+    transcripts,
     mcp,
     collector,
     runner,
@@ -490,8 +564,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ticker,
     startRun,
     packs: packManager,
+    packsFor: async (orgId) => (await homeOf(orgId)).packs,
     agentPool,
+    agentPoolFor: async (orgId) => (await homeOf(orgId)).agentPool,
     sources,
+    sourcesFor: (orgId) => orgSources.forOrg(orgId),
     backends,
     get definitions() {
       return agentPool.list().map((definition) => ({
@@ -516,7 +593,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       await mcp.close();
       await collector.close();
       await runtime.shutdown();
-      await transcript.closeAll(); // whatever a run's record is missing is written down before the database closes
+      await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
       await db.close();
       await auditDb?.close();
     },
