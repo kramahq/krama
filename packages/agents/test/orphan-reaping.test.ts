@@ -12,6 +12,7 @@ import {
   isLoopback,
   killTree,
   parseLsof,
+  parseNetstat,
   resolveDirectLaunch,
   scriptFromShim,
   type Listener,
@@ -309,6 +310,20 @@ describe('listener helpers', () => {
       { pid: 456, address: '*' },
     ]);
   });
+  it('parses netstat output for one port', () => {
+    const out = [
+      'Active Connections',
+      '  Proto  Local Address          Foreign Address        State           PID',
+      '  TCP    127.0.0.1:4100         0.0.0.0:0              LISTENING       123',
+      '  TCP    0.0.0.0:41000          0.0.0.0:0              LISTENING       7',
+      '  TCP    [::1]:4100             [::]:0                 LISTENING       456',
+      '  TCP    127.0.0.1:4100         127.0.0.1:5000         ESTABLISHED     123',
+    ].join('\r\n');
+    expect(parseNetstat(out, 4100)).toEqual([
+      { pid: 123, address: '127.0.0.1' },
+      { pid: 456, address: '::1' },
+    ]);
+  });
 });
 
 // ---- the real thing -------------------------------------------------------------------------------
@@ -393,6 +408,6 @@ describe('a crash that leaves only the real process behind', () => {
       await until(() => !defaultKillOps.isAlive(real!.pid));
       expect(await answersOn(port)).toBe(false);
     },
-    60_000,
+    180_000,
   );
 });

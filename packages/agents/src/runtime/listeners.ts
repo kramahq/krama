@@ -53,27 +53,49 @@ export function parseLsof(out: string): { pid: number; address: string }[] {
   return found;
 }
 
+/** Parses `netstat -ano -p TCP` output: the listeners on `port`, with the address they are bound to. */
+export function parseNetstat(out: string, port: number): { pid: number; address: string }[] {
+  const found: { pid: number; address: string }[] = [];
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^\s*TCP\s+(\S+):(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i.exec(line);
+    if (m && Number(m[2]) === port && Number(m[3]) > 0)
+      found.push({ pid: Number(m[3]), address: m[1]!.replace(/^\[|\]$/g, '') });
+  }
+  return found;
+}
+
 async function windowsListeners(port: number): Promise<Listener[]> {
-  // One PowerShell call: who listens, and what command line they were started with.
+  // netstat is quick and always there. PowerShell is asked only for the command lines of the pids found,
+  // which keeps the slow part small; a loaded machine still gets a minute before the lookup gives up.
+  const ipv4 = parseNetstat(await run('netstat.exe', ['-ano', '-p', 'TCP'], 30_000), port);
+  const ipv6 = parseNetstat(await run('netstat.exe', ['-ano', '-p', 'TCPv6'], 30_000), port);
+  const found = [...ipv4, ...ipv6];
+  if (found.length === 0) return [];
+  const filter = [...new Set(found.map((f) => f.pid))]
+    .map((pid) => `ProcessId=${pid}`)
+    .join(' OR ');
   const script =
     "$ErrorActionPreference='SilentlyContinue';" +
-    `$r=@(Get-NetTCPConnection -State Listen -LocalPort ${port} | ForEach-Object {` +
-    "$c=(Get-CimInstance Win32_Process -Filter ('ProcessId='+$_.OwningProcess)).CommandLine;" +
-    '[pscustomobject]@{pid=[int]$_.OwningProcess;address=[string]$_.LocalAddress;commandLine=[string]$c}});' +
+    `$r=@(Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object {` +
+    '[pscustomobject]@{pid=[int]$_.ProcessId;commandLine=[string]$_.CommandLine}});' +
     'ConvertTo-Json -InputObject $r -Compress';
   const out = await run(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    20_000,
+    60_000,
   );
+  let lines: { pid: number; commandLine: string }[];
   try {
-    const v = JSON.parse(out) as Listener | Listener[];
-    return (Array.isArray(v) ? v : [v]).filter((l) => l && l.pid > 0);
+    const v = JSON.parse(out) as { pid: number; commandLine: string }[];
+    lines = Array.isArray(v) ? v : [v];
   } catch {
     return [];
   }
+  const byPid = new Map(lines.filter(Boolean).map((l) => [l.pid, l.commandLine ?? '']));
+  return found
+    .filter((f) => byPid.has(f.pid))
+    .map((f) => ({ pid: f.pid, address: f.address, commandLine: byPid.get(f.pid)! }));
 }
-
 async function posixListeners(port: number): Promise<Listener[]> {
   // lsof is on macOS and most Linux installs; without it nothing is found and the pid path stays in charge.
   const out = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpn'], 10_000);
