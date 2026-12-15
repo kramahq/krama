@@ -20,16 +20,23 @@ export class TransportUnavailableError extends Error {
  * `webSocketConnector({ url, token, runnerId })`. It is looked up by name so that the runner builds and its tests run
  * before that transport lands; without it, starting the runner fails at once with a message that says what is missing.
  */
+const MISSING =
+  'This build of @kramahq/runner-link has no WebSocket connector yet (M13.3a). A hosted runner cannot dial a control plane on another host until it does.';
+
+/** Throws `TransportUnavailableError` when the default factory has nothing to dial with. */
+export async function assertDefaultTransport(): Promise<void> {
+  const link = (await import('@kramahq/runner-link')) as Record<string, unknown>;
+  if (typeof link['webSocketConnector'] !== 'function')
+    throw new TransportUnavailableError(MISSING);
+}
+
 export const defaultConnectorFactory: ConnectorFactory = (options) => {
   let cached: Connector | undefined;
   return async () => {
     if (!cached) {
       const link = (await import('@kramahq/runner-link')) as Record<string, unknown>;
       const make = link['webSocketConnector'];
-      if (typeof make !== 'function')
-        throw new TransportUnavailableError(
-          'This build of @kramahq/runner-link has no WebSocket connector yet (M13.3a). A hosted runner cannot dial a control plane on another host until it does.',
-        );
+      if (typeof make !== 'function') throw new TransportUnavailableError(MISSING);
       cached = (make as (o: DialOptions) => Connector)(options);
     }
     return cached();

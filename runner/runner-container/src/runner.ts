@@ -5,7 +5,11 @@ import { delimiter, join } from 'node:path';
 import { BackendRegistry } from '@kramahq/agent-runtime';
 import { LinkedRunner } from '@kramahq/runner-core';
 import type { Connector } from '@kramahq/runner-link';
-import { defaultConnectorFactory, type ConnectorFactory } from './connector.js';
+import {
+  assertDefaultTransport,
+  defaultConnectorFactory,
+  type ConnectorFactory,
+} from './connector.js';
 import type { ContainerRunnerConfig } from './config.js';
 
 export interface ContainerRunnerDeps {
@@ -61,6 +65,8 @@ export async function startContainerRunner(
       // A hosted agent signs in with an API key or cloud credential the control plane's broker hands over.
       signedIn: 'unknown' as const,
     }));
+  // Fail at once, and say why, rather than retry a transport this build does not have.
+  if (!deps.connect && !deps.connector) await assertDefaultTransport();
   const connect =
     deps.connect ??
     (deps.connector ?? defaultConnectorFactory)({
