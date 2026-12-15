@@ -22,7 +22,6 @@ const VIEWERS: ViewerId[] = viewerId.options.filter(
 );
 
 /** Defaults for `capabilities.limits`. They are reported, not yet enforced (M12 hardening). */
-export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 export const MAX_RUNS_CONCURRENT = 8;
 export const MAX_AGENTS = 16;
 
@@ -50,6 +49,13 @@ export function buildCapabilities(c: ApiContext): Capabilities {
       packTests: false, // M6.4
       builder: false, // M10
       typedArtifacts: true,
+      attachments: {
+        enabled: true,
+        maxBytes: c.config.attachments.maxUploadBytes,
+        maxPerRun: krama.attachments.maxPerRun,
+        maxTotalBytes: krama.attachments.maxTotalBytes,
+        delivery: krama.attachments.delivery,
+      },
       eventReplay: true,
       multiProject: true,
       auth: { mode: 'token', roles: [...ROLES] },
@@ -63,7 +69,7 @@ export function buildCapabilities(c: ApiContext): Capabilities {
     })),
     viewers: VIEWERS,
     limits: {
-      maxUploadBytes: MAX_UPLOAD_BYTES,
+      maxUploadBytes: c.config.attachments.maxUploadBytes,
       maxRunsConcurrent: MAX_RUNS_CONCURRENT,
       agentCapacity: {
         used: krama.runtime.list().filter((a) => a.status !== 'stopped').length,

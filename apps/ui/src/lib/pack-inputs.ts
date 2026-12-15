@@ -82,13 +82,27 @@ export function inputModel(schema: Pack['inputsSchema']): InputModel {
       if (!ajv.formats[format]) throw new Error(`Unsupported format: ${format}`);
     }
     if (schema.$async) throw new Error('Async schemas are not supported');
-    const validate = ajv.compile(schema);
-    model.validate = validate;
+    // Nothing to check for a pack that declares no inputs.
+    if (Object.keys(schema).length > 0) model.validate = compileOrSkip(ajv, schema);
   } catch {
     model.problem =
       'This pack’s input schema could not be validated. Update the pack before starting a run.';
   }
   return model;
+}
+
+/**
+ * The validator, or none where the page may not build code at run time: the served app's content security policy
+ * forbids it, and the validator is generated code. Required fields are then checked here and the rest by the server,
+ * which checks every run's inputs anyway.
+ */
+function compileOrSkip(ajv: Ajv, schema: Pack['inputsSchema']): ValidateFunction | undefined {
+  try {
+    return ajv.compile(schema);
+  } catch (error) {
+    if (error instanceof EvalError) return undefined;
+    throw error;
+  }
 }
 
 function findFormats(value: unknown): Set<string> {
@@ -150,8 +164,12 @@ export function readInputs(
         }
       }
     }
-  if (model.validate && !model.validate(params)) {
-    errors.push(...(model.validate.errors ?? []).map(errorText));
+  if (model.validate) {
+    if (!model.validate(params)) errors.push(...(model.validate.errors ?? []).map(errorText));
+  } else {
+    for (const field of model.fields)
+      if (field.required && !(field.name in params))
+        errors.push(`Inputs: ${field.name} is required`);
   }
   return { params, errors };
 }

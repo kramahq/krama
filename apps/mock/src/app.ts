@@ -117,6 +117,10 @@ export async function buildMock(options: MockOptions = {}): Promise<MockApp> {
     });
   };
 
+  // An upload is the file itself, whatever its type; JSON bodies still go through the JSON parser.
+  app.removeContentTypeParser('text/plain');
+  app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+
   for (const r of ROUTES) {
     const url = `${API_BASE_PATH}${r.path.replace(/\{(\w+)\}/g, ':$1')}`;
     app.route({

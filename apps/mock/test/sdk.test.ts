@@ -19,4 +19,19 @@ describe('the SDK against the mock', () => {
     expect(results.filter((r) => !r.ok)).toEqual([]);
     expect(results.length).toBeGreaterThan(5);
   });
+
+  it('takes an upload through the SDK helper and serves the bytes back', async () => {
+    const client = createClient({ baseUrl });
+    const a = await client.artifacts.upload(new Blob(['hello mock'], { type: 'text/plain' }), {
+      filename: 'héllo.txt',
+    });
+    expect(a).toMatchObject({
+      name: 'héllo.txt',
+      mediaType: 'text/plain',
+      size: 10,
+      type: 'input',
+    });
+    const res = await fetch(`${baseUrl}/artifacts/${a.id}/content`);
+    expect(await res.text()).toBe('hello mock');
+  });
 });

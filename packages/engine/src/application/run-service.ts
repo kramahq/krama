@@ -1,4 +1,4 @@
-import type { ActorRef, CreateRun, PhaseOutcome, Run } from '@kramahq/contract';
+import type { ActorRef, Artifact, CreateRun, PhaseOutcome, Run } from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
 import { evaluate } from '../domain/evaluator-loop.js';
@@ -9,6 +9,8 @@ import { transitionPhase } from '../domain/phase-machine.js';
 import { isTerminalRun, transitionRun, type RunTrigger } from '../domain/run-machine.js';
 import { VersionConflictError, type Job, type RunRecord, type Store } from '../ports/index.js';
 import {
+  DEFAULT_MAX_ATTACHMENTS,
+  DEFAULT_MAX_ATTACHMENT_BYTES,
   SYSTEM,
   audit,
   auditActorOf,
@@ -68,6 +70,7 @@ export class RunService {
       throw new DomainError('input_required', 'The input does not match what this pack asks for', {
         errors: inputs.errors,
       });
+    const attached = await this.checkAttachments(cmd.input.attachments);
     const orch = {
       ...(c.policy.defaultOrchestrator ?? {
         definitionId: 'orchestrator/default',
@@ -172,9 +175,53 @@ export class RunService {
           budget: created.run.budget.max,
         },
       });
-      await publish(c, [runEvent(created.run, 'run.created')], actor);
+      // The files are named, never carried: the bytes stay in the artifact store.
+      await publish(
+        c,
+        [
+          runEvent(
+            created.run,
+            'run.created',
+            attached.length
+              ? {
+                  attachments: attached.map((a) => ({
+                    id: a.id,
+                    name: a.name,
+                    mediaType: a.mediaType,
+                    size: a.size,
+                  })),
+                }
+              : {},
+          ),
+        ],
+        actor,
+      );
     }
     return created.run;
+  }
+
+  /** The files a run is created with must exist and stay within the limits; the error names the field. */
+  private async checkAttachments(ids: readonly string[] | undefined): Promise<Artifact[]> {
+    if (!ids || ids.length === 0) return [];
+    const { c } = this;
+    const field = 'input.attachments';
+    const fail = (message: string): never => {
+      throw new DomainError('invalid_option', message, { errors: [{ field, message }] });
+    };
+    const maxPerRun = c.policy.attachments?.maxPerRun ?? DEFAULT_MAX_ATTACHMENTS;
+    const maxTotal = c.policy.attachments?.maxTotalBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
+    if (ids.length > maxPerRun) fail(`A run takes at most ${maxPerRun} attachments`);
+    if (new Set(ids).size !== ids.length) fail('An attachment is listed twice');
+    const found: Artifact[] = [];
+    for (const id of ids) {
+      const a = await c.p.artifacts.get(id);
+      if (!a) fail(`Attachment ${id} does not exist`);
+      found.push(a!);
+    }
+    const total = found.reduce((n, a) => n + a.size, 0);
+    if (total > maxTotal)
+      fail(`The attachments add up to ${total} bytes; a run takes at most ${maxTotal}`);
+    return found;
   }
 
   /** `planning → running`; starts the phases that have no dependencies. */

@@ -1,5 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,7 +18,12 @@ import {
   artifactStoreContract,
 } from '@kramahq/engine/testing';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ArtifactTooLargeError, FsArtifactStore } from '../src/index.js';
+import {
+  ArtifactDigestMismatchError,
+  ArtifactTooLargeError,
+  EmptyArtifactError,
+} from '@kramahq/engine';
+import { FsArtifactStore } from '../src/index.js';
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -21,7 +35,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const make = (over: { maxBytes?: number } = {}) => {
+const make = (over: { maxBytes?: number; materializeMode?: 'copy' | 'link' } = {}) => {
   const store = new InMemoryStore();
   return new FsArtifactStore({
     dir: tmp(),
@@ -160,5 +174,156 @@ describe('blobs on disk', () => {
     expect(await s.read(a.id)).toBeUndefined();
     expect(await s.read(a.id, { start: 0, end: 1 })).toBeUndefined();
     expect(statSync(dir).isDirectory()).toBe(true);
+  });
+});
+
+async function* chunked(buf: Uint8Array, size: number) {
+  for (let at = 0; at < buf.length; at += size) yield buf.subarray(at, at + size);
+}
+const streamIn = (s: FsArtifactStore, bytes: Uint8Array, over: object = {}) =>
+  s.putStream({
+    name: 'f.bin',
+    type: 'input',
+    mediaType: 'application/octet-stream',
+    producer,
+    stream: chunked(bytes, 64 * 1024),
+    ...over,
+  });
+
+describe('streamed writes', () => {
+  it('stores a multi-chunk stream byte-exact, once per content, leaving no temp files', async () => {
+    const dir = tmp();
+    const s = new FsArtifactStore({
+      dir,
+      catalog: new InMemoryStore().artifacts,
+      ids: new SequentialIds(),
+      clock: new FakeClock(),
+    });
+    const big = randomBytes(1024 * 1024 + 7);
+    const sha = createHash('sha256').update(big).digest('hex');
+    const a = await streamIn(s, big, { expectedSha256: sha });
+    const b = await streamIn(s, big);
+    expect(a.id).not.toBe(b.id);
+    expect(a.size).toBe(big.length);
+    expect(Buffer.compare(Buffer.from((await s.read(a.id))!.bytes), big)).toBe(0);
+    expect(files(dir).filter((f) => !f.startsWith('tmp'))).toHaveLength(1);
+    expect(files(join(dir, 'tmp'))).toEqual([]);
+  });
+
+  it('refuses a wrong digest, an oversize stream and an empty one, storing nothing', async () => {
+    const dir = tmp();
+    const s = new FsArtifactStore({
+      dir,
+      catalog: new InMemoryStore().artifacts,
+      ids: new SequentialIds(),
+      clock: new FakeClock(),
+      maxBytes: 100,
+    });
+    const bytes = randomBytes(50);
+    await expect(streamIn(s, bytes, { expectedSha256: 'ab'.repeat(32) })).rejects.toBeInstanceOf(
+      ArtifactDigestMismatchError,
+    );
+    await expect(streamIn(s, randomBytes(101))).rejects.toBeInstanceOf(ArtifactTooLargeError);
+    await expect(streamIn(s, randomBytes(60), { maxBytes: 59 })).rejects.toBeInstanceOf(
+      ArtifactTooLargeError,
+    );
+    await expect(streamIn(s, new Uint8Array(), { rejectEmpty: true })).rejects.toBeInstanceOf(
+      EmptyArtifactError,
+    );
+    expect(files(dir)).toEqual([]);
+  });
+
+  it('cleans up when the stream itself fails', async () => {
+    const dir = tmp();
+    const s = new FsArtifactStore({
+      dir,
+      catalog: new InMemoryStore().artifacts,
+      ids: new SequentialIds(),
+      clock: new FakeClock(),
+    });
+    const broken = (async function* () {
+      yield new Uint8Array(10);
+      throw new Error('connection reset');
+    })();
+    await expect(streamIn(s, new Uint8Array(), { stream: broken })).rejects.toThrow(
+      'connection reset',
+    );
+    expect(files(dir)).toEqual([]);
+  });
+});
+
+describe('materialize', () => {
+  const content = new TextEncoder().encode('quarterly numbers\n');
+  const blobOf = (dir: string, sha: string) => join(dir, sha.slice(0, 2), sha.slice(2, 4), sha);
+  const setup = (mode?: 'copy' | 'link') => {
+    const dir = tmp();
+    const s = new FsArtifactStore({
+      dir,
+      catalog: new InMemoryStore().artifacts,
+      ids: new SequentialIds(),
+      clock: new FakeClock(),
+      ...(mode ? { materializeMode: mode } : {}),
+    });
+    return { dir, s, out: tmp() };
+  };
+  const tryWrite = (path: string): boolean => {
+    try {
+      writeFileSync(path, 'overwritten');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('copies by default into a new folder, read-only, and the blob cannot be changed through it', async () => {
+    const { dir, s, out } = setup();
+    const a = await put(s, content);
+    const dest = join(out, 'inputs', 'deep', 'a.txt');
+    expect(await s.materialize(a.id, dest)).toBe('copied');
+    expect(readFileSync(dest)).toEqual(Buffer.from(content));
+    // The copy is read-only, and even a forced overwrite of it leaves the stored blob alone.
+    expect(tryWrite(dest)).toBe(false);
+    chmodSync(dest, 0o666);
+    writeFileSync(dest, 'overwritten');
+    expect(readFileSync(blobOf(dir, a.sha256))).toEqual(Buffer.from(content));
+    expect(await s.read(a.id).then((c) => new TextDecoder().decode(c!.bytes))).toBe(
+      'quarterly numbers\n',
+    );
+  });
+
+  it('puts the content back when the cached file was edited or removed, and leaves an intact one alone', async () => {
+    const { s, out } = setup();
+    const a = await put(s, content);
+    const dest = join(out, 'a.txt');
+    await s.materialize(a.id, dest);
+    const before = statSync(dest).mtimeMs;
+    expect(await s.materialize(a.id, dest)).toBe('copied');
+    expect(statSync(dest).mtimeMs).toBe(before); // untouched: nothing was rewritten
+    chmodSync(dest, 0o666);
+    writeFileSync(dest, 'edited, same length!!');
+    await s.materialize(a.id, dest);
+    expect(readFileSync(dest)).toEqual(Buffer.from(content));
+    rmSync(dest, { force: true });
+    await s.materialize(a.id, dest);
+    expect(existsSync(dest)).toBe(true);
+    expect(files(out).some((f) => f.includes('.part-'))).toBe(false);
+  });
+
+  it('links in link mode (same file, read-only) and says so again when repeated', async () => {
+    const { dir, s, out } = setup('link');
+    const a = await put(s, content);
+    const dest = join(out, 'a.txt');
+    const how = await s.materialize(a.id, dest);
+    // A hard link needs the same volume; the temp folders share one, so this is expected to link here.
+    expect(how).toBe('linked');
+    expect(statSync(dest).ino).toBe(statSync(blobOf(dir, a.sha256)).ino);
+    expect(tryWrite(dest)).toBe(false);
+    expect(await s.materialize(a.id, dest)).toBe('linked');
+    expect(readFileSync(blobOf(dir, a.sha256))).toEqual(Buffer.from(content));
+  });
+
+  it('refuses an unknown artifact', async () => {
+    const { s, out } = setup();
+    await expect(s.materialize('art_nope', join(out, 'x'))).rejects.toThrow();
   });
 });

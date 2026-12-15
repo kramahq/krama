@@ -427,8 +427,9 @@ describe('Live view: time', () => {
     const user = userEvent.setup();
     await openLive();
     await user.click(await screen.findByRole('button', { name: 'Replay' }));
+    // Wait on the counter: the old caption lingers while it fades, so "Done." alone can match too early.
+    expect(await screen.findByText(/Moment 18 of 18/, undefined, { timeout: 10_000 })).toBeTruthy();
     expect(await screen.findByText('Done.')).toBeTruthy();
-    expect(screen.getByText(/Moment 18 of 18/)).toBeTruthy();
   });
 
   it('shows the moment you click on the timeline, as it was, and Latest brings you back', async () => {

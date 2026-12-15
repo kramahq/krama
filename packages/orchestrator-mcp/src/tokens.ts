@@ -4,7 +4,8 @@ import type { DelegationMode } from '@kramahq/contract';
 /** What a token allows: acting as the orchestrator of exactly one run, with the tool surface its delegation mode implies. */
 export interface Scope {
   runId: string;
-  role: 'orchestrator';
+  /** A worker's token opens only the tools that fetch the run's attached files. */
+  role: 'orchestrator' | 'worker';
   delegation: DelegationMode;
   expiresAt: number;
 }
@@ -23,11 +24,16 @@ export class TokenRegistry {
     private readonly onIssue?: (token: string) => void,
   ) {}
 
-  issue(runId: string, ttlMs = 6 * 60 * 60_000, delegation: DelegationMode = 'krama'): string {
+  issue(
+    runId: string,
+    ttlMs = 6 * 60 * 60_000,
+    delegation: DelegationMode = 'krama',
+    role: Scope['role'] = 'orchestrator',
+  ): string {
     const token = `krm_${randomBytes(32).toString('base64url')}`;
     this.byHash.set(hash(token).toString('hex'), {
       runId,
-      role: 'orchestrator',
+      role,
       delegation,
       expiresAt: this.now() + ttlMs,
     });
@@ -49,11 +55,11 @@ export class TokenRegistry {
     return scope;
   }
 
-  /** Revokes every token issued for a run. */
-  revokeRun(runId: string): number {
+  /** Revokes the tokens issued for a run: all of them, or only those of one role (a new orchestrator must not cut its workers off). */
+  revokeRun(runId: string, role?: Scope['role']): number {
     let n = 0;
     for (const [k, s] of this.byHash)
-      if (s.runId === runId) {
+      if (s.runId === runId && (!role || s.role === role)) {
         this.byHash.delete(k);
         n++;
       }

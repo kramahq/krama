@@ -8,12 +8,23 @@ import {
 } from '@kramahq/engine';
 import { guideContextFor } from './graph.js';
 import { kramaGuide } from './guide.js';
+import {
+  ATTACHMENT_TOOL_NAMES,
+  attachedFiles,
+  attachedFilesBlock,
+  type AttachmentSettings,
+  type WorkerAccess,
+} from './attachments.js';
 import type { AgentDirectory, SharedState } from './tools.js';
 
 export interface WorkerEnv {
   ports: Ports;
   directory: AgentDirectory;
   state: SharedState;
+  /** Gives the worker Krama's file tools when the run has attachments. */
+  workerAccess?: WorkerAccess | undefined;
+  /** How attached files reach agents, to say where they are in the worker's prompt. */
+  attachments?: AttachmentSettings | undefined;
 }
 
 /**
@@ -53,6 +64,9 @@ export async function ensureWorker(
             backend: { ...resolved.definition.backend, wrapper: resolved.backend },
           };
     const baseConfig = env.directory.definitionConfig?.(definition);
+    // A run with attached files gives its workers the tools to fetch them, and says where the files are.
+    const files = await attachedFiles(env.ports, run, env.attachments?.delivery ?? 'workspace');
+    const access = files.length ? env.workerAccess?.(run, definition.backend.wrapper) : undefined;
     const spawned = await runtime.spawn({
       definition,
       ...(baseConfig ? { baseConfig } : {}),
@@ -61,12 +75,23 @@ export async function ensureWorker(
       // A roster worker has no Krama tools; it still gets the guide after its persona.
       systemPrompt: [
         env.directory.systemPrompt(resolved.definition.id),
-        kramaGuide(guideContextFor(run, false, run.orchestrator.delegation ?? 'krama', [], [])),
+        kramaGuide(
+          guideContextFor(
+            run,
+            false,
+            run.orchestrator.delegation ?? 'krama',
+            access ? ATTACHMENT_TOOL_NAMES : [],
+            [],
+            files.length > 0,
+          ),
+        ),
+        attachedFilesBlock(files),
       ]
         .filter(Boolean)
         .join('\n\n'),
-      ...(extras?.mcp ? { mcp: extras.mcp } : {}),
-      ...(extras?.env ? { env: extras.env } : {}),
+      ...(extras?.mcp || access?.mcp ? { mcp: { ...extras?.mcp, ...access?.mcp } } : {}),
+      ...(extras?.env || access?.env ? { env: { ...extras?.env, ...access?.env } } : {}),
+      ...(access ? { allowedTools: Object.keys(access.mcp).map((s) => `mcp__${s}`) } : {}),
     });
     agentId = spawned.id;
     env.state.agents.set(slot, agentId);

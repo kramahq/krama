@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type {
   Agent,
   Artifact,
@@ -16,7 +18,10 @@ import { InMemoryAuditBlobs, InMemoryAuditLedger } from './audit-fakes.js';
 import { FakeFireTimes } from './fire-times.js';
 import {
   jobTime,
+  ArtifactDigestMismatchError,
+  ArtifactTooLargeError,
   CursorGoneError,
+  EmptyArtifactError,
   VersionConflictError,
   type AgentFilter,
   type AgentGateway,
@@ -28,6 +33,7 @@ import {
   type ArtifactCatalog,
   type ArtifactContent,
   type ArtifactStore,
+  type PutArtifactStream,
   type AuditLog,
   type ByteRange,
   type Clock,
@@ -599,6 +605,52 @@ export class InMemoryArtifactStore implements ArtifactStore {
     if (prev) this.meta.set(prev.id, { ...prev, status: 'superseded' });
     this.meta.set(a.id, a);
     return structuredClone(a);
+  }
+  async putStream(i: PutArtifactStream): Promise<Artifact> {
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of i.stream) {
+      size += chunk.byteLength;
+      if (i.maxBytes !== undefined && size > i.maxBytes)
+        throw new ArtifactTooLargeError(size, i.maxBytes);
+      parts.push(chunk);
+    }
+    if (size === 0 && i.rejectEmpty) throw new EmptyArtifactError();
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const p of parts) {
+      bytes.set(p, at);
+      at += p.byteLength;
+    }
+    const actual = await sha256(bytes);
+    if (i.expectedSha256 && i.expectedSha256.toLowerCase() !== actual)
+      throw new ArtifactDigestMismatchError(i.expectedSha256, actual);
+    return this.put({
+      ...(i.runId ? { runId: i.runId } : {}),
+      ...(i.phaseId ? { phaseId: i.phaseId } : {}),
+      ...(i.stepId ? { stepId: i.stepId } : {}),
+      name: i.name,
+      type: i.type,
+      mediaType: i.mediaType,
+      producer: i.producer,
+      bytes,
+      ...(i.summary ? { summary: i.summary } : {}),
+      ...(i.derivedFrom ? { derivedFrom: i.derivedFrom } : {}),
+      ...(i.meta ? { meta: i.meta } : {}),
+      ...(i.supersedes ? { supersedes: i.supersedes } : {}),
+    });
+  }
+  /** Tests give this a function to behave like a blob store that can presign. */
+  urlFor?: (id: string, opts: { ttlSeconds: number }) => Promise<string | undefined>;
+  /** Writes the bytes to a file (a copy, as a blob store without links would). */
+  async materialize(id: string, destPath: string): Promise<'linked' | 'copied'> {
+    const a = this.meta.get(id);
+    const blob = a && this.blobs.get(a.sha256);
+    if (!blob) throw new Error(`Artifact ${id} has no content`);
+    mkdirSync(dirname(destPath), { recursive: true });
+    rmSync(destPath, { force: true });
+    writeFileSync(destPath, blob, { mode: 0o444 });
+    return 'copied';
   }
   async get(id: string) {
     const a = this.meta.get(id);

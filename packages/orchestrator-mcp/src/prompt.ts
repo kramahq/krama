@@ -1,5 +1,6 @@
 import type { DelegationMode, Pack, Run } from '@kramahq/contract';
 import type { ResolvedRole } from '@kramahq/engine';
+import { attachedFilesBlock, type AttachedFile } from './attachments.js';
 import { kramaGuide, orchestratorContext } from './guide.js';
 // Loaded for its effect: the tool module hands the guide its tool list, which the prompts below print.
 import './tools.js';
@@ -11,6 +12,8 @@ export interface PromptInput {
   roster: readonly ResolvedRole[];
   /** The agents the orchestrator can call, with the pack's hints. Used in `native` mode instead of the roster. */
   agents?: readonly AgentLine[];
+  /** The files a person attached, with the names they have in the workspace. */
+  attachments?: readonly AttachedFile[];
 }
 
 const list = (items: string[]) => items.map((i) => `- ${i}`).join('\n');
@@ -27,13 +30,21 @@ export const CORE_PROMPT = corePrompt('krama');
 /** The guide plus the run's own text: what a spawn that does not add the guide itself should use. */
 export function renderOrchestratorPrompt(input: PromptInput): string {
   const mode: DelegationMode = input.run.orchestrator.delegation ?? 'krama';
-  return [kramaGuide(orchestratorContext(mode, input.run.mode)), renderRunPrompt(input)].join(
-    '\n\n',
-  );
+  const attached = (input.attachments?.length ?? 0) > 0;
+  return [
+    kramaGuide(orchestratorContext(mode, input.run.mode, attached)),
+    renderRunPrompt(input),
+  ].join('\n\n');
 }
 
 /** Only what is specific to this run: its request, inputs, methodology and the agents it can reach. The guide is separate. */
-export function renderRunPrompt({ run, pack, roster, agents: graph }: PromptInput): string {
+export function renderRunPrompt({
+  run,
+  pack,
+  roster,
+  agents: graph,
+  attachments,
+}: PromptInput): string {
   const mode: DelegationMode = run.orchestrator.delegation ?? 'krama';
   const m = pack.methodology;
   const t = pack.ui.terminology ?? {};
@@ -70,6 +81,7 @@ export function renderRunPrompt({ run, pack, roster, agents: graph }: PromptInpu
     run.input.params && Object.keys(run.input.params).length
       ? `### Inputs\n\n\`\`\`json\n${JSON.stringify(run.input.params, null, 2)}\n\`\`\``
       : '',
+    attachedFilesBlock(attachments ?? []),
     m
       ? `Mode: **${run.mode}**${run.mode === 'review' ? " (a person validates at the methodology's gates)" : ' (review gates are auto-approved; approval gates still need a person)'}.`
       : `Mode: **${run.mode}**${run.mode === 'review' ? ' (a person gives a final approval once every phase is done)' : ' (no final approval; any decision you request still needs a person)'}.`,

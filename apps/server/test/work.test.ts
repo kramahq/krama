@@ -784,9 +784,10 @@ describe('artifacts', () => {
     expect(res.headers['content-security-policy']).toBe('sandbox');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     const text = await put(run.id, 'plain.txt', 'x');
-    expect(
-      (await call('GET', `/artifacts/${text.id}/content`)).headers['content-security-policy'],
-    ).toBeUndefined();
+    // Every served file is sandboxed, whatever its type; only pages need it, but nothing here has to guess which.
+    const plain = await call('GET', `/artifacts/${text.id}/content`);
+    expect(plain.headers['content-security-policy']).toBe('sandbox');
+    expect(plain.headers['x-content-type-options']).toBe('nosniff');
   });
 
   it('walks the version chain', async () => {
@@ -919,6 +920,8 @@ describe('coverage of the work routes', () => {
         r.cut1 &&
         work.has(r.tag) &&
         !r.stream &&
+        // An upload streams its body and is registered by hand (see `registerUpload`).
+        !r.rawBody &&
         !later.has(r.operationId) &&
         !have.has(r.operationId),
     ).map((r) => r.operationId);

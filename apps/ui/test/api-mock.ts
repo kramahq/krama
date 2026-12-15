@@ -31,6 +31,18 @@ export function resetApi(): void {
       list: vi.fn().mockResolvedValue(page(packs)),
       get: vi.fn().mockImplementation(async (id: string) => packs.find((p) => p.id === id)),
     },
+    artifacts: {
+      upload: vi.fn().mockImplementation(async (_f: Blob, o: { filename: string }) => ({
+        id: `art_${o.filename}`,
+        name: o.filename,
+      })),
+      get: vi.fn().mockImplementation(async (id: string) => ({
+        id,
+        name: `${id}.txt`,
+        mediaType: 'text/plain',
+        size: 12,
+      })),
+    },
     runs: {
       list: vi.fn().mockResolvedValue(page([run()])),
       get: vi.fn().mockResolvedValue(run()),

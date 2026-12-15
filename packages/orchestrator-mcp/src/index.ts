@@ -11,3 +11,4 @@ export * from './hints.js';
 export * from './graph.js';
 export * from './collector.js';
 export * from './waking.js';
+export * from './attachments.js';

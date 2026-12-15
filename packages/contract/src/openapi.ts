@@ -210,6 +210,13 @@ export function buildOpenApi(version = '0.0.0'): OpenApiDocument {
         },
       };
     }
+    if (r.rawBody) {
+      op.requestBody = {
+        required: true,
+        description: r.rawBody.description,
+        content: { '*/*': { schema: { type: 'string', format: 'binary' } } },
+      };
+    }
     if (r.perm === 'public') op.security = [];
 
     const key = r.path;

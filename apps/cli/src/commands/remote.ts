@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, readFileSync, statSync, openSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { ApiError, createClient } from '@kramahq/sdk';
 import type { Io } from '../cli.js';
@@ -96,6 +98,76 @@ const runRow = (r: Run) => [
   oneLine(r.title) + (r.pendingDecisions ? `  (${r.pendingDecisions} decision(s) waiting)` : ''),
 ];
 
+const SIZE_UNITS = ['B', 'KB', 'MB', 'GB'] as const;
+export const humanSize = (n: number): string => {
+  let v = n;
+  let u = 0;
+  while (v >= 1000 && u < SIZE_UNITS.length - 1) {
+    v /= 1000;
+    u++;
+  }
+  return `${u === 0 || v >= 10 ? Math.round(v) : v.toFixed(1)} ${SIZE_UNITS[u]}`;
+};
+
+/** A media type for the label an upload carries, from the extension; the server treats it as a label only. */
+const MEDIA_TYPES: Record<string, string> = {
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.html': 'text/html',
+  '.zip': 'application/zip',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+};
+const mediaTypeOfFile = (path: string): string =>
+  MEDIA_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
+
+interface LocalFile {
+  path: string;
+  name: string;
+  size: number;
+}
+
+/** Every `--attach` path, checked before anything is uploaded: one that is missing or unreadable stops the command. */
+function checkAttachments(paths: string[]): LocalFile[] {
+  return paths.map((p) => {
+    const path = resolve(p);
+    let size: number;
+    try {
+      const s = statSync(path);
+      if (!s.isFile()) throw new UsageError(`--attach "${p}" is not a file`);
+      size = s.size;
+      closeSync(openSync(path, 'r')); // readable?
+    } catch (e) {
+      if (e instanceof UsageError) throw e;
+      const code = (e as NodeJS.ErrnoException).code;
+      throw new UsageError(
+        code === 'ENOENT'
+          ? `--attach "${p}": no such file`
+          : `--attach "${p}": cannot read it (${code ?? 'error'})`,
+      );
+    }
+    if (size === 0) throw new UsageError(`--attach "${p}" is empty`);
+    return { path, name: basename(path), size };
+  });
+}
+
+const sha256Of = async (path: string): Promise<string> => {
+  const h = createHash('sha256');
+  for await (const chunk of createReadStream(path)) h.update(chunk as Buffer);
+  return h.digest('hex');
+};
+
 const printRun = (r: Run) =>
   fields([
     ['Run', r.id],
@@ -159,8 +231,8 @@ const COMMANDS: Record<string, Command> = {
   },
   run: {
     usage:
-      'krama run <pack> [--input <text>] [--param k=v ...] [--project <id>] [--budget <usd>]\n          [--mode autopilot|review] [--watch]',
-    summary: 'Start a run of a pack (--watch follows it)',
+      'krama run <pack> [--input <text>] [--param k=v ...] [--attach <file> ...] [--project <id>]\n          [--budget <usd>] [--mode autopilot|review] [--watch]',
+    summary: 'Start a run of a pack (--attach gives it a file, repeatable; --watch follows it)',
     options: {
       input: { type: 'string' },
       param: { type: 'string', multiple: true },
@@ -168,6 +240,7 @@ const COMMANDS: Record<string, Command> = {
       budget: { type: 'string' },
       mode: { type: 'string' },
       watch: { type: 'boolean' },
+      attach: { type: 'string', multiple: true },
     },
     async exec({ client, values, positionals, io, json }) {
       const packId = positionals[0];
@@ -184,11 +257,27 @@ const COMMANDS: Record<string, Command> = {
       const budget = num(values['budget'], '--budget');
       const text = str(values['input']);
       const project = str(values['project']);
+      // A file that is missing is found before the first one is uploaded.
+      const local = checkAttachments(strs(values['attach']));
+      const attachments: string[] = [];
+      for (const f of local) {
+        const sha256 = await sha256Of(f.path);
+        const a = await client.artifacts.upload(
+          Readable.toWeb(createReadStream(f.path)) as ReadableStream<Uint8Array>,
+          { filename: f.name, mediaType: mediaTypeOfFile(f.path), sha256 },
+        );
+        attachments.push(a.id);
+        // With --json stdout stays one JSON document.
+        (json ? io.err : io.out)(`Uploaded ${a.name} (${humanSize(a.size)})\n`);
+      }
       const created = await client.runs.create({
         packId: packId as CreateRunBody['packId'],
         input: {
           ...(text !== undefined ? { text } : {}),
           ...(Object.keys(params).length ? { params } : {}),
+          ...(attachments.length
+            ? { attachments: attachments as NonNullable<CreateRunBody['input']['attachments']> }
+            : {}),
         },
         ...(project ? { projectId: project as CreateRunBody['projectId'] } : {}),
         ...(budget !== undefined ? { budget: { max: budget } } : {}),
@@ -210,7 +299,28 @@ const COMMANDS: Record<string, Command> = {
         const id = positionals[1];
         if (!id || positionals.length > 2) throw new UsageError('Usage: krama runs show <id>');
         const r = await client.runs.get(id);
-        io.out(`${json ? JSON.stringify(r, null, 2) : printRun(r)}\n`);
+        if (json) {
+          io.out(`${JSON.stringify(r, null, 2)}\n`);
+          return 0;
+        }
+        io.out(`${printRun(r)}\n`);
+        const files = r.input.attachments ?? [];
+        if (files.length) {
+          const found = await Promise.all(
+            files.map((fid) => client.artifacts.get(fid).catch(() => undefined)),
+          );
+          io.out(
+            `\nAttachments:\n${table(
+              ['NAME', 'SIZE', 'TYPE', 'ID'],
+              files.map((fid, i) => {
+                const a = found[i];
+                return a
+                  ? [a.name, humanSize(a.size), a.mediaType, a.id]
+                  : ['(gone)', '-', '-', fid];
+              }),
+            )}\n`,
+          );
+        }
         return 0;
       }
       if (positionals.length) throw new UsageError(`Unknown argument "${positionals[0]}"`);
@@ -375,7 +485,11 @@ function explain(e: unknown): string {
       return `${e.message.replace('/api/v1', '')}. Is it running? Start it with: krama serve`;
     if (e.status === 401 || e.status === 403)
       return `The server rejected the access token (HTTP ${e.status}). Check --token, KRAMA_TOKEN or <home>/token.`;
-    return `${oneLine(e.message)} (HTTP ${e.status})`;
+    // A refused request names the fields at fault; without them "not valid" tells a person nothing.
+    const fields = (e.problem?.errors ?? [])
+      .map((x) => `${x.field}: ${oneLine(x.message)}`)
+      .slice(0, 5);
+    return `${oneLine(e.message)} (HTTP ${e.status})${fields.length ? `: ${fields.join('; ')}` : ''}`;
   }
   return e instanceof Error ? e.message : String(e);
 }

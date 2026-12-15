@@ -32,7 +32,8 @@ export const UI_CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  // blob: is for previews of attached images, which the app fetches with its token and shows from memory.
+  "img-src 'self' data: blob:",
   "font-src 'self'",
   "connect-src 'self'",
   "manifest-src 'self'",
@@ -138,6 +139,8 @@ export interface AccessInput {
   home: string;
   token: string;
   uiServed: boolean;
+  /** The web app was turned off or no folder is set for it, so there is nothing to build or find. */
+  uiOff?: boolean;
   /** Whether the output is a terminal. */
   isTTY: boolean;
   /** `--print-link`: show the sign-in link even when the output is not a terminal. */
@@ -150,6 +153,7 @@ export interface AccessInput {
  */
 export function accessLines(a: AccessInput): string[] {
   const base = a.url.replace(/\/+$/, '');
+  if (a.uiOff && !a.uiServed) return [`API: ${base}${API_BASE_PATH}`];
   if (!a.uiServed)
     return [
       `The web app was not found. Build it with: pnpm -F @kramahq/ui build (or point to it with --ui-dir <path>)`,

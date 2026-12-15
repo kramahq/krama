@@ -786,5 +786,37 @@ export function artifactStoreContract(
       expect(a.id === b.id).toBe(false);
       expect(a.sha256).toBe(b.sha256);
     });
+    const chunks = async function* (...parts: string[]) {
+      for (const p of parts) yield enc(p);
+    };
+    const putStream = (s: ArtifactStore, stream: AsyncIterable<Uint8Array>, over: object = {}) =>
+      s.putStream({
+        runId: 'run_1',
+        name: 's.txt',
+        type: 'input',
+        mediaType: 'text/plain',
+        producer: actor,
+        stream,
+        ...over,
+      });
+    it('stores a stream of chunks like the same bytes put at once', async () => {
+      const s = await make();
+      const a = await putStream(s, chunks('hel', 'lo'));
+      expect(a.size).toBe(5);
+      expect(a.sha256).toBe('2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824');
+      expect(new TextDecoder().decode((await s.read(a.id))?.bytes)).toBe('hello');
+      const ok = await putStream(s, chunks('hello'), {
+        expectedSha256: '2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824',
+      });
+      expect(ok.sha256).toBe(a.sha256);
+    });
+    it('records nothing for a stream that is too large, empty or does not match its digest', async () => {
+      const s = await make();
+      await expect(putStream(s, chunks('hel', 'lo'), { maxBytes: 4 })).rejects.toThrow();
+      await expect(putStream(s, chunks(), { rejectEmpty: true })).rejects.toThrow();
+      await expect(putStream(s, chunks('hello'), { expectedSha256: '00' })).rejects.toThrow();
+      expect(await s.listByRun('run_1')).toHaveLength(0);
+      expect((await putStream(s, chunks())).size).toBe(0);
+    });
   });
 }

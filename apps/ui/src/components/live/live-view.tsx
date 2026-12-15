@@ -5,6 +5,7 @@ import { ListOrdered, Pause, Play, Waypoints, WifiOff } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useState, type PointerEvent } from 'react';
 import { useActivity } from '@/api/live';
 import { usePack, useRunDecisionHistory } from '@/api/queries';
+import { AttachmentStrip } from '@/components/run-attachments';
 import { DecisionCard } from '@/components/decision-card';
 import { Button, Segmented, Skeleton } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
@@ -41,7 +42,7 @@ const SPEEDS = [
 ] as const;
 
 /** The run as a team at work. Loads what it needs, then hands a built story to the stage. */
-export function LiveView({ run }: { run: Run }) {
+export function LiveView({ run, onShowDetails }: { run: Run; onShowDetails?: () => void }) {
   const pack = usePack(run.pack.id);
   const feed = useActivity(run.id);
   const decisions = useRunDecisionHistory(run.id);
@@ -76,6 +77,7 @@ export function LiveView({ run }: { run: Run }) {
       )}
       <LiveStage
         run={run}
+        onShowDetails={onShowDetails}
         pack={pack.data}
         items={feed.items}
         decisions={decisions.data?.items ?? NO_DECISIONS}
@@ -86,11 +88,13 @@ export function LiveView({ run }: { run: Run }) {
 
 function LiveStage({
   run,
+  onShowDetails,
   pack,
   items,
   decisions,
 }: {
   run: Run;
+  onShowDetails: (() => void) | undefined;
   pack: Pack | undefined;
   items: readonly ActivityItem[];
   decisions: readonly Decision[];
@@ -187,6 +191,7 @@ function LiveStage({
       <p className="m-0 -mt-2 min-h-4 text-xs text-ink3" data-testid="countdown">
         {countdown}
       </p>
+      {onShowDetails && <AttachmentStrip ids={run.input.attachments} onShow={onShowDetails} />}
 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         {active && (

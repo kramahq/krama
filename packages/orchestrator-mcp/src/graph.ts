@@ -10,6 +10,13 @@ import {
   type SpawnSpec,
 } from '@kramahq/engine';
 import type { EventClaims } from './collector.js';
+import {
+  ATTACHMENT_TOOL_NAMES,
+  attachedFiles,
+  attachedFilesBlock,
+  type AttachmentSettings,
+  type WorkerAccess,
+} from './attachments.js';
 import { kramaGuide, kramaToolNames, type GuideContext } from './guide.js';
 import type { AgentLine } from './hints.js';
 import type { OrchestratorMcp } from './server.js';
@@ -107,6 +114,10 @@ export interface GraphEnv {
    * (usage reported on both would count twice).
    */
   events?: { url: string; issue(claims: EventClaims): string } | undefined;
+  /** Gives a worker the tools that fetch the run's attached files (only when it has any). */
+  workerAccess?: WorkerAccess | undefined;
+  /** How attached files reach agents, to say where they are in a worker's prompt. */
+  attachments?: AttachmentSettings | undefined;
 }
 
 /** What one agent may call: the `subAgents` entries for its config, the lines for its prompt, and the secrets those entries need. */
@@ -321,7 +332,10 @@ const NO_CHILDREN: Children = { entries: [], lines: [], secrets: {} };
  * delegation. `undefined` for a pack with only a roster.
  */
 export function graphRoles(
-  env: Pick<GraphEnv, 'ports' | 'directory' | 'events' | 'subAgents'>,
+  env: Pick<
+    GraphEnv,
+    'ports' | 'directory' | 'events' | 'subAgents' | 'workerAccess' | 'attachments'
+  >,
   pack: Pack,
 ): GraphRole[] | undefined {
   const plan = planFromPack(pack);
@@ -372,6 +386,7 @@ export function guideContextFor(
   delegation: DelegationMode,
   tools: readonly string[],
   lines: readonly AgentLine[],
+  attachments = false,
 ): GuideContext {
   return {
     role: isOrchestrator ? 'orchestrator' : 'worker',
@@ -387,12 +402,16 @@ export function guideContextFor(
     mode: run.mode,
     sharedWorkspace: true,
     asksPeople: true,
+    ...(attachments ? { attachments } : {}),
   };
 }
 
 /** Everything needed to start one agent of the graph, given what it may call. */
 export async function specFor(
-  env: Pick<GraphEnv, 'ports' | 'directory' | 'events' | 'subAgents'>,
+  env: Pick<
+    GraphEnv,
+    'ports' | 'directory' | 'events' | 'subAgents' | 'workerAccess' | 'attachments'
+  >,
   run: Run,
   pack: Pack,
   plan: GraphPlan,
@@ -410,19 +429,40 @@ export async function specFor(
   }
   // Only an agent given Krama's MCP server has Krama tools; a worker normally has none.
   const delegation = extra.delegation ?? run.orchestrator.delegation ?? 'krama';
-  const tools = extra.governance ? kramaToolNames(delegation) : [];
+  const isOrchestrator = id === plan.orchestrator;
+  // A run with attached files gives every agent the tools to fetch them: the orchestrator through its own entry, a
+  // worker through one that opens only those tools.
+  const files = await attachedFiles(env.ports, run, env.attachments?.delivery ?? 'workspace');
+  const worker =
+    !isOrchestrator && !extra.governance && files.length > 0
+      ? env.workerAccess?.(run, definition.backend.wrapper)
+      : undefined;
+  const tools = extra.governance
+    ? kramaToolNames(delegation, { attachments: files.length > 0 })
+    : worker
+      ? ATTACHMENT_TOOL_NAMES
+      : [];
   const guide = kramaGuide(
     guideContextFor(
       run,
-      id === plan.orchestrator,
+      isOrchestrator,
       delegation,
       tools,
       extra.hints === false ? [] : children.lines,
+      files.length > 0,
     ),
   );
   // A config with its own prompt gets ours appended; a definition's persona text comes first.
   const persona = baseConfig ? '' : env.directory.systemPrompt(definition.id);
-  const systemPrompt = [persona, guide, extra.prompt].filter(Boolean).join('\n\n');
+  // The orchestrator's run text already carries the block; a worker is told here, since it is only sent what it is asked.
+  const systemPrompt = [
+    persona,
+    guide,
+    isOrchestrator ? '' : attachedFilesBlock(files),
+    extra.prompt,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   const hasOwnSubAgents = baseConfig !== undefined && 'subAgents' in baseConfig.json;
   const instanceId = env.events && id !== plan.orchestrator ? env.ports.ids.next('agt') : undefined;
   const callers = instanceId ? (graphOf(plan).parents[id] ?? []) : [];
@@ -463,7 +503,12 @@ export async function specFor(
         definition.backend.wrapper,
       )
     : undefined;
-  const mcp = { ...(ext?.mcp ?? {}), ...(gov?.mcp ?? {}), ...(extra.mcp ?? {}) };
+  const mcp = {
+    ...(ext?.mcp ?? {}),
+    ...(gov?.mcp ?? {}),
+    ...(worker?.mcp ?? {}),
+    ...(extra.mcp ?? {}),
+  };
   // A backend that asks before each tool call (Claude) denies a call nobody can approve. The servers Krama itself gives
   // the agent, and the bridge to the agents it may call, are allowed up front: seen on a real run 2026-12-15, where the
   // orchestrator's every `get_run` and `set_plan` was denied and the run blocked. Backends without such a list ignore it.
@@ -479,6 +524,7 @@ export async function specFor(
     ...childEnv,
     ...callerEnv,
     ...(gov?.env ?? {}),
+    ...(worker?.env ?? {}),
     ...(extra.env ?? {}),
   };
   return {

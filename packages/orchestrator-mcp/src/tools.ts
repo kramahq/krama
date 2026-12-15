@@ -16,6 +16,12 @@ import { z } from 'zod';
 import { ScopeError, type ToolErrorBody } from './errors.js';
 import { graphRoles, type GraphRole } from './graph.js';
 import { registerGuideTools } from './guide.js';
+import {
+  ATTACHMENT_TOOLS,
+  type AttachmentSettings,
+  type DownloadUrl,
+  type WorkerAccess,
+} from './attachments.js';
 import { WAKING_TOOLS } from './waking.js';
 import { ensureWorker } from './workers.js';
 import type { Scope } from './tokens.js';
@@ -57,6 +63,12 @@ export interface ToolCtx {
   ports: Ports;
   directory: AgentDirectory;
   state: SharedState;
+  /** How the run's attached files reach agents. */
+  attachments: AttachmentSettings;
+  /** Makes a one-use download link on this server, when it has an address to give. */
+  downloadUrl?: DownloadUrl | undefined;
+  /** Gives a worker started for this run the Krama file tools (see `OrchestratorMcp.workerAccess`). */
+  workerAccess?: WorkerAccess | undefined;
 }
 
 export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
@@ -614,6 +626,7 @@ export const TOOLS = [
   }),
 
   ...WAKING_TOOLS,
+  ...ATTACHMENT_TOOLS,
 ] as const;
 
 // The guide lists these tools from their own descriptions; handing them over here keeps the guide free of this module.

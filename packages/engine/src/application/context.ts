@@ -31,7 +31,14 @@ export interface Policy {
   raiseFactor?: number;
   /** Most times one run may be woken by a trigger (default 50), so it cannot sleep and wake for ever. */
   maxWakes?: number;
+  /** Limits on the files attached to one run. Defaults: `DEFAULT_MAX_ATTACHMENTS` files, `DEFAULT_MAX_ATTACHMENT_BYTES` in all. */
+  attachments?: { maxPerRun?: number; maxTotalBytes?: number };
 }
+
+/** Most files one run may carry. */
+export const DEFAULT_MAX_ATTACHMENTS = 20;
+/** Most bytes all of one run's files may add up to (500 MB). */
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 500 * 1000 * 1000;
 
 export const SYSTEM: ActorRef = { type: 'system', id: 'engine', name: 'Engine' };
 

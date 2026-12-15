@@ -63,6 +63,7 @@ describe('krama serve: where to open the app', () => {
         token: TOKEN,
         tokenGenerated: false,
         printLink: o.printLink ?? false,
+        uiDir: '/x/ui/dist',
       },
       close: async () => undefined,
     })) as never;

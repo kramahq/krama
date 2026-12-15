@@ -52,6 +52,7 @@ export async function serveCommand(argv: string[], io: Io): Promise<number> {
     home: server.config.home,
     token: server.config.token,
     uiServed: server.uiServed,
+    uiOff: server.config.uiDir === undefined,
     isTTY: io.isTTY === true,
     printLink: server.config.printLink === true,
   });

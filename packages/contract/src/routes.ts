@@ -83,6 +83,11 @@ export interface RouteDef {
    * without one a problem is documented (`application/problem+json`).
    */
   alsoResponds?: { status: number; description: string; schema?: z.ZodType }[];
+  /**
+   * The request body is raw bytes, not JSON: documented as a binary body. The route is registered by hand, with its
+   * own body handling, instead of through the generic JSON path.
+   */
+  rawBody?: { description: string };
   /** Present in Cut 1 (UI-CUT-1). */
   cut1: boolean;
 }
@@ -370,10 +375,32 @@ const asyncOp: Opts = { status: 202, response: operation };
     response: page(artifact),
     ...later(),
   });
-  d('POST', '/artifacts', 'uploadArtifact', 'Upload (multipart or resumable)', 'requester', {
+  d('POST', '/artifacts', 'uploadArtifact', 'Upload a file', 'requester', {
+    description:
+      'The request body is the file itself (no multipart): it is streamed to the artifact store and never held whole in memory. Send the media type in `Content-Type` and the name in `X-Krama-Filename`. The media type is only a label: the bytes are never run or rendered by Krama. Uploading the same bytes twice stores them once and returns a new artifact record.',
+    query: z.object({ type: z.string().optional() }),
+    rawBody: { description: 'The file bytes.' },
+    headers: [
+      {
+        name: 'X-Krama-Filename',
+        description: 'The file name, UTF-8 and percent-encoded.',
+        required: true,
+      },
+      {
+        name: 'X-Krama-Sha256',
+        description:
+          'Hex SHA-256 of the bytes. When given, the upload is refused (422) if it differs.',
+      },
+    ],
     response: artifact,
     status: 201,
-    ...later(),
+    alsoResponds: [
+      { status: 413, description: 'The file is larger than the server accepts' },
+      {
+        status: 422,
+        description: 'No file name, an empty body, or the SHA-256 does not match',
+      },
+    ],
   });
   d('GET', '/artifacts/{id}', 'getArtifact', 'Metadata and renditions', 'viewer', {
     response: artifact,

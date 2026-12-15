@@ -21,6 +21,7 @@ import {
   type GraphEnv,
 } from './graph.js';
 import type { AgentEventCollector } from './collector.js';
+import { ensureInputs } from './attachments.js';
 import { firstMessage, renderOrchestratorPrompt, renderRunPrompt, wakeMessage } from './prompt.js';
 import type { OrchestratorMcp } from './server.js';
 import type { SubAgentsOptions } from './subagents.js';
@@ -68,6 +69,8 @@ interface Drive {
   ended: boolean;
   nudges: number;
   needsResume: boolean;
+  /** This drive has checked the run's files in the workspace against the stored bytes (once; later turns only look for missing ones). */
+  inputsChecked?: boolean;
   /** The orchestrator process was replaced mid-run; its next message must say so, since it remembers nothing. */
   restarted?: boolean;
   /** This drive picked up a sleeping run (after a restart): the note it left, until the wake-up arrives. */
@@ -551,6 +554,10 @@ export class OrchestratorRunner implements RunExecutor {
     const pack = await ports.packs.get(run.pack.id, run.pack.sha);
     if (!pack) throw new DomainError('not_found', `Pack ${run.pack.id} not found`);
 
+    // The workspace copy of the attached files is a cache: put back whatever is missing (all of it after a restart).
+    const files = await ensureInputs(ports, mcp.attachments, run, { verify: !d.inputsChecked });
+    d.inputsChecked = true;
+
     // Runs created before delegation modes existed relayed through Krama.
     const mode = run.orchestrator.delegation ?? 'krama';
     const declared = planFromPack(pack);
@@ -575,9 +582,16 @@ export class OrchestratorRunner implements RunExecutor {
     if (declared && mode !== 'native') {
       // The relay over a graph pack: the orchestrator delegates to its direct agents by name, through Krama, and Krama
       // starts each on first use. They call nobody themselves, which is what `native` delegation is for.
-      const relayEnv = { ports, directory, subAgents: this.o.subAgents, events: undefined };
+      const relayEnv = {
+        ports,
+        directory,
+        subAgents: this.o.subAgents,
+        events: undefined,
+        workerAccess: (r: Run, b: string) => mcp.workerAccess(r, b),
+        attachments: mcp.attachments,
+      };
       const roles = graphRoles(relayEnv, pack) ?? [];
-      mcp.tokens.revokeRun(run.id);
+      mcp.tokens.revokeRun(run.id, 'orchestrator');
       spec = await specFor(
         relayEnv,
         run,
@@ -586,7 +600,7 @@ export class OrchestratorRunner implements RunExecutor {
         declared.orchestrator,
         { entries: [], lines: [], secrets: {} },
         {
-          prompt: renderRunPrompt({ run, pack, roster: roles }),
+          prompt: renderRunPrompt({ run, pack, roster: roles, attachments: files }),
           hints: false, // the run text already lists the roles it can delegate to
           delegation: mode,
           governance: {
@@ -616,6 +630,8 @@ export class OrchestratorRunner implements RunExecutor {
         events: collector
           ? { url: collector.url, issue: (claims) => collector.tokens.issue(claims) }
           : undefined,
+        workerAccess: (r, b) => mcp.workerAccess(r, b),
+        attachments: mcp.attachments,
       };
       const { agents, stale } = await startWorkers(env, run, pack, plan, graph);
       if (existing) {
@@ -625,9 +641,9 @@ export class OrchestratorRunner implements RunExecutor {
         await runtime.stop(existing.id).catch(() => undefined);
       }
       const children = childrenOf(env, plan, graph, graph.orchestrator, agents);
-      mcp.tokens.revokeRun(run.id);
+      mcp.tokens.revokeRun(run.id, 'orchestrator');
       spec = await specFor(env, run, pack, plan, graph.orchestrator, children, {
-        prompt: renderRunPrompt({ run, pack, roster, agents: children.lines }),
+        prompt: renderRunPrompt({ run, pack, roster, agents: children.lines, attachments: files }),
         hints: false, // the run text already lists the agents it can call
         delegation: mode,
         governance: {
@@ -645,7 +661,7 @@ export class OrchestratorRunner implements RunExecutor {
           ...(run.orchestrator.model ? { model: run.orchestrator.model } : {}),
         },
       };
-      mcp.tokens.revokeRun(run.id);
+      mcp.tokens.revokeRun(run.id, 'orchestrator');
       const entry = mcpEntryFor(
         this.o.mcpBaseUrl,
         mcp.tokens.issue(run.id, undefined, mode),
@@ -659,7 +675,7 @@ export class OrchestratorRunner implements RunExecutor {
         definition,
         workspace: { mode: 'shared', key: run.id },
         assignment: { runId: run.id },
-        systemPrompt: [persona, renderOrchestratorPrompt({ run, pack, roster })]
+        systemPrompt: [persona, renderOrchestratorPrompt({ run, pack, roster, attachments: files })]
           .filter(Boolean)
           .join('\n\n'),
         mcp: entry.mcp,

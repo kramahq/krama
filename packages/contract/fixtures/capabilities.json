@@ -23,6 +23,13 @@
     "packTests": true,
     "builder": true,
     "typedArtifacts": true,
+    "attachments": {
+      "enabled": true,
+      "maxBytes": 100000000,
+      "maxPerRun": 20,
+      "maxTotalBytes": 500000000,
+      "delivery": "workspace"
+    },
     "eventReplay": true,
     "multiProject": true,
     "auth": {
