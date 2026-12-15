@@ -92,6 +92,11 @@ number is a repeat and is dropped silently. A frame that skips a number is an er
 cumulative, carries no number of its own, and may be lost without harm. A receiver sends one at least every 64 frames
 or 250 ms while frames arrive.
 
+An acknowledgement may be lost, and a lost one must not leave a sender waiting for ever. So a **ping is answered with
+an ack** as well as a `pong`: the answer says the receiver's position again (once it has received at least one numbered
+frame). And a **stalled sender pings**: a sender whose frames have stayed unacknowledged for a while (this
+implementation: one second, `ACK_STALL_MS`), with no other reason to ping, sends a `ping` to ask for the position.
+
 A sender keeps every numbered frame until it is acknowledged. It stops sending new frames while it holds
 `maxUnackedFrames` frames or `maxUnackedBytes` bytes unacknowledged, and it stops _producing_ them rather than dropping
 them: a runner slows the stand-in it serves to its agents; the control plane slows the caller. A peer that runs past
@@ -155,7 +160,7 @@ What each case means for a `never` request:
 
 After an uncertain A2A send the control plane does what ADR-0030 already prescribes, over new streams marked
 `idempotent`: `agent.list` to see whether the agent is still there, then `SubscribeToTask` or `GetTask`. The
-`reset-then-observe` fixture shows the sequence.
+`reset-then-observe` exchange of the conformance kit shows the sequence.
 
 The runner keeps the same rule on its side of the loopback: once it has written the first byte of a request to an
 agent it never makes that request a second time, whatever happens to the local connection. Before the first byte it
@@ -179,6 +184,10 @@ everything else reads. After a reset a request without a response is asked again
   A receiver grants credit as it hands bytes on, not as it receives them, so a slow agent or a slow reader slows the
   sender at the other end. Sending past the credit closes the connection with `flow_control_violation`. `credit` is a
   numbered frame, so credit is never lost in a drop.
+- **A first window when the initial credit is 0.** `welcome` may set `initialStreamCredit` to 0. Then no sender could
+  send a single body byte, so the receiver of a new stream grants a first window (at least one chunk, `maxChunkBytes`
+  in this implementation) as soon as it has accepted the `http.open`, and carries on as above. A stream without a body
+  needs none.
 - **Per frame.** No frame is larger than `maxFrameBytes` encoded and no `http.data` carries more than `maxChunkBytes`.
   A sender with several active streams takes turns between them, so one large body cannot starve the rest.
 - **Per session.** `maxOpenStreams` per end (`too_many_streams` beyond it), and the unacknowledged window of 4.2.
@@ -192,7 +201,9 @@ for A2A and MCP bodies: the runner's single publishing function can then mask va
 
 **Heartbeat** is about the connection. An end that has sent nothing for `heartbeat.intervalMs` sends `ping`; the other
 answers `pong` with the same `nonce`. Any frame counts as a sign of life. An end that has received nothing for
-`heartbeat.timeoutMs` treats the connection as lost and, on the runner, starts to reconnect with backoff.
+`heartbeat.timeoutMs` treats the connection as lost. The control plane then closes with `heartbeat_timeout` (the
+runner may reconnect at once and resume); the runner drops the connection and reconnects with backoff, resuming. A
+`ping` is answered with a `pong` and an `ack` (section 4.2).
 
 **A lease** is about a run. A spawn grants one: `lease.ttlMs`. The runner renews with `lease.renew` (at about a third
 of the time) and the control plane answers `held` or `released` per run. Durations are counted by the runner from when
@@ -268,7 +279,11 @@ There are no events from the control plane to a runner in this version.
 `res` carries `id`, the `method` it answers and the typed `result`. `err` carries `id`, `method` and
 `error { code, message, retryable }`. Echoing the method makes every response checkable on its own, which the secret
 rule relies on. A request whose method the receiver does not know is answered `err` with `method_not_found`; the
-connection stays up.
+connection stays up. A request for a method the receiver knows whose `params` do not fit its schema is answered `err`
+with `invalid_params`, with a message that says which part; the connection stays up too. Either request still takes
+its number and is acknowledged like any other frame, so a refused request is never a gap. (A frame that is not a
+request and does not fit, a frame that is not JSON, or a break of the numbering or the invariants of section 9, closes
+the connection: `protocol_error`, `seq_gap`, `invariant_violation`.)
 
 ### 8.5 HTTP streams
 
@@ -346,7 +361,13 @@ itself and treats the overlay as data for known fields.
 
 Frames are logged through `redactFrameForLog`, which removes secret values and body bytes.
 
-## 10. Versioning policy
+## 10. Versioning and compatibility
+
+Runners on users' machines are sometimes older than the control plane, and a runner may be written in another
+language. So the control plane never requires runners to change in lockstep with it, and everything a runner needs to
+be built and checked against a version is published (section 10.3).
+
+### 10.1 Rules
 
 - The version is one integer. It changes only for a change an old peer cannot safely ignore: a field or frame removed
   or given a new meaning, a new required field, a changed rule of sections 4 to 7.
@@ -354,12 +375,54 @@ Frames are logged through `redactFrameForLog`, which removes secret values and b
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
   used only when turned on, so a peer never receives something it cannot parse. Version 1 defines no features.
-- A control plane speaks at least the current and the previous version. A runner too old or too new is told so in
-  `reject`, with the range and which end to update.
+- **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
+  highest version in both ranges. Features are the names both ends know.
+- **A breaking change is a new version**, and the control plane keeps the previous one for a window.
 - The invariants of section 9 are not subject to negotiation. No feature and no later version may add generic
   execution, a secret value towards a client runner, or an unbound or freely addressed stream. A change that needs
   one is a change to ADR-0035, not to this document.
-- Every change adds fixtures: a valid one for what is new, and an invalid one for each way it must not be used.
+- Every change adds fixtures: a valid one for what is new, and an invalid one for each way it must not be used. A
+  change to a rule of the link adds or changes an exchange of the conformance kit.
+
+### 10.2 The window
+
+The control plane speaks **the current version and the previous one**. The number is one constant,
+`RUNNER_PROTOCOL_VERSIONS_SPOKEN` (2) in `src/common.ts`; with the current version, `RUNNER_PROTOCOL_VERSION`, it gives
+the range `RUNNER_PROTOCOL_SUPPORTED` that a control plane built from this package speaks (`supportedProtocolRange`).
+Nothing else in the code or the tests states the window.
+
+| The runner announces                | The control plane (speaking `min`..`max`)                                    |
+| ----------------------------------- | ---------------------------------------------------------------------------- |
+| a range that meets `min`..`max`     | `welcome` with the highest version in both                                   |
+| only versions below `min` (too old) | `reject` `version_unsupported`, `supported` = its range, "Update the runner" |
+| only versions above `max` (too new) | `reject` `version_unsupported`, `supported` = its range, "Update the server" |
+
+A runner that is rejected does not retry until it has changed (it has been updated, or the server has). A release
+goes **server first** (speaking old and new), then runners through their own update, then the minimum runner version
+is raised; a runner below the minimum may connect only to update. Dropping the older version is a later release that
+raises `min`, never the release that introduces the newer one.
+
+### 10.3 Publication and conformance
+
+For every protocol version `N` the package `@kramahq/runner-protocol` publishes:
+
+- **JSON Schema**, in `schema/vN/`: `to-server.schema.json`, `to-runner.schema.json` and `to-hosted-runner.schema.json`
+  (every frame each direction may carry; the hosted one is the only one where a secret value can appear) and
+  `index.json` (the frames each file accepts). They are generated from the zod schemas that are the source of truth
+  today (`pnpm generate`); a check (`pnpm generate:check`, part of the package's lint, and a test) fails when the
+  committed files are stale. The schemas say the shape of a frame. They cannot say what compares two fields or needs
+  state: numbering, stream ownership, base64, the path and header rules, the invariants of section 9. The `invalid`
+  fixtures and the kit cover those.
+- **Fixtures**, in `fixtures/`: a valid frame for everything that exists and an invalid frame for each rule.
+- **The conformance kit**, in `conformance/vN/`: scripted exchanges as JSON (the handshake and its refusals, resume and
+  reset, never-resend, credit, invalid frames and their close codes, heartbeat) and `conformance/README.md`, which says
+  how an implementation must behave in each.
+
+The kit is played against both ends. `@kramahq/runner-link` has a harness (`@kramahq/runner-link/conformance`) that
+plays it against its own runner side and control-plane side, and against any other implementation that is given as a
+`SubjectFactory`. It is only frame replay on a virtual clock, so it runs in the default test run. The control plane's
+tests run the kit against the current runner and against each recent released runner they still support (the window
+above); a runner in another language is checked the same way, by playing the kit over its transport.
 
 ## 11. Open questions
 
