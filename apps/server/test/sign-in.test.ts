@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BackendRegistry } from '@kramahq/agents';
+import { BackendRegistry } from '@kramahq/agent-runtime';
 import { API_BASE_PATH, ORG_LOCAL } from '@kramahq/contract';
 import type { FastifyInstance } from 'fastify';
 import { exportJWK, generateKeyPair } from 'jose';
