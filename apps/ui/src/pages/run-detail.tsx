@@ -8,6 +8,7 @@ import {
   CircleDot,
   Loader2,
   MinusCircle,
+  Moon,
   OctagonX,
   Pause,
   PauseCircle,
@@ -29,6 +30,7 @@ import {
   useRunDecisions,
 } from '@/api/queries';
 import { ActivityFeed } from '@/components/activity-feed';
+import { LiveView } from '@/components/live/live-view';
 import { RunStatusBadge } from '@/components/run-bits';
 import { TeamPanel } from '@/components/team-panel';
 import { RichText } from '@/components/text';
@@ -40,17 +42,24 @@ import {
   Fact,
   Gauge,
   RoleChip,
+  Segmented,
   Skeleton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
+import { useRunView, type RunView } from '@/lib/run-view';
 import { RUN_STATUS } from '@/lib/status';
 import { LoadError } from './errors';
 
 export type RunTab = 'overview' | 'activity' | 'artifacts' | 'workspace' | 'cost';
 /** A reason from the platform or an agent, ended properly so it reads in a sentence. */
 const sentence = (t: string): string => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
+
+const VIEWS = [
+  { value: 'live', label: 'Live' },
+  { value: 'details', label: 'Details' },
+] as const;
 
 const TABS: { id: RunTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -371,6 +380,9 @@ export function RunDetailPage() {
   const resume = useRunAction('resume');
   const toast = useToast();
   const tab = tabParam ?? 'overview';
+  const [chosen, chooseView] = useRunView();
+  // A link to a tab (Artifacts from the Inbox) is a link to the detail, whatever view was chosen last.
+  const view: RunView = tabParam ? 'details' : chosen;
 
   if (run.isLoading)
     return (
@@ -412,6 +424,18 @@ export function RunDetailPage() {
           </dl>
         </div>
         <div className="flex w-full flex-col gap-3 sm:w-72">
+          <div className="flex justify-end">
+            <Segmented
+              label="View"
+              value={view}
+              onChange={(v) => {
+                chooseView(v);
+                if (v === 'live' && tabParam)
+                  void navigate({ search: { tab: undefined }, replace: true });
+              }}
+              options={VIEWS}
+            />
+          </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between text-sm">
               <span className="font-mono">{formatSpend(r.budget.spent)}</span>
@@ -425,9 +449,11 @@ export function RunDetailPage() {
         </div>
       </div>
 
-      <div className="px-4 pb-4 md:px-7">
-        <Guardrails run={r} />
-      </div>
+      {view === 'details' && (
+        <div className="px-4 pb-4 md:px-7">
+          <Guardrails run={r} />
+        </div>
+      )}
 
       {r.status === 'interrupted' && (
         <Banner
@@ -450,6 +476,21 @@ export function RunDetailPage() {
           repeated.
         </Banner>
       )}
+      {r.status === 'waiting' && r.wake && (
+        <Banner
+          tone="info"
+          icon={<Moon className="size-5 text-info" aria-hidden />}
+          title={`This run is sleeping and wakes ${relativeTime(r.wake.at)}`}
+        >
+          {new Date(r.wake.at).toLocaleString('en-GB', {
+            day: 'numeric',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+          {r.wake.note ? ` · ${sentence(r.wake.note)}` : ''}
+        </Banner>
+      )}
       {r.status === 'blocked' && (
         <Banner
           tone="bad"
@@ -469,57 +510,67 @@ export function RunDetailPage() {
         </Banner>
       )}
 
-      <div
-        role="tablist"
-        aria-label="Run"
-        className="flex gap-1 overflow-x-auto border-b border-line px-4 md:px-7"
-      >
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls="tabpanel"
-            onClick={() =>
-              void navigate({
-                search: { tab: t.id === 'overview' ? undefined : t.id },
-                replace: true,
-              })
-            }
-            className={cn(
-              '-mb-px border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors',
-              tab === t.id ? 'border-ink text-ink' : 'border-transparent text-ink2 hover:text-ink',
-            )}
+      {view === 'live' ? (
+        <div className="flex-1 pt-3">
+          <LiveView run={r} />
+        </div>
+      ) : (
+        <>
+          <div
+            role="tablist"
+            aria-label="Run"
+            className="flex gap-1 overflow-x-auto border-b border-line px-4 md:px-7"
           >
-            {t.label}
-          </button>
-        ))}
-      </div>
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls="tabpanel"
+                onClick={() =>
+                  void navigate({
+                    search: { tab: t.id === 'overview' ? undefined : t.id },
+                    replace: true,
+                  })
+                }
+                className={cn(
+                  '-mb-px border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors',
+                  tab === t.id
+                    ? 'border-ink text-ink'
+                    : 'border-transparent text-ink2 hover:text-ink',
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-      <div id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="flex-1 pt-5">
-        {tab === 'overview' && <Overview run={r} />}
-        {tab === 'activity' && <ActivityFeed runId={r.id} />}
-        {tab === 'artifacts' && (
-          <Later title="Artifacts">
-            Documents, code, diffs, images and media this run produced, with their version chain.
-            Next in this preview.
-          </Later>
-        )}
-        {tab === 'workspace' && (
-          <Later title="Workspace">
-            The files the agents are working on: tree, file viewer, git status and diff. Next in
-            this preview.
-          </Later>
-        )}
-        {tab === 'cost' && (
-          <Later title="Cost">
-            Spend by phase, agent, backend and tool, in the unit each provider reports, with
-            &quot;not reported&quot; shown plainly. Next in this preview.
-          </Later>
-        )}
-      </div>
+          <div id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="flex-1 pt-5">
+            {tab === 'overview' && <Overview run={r} />}
+            {tab === 'activity' && <ActivityFeed runId={r.id} />}
+            {tab === 'artifacts' && (
+              <Later title="Artifacts">
+                Documents, code, diffs, images and media this run produced, with their version
+                chain. Next in this preview.
+              </Later>
+            )}
+            {tab === 'workspace' && (
+              <Later title="Workspace">
+                The files the agents are working on: tree, file viewer, git status and diff. Next in
+                this preview.
+              </Later>
+            )}
+            {tab === 'cost' && (
+              <Later title="Cost">
+                Spend by phase, agent, backend and tool, in the unit each provider reports, with
+                &quot;not reported&quot; shown plainly. Next in this preview.
+              </Later>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

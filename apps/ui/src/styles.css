@@ -118,3 +118,317 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The Live view of a run. Colour is state: info is working, warn is waiting for a person, bad is trouble, ok is done.
+   Everything that moves is a CSS animation of transform, opacity or a dash offset; nothing runs in script. */
+.stage-node {
+  --tone: var(--line2);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: stage-enter 0.4s ease-out both;
+  transition: opacity 0.3s ease;
+}
+.stage-node[data-state='working'] {
+  --tone: var(--info);
+}
+.stage-node[data-state='waiting'] {
+  --tone: var(--warn);
+}
+.stage-node[data-state='sleeping'] {
+  --tone: var(--ink3);
+}
+.stage-node[data-state='failed'] {
+  --tone: var(--bad);
+}
+.stage-node[data-state='done'] {
+  --tone: var(--ok);
+}
+/* Resting agents are dimmed, so the ones that matter stand out. */
+.stage-node[data-state='idle'],
+.stage-node[data-state='sleeping'] {
+  opacity: 0.7;
+}
+.stage-node[data-talking='true'] {
+  opacity: 1;
+}
+.stage-body {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+/* A node that becomes active pops, once. */
+.stage-node[data-state='working'] .stage-body,
+.stage-node[data-state='waiting'] .stage-body {
+  animation: stage-pop 0.4s ease-out;
+}
+.stage-disc {
+  fill: var(--raised);
+  stroke: var(--tone);
+  stroke-width: 2;
+  transition: stroke 0.3s ease;
+}
+.stage-node[data-talking='true'] .stage-disc,
+.stage-node[data-selected='true'] .stage-disc {
+  stroke-width: 3.5;
+}
+.stage-node[data-selected='true'] .stage-disc {
+  stroke: var(--ink);
+}
+.stage-halo {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.stage-node[data-state='working'] .stage-halo {
+  animation: stage-pulse 1.9s ease-out infinite;
+}
+.stage-node[data-state='waiting'] .stage-halo {
+  animation: stage-pulse 2.6s ease-out infinite;
+}
+.stage-node[data-talking='true'] .stage-halo {
+  opacity: 0.35;
+}
+.stage-initials {
+  fill: var(--ink);
+  font-weight: 500;
+  font-family: var(--font-sans);
+  pointer-events: none;
+}
+.stage-label {
+  fill: var(--ink);
+  font: 500 13px var(--font-sans);
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.stage-mark {
+  fill: var(--ink3);
+  font: 400 10.5px var(--font-mono);
+  pointer-events: none;
+}
+.stage-moon {
+  fill: none;
+  stroke: var(--ink2);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.stage-z {
+  fill: var(--ink3);
+  font: 500 11px var(--font-sans);
+  opacity: 0;
+  animation: stage-z 3.6s ease-in-out infinite;
+}
+.stage-person {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+/* Three dots that bounce while an agent is working. */
+.stage-type {
+  fill: var(--info);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: stage-type 0.9s ease-in-out infinite;
+}
+.stage-badge[data-tone='ok'] {
+  fill: var(--ok);
+}
+.stage-badge[data-tone='bad'] {
+  fill: var(--bad);
+}
+.stage-check,
+.stage-cross {
+  fill: none;
+  stroke: var(--raised);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.stage-check {
+  stroke-dasharray: 1;
+  animation: stage-draw 0.6s ease-out 0.15s both;
+}
+.stage-line {
+  fill: none;
+  stroke: var(--line2);
+  stroke-width: 1.5;
+}
+.stage-line[data-tone='warn'] {
+  stroke: var(--warn);
+}
+.stage-line[data-tone='bad'] {
+  stroke: var(--bad);
+}
+.stage-line[data-tone='info'] {
+  stroke: var(--info);
+}
+/* Talking: the line is highlighted and dots run from the one who speaks to the one who listens. */
+.stage-line[data-talking='true'] {
+  stroke-width: 2.5;
+}
+.stage-line[data-pulse='true'] {
+  stroke-width: 2.5;
+  animation: stage-breathe 2.4s ease-in-out infinite;
+}
+.stage-dot {
+  fill: var(--info);
+}
+.stage-dot[data-tone='warn'] {
+  fill: var(--warn);
+}
+/* The speaker's words. */
+.stage-bubble {
+  animation: stage-bubble 0.2s ease-out both;
+}
+.stage-bubble-box {
+  fill: var(--raised);
+  stroke: var(--line2);
+  stroke-width: 1.2;
+}
+.stage-bubble[data-tone='warn'] .stage-bubble-box {
+  stroke: var(--warn);
+}
+.stage-bubble-seam {
+  fill: none;
+  stroke: var(--raised);
+  stroke-width: 2.4;
+}
+.stage-bubble-text {
+  fill: var(--ink);
+  font: 400 12px var(--font-sans);
+}
+.stage-hit {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.stage-hit:hover {
+  background: color-mix(in oklch, var(--ink) 4%, transparent);
+}
+.stage-caption {
+  animation: stage-fade-in 0.25s ease-out both;
+}
+.stage-caption-out {
+  animation: stage-fade-out 0.25s ease-out both;
+}
+@keyframes stage-enter {
+  from {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+}
+@keyframes stage-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes stage-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+@keyframes stage-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes stage-type {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+@keyframes stage-z {
+  0% {
+    transform: translate(0, 4px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(6px, -12px);
+    opacity: 0;
+  }
+}
+@keyframes stage-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes stage-bubble {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes stage-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes stage-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+/* No motion: the same states, shown by tone and by a steady, heavier line. */
+@media (prefers-reduced-motion: reduce) {
+  .stage-node,
+  .stage-body,
+  .stage-halo,
+  .stage-line,
+  .stage-type,
+  .stage-z,
+  .stage-check,
+  .stage-bubble,
+  .stage-caption,
+  .stage-caption-out {
+    animation: none !important;
+  }
+  .stage-node[data-state='working'] .stage-halo,
+  .stage-node[data-state='waiting'] .stage-halo {
+    opacity: 0.4;
+  }
+  .stage-line[data-talking='true'] {
+    stroke-width: 4;
+  }
+  .stage-line[data-pulse='true'] {
+    stroke-width: 3.5;
+  }
+  .stage-z {
+    opacity: 0.8;
+  }
+  .stage-check {
+    stroke-dasharray: none;
+  }
+}

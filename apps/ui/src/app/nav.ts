@@ -16,6 +16,11 @@ export interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
+  /**
+   * Whether the screen exists. A screen that is still a placeholder is kept out of the menu (its route stays); turning it
+   * on is changing this to `true`.
+   */
+  built: boolean;
   /** Whether this server offers the feature. A screen the server cannot back is not shown. */
   show: (c: Capabilities | undefined) => boolean;
   badge?: 'inbox';
@@ -34,30 +39,54 @@ export const NAV: NavGroup[] = [
   {
     label: 'Work',
     items: [
-      { to: '/inbox', label: 'Inbox', icon: Inbox, show: on((f) => f.decisions), badge: 'inbox' },
-      { to: '/runs', label: 'Runs', icon: Play, show: on((f) => f.runs) },
+      {
+        to: '/inbox',
+        label: 'Inbox',
+        icon: Inbox,
+        built: true,
+        show: on((f) => f.decisions),
+        badge: 'inbox',
+      },
+      { to: '/runs', label: 'Runs', icon: Play, built: true, show: on((f) => f.runs) },
     ],
   },
   {
     label: 'Library',
     items: [
-      { to: '/packs', label: 'Packs', icon: Package, show: on((f) => f.packs) },
-      { to: '/agents', label: 'Agents', icon: Bot, show: on(() => true) },
-      { to: '/memory', label: 'Memory', icon: Brain, show: on((f) => f.memory.enabled) },
-      { to: '/studio', label: 'Studio', icon: Hammer, show: on((f) => f.builder) },
+      { to: '/packs', label: 'Packs', icon: Package, built: true, show: on((f) => f.packs) },
+      { to: '/agents', label: 'Agents', icon: Bot, built: true, show: on(() => true) },
+      {
+        to: '/memory',
+        label: 'Memory',
+        icon: Brain,
+        built: false,
+        show: on((f) => f.memory.enabled),
+      },
+      { to: '/studio', label: 'Studio', icon: Hammer, built: false, show: on((f) => f.builder) },
     ],
   },
   {
     label: 'Operate',
     items: [
-      { to: '/fleet', label: 'Fleet', icon: Cpu, show: on(() => true) },
+      { to: '/fleet', label: 'Fleet', icon: Cpu, built: false, show: on(() => true) },
       {
         to: '/schedules',
         label: 'Schedules',
         icon: CalendarClock,
+        built: true,
         show: on((f) => f.schedules.enabled),
       },
-      { to: '/governance', label: 'Governance', icon: ShieldCheck, show: on(() => true) },
+      {
+        to: '/governance',
+        label: 'Governance',
+        icon: ShieldCheck,
+        built: false,
+        show: on(() => true),
+      },
     ],
   },
 ];
+
+/** What the menu shows: screens that exist, and that this server can back. */
+export const visibleItems = (g: NavGroup, c: Capabilities | undefined): NavItem[] =>
+  g.items.filter((i) => i.built && i.show(c));

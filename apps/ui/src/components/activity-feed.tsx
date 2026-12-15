@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useActivity } from '@/api/live';
 import { cn } from '@/lib/cn';
 import { clockTime, duration } from '@/lib/format';
+import { toolOf } from '@/lib/stage';
 import { RoleChip, Button, Chip, EmptyState, Skeleton } from './ui/primitives';
 
 type Kind = ActivityItem['type'];
@@ -43,6 +44,8 @@ function Row({ item }: { item: ActivityItem }) {
   const Icon = ICON[item.type];
   const thinking = item.type === 'thinking';
   const long = (item.text?.length ?? 0) > 140;
+  // The real feed keeps the tool inside its raw payload; older rows have it as `toolName`.
+  const tool = item.type === 'tool_call' ? toolOf(item) : item.toolName;
   return (
     <li className="flex gap-3 border-b border-line px-4 py-2 md:px-7">
       <time className="w-[66px] shrink-0 pt-0.5 font-mono text-[11px] text-ink3" dateTime={item.at}>
@@ -61,10 +64,8 @@ function Row({ item }: { item: ActivityItem }) {
               {item.isError ? 'failed' : 'got a result from'}
             </span>
           )}
-          {item.toolName && (
-            <code className="rounded bg-hover px-1 py-px font-mono text-[12px]">
-              {item.toolName}
-            </code>
+          {tool && (
+            <code className="rounded bg-hover px-1 py-px font-mono text-[12px]">{tool}</code>
           )}
           {item.durationMs !== undefined && (
             <span className="font-mono text-[11px] text-ink3">{duration(item.durationMs)}</span>
@@ -81,7 +82,7 @@ function Row({ item }: { item: ActivityItem }) {
             </button>
           )}
         </div>
-        {item.text && !item.toolName && (!thinking || open) && (
+        {item.text && !tool && (!thinking || open) && (
           <div
             className={cn(
               'prose-lite mt-0.5 text-ink',
@@ -107,10 +108,20 @@ function Row({ item }: { item: ActivityItem }) {
  * The live account of what a run's agents are doing: tool calls, reasoning, status. Thinking is collapsed. It follows new
  * activity unless you scroll up to read, and it says plainly when the connection is not live.
  */
-export function ActivityFeed({ runId }: { runId: string }) {
+export function ActivityFeed({
+  runId,
+  agentRole,
+  compact,
+}: {
+  runId: string;
+  /** Only this agent's activity (its role, as the feed names it). */
+  agentRole?: string;
+  /** Fits a side panel: no minimum height, and the list takes the room it is given. */
+  compact?: boolean;
+}) {
   const feed = useActivity(runId);
   const [kinds, setKinds] = useState<Set<Kind>>(new Set());
-  const [agent, setAgent] = useState('');
+  const [agent, setAgent] = useState(agentRole ?? '');
   const [follow, setFollow] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLLIElement>(null);
@@ -141,7 +152,7 @@ export function ActivityFeed({ runId }: { runId: string }) {
     });
 
   return (
-    <div className="flex min-h-[420px] flex-col">
+    <div className={cn('flex flex-col', compact ? 'min-h-0 flex-1' : 'min-h-[420px]')}>
       {feed.status !== 'live' && (
         <div
           role="status"
@@ -166,7 +177,7 @@ export function ActivityFeed({ runId }: { runId: string }) {
             <k.icon className="size-3" aria-hidden /> {k.label}
           </Chip>
         ))}
-        {agents.length > 1 && (
+        {!agentRole && agents.length > 1 && (
           <select
             aria-label="Agent"
             value={agent}
@@ -192,7 +203,7 @@ export function ActivityFeed({ runId }: { runId: string }) {
 
       <div
         ref={scroller}
-        className="max-h-[60vh] min-h-0 flex-1 overflow-y-auto scroll-thin"
+        className={cn('min-h-0 flex-1 overflow-y-auto scroll-thin', !compact && 'max-h-[60vh]')}
         // Reading history is a decision to stop following; getting back to the end resumes it.
         onScroll={(e) => {
           const el = e.currentTarget;

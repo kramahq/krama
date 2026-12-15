@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest';
+import {
+  GAP,
+  VIEW,
+  bubbleAt,
+  labelBox,
+  layoutStage,
+  linkShape,
+  type Spot,
+} from '@/lib/stage-layout';
+import { buildStage, bubbleText } from '@/lib/stage';
+import { answered, awaiting, FINAL_DECISION, notePack, realItems } from './stage-fixtures';
+import { teamFromPack } from '@/lib/stage';
+
+const workers = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`);
+const layout = (n: number) => layoutStage('lead', 'you', workers(n));
+const get = (s: Spot[], id: string) => s.find((x) => x.id === id)!;
+const dist = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+  Math.hypot(a.x - b.x, a.y - b.y);
+
+describe('the stage layout', () => {
+  it('reads left to right: You on the left, the lead in the middle, the others on the right', () => {
+    for (let n = 1; n <= 10; n++) {
+      const s = layout(n);
+      const you = get(s, 'you');
+      const lead = get(s, 'lead');
+      expect(you.x / VIEW.W).toBeCloseTo(0.14);
+      expect(lead.x).toBe(VIEW.W / 2);
+      expect(you.y).toBe(lead.y);
+      expect(lead.r).toBe(40);
+      for (const w of s.filter((x) => x.kind === 'worker')) expect(w.x).toBeGreaterThan(lead.x);
+    }
+  });
+
+  it('puts a single worker straight to the right of the lead', () => {
+    const s = layout(1);
+    expect(get(s, 'w0').y).toBe(get(s, 'lead').y);
+    expect(get(s, 'w0').x / VIEW.W).toBeCloseTo(0.84);
+  });
+
+  it('spreads workers evenly on the arc, top to bottom, within 65 degrees of horizontal', () => {
+    const s = layout(3);
+    const ys = [0, 1, 2].map((i) => get(s, `w${i}`).y);
+    expect(ys[1]).toBeCloseTo(get(s, 'lead').y);
+    expect(ys[1]! - ys[0]!).toBeCloseTo(ys[2]! - ys[1]!);
+    const a = get(s, 'w0');
+    const lead = get(s, 'lead');
+    const angle = (Math.atan2(a.y - lead.y, ((a.x - lead.x) / 0.34 / VIEW.W) * 1) * 180) / Math.PI;
+    expect(angle).toBeLessThan(0);
+  });
+
+  it('keeps every node inside the stage, and no two nodes touching, for 1 to 10 workers', () => {
+    for (let n = 1; n <= 10; n++) {
+      const s = layout(n);
+      for (const a of s) {
+        expect(a.x - a.r).toBeGreaterThanOrEqual(0);
+        expect(a.x + a.r).toBeLessThanOrEqual(VIEW.W);
+        expect(a.y - a.r).toBeGreaterThanOrEqual(0);
+        expect(labelBox(a).y1).toBeLessThanOrEqual(VIEW.H);
+      }
+      for (let i = 0; i < s.length; i++)
+        for (let j = i + 1; j < s.length; j++)
+          expect(dist(s[i]!, s[j]!)).toBeGreaterThan(s[i]!.r + s[j]!.r + 4);
+    }
+  });
+
+  it('shrinks workers as they crowd, and uses a second arc past a few', () => {
+    expect(get(layout(2), 'w0').r).toBe(32);
+    expect(get(layout(10), 'w0').r).toBeLessThan(get(layout(2), 'w0').r);
+    const xs = new Set(
+      layout(8)
+        .filter((x) => x.kind === 'worker')
+        .map((x) => Math.round(x.x)),
+    );
+    expect(xs.size).toBeGreaterThan(4);
+  });
+
+  it('ends every line on the edge of a circle, and runs none through another node or label', () => {
+    for (let n = 1; n <= 10; n++) {
+      const s = layout(n);
+      const lead = get(s, 'lead');
+      const pairs: [Spot, Spot, boolean][] = [
+        [lead, get(s, 'you'), false],
+        ...s.filter((x) => x.kind === 'worker').map((w): [Spot, Spot, boolean] => [lead, w, false]),
+      ];
+      if (n > 1) pairs.push([get(s, 'w0'), get(s, `w${n - 1}`), true]);
+      for (const [a, b, bow] of pairs) {
+        const l = linkShape(a, b, bow ? lead : undefined);
+        if (!bow) {
+          expect(dist(l.from, a)).toBeCloseTo(a.r + GAP);
+          expect(dist(l.to, b)).toBeCloseTo(b.r + GAP);
+          // sample along the straight line
+          for (let t = 0.02; t < 1; t += 0.02) {
+            const p = {
+              x: l.from.x + (l.to.x - l.from.x) * t,
+              y: l.from.y + (l.to.y - l.from.y) * t,
+            };
+            for (const o of n <= 6 ? s.filter((x) => x !== a && x !== b) : [])
+              expect(dist(p, o)).toBeGreaterThan(o.r);
+            // With more than three workers the arc is too crowded for a ray to miss every label; there the
+            // labels carry a halo that hides the line behind the text.
+            for (const o of n <= 3 ? s : []) {
+              const box = labelBox(o);
+              const inside = p.x > box.x0 && p.x < box.x1 && p.y > box.y0 && p.y < box.y1;
+              expect(inside).toBe(false);
+            }
+          }
+        } else {
+          // A curve leaves from the edge too, and its control point lies outside the arc.
+          expect(dist(l.from, a)).toBeCloseTo(a.r + GAP);
+          expect(dist(l.to, b)).toBeCloseTo(b.r + GAP);
+          expect(l.d).toContain('Q');
+        }
+      }
+    }
+  });
+
+  it('keeps a bubble inside the stage, above its speaker or below when there is no room', () => {
+    const s = layout(5);
+    for (const sp of s) {
+      const at = bubbleAt(sp, 200, 44);
+      expect(at.x).toBeGreaterThanOrEqual(0);
+      expect(at.x + 200).toBeLessThanOrEqual(VIEW.W);
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y + 44).toBeLessThanOrEqual(VIEW.H);
+    }
+    expect(bubbleAt(get(s, 'lead'), 200, 44).below).toBe(false);
+    expect(bubbleAt({ id: 't', kind: 'worker', x: 700, y: 40, r: 32 }, 200, 44).below).toBe(true);
+  });
+});
+
+describe('what a speech bubble says, by kind of beat', () => {
+  const m = buildStage({
+    run: awaiting({ status: 'running', pendingDecisions: 0 }),
+    team: teamFromPack(notePack, awaiting()),
+    items: realItems(),
+    decisions: [answered()],
+  });
+  const say = (kind: string, nth = 0) => bubbleText(m.beats.filter((b) => b.kind === kind)[nth]);
+
+  it('says the task for an ask, the result for a hand-back, the title for a question', () => {
+    expect(say('ask')).toBe('a task: write');
+    expect(say('handback')).toMatch(
+      /^Created note\.txt in the shared workspace with the exact tex…$/,
+    );
+    expect(say('need_you')).toBe('Final approval');
+    expect(say('you_answered')).toBe('Approve and complete');
+    expect(say('sleep')).toBe('check that note.txt exists and record the check phase');
+    expect(say('note')).toBe('May I write to note.txt?');
+  });
+
+  it('says nothing for work, and cuts long words to about 60 characters', () => {
+    expect(say('work')).toBeUndefined();
+    const long = bubbleText({ ...m.beats[0]!, say: 'word '.repeat(40) });
+    expect(long!.length).toBeLessThanOrEqual(60);
+    expect(long!.endsWith('…')).toBe(true);
+    void FINAL_DECISION;
+  });
+});

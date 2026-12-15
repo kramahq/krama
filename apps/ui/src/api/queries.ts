@@ -15,6 +15,10 @@ export const keys = {
   packs: ['packs'] as const,
   pack: (id: string) => ['pack', id] as const,
   activity: (runId: string) => ['activity', runId] as const,
+  // All under `schedules`, so one invalidation refreshes the list, a detail and its history.
+  schedules: ['schedules'] as const,
+  schedule: (id: string) => ['schedules', id] as const,
+  scheduleRuns: (id: string) => ['schedules', id, 'runs'] as const,
 };
 
 // Things that rarely change are cached for a long time; work state is kept fresh by the live event stream.
@@ -77,6 +81,13 @@ export const useRunDecisions = (id: string) =>
     queryFn: () => api.runs.decisions(id, { status: 'pending' }),
   });
 
+/** Every decision of a run, answered or not: the Live view tells the story of both. */
+export const useRunDecisionHistory = (id: string) =>
+  useQuery({
+    queryKey: [...keys.runDecisions(id), 'all'],
+    queryFn: () => api.runs.decisions(id, { limit: 100 }),
+  });
+
 export function useResolveDecision() {
   const qc = useQueryClient();
   return useMutation({
@@ -106,5 +117,69 @@ export function useCreateRun() {
   return useMutation({
     mutationFn: (body: CreateRun) => api.runs.create(body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['runs'] }),
+  });
+}
+
+// ---- Schedules ---------------------------------------------------------------
+
+export const useSchedules = () =>
+  useQuery({
+    queryKey: [...keys.schedules, 'list'],
+    queryFn: () => api.api.listSchedules({ query: { limit: 100 } }),
+    placeholderData: keepPreviousData,
+  });
+export const useSchedule = (id: string) =>
+  useQuery({
+    queryKey: keys.schedule(id),
+    queryFn: () => api.api.getSchedule({ params: { id } }),
+  });
+export const useScheduleRuns = (id: string) =>
+  useQuery({
+    queryKey: keys.scheduleRuns(id),
+    queryFn: () => api.api.listScheduleRuns({ params: { id }, query: { limit: 50 } }),
+  });
+
+/** The next fire times of a trigger, as the server works them out. Only asked once the fields could be a trigger. */
+export const useSchedulePreview = (trigger: Record<string, unknown> | undefined) =>
+  useQuery({
+    queryKey: ['schedule-preview', trigger],
+    queryFn: () => api.api.previewSchedule({ body: { trigger: trigger!, count: 5 } }),
+    enabled: !!trigger,
+    retry: false,
+    staleTime: 30_000,
+  });
+
+export type ScheduleAction = 'pause' | 'resume' | 'fire' | 'delete';
+
+export function useScheduleAction(action: ScheduleAction) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const params = { id };
+      switch (action) {
+        case 'pause':
+          return api.api.pauseSchedule({ params });
+        case 'resume':
+          return api.api.resumeSchedule({ params });
+        case 'fire':
+          return api.api.fireSchedule({ params });
+        case 'delete':
+          return api.api.deleteSchedule({ params });
+      }
+    },
+    onSettled: (_data, _error, id) => {
+      if (action === 'delete') qc.removeQueries({ queryKey: keys.schedule(id) });
+      void qc.invalidateQueries({ queryKey: keys.schedules });
+      // A fired schedule has a new run, and a run it started changes its "last run".
+      if (action === 'fire') void qc.invalidateQueries({ queryKey: ['runs'] });
+    },
+  });
+}
+
+export function useCreateSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) => api.api.createSchedule({ body }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.schedules }),
   });
 }

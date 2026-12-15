@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
+import { answerBody } from '@/lib/decision-answer';
 import { pluralise, relativeTime } from '@/lib/format';
 import { DECISION_KIND, KIND_ORDER } from '@/lib/status';
 import { LoadError } from './errors';
@@ -117,17 +118,7 @@ function Detail({ decision: d, run }: { decision: Decision; run: Run | undefined
   function confirm() {
     if (!option) return;
     resolve.mutate(
-      {
-        id: d.id,
-        body: {
-          optionId: option.id,
-          ...(note.trim() ? { input: note.trim() } : {}),
-          ...(d.kind === 'access' && option.id.includes('project')
-            ? { scope: 'project' as const }
-            : {}),
-          ...(d.kind === 'access' && option.id.includes('once') ? { scope: 'once' as const } : {}),
-        },
-      },
+      { id: d.id, body: answerBody(d, option, note) },
       {
         onSuccess: () => toast.ok(`${option.label}`, option.effect),
         onError: (e) =>

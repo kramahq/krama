@@ -234,6 +234,9 @@ describe('Runs', () => {
 });
 
 describe('Run detail', () => {
+  // These are about the detailed page; the Live view is the default and has its own tests.
+  beforeEach(() => localStorage.setItem('krama.runView', 'details'));
+
   it('shows an interrupted run with one Resume, and does not claim the phase is still working', async () => {
     const user = userEvent.setup();
     runs().get!.mockResolvedValue(
