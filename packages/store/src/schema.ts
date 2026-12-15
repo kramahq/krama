@@ -437,3 +437,95 @@ export const identitySignInAttempts = pgTable(
   },
   (t) => [index('identity_sign_in_attempts_expires_idx').on(t.expiresAt)],
 );
+
+// ---- Runner identity (ADR-0038, ADR-0035) ---------------------------------------------
+//
+// Runners as principals of an organisation, their one-time enrolment tokens and the organisation's attach settings
+// (tenant tables, migration 0007), and the authorization server's own storage: artifacts (codes, grants, interactions,
+// replay marks) and signing keys, which belong to no organisation. All under forced row-level security. The lookups the
+// authorization server makes before it knows an organisation are narrow, named exceptions in each table's one policy:
+//
+// - `runner_records` with `app.runner_id` (one runner by id: the `client_id` of a request) or `app.runner_grant` (the
+//   pending runner waiting under one grant).
+// - `runner_enrolments` with `app.enrol_digest`: the one token with that digest, to spend it. The digest is a SHA-256 of
+//   a 256-bit secret, so it cannot be guessed.
+// - `oauth_artifacts` with `app.oauth_key` (one artifact), `app.oauth_grant` (a grant's), `app.oauth_uid`,
+//   `app.oauth_user_code`, or `app.oauth_sweep` = a time (only what has expired by then).
+// - `oauth_signing_keys` with `app.oauth_keys` = `all`.
+//
+// Artifacts and signing keys are stored encrypted (AES-256-GCM, `SecretBox`) under the identity key.
+
+/** A runner: the OAuth client of one machine or sandbox, owned by the person who attached it. The id is unique overall. */
+export const runnerRecords = pgTable(
+  'runner_records',
+  {
+    orgId: orgId(),
+    id: text('id').primaryKey(),
+    seq: bigserial('seq', { mode: 'number' }).notNull(),
+    status: text('status').notNull(),
+    ownerId: text('owner_id').notNull(),
+    grantId: text('grant_id'),
+    createdAt: text('created_at').notNull(),
+    data: jsonb('data').notNull(),
+  },
+  (t) => [
+    index('runner_records_org_idx').on(t.orgId, t.createdAt, t.seq),
+    index('runner_records_owner_idx').on(t.orgId, t.ownerId),
+    uniqueIndex('runner_records_grant_idx')
+      .on(t.grantId)
+      .where(sql`${t.grantId} is not null`),
+  ],
+);
+
+/** A one-time enrolment token, by the digest of its value. */
+export const runnerEnrolments = pgTable(
+  'runner_enrolments',
+  {
+    orgId: orgId(),
+    id: text('id').primaryKey(),
+    digest: text('digest').notNull(),
+    createdAt: text('created_at').notNull(),
+    expiresAt: text('expires_at').notNull(),
+    usedAt: text('used_at'),
+    data: jsonb('data').notNull(),
+  },
+  (t) => [
+    uniqueIndex('runner_enrolments_digest_idx').on(t.digest),
+    index('runner_enrolments_org_idx').on(t.orgId, t.createdAt),
+  ],
+);
+
+/** An organisation's runner settings (enrolment on or off, the role that may attach). */
+export const runnerSettings = pgTable('runner_settings', {
+  orgId: text('org_id').primaryKey(),
+  data: jsonb('data').notNull(),
+});
+
+/** What the authorization server keeps: one row per artifact, the payload sealed. */
+export const oauthArtifacts = pgTable(
+  'oauth_artifacts',
+  {
+    id: text('id').primaryKey(),
+    model: text('model').notNull(),
+    grantId: text('grant_id'),
+    uid: text('uid'),
+    userCode: text('user_code'),
+    sealed: text('sealed').notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }),
+  },
+  (t) => [
+    index('oauth_artifacts_grant_idx').on(t.grantId),
+    index('oauth_artifacts_uid_idx').on(t.uid),
+    index('oauth_artifacts_user_code_idx').on(t.userCode),
+    index('oauth_artifacts_expires_idx').on(t.expiresAt),
+  ],
+);
+
+/** The authorization server's signing keys, the private half sealed. */
+export const oauthSigningKeys = pgTable('oauth_signing_keys', {
+  kid: text('kid').primaryKey(),
+  alg: text('alg').notNull(),
+  sealed: text('sealed').notNull(),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  retireAt: bigint('retire_at', { mode: 'number' }),
+});

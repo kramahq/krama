@@ -23,6 +23,9 @@ export const TENANT_TABLES = [
   'identity_memberships',
   'org_quotas',
   'org_counters',
+  'runner_records',
+  'runner_enrolments',
+  'runner_settings',
 ] as const;
 
 /**
@@ -34,6 +37,8 @@ export const IDENTITY_LOOKUP_TABLES = [
   'identity_users',
   'identity_sessions',
   'identity_sign_in_attempts',
+  'oauth_artifacts',
+  'oauth_signing_keys',
 ] as const;
 
 /** The role a connection that would bypass row-level security drops to inside every transaction. */

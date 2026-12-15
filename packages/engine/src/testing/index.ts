@@ -7,3 +7,4 @@ export * from './fire-times.js';
 export * from './isolation-contract.js';
 export * from './identity-contract.js';
 export * from './runner-clock.js';
+export * from './runner-identity.js';
