@@ -3,6 +3,7 @@ import type { Ports } from '@kramahq/engine';
 import type { Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { RawBody } from './raw.js';
+import { orgOf } from './context.js';
 
 /** The chain that holds everything said and done in one run (ADR-0013). */
 export const transcriptChain = (runId: string): string => `run:${runId}`;
@@ -56,7 +57,7 @@ const matches = (r: AuditRecord, q: Query): boolean =>
 export function transcriptHandlers(): Handlers {
   return {
     listTranscript: async (req) => {
-      const { ports } = req.ctx.krama;
+      const { ports } = orgOf(req);
       const runId = req.params['id']!;
       const q = req.query as Query;
       if (!(await ports.store.runs.get(runId))) throw notFound('Run', runId);
@@ -98,7 +99,7 @@ export function transcriptHandlers(): Handlers {
     },
 
     getTranscriptBlob: async (req) => {
-      const { ports } = req.ctx.krama;
+      const { ports } = orgOf(req);
       const runId = req.params['id']!;
       const sha = req.params['sha256']!;
       if (!/^[0-9a-f]{64}$/.test(sha))
@@ -131,7 +132,7 @@ export function transcriptHandlers(): Handlers {
     },
 
     verifyTranscript: async (req) => {
-      const { ports } = req.ctx.krama;
+      const { ports } = orgOf(req);
       const runId = req.params['id']!;
       if (!(await ports.store.runs.get(runId))) throw notFound('Run', runId);
       const { ledger, blobs } = ledgerOf(ports);

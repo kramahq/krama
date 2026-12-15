@@ -101,7 +101,12 @@ beforeAll(async () => {
       config,
       validateResponses: true,
       autoStartRuns: false,
-      principal: { id: `u_${who}`, name: who, roles, permissions: [] },
+      principal: {
+        id: `u_${who}`,
+        name: who,
+        memberships: [{ orgId: 'org_local', roles }],
+        permissions: [],
+      },
     });
     await apps[who]!.ready();
   }

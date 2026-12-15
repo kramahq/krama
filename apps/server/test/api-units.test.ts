@@ -188,30 +188,35 @@ describe('loadConfig', () => {
 });
 
 describe('roles', () => {
-  const as = (...roles: string[]): Principal => ({ id: 'u', name: 'U', roles, permissions: [] });
+  const as = (...roles: string[]): Principal => ({
+    id: 'u',
+    name: 'U',
+    memberships: [{ orgId: 'org_local', roles }],
+    permissions: [],
+  });
   it('lets a higher role do what a lower one can', () => {
-    expect(satisfies(as('viewer'), 'viewer')).toBe(true);
-    expect(satisfies(as('viewer'), 'requester')).toBe(false);
-    expect(satisfies(as('operator'), 'approver')).toBe(true);
-    expect(satisfies(as('admin'), 'admin')).toBe(true);
-    expect(satisfies(as('operator'), 'admin')).toBe(false);
+    expect(satisfies(as('viewer'), 'viewer', 'org_local')).toBe(true);
+    expect(satisfies(as('viewer'), 'requester', 'org_local')).toBe(false);
+    expect(satisfies(as('operator'), 'approver', 'org_local')).toBe(true);
+    expect(satisfies(as('admin'), 'admin', 'org_local')).toBe(true);
+    expect(satisfies(as('operator'), 'admin', 'org_local')).toBe(false);
   });
   it('accepts any alternative, ignores the (own) qualifier, and lets the owner of a thing through the route', () => {
-    expect(satisfies(as('requester'), 'requester(own)/operator')).toBe(true);
-    expect(satisfies(as('viewer'), 'requester(own)/operator')).toBe(false);
-    expect(satisfies(as('admin'), 'owner/admin')).toBe(true);
+    expect(satisfies(as('requester'), 'requester(own)/operator', 'org_local')).toBe(true);
+    expect(satisfies(as('viewer'), 'requester(own)/operator', 'org_local')).toBe(false);
+    expect(satisfies(as('admin'), 'owner/admin', 'org_local')).toBe(true);
     // `owner/admin` on an operation: whoever started it can read it (the handler checks it is theirs), not only an admin.
-    expect(satisfies(as('author'), 'owner/admin')).toBe(true);
-    expect(satisfies(as('viewer'), 'owner/admin')).toBe(true);
+    expect(satisfies(as('author'), 'owner/admin', 'org_local')).toBe(true);
+    expect(satisfies(as('viewer'), 'owner/admin', 'org_local')).toBe(true);
     // Someone with no role at all is still not let in.
-    expect(satisfies(as(), 'owner/admin')).toBe(false);
+    expect(satisfies(as(), 'owner/admin', 'org_local')).toBe(false);
     // A principal whose role is `owner` is an administrator.
-    expect(satisfies(as('owner'), 'admin')).toBe(true);
+    expect(satisfies(as('owner'), 'admin', 'org_local')).toBe(true);
   });
   it('needs no role for public and any, and never grants an unknown requirement', () => {
-    expect(satisfies(as(), 'public')).toBe(true);
-    expect(satisfies(as(), 'any')).toBe(true);
-    expect(satisfies(as(...ROLES), 'wizard')).toBe(false);
+    expect(satisfies(as(), 'public', 'org_local')).toBe(true);
+    expect(satisfies(as(), 'any', 'org_local')).toBe(true);
+    expect(satisfies(as(...ROLES), 'wizard', 'org_local')).toBe(false);
   });
 });
 

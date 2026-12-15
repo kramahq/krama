@@ -23,7 +23,8 @@ export class RetryLater extends Error {
 }
 
 export interface TickerOptions {
-  jobs: JobQueue;
+  /** Where due jobs are claimed and settled: one queue, or every organisation's (`jobsAcrossOrgs` in the engine). */
+  jobs: Pick<JobQueue, 'claimDue' | 'complete' | 'fail'>;
   clock: Clock;
   /** Handler per job kind. A due job whose kind has no handler is failed with a clear error, never dropped. */
   handlers: Record<string, JobHandler>;

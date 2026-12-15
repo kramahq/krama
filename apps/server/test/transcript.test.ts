@@ -22,7 +22,7 @@ let viewerBase: string;
 const serve = async (principal?: {
   id: string;
   name: string;
-  roles: string[];
+  memberships: { orgId: `org_${string}`; roles: string[] }[];
   permissions: string[];
 }) => {
   const config = loadConfig({ argv: ['--home', home, '--token', TOKEN, '--port', '0'], env: {} });
@@ -47,7 +47,7 @@ beforeAll(async () => {
   ({ app: viewer, base: viewerBase } = await serve({
     id: 'u_view',
     name: 'Vera Viewer',
-    roles: ['viewer'],
+    memberships: [{ orgId: 'org_local', roles: ['viewer'] }],
     permissions: [],
   }));
 }, 60_000);

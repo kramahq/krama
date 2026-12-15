@@ -1,7 +1,7 @@
 import { schedule, type ActorRef, type Schedule } from '@kramahq/contract';
 import type { FireResult, ScheduleDraft, SchedulePatch, TimeTrigger } from '@kramahq/engine';
 import { z } from 'zod';
-import type { ApiContext, ApiRequest, Handlers } from './context.js';
+import type { ApiRequest, Handlers } from './context.js';
 import {
   Versioned,
   clampLimit,
@@ -13,6 +13,8 @@ import {
 } from './helpers.js';
 import { ApiProblem, notFound } from './problems.js';
 import { actorOf, presentRun } from './work.js';
+import { orgOf } from './context.js';
+import type { Engine } from '@kramahq/engine';
 
 const V1 = '/api/v1';
 const SCHEDULE_STATUSES = new Set<string>(schedule.shape.status.options);
@@ -88,12 +90,12 @@ function fireAnswer(r: FireResult) {
 
 /** Runs started by a schedule, newest first. The store cannot filter on the trigger, so this walks the list and keeps its own place. */
 async function historyPage(
-  ctx: ApiContext,
+  org: Engine,
   id: string,
   q: { limit?: number; cursor?: string; fields?: string },
 ): Promise<Paged<unknown>> {
   const limit = clampLimit(q.limit);
-  const { runs } = ctx.krama.ports.store;
+  const { runs } = org.ports.store;
   const items: unknown[] = [];
   let offset = decodeCursor(q.cursor);
   for (;;) {
@@ -115,9 +117,9 @@ async function historyPage(
 }
 
 export function scheduleHandlers(): Handlers {
-  const actor = (req: ApiRequest): ActorRef => actorOf(req.principal);
-  const load = async (ctx: ApiContext, id: string) => {
-    const cur = await ctx.krama.ports.store.schedules?.get(id);
+  const actor = (req: ApiRequest): ActorRef => actorOf(req.principal, req.orgId);
+  const load = async (org: Engine, id: string) => {
+    const cur = await org.ports.store.schedules?.get(id);
     if (!cur) throw notFound('Schedule', id);
     return cur;
   };
@@ -148,7 +150,7 @@ export function scheduleHandlers(): Handlers {
       const items: unknown[] = [];
       let offset = decodeCursor(q.cursor);
       for (;;) {
-        const page = await req.ctx.krama.engine.schedules.list({
+        const page = await orgOf(req).schedules.list({
           limit: text ? 100 : limit,
           cursor: String(offset),
           ...(status ? { status: status as Schedule['status'][] } : {}),
@@ -169,37 +171,32 @@ export function scheduleHandlers(): Handlers {
 
     createSchedule: async (req, reply) => {
       const body = parse(createBody, req.body) as ScheduleDraft;
-      const out = await req.ctx.krama.engine.schedules.create(body, actor(req));
+      const out = await orgOf(req).schedules.create(body, actor(req));
       reply.header('location', `${V1}/schedules/${out.value.id}`);
       return versioned(out);
     },
 
-    getSchedule: async (req) => versioned(await load(req.ctx, req.params['id']!)),
+    getSchedule: async (req) => versioned(await load(orgOf(req), req.params['id']!)),
 
     patchSchedule: async (req) => {
       const body = parse(patchBody, req.body) as SchedulePatch;
       return versioned(
-        await req.ctx.krama.engine.schedules.patch(
-          req.params['id']!,
-          body,
-          actor(req),
-          req.ifMatch,
-        ),
+        await orgOf(req).schedules.patch(req.params['id']!, body, actor(req), req.ifMatch),
       );
     },
 
     deleteSchedule: async (req) => {
-      await req.ctx.krama.engine.schedules.delete(req.params['id']!, actor(req));
+      await orgOf(req).schedules.delete(req.params['id']!, actor(req));
     },
 
     pauseSchedule: async (req) =>
-      versioned(await req.ctx.krama.engine.schedules.pause(req.params['id']!, actor(req))),
+      versioned(await orgOf(req).schedules.pause(req.params['id']!, actor(req))),
 
     resumeSchedule: async (req) =>
-      versioned(await req.ctx.krama.engine.schedules.resume(req.params['id']!, actor(req))),
+      versioned(await orgOf(req).schedules.resume(req.params['id']!, actor(req))),
 
     fireSchedule: async (req, reply) => {
-      const result = await req.ctx.krama.engine.schedules.fire(
+      const result = await orgOf(req).schedules.fire(
         req.params['id']!,
         { manual: true },
         actor(req),
@@ -211,9 +208,9 @@ export function scheduleHandlers(): Handlers {
 
     listScheduleRuns: async (req) => {
       const id = req.params['id']!;
-      await load(req.ctx, id);
+      await load(orgOf(req), id);
       return historyPage(
-        req.ctx,
+        orgOf(req),
         id,
         req.query as { limit?: number; cursor?: string; fields?: string },
       );
@@ -230,7 +227,7 @@ export function scheduleHandlers(): Handlers {
           },
         );
       return {
-        fireTimes: req.ctx.krama.engine.schedules.preview(body.trigger, body.count ?? 5),
+        fireTimes: orgOf(req).schedules.preview(body.trigger, body.count ?? 5),
       };
     },
   };

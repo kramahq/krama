@@ -2,9 +2,11 @@ import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import type { ApiContext, Handlers } from './context.js';
+import type { ApiContext, ApiRequest, Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { RawBody, mediaTypeOfPath, negotiate } from './raw.js';
+import { orgOf } from './context.js';
+import type { Engine } from '@kramahq/engine';
 
 /** The same rule the runtime applies to the names it puts in a workspace path. */
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -27,9 +29,8 @@ const isDir = async (p: string): Promise<boolean> => {
   }
 };
 
-async function requireRun(ctx: ApiContext, runId: string): Promise<void> {
-  if (!SAFE.test(runId) || !(await ctx.krama.ports.store.runs.get(runId)))
-    throw notFound('Run', runId);
+async function requireRun(org: Engine, runId: string): Promise<void> {
+  if (!SAFE.test(runId) || !(await org.ports.store.runs.get(runId))) throw notFound('Run', runId);
 }
 
 /** The workspaces of a run on disk: the shared one, and one private directory per agent that had its own. */
@@ -61,9 +62,9 @@ async function workspacesOf(ctx: ApiContext, runId: string): Promise<Workspace[]
   return out;
 }
 
-async function workspaceDir(ctx: ApiContext, runId: string, wid: string): Promise<string> {
-  await requireRun(ctx, runId);
-  const ws = (await workspacesOf(ctx, runId)).find((w) => w.id === wid);
+async function workspaceDir(req: ApiRequest, runId: string, wid: string): Promise<string> {
+  await requireRun(orgOf(req), runId);
+  const ws = (await workspacesOf(req.ctx, runId)).find((w) => w.id === wid);
   if (!ws) throw notFound('Workspace', wid);
   return ws.path;
 }
@@ -201,18 +202,18 @@ export function workspaceHandlers(): Handlers {
   return {
     listWorkspaces: async (req) => {
       const id = req.params['id']!;
-      await requireRun(req.ctx, id);
+      await requireRun(orgOf(req), id);
       return { items: await workspacesOf(req.ctx, id) };
     },
 
     getWorkspaceTree: async (req) => {
-      const dir = await workspaceDir(req.ctx, req.params['id']!, req.params['wid']!);
+      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
       const { path } = req.query as { path?: string };
       return { items: await tree(dir, path ?? '') };
     },
 
     getWorkspaceFile: async (req) => {
-      const dir = await workspaceDir(req.ctx, req.params['id']!, req.params['wid']!);
+      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
       const { path } = req.query as { path: string };
       const real = await inside(dir, path);
       const s = await stat(real);
@@ -238,14 +239,14 @@ export function workspaceHandlers(): Handlers {
     },
 
     getWorkspaceGitStatus: async (req) => {
-      const dir = await workspaceDir(req.ctx, req.params['id']!, req.params['wid']!);
+      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
       if (!(await isRepo(dir))) return { files: [] };
       const res = await git(dir, ['status', '--porcelain=v1', '-z', '--branch']);
       return res.ok ? parseGitStatus(res.stdout) : { files: [] };
     },
 
     getWorkspaceDiff: async (req) => {
-      const dir = await workspaceDir(req.ctx, req.params['id']!, req.params['wid']!);
+      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
       const { base } = req.query as { base?: string };
       if (base !== undefined && (!REF.test(base) || base.startsWith('-')))
         throw new ApiProblem('validation_failed', 'The base is not a valid reference', {

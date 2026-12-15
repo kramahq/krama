@@ -53,7 +53,7 @@ async function inside(root: string, rel: string): Promise<string> {
 /** The pack routes that install, update and take back what comes from git (M9.1). Listing and reading stay in the catalogue. */
 export function packHandlers(): Handlers {
   const manager = (req: ApiRequest) => req.ctx.krama.packs;
-  const actor = (req: ApiRequest): ActorRef => actorOf(req.principal);
+  const actor = (req: ApiRequest): ActorRef => actorOf(req.principal, req.orgId);
 
   return {
     // The preview fetches and validates, which can take a while on a first fetch: it is an operation, as the contract says.
@@ -63,6 +63,7 @@ export function packHandlers(): Handlers {
         {
           type: 'pack.preview',
           owner: req.principal.id,
+          orgId: req.orgId,
           message: 'Fetching and checking the pack',
         },
         async () => {
@@ -79,7 +80,12 @@ export function packHandlers(): Handlers {
       const id = req.params['id']!;
       const body = (req.body ?? {}) as { ref?: string };
       return req.ctx.operations.start(
-        { type: 'pack.update.preview', owner: req.principal.id, message: 'Fetching what changed' },
+        {
+          type: 'pack.update.preview',
+          owner: req.principal.id,
+          orgId: req.orgId,
+          message: 'Fetching what changed',
+        },
         async () => {
           try {
             return {

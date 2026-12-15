@@ -48,6 +48,8 @@ export function portsForOrg(root: TenantPorts, orgId: OrgId): Ports {
   for (const key of SHARED)
     Object.defineProperty(scoped, key, {
       enumerable: true,
+      // A test may take a shared port away from one organisation's view (`delete ports.fireTimes`).
+      configurable: true,
       get: () => shared[key],
       set: (v: unknown) => {
         shared[key] = v;

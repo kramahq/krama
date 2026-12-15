@@ -137,7 +137,12 @@ describe('tickets', () => {
   it('expires after its lifetime and is spent by a failed use', () => {
     let t = 1_000;
     const store = new TicketStore(() => t, 60_000);
-    const p = { id: 'u', name: 'U', roles: ['viewer'], permissions: [] };
+    const p = {
+      id: 'u',
+      name: 'U',
+      memberships: [{ orgId: 'org_local', roles: ['viewer'] }],
+      permissions: [],
+    };
     const a = store.issue(p).ticket;
     t += 59_999;
     expect(store.consume(a)).toEqual(p);
@@ -367,9 +372,24 @@ describe('limits and shutdown', () => {
 });
 
 describe('operations', () => {
-  const principal = { id: 'u_1', name: 'U', roles: ['operator'], permissions: [] };
-  const other = { id: 'u_2', name: 'V', roles: ['operator'], permissions: [] };
-  const admin = { id: 'u_3', name: 'A', roles: ['admin'], permissions: [] };
+  const principal = {
+    id: 'u_1',
+    name: 'U',
+    memberships: [{ orgId: 'org_local', roles: ['operator'] }],
+    permissions: [],
+  };
+  const other = {
+    id: 'u_2',
+    name: 'V',
+    memberships: [{ orgId: 'org_local', roles: ['operator'] }],
+    permissions: [],
+  };
+  const admin = {
+    id: 'u_3',
+    name: 'A',
+    memberships: [{ orgId: 'org_local', roles: ['admin'] }],
+    permissions: [],
+  };
   const mk = () => new OperationRegistry(krama.ports.events, krama.ports.ids);
   const until = async (fn: () => boolean) => {
     for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 10));

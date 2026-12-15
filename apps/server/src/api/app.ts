@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import cors from '@fastify/cors';
-import { API_BASE_PATH, ROUTES, buildOpenApi, type RouteDef } from '@kramahq/contract';
+import {
+  API_BASE_PATH,
+  ORG_LOCAL,
+  ROUTES,
+  buildOpenApi,
+  type OrgId,
+  type RouteDef,
+} from '@kramahq/contract';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Krama } from '../compose.js';
-import { TokenAuth, satisfies, type Principal } from './auth.js';
+import { TokenAuth, orgFor, satisfies, type Principal } from './auth.js';
 import { isLoopback, type ServerConfig } from './config.js';
 import type { ApiContext, ApiReply, Handler, Handlers, StreamHandlers } from './context.js';
 import { STREAMED } from './context.js';
@@ -214,17 +221,21 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
             : fileTicket !== undefined
               ? ticketPrincipal(fileTicket, `artifact:${(req.params as { id: string }).id}`)
               : authenticate(req);
-        if (!satisfies(principal, r.perm))
+        const orgId = orgFor(principal);
+        if (!satisfies(principal, r.perm, orgId))
           throw new ApiProblem('forbidden', `This needs the ${r.perm} role`);
-        (req as unknown as { principal: Principal }).principal = principal;
+        (req as unknown as { principal: Principal; orgId: OrgId }).principal = principal;
+        (req as unknown as { principal: Principal; orgId: OrgId }).orgId = orgId;
       },
       handler: async (req, reply) => {
         const principal = (req as unknown as { principal?: Principal }).principal ?? {
           id: 'anonymous',
           name: 'Anonymous',
-          roles: [],
+          memberships: [],
           permissions: [],
         };
+        // A public route acts in the built-in organisation; every other carries the caller's.
+        const orgId = (req as unknown as { orgId?: OrgId }).orgId ?? ORG_LOCAL;
 
         let query: unknown = req.query;
         if (r.query) {
@@ -248,6 +259,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
           body,
           headers: req.headers,
           principal,
+          orgId,
           ifMatch,
           idempotencyKey: undefined,
           requestId: req.id,
@@ -308,6 +320,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
               body,
               headers: req.headers,
               principal,
+              orgId,
               ifMatch,
               idempotencyKey: key,
               requestId: req.id,
@@ -358,21 +371,21 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
         if (key === undefined) return emit(await send());
 
         const fp = IdempotencyStore.fingerprint(r.method, req.url, body);
-        const stored = idem.begin(principal.id, key, fp);
+        const stored = idem.begin(`${orgId}:${principal.id}`, key, fp);
         if (stored) return emit(stored, true);
         try {
           const res = await send();
-          idem.complete(principal.id, key, res);
+          idem.complete(`${orgId}:${principal.id}`, key, res);
           return emit(res);
         } catch (e) {
           // A deliberate client error (4xx) is part of the answer to this key; anything else may be retried.
           if (e instanceof ApiProblem && e.problem.status < 500)
-            idem.complete(principal.id, key, {
+            idem.complete(`${orgId}:${principal.id}`, key, {
               status: e.problem.status,
               body: e.problem,
               headers: { 'content-type': 'application/problem+json', ...e.headers },
             });
-          else idem.abandon(principal.id, key);
+          else idem.abandon(`${orgId}:${principal.id}`, key);
           throw e;
         }
       },
