@@ -41,6 +41,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@kramahq/sdk": "workspace:*"
+    "@kramahq/sdk": "workspace:*",
+    "@kramahq/runner-protocol": "workspace:*"
   }
 }

@@ -11,7 +11,7 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "lint": "turbo run lint && pnpm lint:deps",
-    "lint:deps": "depcruise apps packages --config .dependency-cruiser.cjs",
+    "lint:deps": "depcruise apps packages protocol runner ee --config .dependency-cruiser.cjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "changeset": "changeset",

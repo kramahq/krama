@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "protocol/runner-protocol" },
     { "path": "packages/contract" },
     { "path": "packages/engine" },
     { "path": "packages/store" },

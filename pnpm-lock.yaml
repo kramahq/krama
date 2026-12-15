@@ -130,6 +130,9 @@ importers:
         specifier: ^4.6.5
         version: 4.6.5
     devDependencies:
+      '@kramahq/runner-protocol':
+        specifier: workspace:*
+        version: link:../../protocol/runner-protocol
       '@kramahq/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -393,6 +396,12 @@ importers:
   packages/testing: {}
 
   packages/work-items: {}
+
+  protocol/runner-protocol:
+    dependencies:
+      zod:
+        specifier: ^4.6.5
+        version: 4.6.5
 
 packages:
 
