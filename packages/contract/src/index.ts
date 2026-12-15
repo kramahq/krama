@@ -7,3 +7,4 @@ export * from './schemas/audit.js';
 export * from './routes.js';
 export { buildOpenApi, type OpenApiDocument } from './openapi.js';
 export * from './schemas/backends.js';
+export * as runnerProtocol from './runner/index.js';

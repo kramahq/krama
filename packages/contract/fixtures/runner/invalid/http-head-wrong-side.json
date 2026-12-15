@@ -1,0 +1,13 @@
+{
+  "why": "The response head comes from the end that did not open the stream.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.head",
+    "seq": 25,
+    "stream": 1,
+    "status": 200,
+    "headers": []
+  }
+}

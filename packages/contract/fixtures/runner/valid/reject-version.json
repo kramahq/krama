@@ -1,0 +1,13 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "reject",
+    "code": "version_unsupported",
+    "message": "The runner speaks protocol 1-1; this server needs 2 or later. Update the runner.",
+    "supported": {
+      "min": 2,
+      "max": 3
+    }
+  }
+}

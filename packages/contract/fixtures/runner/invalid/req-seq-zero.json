@@ -1,0 +1,16 @@
+{
+  "why": "Sequence numbers start at 1.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "req",
+    "seq": 0,
+    "stream": 0,
+    "id": "s-2",
+    "method": "agent.stop",
+    "params": {
+      "agentInstanceId": "agt_dev2"
+    }
+  }
+}

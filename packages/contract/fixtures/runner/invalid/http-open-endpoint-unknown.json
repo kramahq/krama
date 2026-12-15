@@ -1,0 +1,27 @@
+{
+  "why": "Only named endpoints exist; there is no proxy.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 33,
+    "stream": 2,
+    "requestId": "req_01JMCP00001",
+    "replay": "never",
+    "target": {
+      "kind": "endpoint",
+      "endpoint": "proxy"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_orch1"
+    },
+    "method": "POST",
+    "path": "/",
+    "headers": [
+      ["content-type", "application/json"],
+      ["mcp-protocol-version", "2025-06-18"]
+    ]
+  }
+}

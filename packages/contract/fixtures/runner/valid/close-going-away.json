@@ -1,0 +1,12 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "close",
+    "code": "going_away",
+    "message": "The server is restarting.",
+    "reconnect": {
+      "afterMs": 2000
+    }
+  }
+}

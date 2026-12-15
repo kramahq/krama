@@ -1,0 +1,10 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.abort",
+    "seq": 24,
+    "stream": 2,
+    "code": "stream_lost"
+  }
+}

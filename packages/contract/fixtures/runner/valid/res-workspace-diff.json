@@ -1,0 +1,16 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 12,
+    "stream": 0,
+    "id": "s-10",
+    "method": "workspace.diff",
+    "result": {
+      "base": "HEAD",
+      "diff": "--- a/src/api/index.ts\n+++ b/src/api/index.ts\n@@ -1 +1 @@\n-export const ok = false;\n+export const ok = true;\n",
+      "truncated": false
+    }
+  }
+}

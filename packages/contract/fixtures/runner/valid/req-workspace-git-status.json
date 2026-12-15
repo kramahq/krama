@@ -1,0 +1,15 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 9,
+    "stream": 0,
+    "id": "s-9",
+    "method": "workspace.gitStatus",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "workspaceId": "shared"
+    }
+  }
+}

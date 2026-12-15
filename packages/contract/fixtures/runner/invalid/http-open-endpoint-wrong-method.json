@@ -1,0 +1,27 @@
+{
+  "why": "The event sink only takes POST.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 34,
+    "stream": 4,
+    "requestId": "req_01JMCP00001",
+    "replay": "never",
+    "target": {
+      "kind": "endpoint",
+      "endpoint": "events"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_orch1"
+    },
+    "method": "GET",
+    "path": "/agent-events",
+    "headers": [
+      ["content-type", "application/json"],
+      ["mcp-protocol-version", "2025-06-18"]
+    ]
+  }
+}

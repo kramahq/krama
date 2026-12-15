@@ -1,0 +1,12 @@
+{
+  "why": "There is no frame that runs a command, not even for a hosted runner.",
+  "direction": "toRunner",
+  "runnerKind": "hosted",
+  "expect": ["no_generic_exec", "schema"],
+  "frame": {
+    "t": "shell",
+    "seq": 1,
+    "stream": 0,
+    "script": "rm -rf /"
+  }
+}

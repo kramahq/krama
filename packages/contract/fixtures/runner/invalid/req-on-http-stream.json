@@ -1,0 +1,16 @@
+{
+  "why": "Control messages live on stream 0.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "req",
+    "seq": 2,
+    "stream": 5,
+    "id": "s-2",
+    "method": "agent.stop",
+    "params": {
+      "agentInstanceId": "agt_dev2"
+    }
+  }
+}

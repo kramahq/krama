@@ -1,0 +1,14 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 7,
+    "stream": 0,
+    "id": "s-5",
+    "method": "run.release",
+    "result": {
+      "stopped": ["agt_dev2"]
+    }
+  }
+}

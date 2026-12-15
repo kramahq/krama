@@ -1,0 +1,15 @@
+{
+  "why": "A control message is sequenced.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "req",
+    "stream": 0,
+    "id": "s-2",
+    "method": "agent.stop",
+    "params": {
+      "agentInstanceId": "agt_dev2"
+    }
+  }
+}

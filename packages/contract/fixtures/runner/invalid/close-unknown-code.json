@@ -1,0 +1,10 @@
+{
+  "why": "Close codes are a fixed list.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "close",
+    "code": "because"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 3,
+    "stream": 0,
+    "id": "r-3",
+    "method": "lease.renew",
+    "params": {
+      "runIds": ["run_01J9AIDLC", "run_01JOLD"]
+    }
+  }
+}

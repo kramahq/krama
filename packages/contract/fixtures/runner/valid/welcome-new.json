@@ -1,0 +1,30 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "welcome",
+    "protocol": 1,
+    "features": [],
+    "orgId": "org_acme",
+    "runnerId": "rnr_01JLAPTOP",
+    "session": {
+      "id": "rns_01JSESSION1",
+      "resume": {
+        "status": "new"
+      }
+    },
+    "limits": {
+      "maxFrameBytes": 1048576,
+      "maxChunkBytes": 65536,
+      "initialStreamCredit": 262144,
+      "maxOpenStreams": 256,
+      "maxUnackedFrames": 4096,
+      "maxUnackedBytes": 16777216
+    },
+    "heartbeat": {
+      "intervalMs": 15000,
+      "timeoutMs": 45000
+    },
+    "serverTime": "2026-12-16T09:05:00Z"
+  }
+}

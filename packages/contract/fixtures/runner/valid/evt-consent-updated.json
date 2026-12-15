@@ -1,0 +1,15 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "evt",
+    "seq": 15,
+    "stream": 0,
+    "event": "consent.updated",
+    "data": {
+      "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+      "state": "approved",
+      "at": "2026-12-16T09:05:00Z"
+    }
+  }
+}

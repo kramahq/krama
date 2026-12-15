@@ -1,0 +1,13 @@
+{
+  "why": "A base64 chunk must be base64.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.data",
+    "seq": 31,
+    "stream": 1,
+    "encoding": "base64",
+    "data": "not base64!"
+  }
+}

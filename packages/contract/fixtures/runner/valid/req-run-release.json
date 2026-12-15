@@ -1,0 +1,16 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 5,
+    "stream": 0,
+    "id": "s-5",
+    "method": "run.release",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "workspace": "keep",
+      "reason": "The run finished."
+    }
+  }
+}

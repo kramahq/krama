@@ -1,0 +1,14 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 6,
+    "stream": 0,
+    "id": "s-6",
+    "method": "workspace.list",
+    "params": {
+      "runId": "run_01J9AIDLC"
+    }
+  }
+}

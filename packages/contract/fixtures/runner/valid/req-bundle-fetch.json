@@ -1,0 +1,16 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 1,
+    "stream": 0,
+    "id": "r-1",
+    "method": "bundle.fetch",
+    "params": {
+      "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+      "offset": 0,
+      "maxBytes": 262144
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.open",
+    "seq": 33,
+    "stream": 2,
+    "requestId": "req_01JMCP00001",
+    "replay": "never",
+    "target": {
+      "kind": "endpoint",
+      "endpoint": "mcp"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_orch1"
+    },
+    "method": "POST",
+    "path": "/mcp",
+    "headers": [
+      ["content-type", "application/json"],
+      ["mcp-protocol-version", "2025-06-18"]
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 7,
+    "stream": 0,
+    "id": "s-7",
+    "method": "workspace.tree",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "workspaceId": "shared",
+      "path": "src/api"
+    }
+  }
+}

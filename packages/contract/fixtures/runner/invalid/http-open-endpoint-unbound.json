@@ -1,0 +1,23 @@
+{
+  "why": "A stream to the control plane says which agent of which run is calling.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["stream_binding", "schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 33,
+    "stream": 2,
+    "requestId": "req_01JMCP00001",
+    "replay": "never",
+    "target": {
+      "kind": "endpoint",
+      "endpoint": "mcp"
+    },
+    "method": "POST",
+    "path": "/mcp",
+    "headers": [
+      ["content-type", "application/json"],
+      ["mcp-protocol-version", "2025-06-18"]
+    ]
+  }
+}

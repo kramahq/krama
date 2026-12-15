@@ -1,0 +1,9 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "close",
+    "code": "revoked",
+    "message": "This runner was removed by its owner."
+  }
+}

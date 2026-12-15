@@ -1,0 +1,41 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 6,
+    "stream": 0,
+    "id": "s-4",
+    "method": "agent.list",
+    "result": {
+      "agents": [
+        {
+          "agentInstanceId": "agt_dev2",
+          "runId": "run_01J9AIDLC",
+          "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+          "backend": "a2a-codex",
+          "role": "developer",
+          "status": "busy",
+          "startedAt": "2026-12-16T09:05:00Z",
+          "restarts": 0,
+          "workspaceId": "shared"
+        },
+        {
+          "agentInstanceId": "agt_rev3",
+          "runId": "run_01J9AIDLC",
+          "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+          "backend": "a2a-codex",
+          "role": "developer",
+          "status": "stopped",
+          "startedAt": "2026-12-16T09:05:00Z",
+          "restarts": 0,
+          "workspaceId": "shared",
+          "exit": {
+            "code": 1
+          },
+          "detail": "The wrapper exited during start."
+        }
+      ]
+    }
+  }
+}

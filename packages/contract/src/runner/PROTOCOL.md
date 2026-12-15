@@ -1,0 +1,382 @@
+# Runner protocol, version 1
+
+Status: draft, with ADR-0035 (`proposed`). The schemas in this folder are the normative definition; this text explains
+them and states the rules a schema cannot.
+
+## 1. Purpose
+
+A **runner** is a small program that starts, supervises and stops agent processes on one machine. Krama never starts an
+agent except through a runner (ADR-0035). A runner connects **out** to the control plane over one connection and
+everything between the two travels on it. There are three kinds:
+
+| Kind        | Where it runs                            | Secrets                                                 |
+| ----------- | ---------------------------------------- | ------------------------------------------------------- |
+| `inprocess` | Inside the server of a local install     | Resolves references itself                              |
+| `client`    | On a user's own machine                  | Resolves references itself; values never leave or reach |
+| `hosted`    | In a sandbox the service creates per run | Asks the control plane for the values one agent needs   |
+
+The protocol makes six flows independent of where the agent runs:
+
+1. Starting, stopping, restarting and listing agents (the engine's `AgentRuntime` port).
+2. A2A requests from the control plane to an agent (the `AgentGateway` port; ADR-0029, ADR-0030).
+3. Calls from an agent to the control plane's MCP endpoint (ADR-0011).
+4. Events from an agent to the event sink (ADR-0010).
+5. Artifact content an agent was given by reference (ADR-0034).
+6. Browsing an agent's workspace: tree, file, git status, diff.
+
+It is not a tunnel and not a remote shell. What it cannot express is as much a part of it as what it can (section 9).
+
+Out of scope here: the transport (a WebSocket over TLS, or an in-memory pipe for the in-process runner), how a runner
+proves who it is (it does so on the connection request, before the first frame), and the local policy and consent a
+runner applies on its own machine.
+
+## 2. Shape
+
+One frame is one JSON object, sent as one text message of the transport. The field `t` names the kind of frame.
+
+| Layer     | Frames                                                                               | Numbered |
+| --------- | ------------------------------------------------------------------------------------ | -------- |
+| Handshake | `hello`, `welcome`, `reject`                                                         | no       |
+| Link      | `ack`, `ping`, `pong`, `close`                                                       | no       |
+| Link      | `credit`                                                                             | yes      |
+| Control   | `req`, `res`, `err`, `evt` (stream 0)                                                | yes      |
+| HTTP      | `http.open`, `http.head`, `http.data`, `http.end`, `http.abort` (stream 1 and above) | yes      |
+
+A **connection** is one transport connection. A **session** is the logical link of one runner; it outlives connections
+and is what resume continues. A **stream** is one HTTP exchange inside a session. Stream 0 is the control stream.
+
+Both ends pass every frame through `checkFrame`, on the way out and on the way in, and act only on the frame it
+returns. Unknown fields are dropped there and never interpreted.
+
+## 3. Handshake and version negotiation
+
+The runner speaks first.
+
+- `hello` (runner): the versions it can speak (`protocol.min`..`protocol.max`), its id and kind, the version of the
+  runner program, its capabilities, the optional features it offers, and, when it wants to continue a session,
+  `resume: { sessionId, lastReceivedSeq }`.
+- `welcome` (control plane): the version chosen, the features turned on, the organisation and runner id as the control
+  plane knows them, the session id and what became of it (`new`, `resumed`, `reset`), the limits of the link and the
+  heartbeat timing.
+- `reject` (control plane): a code, a message for a person, and for `version_unsupported` the range the control plane
+  speaks. The control plane closes the connection after it.
+
+**Capabilities** are what placement reads: operating system and architecture, each backend with whether it is installed
+and signed in and which ways it can get credentials there (`apiKey`, `cloudCredential`, `subscriptionLogin`), free
+labels, capacity, and whether the machine's own policy lets it take unattended runs. They are a statement by the
+runner. The runner checks again when asked to spawn, and sends `runner.capabilities` when they change.
+
+**The version** is the highest number in both ranges (`negotiateProtocol`). When the ranges do not meet the control
+plane answers `reject` with `version_unsupported` and a message that says which end to update (`versionMismatch`). The
+runner does not retry until it has been updated.
+
+**The kind** in `hello` is checked by the control plane against the runner's identity. A runner that is not what its
+credential says is refused with `runner_kind_not_allowed`. The control plane uses the kind from its own records, not
+from `hello`, when it decides what may be sent (section 9).
+
+## 4. Sequencing, acknowledgement and resume
+
+### 4.1 Numbers
+
+Every numbered frame carries `seq`. Each direction counts on its own, from 1, across all streams, for the life of the
+session. There are no gaps. A frame gets its number when it enters the sender's queue, not when it is written to the
+transport, so the queue of a disconnected runner (its spool) is already numbered.
+
+A receiver keeps one number per session: the highest `seq` it has received in order. A frame with a lower or equal
+number is a repeat and is dropped silently. A frame that skips a number is an error: the receiver closes with
+`seq_gap`.
+
+### 4.2 Acknowledgement
+
+`ack { ack: n }` says "I have received everything up to `n`, in order, and will not ask for it again". It is
+cumulative, carries no number of its own, and may be lost without harm. A receiver sends one at least every 64 frames
+or 250 ms while frames arrive.
+
+A sender keeps every numbered frame until it is acknowledged. It stops sending new frames while it holds
+`maxUnackedFrames` frames or `maxUnackedBytes` bytes unacknowledged, and it stops _producing_ them rather than dropping
+them: a runner slows the stand-in it serves to its agents; the control plane slows the caller. A peer that runs past
+the limits is closed with `unacked_overflow`.
+
+### 4.3 Resume
+
+After a drop the runner connects again and sends `hello` with the session id and the last number it received. The
+control plane answers one of:
+
+- `resumed`, with the last number _it_ received. Each end then sends again, in order and with their original numbers,
+  every frame after the other's position, and carries on. Streams, requests waiting for a response, credit and the
+  agents themselves are untouched. Nothing above the link can tell there was a drop, except that time passed.
+- `reset`, with a new session id. The old session is gone on both sides: numbering starts again at 1, every stream of
+  the old session is over (as if aborted with `stream_lost`), every request without a response has an unknown outcome,
+  and no frame of the old session is sent again. Section 5 says what each end does next.
+
+The control plane resets when it does not know the session, when it kept it for longer than its policy allows, when
+either end no longer holds a frame the other needs (`position_lost`), or when it restarted without the session.
+
+A runner whose process restarted may resume only if it kept its queue and positions on disk; otherwise it sends
+`hello` without `resume`, and gets a new session. Its agents may well still be running: the control plane finds out
+with `agent.list`.
+
+### 4.4 While disconnected
+
+Agents keep working. Their events and calls enter the runner's queue, which is bounded. When it is full the runner
+makes the agent wait (an event post is held, then answered `503`; an MCP call is held up to a limit), never drops a
+numbered frame, and never renumbers.
+
+## 5. Resume and the never-resend rule
+
+ADR-0030 says a message to an agent is dispatched once; if its fate is unknown it is recorded as uncertain and Krama
+follows or reads the task (`SubscribeToTask`, `GetTask`), which observe and never send. The link must not weaken
+that, and it does not, because it keeps two things apart:
+
+- **Sending a frame again** is done by the link, within one session, with the same number. The receiver drops what it
+  already has. It delivers each frame once. It is not a second request.
+- **Opening a request again** is a decision above the link. The protocol makes the opener say, on every `http.open`,
+  whether that is ever allowed.
+
+Every `http.open` carries:
+
+- `requestId`: names the logical request. The opener keeps it if it ever opens the same request again.
+- `replay`:
+  - `never`: the request does something (an A2A message, an A2A cancel or reply, an MCP tool call). It is opened at
+    most once, in any session. The receiver remembers the ids it has seen (the runner for the life of the agent
+    instance, the control plane for the life of the run) and aborts a second one with `duplicate_request`.
+  - `idempotent`: a read (agent card, `GetTask`, `SubscribeToTask`, `ListTasks`, artifact content), or a write the
+    receiver de-duplicates itself (an event, which carries its own id). It may be opened again under the same
+    `requestId`.
+
+What each case means for a `never` request:
+
+| What happened                            | The request                                                                                                                                    |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Drop, then `resumed`                     | Continues. Missing frames arrive once. Nothing to decide.                                                                                      |
+| `http.abort` with `dispatched: false`    | Did not reach the agent or endpoint. Opening it again (a new stream, same `requestId`) is safe. This is ADR-0030's "before anything was sent". |
+| `http.abort` without `dispatched: false` | May have been delivered. **Uncertain.** Not opened again.                                                                                      |
+| `reset`, or the opener gave up waiting   | **Uncertain.** Not opened again.                                                                                                               |
+
+After an uncertain A2A send the control plane does what ADR-0030 already prescribes, over new streams marked
+`idempotent`: `agent.list` to see whether the agent is still there, then `SubscribeToTask` or `GetTask`. The
+`reset-then-observe` fixture shows the sequence.
+
+The runner keeps the same rule on its side of the loopback: once it has written the first byte of a request to an
+agent it never makes that request a second time, whatever happens to the local connection. Before the first byte it
+may retry, and if it gives up it aborts with `dispatched: false`.
+
+For a call from an agent to the control plane (`mcp`), a `reset` makes the runner answer the agent with an error. The
+agent may call again; that is a new request by the agent, with a new `requestId`, recorded as such. The runner does
+not repeat it on the agent's behalf. Events are `idempotent`: after a reset the runner opens them again from its
+spool under their original `requestId`, and the event sink drops what it already has.
+
+Control requests follow the same idea without a flag, because each is defined to be safe to ask again: `agent.spawn`
+with an instance id that is already running the same digest returns that agent (`alreadyRunning: true`), and with
+another digest fails with `conflict`; `agent.stop` and `run.release` succeed when there is nothing left to stop;
+everything else reads. After a reset a request without a response is asked again or reconciled with `agent.list`.
+`agent.restart` is the exception: after a reset the control plane reads `restarts` from `agent.list` before deciding.
+
+## 6. Flow control
+
+- **Per stream, by credit.** Only `http.data` uses credit. A sender may send `initialStreamCredit` body bytes on a new
+  stream, counted before encoding (`httpDataBytes`); each `credit { stream, bytes }` from the receiver adds to that.
+  A receiver grants credit as it hands bytes on, not as it receives them, so a slow agent or a slow reader slows the
+  sender at the other end. Sending past the credit closes the connection with `flow_control_violation`. `credit` is a
+  numbered frame, so credit is never lost in a drop.
+- **Per frame.** No frame is larger than `maxFrameBytes` encoded and no `http.data` carries more than `maxChunkBytes`.
+  A sender with several active streams takes turns between them, so one large body cannot starve the rest.
+- **Per session.** `maxOpenStreams` per end (`too_many_streams` beyond it), and the unacknowledged window of 4.2.
+- **Control messages** use no credit. They are small by construction: file and bundle content is read in ranges
+  (`offset`, `maxBytes`), paced by the requester.
+
+`http.data` is `utf8` when the chunk is text and ends on a character boundary, otherwise `base64`. Text is preferred
+for A2A and MCP bodies: the runner's single publishing function can then mask values in it (ADR-0035, "Data").
+
+## 7. Liveness and leases
+
+**Heartbeat** is about the connection. An end that has sent nothing for `heartbeat.intervalMs` sends `ping`; the other
+answers `pong` with the same `nonce`. Any frame counts as a sign of life. An end that has received nothing for
+`heartbeat.timeoutMs` treats the connection as lost and, on the runner, starts to reconnect with backoff.
+
+**A lease** is about a run. A spawn grants one: `lease.ttlMs`. The runner renews with `lease.renew` (at about a third
+of the time) and the control plane answers `held` or `released` per run. Durations are counted by the runner from when
+it received the grant, so the two clocks need not agree.
+
+- A lease the runner could not renew in time has **lapsed**. The agents keep their state, but the runner refuses new
+  A2A streams for that run with `lease_lapsed` and keeps trying to renew.
+- `released` (or `run.release`) means the run is no longer this runner's: it stops the run's agents.
+
+A lease lets the control plane place a run elsewhere without two runners working on it, and lets a machine that slept
+for hours find out whether its run is still wanted before it carries on.
+
+## 8. Message catalogue
+
+### 8.1 Control requests, control plane to runner
+
+| Method                | Does                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `agent.spawn`         | Starts an agent from a bundle named by digest, for a run, with this run's overlay. Grants the run's lease. |
+| `agent.stop`          | Stops one agent. Not an error when it is already stopped.                                                  |
+| `agent.restart`       | Stops and starts one agent from what it was spawned with. The runner fetches secrets again.                |
+| `agent.list`          | The runner's agents, all or by run or ids, with their status.                                              |
+| `run.release`         | Stops every agent of a run, ends its lease, and keeps or deletes its workspaces.                           |
+| `workspace.list`      | The workspaces of a run and the agents in each.                                                            |
+| `workspace.tree`      | One directory level.                                                                                       |
+| `workspace.read`      | A range of a file, base64.                                                                                 |
+| `workspace.gitStatus` | Branch and changed files.                                                                                  |
+| `workspace.diff`      | A unified diff against a base.                                                                             |
+
+**A spawn** carries: organisation, run and agent instance id (chosen by the control plane); `bundle` (digest, kind,
+which agent inside it, and where it came from, for the consent prompt); the backend the control plane expects; role;
+workspace mode and key; an `overlay` (model, system prompt, allowed tools, and a JSON overlay for the wrapper
+configuration); the `endpoints` the agent may call; its `peers`; `secrets` as variable name and **reference**; `env`
+limited to `KRAMA_*` names; whether the run is `unattended`; and the lease.
+
+It does not carry a command, arguments, a working directory, a port or a URL. Where the configuration must name an
+address the control plane cannot know, it writes a **stand-in reference**: `krama-standin://endpoint/<name>` for one of
+its own endpoints, `krama-standin://agent/<agent instance id>` for another agent of the run. The runner replaces each
+with the loopback address it serves. A reference to something the same spawn does not grant is refused.
+
+Spawn errors a control plane must expect: `consent_required` (the digest is not approved on that machine; retry after
+`consent.updated`), `policy_denied` (the machine's policy forbids the backend, folder or MCP server),
+`backend_unavailable`, `backend_signed_out`, `capacity_exhausted`, `bundle_unavailable`, `digest_mismatch`, `conflict`.
+
+### 8.2 Control requests, runner to control plane
+
+| Method           | Does                                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `bundle.fetch`   | A range of a bundle, by digest. The runner checks the digest of the whole before it uses any of it.              |
+| `secret.request` | The values of the references one agent's spawn named. Answered with values only for a hosted runner (section 9). |
+| `lease.renew`    | Renews the leases of the runs it holds.                                                                          |
+
+### 8.3 Events, runner to control plane
+
+| Event                 | Says                                                              |
+| --------------------- | ----------------------------------------------------------------- |
+| `agent.status`        | An agent changed state: starting, idle, busy, unhealthy, stopped. |
+| `runner.capabilities` | What the runner can do changed. Replaces what `hello` said.       |
+| `consent.updated`     | A person on the machine approved or refused a digest.             |
+
+There are no events from the control plane to a runner in this version.
+
+### 8.4 Responses
+
+`res` carries `id`, the `method` it answers and the typed `result`. `err` carries `id`, `method` and
+`error { code, message, retryable }`. Echoing the method makes every response checkable on its own, which the secret
+rule relies on. A request whose method the receiver does not know is answered `err` with `method_not_found`; the
+connection stays up.
+
+### 8.5 HTTP streams
+
+| Frame        | From          | Carries                                                                  |
+| ------------ | ------------- | ------------------------------------------------------------------------ |
+| `http.open`  | opener        | Target, binding, method, path, headers, `requestId`, `replay`, `noBody`. |
+| `http.data`  | either        | A piece of the request body (from the opener) or the response body.      |
+| `http.end`   | either        | "My body is complete." The stream is done when both ends have sent it.   |
+| `http.head`  | the other end | Status and headers of the response. Once.                                |
+| `http.abort` | either        | The stream is over in both directions; a code, and `dispatched` (5).     |
+
+The control plane opens odd streams, the runner even ones. Ids are not reused within a session.
+
+**Control plane to runner.** The target is `{ kind: 'agent', agentInstanceId }` with the `runId` the request is for.
+The runner forwards it to that agent's own loopback listener if, and only if, it started that agent for that run
+(`authorizeAgentStream`). Methods are `GET` and `POST`; the path is a path on that listener.
+
+**Runner to control plane.** The target is `{ kind: 'endpoint', endpoint }` with `binding { runId, agentInstanceId }`:
+the agent whose stand-in received the request. The control plane serves it if, and only if, it asked this runner to
+start that agent for that run and the spawn granted that endpoint (`authorizeEndpointStream`).
+
+| Endpoint    | Methods               | Path                             |
+| ----------- | --------------------- | -------------------------------- |
+| `mcp`       | `GET` `POST` `DELETE` | `/mcp`                           |
+| `events`    | `POST`                | `/agent-events`                  |
+| `artifacts` | `GET`                 | `/api/v1/artifacts/{id}/content` |
+
+The binding is the caller's identity. The control plane derives the scope of an MCP call or an event from it; an agent
+on a runner holds no token of the control plane, and `authorization` does not cross the link.
+
+**Headers** cross only when they are on the request or response list in `http.ts`. Credentials (`authorization`,
+`cookie`, `set-cookie`, `proxy-authorization`) and anything that steers a connection (`host`, `connection`,
+`upgrade`, `transfer-encoding`, forwarding headers) are on neither. The sender drops what is not listed; the receiver
+refuses a frame that carries one.
+
+### 8.6 Codes
+
+Three closed lists in `common.ts`: why a connection is refused or closed (`CLOSE_CODES`), why a control request failed
+(`CONTROL_ERROR_CODES`), why a stream was aborted (`STREAM_ABORT_CODES`). A code keeps its meaning for ever.
+
+`close` is the last frame of a connection. With `reconnect` the runner may connect again and resume after the given
+wait (`going_away`, `heartbeat_timeout`, `busy`, `replaced`). Without it, it must not until something changed
+(`revoked`, `unauthorized`, `version_unsupported`, `invariant_violation`).
+
+## 9. Security invariants
+
+These hold in version 1 and must hold in every later version. Each is enforced in `invariants.ts` and has fixtures
+under `fixtures/runner/invalid` that must keep failing.
+
+1. **No generic execution.** The method catalogue is closed and has no method that takes a program, arguments, a
+   shell line or a script. Beyond the schemas, `checkFrame` refuses any frame to a runner in which such a key appears
+   anywhere (`findExecLike`), and refuses a spawn overlay that would add a program, its arguments, its environment or
+   its working directory to an agent's configuration, or a tool server started as a child process. What runs comes
+   from the bundle, which is named by digest and approved on the machine.
+2. **No secret value towards a user's machine.** A secret value exists in exactly one place in the protocol: the
+   result of `secret.request`. The schema for frames to a `client` or `inprocess` runner does not contain that result
+   (`toRunnerFrame(kind)`), and `checkFrame` refuses any frame to them that carries the `secretValue` key anywhere.
+   A spawn carries references for every kind. Only a runner asks for secrets; the control plane has no message that
+   reads one from a runner.
+3. **No credential in a spawn.** Tokens of the control plane are not sent to runners at all; the authenticated link
+   and the stream binding take their place.
+4. **Every HTTP stream is bound** to a run and an agent instance, in both directions, and is refused when the binding
+   does not match what the receiving end knows.
+5. **No arbitrary target.** No frame has a field for a host, a port or a URL. A path cannot name another host. There
+   is no generic TCP stream and no endpoint called "proxy".
+6. **Paths stay inside.** Workspace paths are relative with no `..`; the runner still resolves links and checks the
+   real location against its own allowed folders.
+7. **Addresses are local.** Agents listen on loopback only. The address of an agent never appears in the protocol.
+8. **The machine has the last word.** Consent by digest and the local policy are applied by the runner and cannot be
+   set, read or widened by any message. The control plane only learns the outcome (`consent_required`,
+   `policy_denied`, `consent.updated`).
+
+The key lists in rule 1 are a second line, not the first: the first is that a runner builds an agent's configuration
+itself and treats the overlay as data for known fields.
+
+Frames are logged through `redactFrameForLog`, which removes secret values and body bytes.
+
+## 10. Versioning policy
+
+- The version is one integer. It changes only for a change an old peer cannot safely ignore: a field or frame removed
+  or given a new meaning, a new required field, a changed rule of sections 4 to 7.
+- Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
+- Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
+  is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines no features.
+- A control plane speaks at least the current and the previous version. A runner too old or too new is told so in
+  `reject`, with the range and which end to update.
+- The invariants of section 9 are not subject to negotiation. No feature and no later version may add generic
+  execution, a secret value towards a client runner, or an unbound or freely addressed stream. A change that needs
+  one is a change to ADR-0035, not to this document.
+- Every change adds fixtures: a valid one for what is new, and an invalid one for each way it must not be used.
+
+## 11. Open questions
+
+1. **Tokens or binding.** This version drops the per-run bearer tokens of the MCP endpoint and the event sink for
+   agents behind a runner and trusts the runner's binding on the authenticated link instead. It is stricter (nothing
+   to leak) but it means the control plane's handlers take their scope from the link. The alternative keeps the tokens
+   as a second check and sends them in the spawn.
+2. **Calls between agents on different runners.** Peers are already named by instance id. The relay needs a third
+   stream target (runner to control plane, `{ kind: 'agent' }`) and a rule for who may call whom; it is left to a
+   feature.
+3. **Workspace changes per turn.** Uploading the diff and changed files of each agent turn is not in this version. It
+   fits as an event plus an `idempotent` stream to a new endpoint.
+4. **Binary frames.** Bodies are text or base64 in JSON. A binary frame form would cut a third off large artifact
+   transfers; it would be a feature.
+5. **A lapsed lease while offline.** This version fences (no new work) and lets the control plane decide on
+   reconnect. Stopping the agents at lapse is safer for cost and worse for long runs on a laptop that sleeps.
+6. **How long a session lives** after a drop, how large the runner's spool is, and whether the spool must survive a
+   restart of the runner. These are policy values, not protocol, but they decide how often a `reset` happens.
+7. **MCP calls across a reset.** They fail to the agent. An idempotency key honoured by the control plane's handlers
+   would let the runner finish them instead.
+8. **Credentials on a long connection.** Whether a runner renews its short-lived credential by reconnecting with
+   resume, or with a message on the link.
+9. **Cancelling a control request.** A request has a deadline but no cancel. Workspace reads are short; a spawn that
+   waits for consent answers `consent_required` instead of waiting.
+10. **The overlay.** `overlay.config` is free JSON guarded by a deny-list. Replacing it with typed fields only would be
+    stronger and would need every wrapper setting Krama sets per run to be named in the contract.
+11. **The in-process runner and secrets.** It is treated like a client runner (it resolves references itself). If the
+    local server should keep resolving and hand values to it, the rule in section 9 changes from "hosted only".

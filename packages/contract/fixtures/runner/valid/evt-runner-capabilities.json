@@ -1,0 +1,49 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "evt",
+    "seq": 14,
+    "stream": 0,
+    "event": "runner.capabilities",
+    "data": {
+      "capabilities": {
+        "os": {
+          "platform": "windows",
+          "arch": "x64",
+          "release": "10.0.26100"
+        },
+        "backends": [
+          {
+            "id": "a2a-claude",
+            "installed": true,
+            "version": "1.4.0",
+            "signedIn": true,
+            "authModes": ["subscriptionLogin", "apiKey"]
+          },
+          {
+            "id": "a2a-codex",
+            "installed": true,
+            "version": "0.9.2",
+            "signedIn": false,
+            "authModes": ["subscriptionLogin"],
+            "detail": "Run `codex login` on this machine."
+          },
+          {
+            "id": "a2a-copilot",
+            "installed": false,
+            "signedIn": "unknown",
+            "authModes": []
+          }
+        ],
+        "labels": ["laptop", "team-a"],
+        "capacity": {
+          "maxAgents": 6,
+          "runningAgents": 1
+        },
+        "acceptsUnattended": false
+      },
+      "at": "2026-12-16T09:05:00Z"
+    }
+  }
+}

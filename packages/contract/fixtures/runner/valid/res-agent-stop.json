@@ -1,0 +1,14 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 5,
+    "stream": 0,
+    "id": "s-2",
+    "method": "agent.stop",
+    "result": {
+      "stopped": true
+    }
+  }
+}

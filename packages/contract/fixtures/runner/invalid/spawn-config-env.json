@@ -1,0 +1,60 @@
+{
+  "why": "The overlay cannot set the environment of a child process.",
+  "direction": "toRunner",
+  "runnerKind": "hosted",
+  "expect": ["no_generic_exec"],
+  "frame": {
+    "t": "req",
+    "seq": 1,
+    "stream": 0,
+    "id": "s-1",
+    "method": "agent.spawn",
+    "params": {
+      "orgId": "org_acme",
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_dev2",
+      "bundle": {
+        "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        "kind": "pack",
+        "agentId": "developer/default",
+        "source": {
+          "type": "git",
+          "url": "https://github.com/kramahq/krama-packs",
+          "ref": "v1.2.0",
+          "name": "aidlc"
+        }
+      },
+      "backend": "a2a-codex",
+      "role": "developer",
+      "workspace": {
+        "mode": "shared",
+        "key": "run_01J9AIDLC"
+      },
+      "overlay": {
+        "config": {
+          "codex": {
+            "env": {
+              "NODE_OPTIONS": "--require ./x.js"
+            }
+          }
+        }
+      },
+      "endpoints": [],
+      "peers": [],
+      "secrets": [
+        {
+          "env": "OPENAI_API_KEY",
+          "ref": "secret:openai-api-key"
+        }
+      ],
+      "env": {
+        "KRAMA_RUN_ID": "run_01J9AIDLC",
+        "A2A_MCP_PARENT_AGENT_ID": "agt_orch1"
+      },
+      "unattended": false,
+      "lease": {
+        "ttlMs": 900000
+      }
+    }
+  }
+}

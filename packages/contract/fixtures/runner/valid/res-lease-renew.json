@@ -1,0 +1,24 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 13,
+    "stream": 0,
+    "id": "r-3",
+    "method": "lease.renew",
+    "result": {
+      "leases": [
+        {
+          "runId": "run_01J9AIDLC",
+          "state": "held",
+          "ttlMs": 900000
+        },
+        {
+          "runId": "run_01JOLD",
+          "state": "released"
+        }
+      ]
+    }
+  }
+}

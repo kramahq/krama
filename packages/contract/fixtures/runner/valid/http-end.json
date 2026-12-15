@@ -1,0 +1,9 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.end",
+    "seq": 23,
+    "stream": 1
+  }
+}
