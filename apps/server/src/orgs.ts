@@ -25,6 +25,11 @@ export class OrgRegistry {
     for (const o of await this.repo.list()) this.ids.add(o.id);
   }
 
+  /** The organisation with this id, as the database holds it. */
+  get(orgId: OrgId): Promise<Organization | undefined> {
+    return this.repo.get(orgId);
+  }
+
   has(orgId: OrgId): boolean {
     return this.ids.has(orgId);
   }

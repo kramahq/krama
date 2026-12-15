@@ -145,6 +145,14 @@ export interface KramaOptions {
   onError?: (e: unknown, where: string) => void;
 }
 
+/** Records what the server itself did on an organisation's control chain. */
+export type ControlRecorder = (
+  kind: string,
+  actor: ActorRef,
+  subject: { type: string; id: string },
+  detail: Record<string, unknown>,
+) => Promise<void>;
+
 export interface Krama {
   /**
    * The root ports. The database adapters (store, events, memory, audit ledger) hold every organisation, each row under
@@ -183,6 +191,8 @@ export interface Krama {
   runtime: RemoteAgentRuntime;
   /** The runner hub and this server's in-process runner. */
   runners: AgentRunners;
+  /** Writes what the server itself did to an organisation's control chain (never a secret). */
+  control(orgId: OrgId): ControlRecorder;
   /** The built-in organisation's packs: those shipped with this build, those named at start-up and those installed from git. */
   packs: PackManager;
   /** The packs of one organisation: the shipped ones (shared, read-only) and those it installed from git. */
@@ -708,6 +718,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     runner,
     runtime,
     runners,
+    control: controlFor,
     ticker,
     startRun,
     packs: packManager,

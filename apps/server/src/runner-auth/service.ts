@@ -1,0 +1,449 @@
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  highestRole,
+  roleRank,
+  type ActorRef,
+  type OrgId,
+  type OrgRole,
+  type Principal,
+  type RunnerSummary,
+} from '@kramahq/contract';
+import {
+  DEFAULT_RUNNER_SETTINGS,
+  DomainError,
+  rolesIn,
+  type EnrolmentToken,
+  type IdGenerator,
+  type RunnerAttachMethod,
+  type RunnerKey,
+  type RunnerRecord,
+  type RunnerRecordKind,
+  type RunnerSettings,
+  type RunnerStore,
+} from '@kramahq/engine';
+import type { RegistrationRequest } from '@kramahq/runner-protocol';
+
+/** How long a person has, after approving, for the runner to register its key. */
+export const PENDING_TTL_MS = 10 * 60_000;
+/** How long an enrolment token is good for. */
+export const ENROLMENT_TTL_MS = 60 * 60_000;
+/** The lowest roles an organisation may set for approving an attach. A viewer or requester never may. */
+export const ATTACH_ROLES: readonly OrgRole[] = ['author', 'operator', 'admin'];
+
+/** Records what the server did on an organisation's control chain. Never carries a secret. */
+export type RunnerAudit = (
+  orgId: OrgId,
+  kind: string,
+  actor: ActorRef,
+  subject: { type: string; id: string },
+  detail: Record<string, unknown>,
+) => Promise<void>;
+
+/** A runner action that is refused, with the HTTP status the API answers. */
+export class RunnerError extends Error {
+  constructor(
+    readonly code:
+      | 'forbidden'
+      | 'not_found'
+      | 'enrolment_disabled'
+      | 'invalid_token'
+      | 'conflict'
+      | 'validation_failed',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'RunnerError';
+  }
+}
+
+const digestOf = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
+
+/** The prefix every enrolment token carries, so a leaked one is recognisable (and scanners can find it). */
+export const ENROLMENT_PREFIX = 'kre_';
+
+export interface RunnerServiceOptions {
+  runners: RunnerStore;
+  ids: IdGenerator;
+  audit: RunnerAudit;
+  now?: () => Date;
+  /** Told after a runner is revoked: close its connection. Never throws into the caller. */
+  onRevoked?: (r: RunnerRecord) => void | Promise<void>;
+  /** Whether a runner is connected right now (the hub). */
+  connected?: (runnerId: string) => boolean;
+  /** Forgets what the authorization server holds for a runner (tokens, grants). */
+  forget?: (r: RunnerRecord) => Promise<void>;
+}
+
+/**
+ * Runners as principals of an organisation (ADR-0038): attaching, enrolment tokens, listing and revoking, and the
+ * organisation's settings. Every change is on the organisation's audit chain. Roles are checked here, from the
+ * principal's memberships, and nowhere else.
+ */
+export class RunnerService {
+  private readonly now: () => Date;
+
+  constructor(private readonly o: RunnerServiceOptions) {
+    this.now = o.now ?? (() => new Date());
+  }
+
+  private iso = (ms = this.now().getTime()) => new Date(ms).toISOString();
+
+  // ---- Settings -------------------------------------------------------------------
+
+  settings(orgId: OrgId): Promise<RunnerSettings> {
+    return this.o.runners.forOrg(orgId).settings();
+  }
+
+  async updateSettings(
+    orgId: OrgId,
+    patch: Partial<Pick<RunnerSettings, 'enrolmentEnabled' | 'attachRole'>>,
+    by: Principal,
+  ): Promise<RunnerSettings> {
+    if (patch.attachRole !== undefined && !ATTACH_ROLES.includes(patch.attachRole))
+      throw new RunnerError(
+        'validation_failed',
+        `The role that may attach a machine is one of ${ATTACH_ROLES.join(', ')}`,
+      );
+    const store = this.o.runners.forOrg(orgId);
+    const held = await store.settings();
+    const next: RunnerSettings = {
+      ...held,
+      ...(patch.enrolmentEnabled !== undefined ? { enrolmentEnabled: patch.enrolmentEnabled } : {}),
+      ...(patch.attachRole !== undefined ? { attachRole: patch.attachRole } : {}),
+      updatedAt: this.iso(),
+      updatedBy: by.id,
+    };
+    await store.putSettings(next);
+    await this.o.audit(
+      orgId,
+      'runner.settings.updated',
+      this.actor(by, orgId),
+      {
+        type: 'organization',
+        id: orgId,
+      },
+      {
+        enrolmentEnabled: next.enrolmentEnabled,
+        attachRole: next.attachRole,
+        before: { enrolmentEnabled: held.enrolmentEnabled, attachRole: held.attachRole },
+      },
+    );
+    return next;
+  }
+
+  /** Whether this principal may approve attaching a machine to the organisation: the role the organisation requires. */
+  async mayAttach(
+    principal: Pick<Principal, 'memberships'>,
+    orgId: OrgId,
+  ): Promise<{ allowed: boolean; required: OrgRole; held: OrgRole | undefined }> {
+    const required = (await this.settings(orgId)).attachRole ?? DEFAULT_RUNNER_SETTINGS.attachRole;
+    const held = highestRole(rolesIn(principal, orgId));
+    return { allowed: held !== undefined && roleRank(held) >= roleRank(required), required, held };
+  }
+
+  // ---- Attaching: a person approved --------------------------------------------------
+
+  /**
+   * Records that `owner` approved attaching a machine, waiting for the runner to register its key under `grantId`. Throws
+   * `forbidden` when they lack the role.
+   */
+  async approveAttach(a: {
+    orgId: OrgId;
+    owner: Principal;
+    grantId: string;
+    machineName: string;
+    os?: string | undefined;
+    via: 'browser' | 'device';
+  }): Promise<RunnerRecord> {
+    const { allowed, required } = await this.mayAttach(a.owner, a.orgId);
+    if (!allowed)
+      throw new RunnerError(
+        'forbidden',
+        `Attaching a machine needs the ${required} role or higher`,
+      );
+    const at = this.now().getTime();
+    const record: RunnerRecord = {
+      id: this.o.ids.next('rnr'),
+      orgId: a.orgId,
+      name: a.machineName,
+      kind: 'client',
+      status: 'pending',
+      attachedVia: a.via,
+      ownerId: a.owner.id,
+      ownerName: a.owner.name,
+      ...(a.os ? { os: a.os } : {}),
+      grantId: a.grantId,
+      createdAt: this.iso(at),
+      pendingUntil: this.iso(at + PENDING_TTL_MS),
+    };
+    await this.o.runners.forOrg(a.orgId).put(record);
+    await this.o.audit(
+      a.orgId,
+      'runner.attach.approved',
+      this.actor(a.owner, a.orgId),
+      {
+        type: 'runner',
+        id: record.id,
+      },
+      { name: record.name, via: a.via, ...(a.os ? { os: a.os } : {}) },
+    );
+    return record;
+  }
+
+  /** The pending runner behind a grant, if it is still within its time. */
+  async pendingForGrant(grantId: string): Promise<RunnerRecord | undefined> {
+    const r = await this.o.runners.pendingByGrant(grantId);
+    return r && r.pendingUntil && r.pendingUntil > this.iso() ? r : undefined;
+  }
+
+  /**
+   * The runner registers its key under an approved attach: the pending record becomes active, once. `undefined` when the
+   * grant was already used or has lapsed.
+   */
+  async completeAttach(
+    pending: RunnerRecord,
+    req: RegistrationRequest,
+    key: RunnerKey,
+  ): Promise<RunnerRecord | undefined> {
+    const at = this.iso();
+    const done = await this.o.runners.forOrg(pending.orgId).activate(pending.id, pending.grantId!, {
+      // The name is the one the person approved, not whatever the runner says now.
+      name: pending.name,
+      key,
+      attachedAt: at,
+      ...(pending.os ? { os: pending.os } : req.os ? { os: req.os } : {}),
+      ...(req.software_version ? { version: req.software_version } : {}),
+    });
+    if (done)
+      await this.o.audit(
+        done.orgId,
+        'runner.attached',
+        { type: 'user', id: done.ownerId, ...(done.ownerName ? { name: done.ownerName } : {}) },
+        { type: 'runner', id: done.id },
+        { name: done.name, via: done.attachedVia, keyThumbprint: key.thumbprint, alg: key.alg },
+      );
+    return done;
+  }
+
+  // ---- Enrolment tokens ---------------------------------------------------------------
+
+  /**
+   * Makes a one-time enrolment token for an organisation that has turned enrolment on. The value is returned here and
+   * never again; only its digest is kept.
+   */
+  async createEnrolment(
+    orgId: OrgId,
+    by: Principal,
+    o: { label?: string | undefined; kind?: RunnerRecordKind } = {},
+  ): Promise<{ record: EnrolmentToken; token: string }> {
+    const store = this.o.runners.forOrg(orgId);
+    if (!(await store.settings()).enrolmentEnabled)
+      throw new RunnerError(
+        'enrolment_disabled',
+        'Enrolment tokens are off for this organisation. An administrator can turn them on in the runner settings.',
+      );
+    const token = `${ENROLMENT_PREFIX}${randomBytes(32).toString('base64url')}`;
+    const at = this.now().getTime();
+    const record: EnrolmentToken = {
+      id: this.o.ids.next('ret'),
+      orgId,
+      digest: digestOf(token),
+      createdBy: by.id,
+      createdByName: by.name,
+      ...(o.label ? { label: o.label } : {}),
+      kind: o.kind ?? 'client',
+      createdAt: this.iso(at),
+      expiresAt: this.iso(at + ENROLMENT_TTL_MS),
+    };
+    await store.putEnrolment(record);
+    await this.o.audit(
+      orgId,
+      'runner.enrolment.created',
+      this.actor(by, orgId),
+      {
+        type: 'enrolment',
+        id: record.id,
+      },
+      { expiresAt: record.expiresAt, kind: record.kind, ...(o.label ? { label: o.label } : {}) },
+    );
+    return { record, token };
+  }
+
+  async listEnrolments(orgId: OrgId) {
+    const now = this.iso();
+    return (await this.o.runners.forOrg(orgId).listEnrolments()).map((t) => ({
+      ...t,
+      state: t.usedAt
+        ? ('used' as const)
+        : t.expiresAt <= now
+          ? ('expired' as const)
+          : ('unused' as const),
+    }));
+  }
+
+  /**
+   * Spends an enrolment token for the runner that presents it together with its new public key. The token works once
+   * and only while its organisation still allows enrolment; whoever comes second, or too late, gets `invalid_token`.
+   */
+  async enrol(token: string, req: RegistrationRequest, key: RunnerKey): Promise<RunnerRecord> {
+    const refuse = () => new RunnerError('invalid_token', 'The enrolment token is not valid');
+    if (!token.startsWith(ENROLMENT_PREFIX) || token.length > 200) throw refuse();
+    const id = this.o.ids.next('rnr');
+    const spent = await this.o.runners.spendEnrolment(digestOf(token), this.iso(), id);
+    if (!spent) throw refuse();
+    // A token spent while enrolment is off stays spent: switching enrolment off ends every token still in the wild.
+    if (!(await this.settings(spent.orgId)).enrolmentEnabled) {
+      await this.o.audit(
+        spent.orgId,
+        'runner.enrolment.refused',
+        { type: 'system', id: 'runner-auth' },
+        { type: 'enrolment', id: spent.id },
+        { reason: 'enrolment is off' },
+      );
+      throw refuse();
+    }
+    const at = this.iso();
+    const record: RunnerRecord = {
+      id,
+      orgId: spent.orgId,
+      name: req.client_name || spent.label || 'runner',
+      kind: spent.kind,
+      status: 'active',
+      attachedVia: 'enrolment',
+      ownerId: spent.createdBy,
+      ...(spent.createdByName ? { ownerName: spent.createdByName } : {}),
+      ...(req.os ? { os: req.os } : {}),
+      ...(req.software_version ? { version: req.software_version } : {}),
+      key,
+      createdAt: at,
+      attachedAt: at,
+    };
+    await this.o.runners.forOrg(spent.orgId).put(record);
+    await this.o.audit(
+      spent.orgId,
+      'runner.attached',
+      {
+        type: 'user',
+        id: spent.createdBy,
+        ...(spent.createdByName ? { name: spent.createdByName } : {}),
+      },
+      { type: 'runner', id: record.id },
+      {
+        name: record.name,
+        via: 'enrolment',
+        enrolmentId: spent.id,
+        keyThumbprint: key.thumbprint,
+        alg: key.alg,
+      },
+    );
+    return record;
+  }
+
+  // ---- Listing and revoking ----------------------------------------------------------------
+
+  private canSee(p: Principal, orgId: OrgId, r: RunnerRecord): boolean {
+    return this.isAdmin(p, orgId) || r.ownerId === p.id;
+  }
+
+  private isAdmin = (p: Pick<Principal, 'memberships'>, orgId: OrgId) =>
+    rolesIn(p, orgId).includes('admin');
+
+  summary(r: RunnerRecord): RunnerSummary {
+    return {
+      id: r.id as RunnerSummary['id'],
+      orgId: r.orgId,
+      name: r.name,
+      kind: r.kind,
+      status: r.status,
+      attachedVia: r.attachedVia,
+      ownerId: r.ownerId,
+      ...(r.ownerName ? { ownerName: r.ownerName } : {}),
+      ...(r.os ? { os: r.os } : {}),
+      ...(r.version ? { version: r.version } : {}),
+      connected: r.status === 'active' && (this.o.connected?.(r.id) ?? false),
+      ...(r.key ? { keyThumbprint: r.key.thumbprint, keyAlg: r.key.alg } : {}),
+      createdAt: r.createdAt,
+      ...(r.attachedAt ? { attachedAt: r.attachedAt } : {}),
+      ...(r.keyRotatedAt ? { keyRotatedAt: r.keyRotatedAt } : {}),
+      ...(r.lastTokenAt ? { lastTokenAt: r.lastTokenAt } : {}),
+      ...(r.revokedAt ? { revokedAt: r.revokedAt } : {}),
+      ...(r.revokedBy ? { revokedBy: r.revokedBy } : {}),
+    };
+  }
+
+  /** Administrators see every runner of the organisation; anyone else the ones they attached. */
+  async list(orgId: OrgId, p: Principal, status?: RunnerRecord['status']): Promise<RunnerRecord[]> {
+    return (await this.o.runners.forOrg(orgId).list()).filter(
+      (r) => this.canSee(p, orgId, r) && (!status || r.status === status),
+    );
+  }
+
+  async get(orgId: OrgId, id: string, p: Principal): Promise<RunnerRecord> {
+    const r = await this.o.runners.forOrg(orgId).get(id);
+    // A runner someone else owns looks the same as one that does not exist.
+    if (!r || !this.canSee(p, orgId, r)) throw new RunnerError('not_found', `No runner ${id}`);
+    return r;
+  }
+
+  /**
+   * Revokes a runner for good: it can no longer authenticate, what the authorization server holds for it is dropped, and
+   * its connection is closed. By its owner or an administrator. Revoking again changes nothing.
+   */
+  async revoke(orgId: OrgId, id: string, by: Principal): Promise<RunnerRecord> {
+    const held = await this.get(orgId, id, by);
+    const done = await this.o.runners.forOrg(orgId).revoke(held.id, by.id, this.iso());
+    if (!done) throw new RunnerError('not_found', `No runner ${id}`);
+    if (held.status !== 'revoked') {
+      await this.o.audit(
+        orgId,
+        'runner.revoked',
+        this.actor(by, orgId),
+        { type: 'runner', id },
+        {
+          name: done.name,
+          owner: done.ownerId,
+          wasConnected: this.o.connected?.(id) ?? false,
+        },
+      );
+    }
+    // Whatever happens next, the record already says revoked: the verifier and the token endpoint refuse it.
+    await Promise.resolve(this.o.forget?.(held)).catch(() => undefined);
+    await Promise.resolve(this.o.onRevoked?.(done)).catch(() => undefined);
+    return done;
+  }
+
+  /** Writes a token or access failure of a known runner to its organisation's audit chain. Never carries a credential. */
+  async denied(
+    runnerId: string | undefined,
+    kind: string,
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    if (!runnerId) return;
+    const r = await this.o.runners.byId(runnerId);
+    if (!r) return;
+    await this.o.audit(
+      r.orgId,
+      kind,
+      { type: 'system', id: 'runner-auth' },
+      { type: 'runner', id: r.id },
+      detail,
+    );
+  }
+
+  async touchToken(runnerId: string): Promise<void> {
+    const r = await this.o.runners.byId(runnerId);
+    if (r) await this.o.runners.forOrg(r.orgId).touchToken(runnerId, this.iso());
+  }
+
+  private actor(p: Principal, orgId: OrgId): ActorRef {
+    const role = highestRole(rolesIn(p, orgId));
+    return { type: 'user', id: p.id, name: p.name, ...(role ? { role } : {}) };
+  }
+
+  /** Re-exported for handlers that must tell a domain refusal from a runner one. */
+  static isRefusal(e: unknown): e is RunnerError | DomainError {
+    return e instanceof RunnerError || e instanceof DomainError;
+  }
+}
+
+export type { RunnerAttachMethod };

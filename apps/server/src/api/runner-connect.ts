@@ -1,13 +1,16 @@
 import { API_BASE_PATH, type OrgId } from '@kramahq/contract';
 import websocket from '@fastify/websocket';
+import { RUNNER_CONNECT_PATH as RUNNER_CONNECT_SUFFIX } from '@kramahq/runner-protocol';
 import type { RunnerHub } from '@kramahq/runner-hub';
 import { webSocketTransport } from '@kramahq/runner-ws';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { RunnerAccess } from '../runner-auth/verify.js';
+import { RunnerAuthError } from '../runner-auth/verify.js';
 import { ApiProblem } from './problems.js';
 
-/** Where runners connect. */
-export const RUNNER_CONNECT_PATH = `${API_BASE_PATH}/runners/connect`;
-/** The header that names the runner until its identity comes from a credential (ADR-0038, M13.3b). */
+/** Where runners connect. The audience of a runner's access token is this address on the server's public URL. */
+export const RUNNER_CONNECT_PATH = `${API_BASE_PATH}${RUNNER_CONNECT_SUFFIX}`;
+/** The header that names the runner in development, where its identity is not yet a credential (`--dev-runner-connect`). */
 export const RUNNER_ID_HEADER = 'x-krama-runner-id';
 
 export interface RunnerConnectLimits {
@@ -46,22 +49,30 @@ export interface RunnerConnectOptions {
   hub: RunnerHub;
   limits?: Partial<RunnerConnectLimits>;
   /**
-   * Who may connect: the caller of an upgrade request, from its bearer token only (never a cookie), and the organisation
-   * it acts in. Throws a problem when the caller is not allowed. Development only, until runners have identities.
+   * Who a runner is, from its attach (ADR-0038): the `Authorization: DPoP` access token and the `DPoP` proof of the upgrade
+   * request, checked against the runner's record. Its organisation, id and kind come from that record. Throws
+   * `RunnerAuthError` when the request is not a runner that may connect.
    */
-  authorize: (req: FastifyRequest) => Promise<{ orgId: OrgId }>;
+  verify?: (req: FastifyRequest) => Promise<RunnerAccess>;
+  /**
+   * Development only (`--dev-runner-connect`): who may connect with a bearer token instead, from that token only (never a
+   * cookie), and the organisation it acts in. Throws a problem when the caller is not allowed. The runner names itself in
+   * `X-Krama-Runner-Id` and counts as a `client` runner.
+   */
+  authorize?: (req: FastifyRequest) => Promise<{ orgId: OrgId }>;
 }
 
 /**
  * `GET /api/v1/runners/connect`, upgraded to a WebSocket, hands the socket to the runner hub as a link transport (ADR-0035).
  *
- * DEVELOPMENT ONLY. Runner identity (ADR-0038) is not built yet, so the caller proves itself with an admin bearer token of
- * its organisation and is treated as a runner of kind `client`; the runner names itself in `X-Krama-Runner-Id`. The caller
- * of this function registers it only when the server was started with `--dev-runner-connect`, so by default the route does
- * not exist (404).
+ * A runner proves who it is with an access token bound to its device key and a DPoP proof for this very request
+ * (`verify`, ADR-0038); its organisation, id and kind are those of its record, never what it says. With
+ * `--dev-runner-connect` an admin bearer token also works, for development (`authorize`). The caller of this function
+ * registers the route only when one of the two is available, so otherwise it does not exist (404).
  *
- * Every refusal happens before the upgrade, as an ordinary HTTP answer: 400 (no or bad runner id), 401 (no bearer token),
- * 403 (not an admin, or a browser origin), 409 (the runner id belongs to another organisation), 429 (too many sockets).
+ * Every refusal happens before the upgrade, as an ordinary HTTP answer: 400 (no or bad runner id, in development), 401 (no
+ * or bad credential, a revoked runner), 403 (not an admin in development, or a browser origin), 409 (the runner id
+ * belongs to another organisation), 429 (too many sockets).
  */
 export async function registerRunnerConnect(
   app: FastifyInstance,
@@ -70,7 +81,10 @@ export async function registerRunnerConnect(
   const limits = { ...DEFAULT_RUNNER_CONNECT_LIMITS, ...(o.limits ?? {}) };
   const open = new Map<string, number>();
   let total = 0;
-  const identities = new WeakMap<object, { orgId: OrgId; runnerId: string }>();
+  const identities = new WeakMap<
+    object,
+    { orgId: OrgId; runnerId: string; kind: 'client' | 'hosted' }
+  >();
 
   await app.register(websocket, {
     options: {
@@ -89,21 +103,41 @@ export async function registerRunnerConnect(
         const origin = req.headers.origin;
         if (origin !== undefined && !limits.allowedOrigins.includes(origin))
           throw new ApiProblem('forbidden', 'Runners do not connect from a browser origin');
-        if (req.headers.authorization === undefined)
-          throw new ApiProblem(
-            'unauthenticated',
-            'A bearer token is required to connect a runner',
-            {
-              headers: { 'www-authenticate': 'Bearer' },
-            },
-          );
-        const { orgId } = await o.authorize(req);
-        const runnerId = req.headers[RUNNER_ID_HEADER];
-        if (typeof runnerId !== 'string' || !RUNNER_ID.test(runnerId))
-          throw new ApiProblem(
-            'bad_request',
-            `The ${RUNNER_ID_HEADER} header must hold a runner id such as rnr_laptop`,
-          );
+        const authorization = req.headers.authorization;
+        if (authorization === undefined)
+          throw new ApiProblem('unauthenticated', 'A credential is required to connect a runner', {
+            headers: { 'www-authenticate': o.verify ? 'DPoP algs="EdDSA ES256"' : 'Bearer' },
+          });
+        let orgId: OrgId;
+        let runnerId: string;
+        let kind: 'client' | 'hosted' = 'client';
+        if (o.verify && /^dpop /i.test(authorization)) {
+          try {
+            const who = await o.verify(req);
+            orgId = who.orgId as OrgId;
+            runnerId = who.runnerId;
+            kind = who.kind;
+          } catch (e) {
+            if (e instanceof RunnerAuthError)
+              throw new ApiProblem(e.status === 403 ? 'forbidden' : 'unauthenticated', e.message, {
+                headers: { 'www-authenticate': e.challenge },
+              });
+            throw e;
+          }
+        } else if (o.authorize) {
+          ({ orgId } = await o.authorize(req));
+          const named = req.headers[RUNNER_ID_HEADER];
+          if (typeof named !== 'string' || !RUNNER_ID.test(named))
+            throw new ApiProblem(
+              'bad_request',
+              `The ${RUNNER_ID_HEADER} header must hold a runner id such as rnr_laptop`,
+            );
+          runnerId = named;
+        } else {
+          throw new ApiProblem('unauthenticated', 'A DPoP-bound runner credential is required', {
+            headers: { 'www-authenticate': 'DPoP algs="EdDSA ES256"' },
+          });
+        }
         // The hub keys runners by id alone: an id in use by another organisation's runner is not available.
         const known = o.hub.runner(runnerId);
         if (known && known.orgId !== orgId)
@@ -113,7 +147,7 @@ export async function registerRunnerConnect(
           throw new ApiProblem('rate_limited', 'Too many runner connections', {
             headers: { 'retry-after': '5' },
           });
-        identities.set(req.raw, { orgId, runnerId });
+        identities.set(req.raw, { orgId, runnerId, kind });
       },
     },
     (socket, req) => {
@@ -134,7 +168,7 @@ export async function registerRunnerConnect(
         if (n <= 0) open.delete(key);
         else open.set(key, n);
       });
-      o.hub.accept(transport, { orgId: who.orgId, runnerId: who.runnerId, kind: 'client' });
+      o.hub.accept(transport, { orgId: who.orgId, runnerId: who.runnerId, kind: who.kind });
     },
   );
 }

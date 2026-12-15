@@ -169,8 +169,15 @@ export class MemoryOAuthStorage implements OAuthStorage {
   async sweep(now: number): Promise<number> {
     let n = 0;
     for (const [k, a] of this.items)
-      if (a.expiresAt !== undefined && a.expiresAt <= now) (this.items.delete(k), n++);
-    for (const [k, until] of this.once) if (until <= now) (this.once.delete(k), n++);
+      if (a.expiresAt !== undefined && a.expiresAt <= now) {
+        this.items.delete(k);
+        n++;
+      }
+    for (const [k, until] of this.once)
+      if (until <= now) {
+        this.once.delete(k);
+        n++;
+      }
     return n;
   }
   /** Test helper: every stored artifact. */

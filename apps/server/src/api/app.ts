@@ -38,6 +38,8 @@ import { catalogHandlers } from './catalog.js';
 import { ApiProblem, toProblem, validationProblem } from './problems.js';
 import { registerRunnerConnect, type RunnerConnectLimits } from './runner-connect.js';
 import { identityHandlers, registerSignIn } from './identity.js';
+import { runnerHandlers } from './runners.js';
+import { RunnerAuth } from '../runner-auth/index.js';
 import { IdentityService } from '../identity/service.js';
 import { syncIdentityFile } from '../identity/storage.js';
 
@@ -70,6 +72,11 @@ export interface ApiOptions {
   identity?: IdentityService;
   /** Limits of the development runner endpoint (`--dev-runner-connect`); tests make them small. */
   runnerConnect?: Partial<RunnerConnectLimits>;
+  /**
+   * Runner identity (ADR-0038): the OAuth authorization server for runners, their records and the connect verifier. Default:
+   * one over the database when the server knows its public URL; none otherwise.
+   */
+  runnerAuth?: RunnerAuth | undefined;
 }
 
 /** The sign-in steps a browser follows; they answer with redirects and are registered on their own. */
@@ -97,6 +104,38 @@ export async function identityFromConfig(
     session: { ...(maxAgeMs ? { maxAgeMs } : {}), ...(idleMs ? { idleMs } : {}) },
     // A provider on loopback is reachable only when the server itself is a loopback (local) install.
     allowLoopbackProviders: isLoopback(config.host),
+  });
+}
+
+/**
+ * Builds runner identity for a configuration: over the database, with the hub for revocation, and with the keys it
+ * encrypts and signs derived from the identity key. Absent when the server has no public URL (an issuer needs one), or
+ * has plain http on a non-loopback address.
+ */
+export async function runnerAuthFromConfig(
+  krama: Krama,
+  config: ServerConfig,
+  identity: IdentityService,
+): Promise<RunnerAuth | undefined> {
+  if (!config.publicUrl) return undefined;
+  const url = new URL(config.publicUrl);
+  if (url.protocol === 'http:' && !isLoopback(url.hostname)) return undefined;
+  const hub = krama.runners.hub;
+  return RunnerAuth.create({
+    publicUrl: config.publicUrl,
+    runners: krama.identity.runners,
+    oauth: krama.identity.oauth,
+    signingKeys: krama.identity.signingKeys,
+    identity,
+    ids: krama.ports.ids,
+    audit: (orgId, kind, actor, subject, detail) =>
+      krama.control(orgId)(kind, actor, subject, detail),
+    orgName: async (orgId) => (await krama.orgs.get(orgId))?.name ?? orgId,
+    cookieKey: krama.identity.deriveKey('runner-auth-cookies'),
+    hub: {
+      connected: (id) => hub.runner(id)?.connected ?? false,
+      revoke: (id) => void hub.revoke(id),
+    },
   });
 }
 
@@ -131,12 +170,15 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     krama.ports.ids,
   );
   const identity = o.identity ?? (await identityFromConfig(krama, config));
+  const runnerAuth =
+    'runnerAuth' in o ? o.runnerAuth : await runnerAuthFromConfig(krama, config, identity);
   const ctx: ApiContext = {
     krama,
     config,
     version: o.version ?? packageVersion(),
     operations,
     identity,
+    runnerAuth,
   };
   const tickets = krama.downloads.tickets;
   const events = eventStreams({
@@ -162,6 +204,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...agentPoolHandlers(),
     ...identityHandlers({ identity, tokenAuth: auth, ids: krama.ports.ids }),
     ...quotaHandlers(),
+    ...runnerHandlers(),
     ...(o.handlers ?? {}),
   };
   const streams: StreamHandlers = events.streams;
@@ -300,18 +343,26 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const upload = ROUTES.find((r) => r.operationId === 'uploadArtifact')!;
   await registerUpload(app, { ctx: () => ctx, authorize, perm: upload.perm });
   registerSignIn(app, identity);
-  // Development only until runners have identities (ADR-0038): without the flag the route does not exist.
-  if (config.devRunnerConnect)
+  runnerAuth?.register(app);
+  app.addHook('onClose', async () => runnerAuth?.close());
+  // Runners connect with the identity they attached with (ADR-0038). Development adds an admin bearer token
+  // (`--dev-runner-connect`). With neither, the route does not exist.
+  if (config.devRunnerConnect || runnerAuth)
     await registerRunnerConnect(app, {
       hub: krama.runners.hub,
       ...(o.runnerConnect ? { limits: o.runnerConnect } : {}),
-      // The bearer token alone, never a sign-in cookie, and an admin of the organisation it acts in.
-      authorize: async (req) => {
-        const principal = auth.authenticate(req.headers.authorization);
-        if (!principal) throw unauthenticated();
-        const { orgId } = await authorize(req, 'admin', principal);
-        return { orgId };
-      },
+      ...(runnerAuth ? { verify: (req) => runnerAuth.verifyRunnerAccess(req) } : {}),
+      ...(config.devRunnerConnect
+        ? {
+            // The bearer token alone, never a sign-in cookie, and an admin of the organisation it acts in.
+            authorize: async (req) => {
+              const principal = auth.authenticate(req.headers.authorization);
+              if (!principal) throw unauthenticated();
+              const { orgId } = await authorize(req, 'admin', principal);
+              return { orgId };
+            },
+          }
+        : {}),
     });
 
   // Agents are handed download links built from the address the server really listens on, unless told otherwise.

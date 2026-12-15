@@ -132,6 +132,9 @@ importers:
       '@kramahq/runner-link':
         specifier: workspace:*
         version: link:../../protocol/runner-link
+      '@kramahq/runner-protocol':
+        specifier: workspace:*
+        version: link:../../protocol/runner-protocol
       '@kramahq/runner-ws':
         specifier: workspace:*
         version: link:../../protocol/runner-ws
@@ -150,6 +153,9 @@ importers:
       jose:
         specifier: ^6.3.1
         version: 6.3.1
+      oidc-provider:
+        specifier: ^9.16.1
+        version: 9.16.1
       openid-client:
         specifier: ^6.9.1
         version: 6.9.1
@@ -166,9 +172,9 @@ importers:
         specifier: ^4.6.5
         version: 4.6.5
     devDependencies:
-      '@kramahq/runner-protocol':
+      '@kramahq/runner-identity':
         specifier: workspace:*
-        version: link:../../protocol/runner-protocol
+        version: link:../../runner/runner-identity
       '@kramahq/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -178,9 +184,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
-      oidc-provider:
-        specifier: ^9.16.1
-        version: 9.16.1
 
   apps/ui:
     dependencies:
@@ -523,6 +526,15 @@ importers:
       '@kramahq/runner-protocol':
         specifier: workspace:*
         version: link:../../protocol/runner-protocol
+
+  runner/runner-identity:
+    dependencies:
+      '@kramahq/runner-protocol':
+        specifier: workspace:*
+        version: link:../../protocol/runner-protocol
+      jose:
+        specifier: ^6.3.1
+        version: 6.3.1
 
 packages:
 

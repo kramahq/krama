@@ -30,7 +30,7 @@ describe('proofs', () => {
     expect(key.publicJwk).not.toHaveProperty('d');
     const proof = await dpopProof(key, {
       method: 'get',
-      url: 'https://krama.example/api/v1/runner/connect?x=1#frag',
+      url: 'https://krama.example/api/v1/runners/connect?x=1#frag',
       accessToken: 'tok-123',
     });
     const header = decodeProtectedHeader(proof);
@@ -41,7 +41,7 @@ describe('proofs', () => {
     });
     expect(payload).toMatchObject({
       htm: 'GET',
-      htu: 'https://krama.example/api/v1/runner/connect',
+      htu: 'https://krama.example/api/v1/runners/connect',
       ath: createHash('sha256').update('tok-123').digest('base64url'),
     });
     expect(payload['ath']).toBe(accessTokenHash('tok-123'));

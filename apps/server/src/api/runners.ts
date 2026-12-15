@@ -1,0 +1,88 @@
+import type { z } from 'zod';
+import type { createEnrolmentToken, updateRunnerSettings } from '@kramahq/contract';
+import type { Handlers } from './context.js';
+import { ApiProblem } from './problems.js';
+import { RunnerError, type RunnerService } from '../runner-auth/service.js';
+
+const problem = (e: unknown): never => {
+  if (e instanceof RunnerError) {
+    const code = {
+      forbidden: 'forbidden',
+      not_found: 'not_found',
+      enrolment_disabled: 'forbidden',
+      conflict: 'conflict',
+      validation_failed: 'validation_failed',
+      invalid_token: 'bad_request',
+    } as const;
+    throw new ApiProblem(code[e.code], e.message);
+  }
+  throw e;
+};
+
+/**
+ * The runners of an organisation as an API (ADR-0038): who attached which machine, when it last got a token, and the ways
+ * to end it. Administrators see and revoke every runner; anyone else with the `operator` role only their own, and a runner
+ * someone else attached looks like one that does not exist. Enrolment tokens and settings are administrators' only.
+ */
+export function runnerHandlers(): Handlers {
+  const svc = (req: {
+    ctx: { runnerAuth?: { service: RunnerService } | undefined };
+  }): RunnerService => {
+    const a = req.ctx.runnerAuth;
+    if (!a)
+      throw new ApiProblem(
+        'not_implemented',
+        'Runners need this server to know its public URL (--public-url or KRAMA_PUBLIC_URL)',
+      );
+    return a.service;
+  };
+  return {
+    listRunners: async (req) => {
+      const s = svc(req);
+      const q = req.query as { status?: 'pending' | 'active' | 'revoked' };
+      const items = (await s.list(req.orgId, req.principal, q.status)).map((r) => s.summary(r));
+      return { items };
+    },
+    getRunner: async (req) => {
+      const s = svc(req);
+      return s.get(req.orgId, req.params['id']!, req.principal).then((r) => s.summary(r), problem);
+    },
+    revokeRunner: async (req) => {
+      const s = svc(req);
+      return s
+        .revoke(req.orgId, req.params['id']!, req.principal)
+        .then((r) => s.summary(r), problem);
+    },
+    getRunnerSettings: async (req) => svc(req).settings(req.orgId),
+    updateRunnerSettings: async (req) =>
+      svc(req)
+        .updateSettings(req.orgId, req.body as z.output<typeof updateRunnerSettings>, req.principal)
+        .catch(problem),
+    listEnrolmentTokens: async (req) => ({
+      items: (await svc(req).listEnrolments(req.orgId)).map((t) => ({
+        id: t.id,
+        ...(t.label ? { label: t.label } : {}),
+        createdBy: t.createdBy,
+        ...(t.createdByName ? { createdByName: t.createdByName } : {}),
+        createdAt: t.createdAt,
+        expiresAt: t.expiresAt,
+        ...(t.usedAt ? { usedAt: t.usedAt } : {}),
+        ...(t.runnerId ? { runnerId: t.runnerId } : {}),
+        state: t.state,
+      })),
+    }),
+    createEnrolmentToken: async (req) => {
+      const b = req.body as z.output<typeof createEnrolmentToken>;
+      const { record, token } = await svc(req)
+        .createEnrolment(req.orgId, req.principal, { label: b.label })
+        .catch(problem);
+      return {
+        id: record.id,
+        token,
+        ...(record.label ? { label: record.label } : {}),
+        createdAt: record.createdAt,
+        expiresAt: record.expiresAt,
+      };
+    },
+  };
+}

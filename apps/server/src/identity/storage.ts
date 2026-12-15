@@ -1,7 +1,15 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CredentialRef, StoredConnection } from '@kramahq/engine';
-import { SecretBox, pgIdentity, type OpenedStore, type PgIdentity } from '@kramahq/store';
+import {
+  SecretBox,
+  pgIdentity,
+  pgRunnerIdentity,
+  type OpenedStore,
+  type PgIdentity,
+  type PgRunnerIdentity,
+} from '@kramahq/store';
+import { deriveKey } from '../runner-auth/keys.js';
 
 /** Where the key that encrypts identity secrets came from. */
 export type IdentityKeySource = 'environment' | 'file';
@@ -53,10 +61,12 @@ export class ConfigCredentials {
   resolve = (ref: CredentialRef): string | undefined => this.values.get(refKey(ref));
 }
 
-export interface IdentityStorage extends PgIdentity {
+export interface IdentityStorage extends PgIdentity, PgRunnerIdentity {
   keySource: IdentityKeySource;
   /** What the database's references to identity-file credentials resolve to in this process. */
   credentials: ConfigCredentials;
+  /** A key for one purpose, derived from the identity key (HKDF-SHA256), so that no secret serves two jobs. */
+  deriveKey(purpose: string): Buffer;
 }
 
 /** Identity on the server's database: people, connections, sessions and sign-in attempts. */
@@ -66,8 +76,11 @@ export function openIdentity(
 ): IdentityStorage {
   const { key, source } = identityKey(o.home, o.key);
   const credentials = new ConfigCredentials();
+  const box = new SecretBox(key);
   return {
-    ...pgIdentity(db.db, db.rls, { box: new SecretBox(key), resolveRef: credentials.resolve }),
+    ...pgIdentity(db.db, db.rls, { box, resolveRef: credentials.resolve }),
+    ...pgRunnerIdentity(db.db, db.rls, box),
+    deriveKey: (purpose) => deriveKey(key, purpose),
     keySource: source,
     credentials,
   };

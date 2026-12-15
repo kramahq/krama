@@ -18,7 +18,7 @@ export const SCOPE_REGISTER = 'runner:register';
 export const SCOPE_CONNECT = 'runner:connect';
 
 /** Where the runner connect endpoint lives, relative to the API base path. The access token's audience is its address. */
-export const RUNNER_CONNECT_PATH = '/runner/connect' as const;
+export const RUNNER_CONNECT_PATH = '/runners/connect' as const;
 
 /**
  * The path of the loopback redirect URI: `http://127.0.0.1:<any port>/callback` or `http://[::1]:<any port>/callback`

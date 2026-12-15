@@ -6,6 +6,7 @@ import type { Principal } from './auth.js';
 import type { ServerConfig } from './config.js';
 import type { OperationRegistry } from './operations.js';
 import type { IdentityService } from '../identity/service.js';
+import type { RunnerAuth } from '../runner-auth/index.js';
 
 /** What every handler can reach. Handlers go through the engine and its ports, never around them. */
 export interface ApiContext {
@@ -17,6 +18,8 @@ export interface ApiContext {
   operations: OperationRegistry;
   /** Sign-in with identity providers, sessions and provider connections. */
   identity: IdentityService;
+  /** Runner identity: the authorization server, records and the connect verifier. Absent without a public URL. */
+  runnerAuth?: RunnerAuth | undefined;
 }
 
 export interface ApiRequest<Q = unknown, B = unknown> {

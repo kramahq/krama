@@ -87,6 +87,8 @@ export interface EnrolmentToken {
   createdByName?: string;
   /** A note for administrators ("build farm, row 3"). Becomes the runner's name when the runner gives none. */
   label?: string;
+  /** What the runner it enrols will be. The API makes `client` ones; the sandbox provisioner (M13.4) makes `hosted` ones. */
+  kind: RunnerRecordKind;
   createdAt: string;
   expiresAt: string;
   usedAt?: string;
