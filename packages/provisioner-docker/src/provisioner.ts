@@ -327,7 +327,7 @@ export class DockerProvisioner implements RunnerProvisioner {
     })();
     try {
       await this.o.connections.whenConnected(runnerId, { timeoutMs, signal: stop.signal });
-    } catch (e) {
+    } catch {
       if (exited) throw exited;
       if (signal?.aborted)
         throw new ProvisioningError('canceled', 'Starting the sandbox was canceled');
