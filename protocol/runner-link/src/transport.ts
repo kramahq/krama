@@ -87,12 +87,15 @@ export function createMemoryPipe(options: MemoryPipeOptions = {}): MemoryPipe {
     deliver(text: string, from: 'a' | 'b', delay: number): void {
       const due = Math.max(clock.now() + delay, this.lastDue);
       this.lastDue = due;
-      const handle = clock.setTimeout(() => {
-        pending.delete(handle);
-        if (this.closed || cut) return;
-        options.observe?.({ type: 'deliver', from, text });
-        this.messages.emit(text);
-      }, due - clock.now());
+      const handle = clock.setTimeout(
+        () => {
+          pending.delete(handle);
+          if (this.closed || cut) return;
+          options.observe?.({ type: 'deliver', from, text });
+          this.messages.emit(text);
+        },
+        Math.max(0, due - clock.now()),
+      );
       pending.add(handle);
     }
 
@@ -102,10 +105,13 @@ export function createMemoryPipe(options: MemoryPipeOptions = {}): MemoryPipe {
       const peer = this.peer;
       // Graceful: the peer sees the close after what was already sent to it.
       const due = Math.max(clock.now(), peer.lastDue);
-      const handle = clock.setTimeout(() => {
-        pending.delete(handle);
-        peer.finish(reason);
-      }, due - clock.now());
+      const handle = clock.setTimeout(
+        () => {
+          pending.delete(handle);
+          peer.finish(reason);
+        },
+        Math.max(0, due - clock.now()),
+      );
       pending.add(handle);
       const own = clock.setTimeout(() => {
         pending.delete(own);

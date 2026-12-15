@@ -233,6 +233,14 @@ address the control plane cannot know, it writes a **stand-in reference**: `kram
 its own endpoints, `krama-standin://agent/<agent instance id>` for another agent of the run. The runner replaces each
 with the loopback address it serves. A reference to something the same spawn does not grant is refused.
 
+**What an overlay may set** (owner decision, 2026-12-16; `overlay.ts`). The deny-list of dangerous keys (`command`,
+`args`, `env`, `cwd`, stdio transports and the other keys of `CONFIG_EXEC_KEYS`) is always enforced, by `checkFrame` and
+by both ends before they act. On top of it an allow-list names the configuration keys an overlay may set, as dotted
+paths (`events`, `subAgents`, `mcp.krama`); its default is `*`, everything not denied, and `*` never overrides the
+deny-list. An organisation's policy and a runner's local policy may each narrow it, and the narrowest wins
+(`narrowOverlayAllow`): the control plane checks its list before it sends a spawn, the runner checks its own on receipt
+and answers `policy_denied`.
+
 Spawn errors a control plane must expect: `consent_required` (the digest is not approved on that machine; retry after
 `consent.updated`), `policy_denied` (the machine's policy forbids the backend, folder or MCP server),
 `backend_unavailable`, `backend_signed_out`, `capacity_exhausted`, `bundle_unavailable`, `digest_mismatch`, `conflict`.
@@ -355,10 +363,9 @@ Frames are logged through `redactFrameForLog`, which removes secret values and b
 
 ## 11. Open questions
 
-1. **Tokens or binding.** This version drops the per-run bearer tokens of the MCP endpoint and the event sink for
-   agents behind a runner and trusts the runner's binding on the authenticated link instead. It is stricter (nothing
-   to leak) but it means the control plane's handlers take their scope from the link. The alternative keeps the tokens
-   as a second check and sends them in the spawn.
+1. **Tokens or binding.** Decided (owner, 2026-12-16): the binding. Agents behind a runner hold no token of the
+   control plane; the control plane serves a stream only for an agent it asked that runner to start for that run, from
+   its own record, and derives the caller's scope from that record.
 2. **Calls between agents on different runners.** Peers are already named by instance id. The relay needs a third
    stream target (runner to control plane, `{ kind: 'agent' }`) and a rule for who may call whom; it is left to a
    feature.
@@ -376,7 +383,8 @@ Frames are logged through `redactFrameForLog`, which removes secret values and b
    resume, or with a message on the link.
 9. **Cancelling a control request.** A request has a deadline but no cancel. Workspace reads are short; a spawn that
    waits for consent answers `consent_required` instead of waiting.
-10. **The overlay.** `overlay.config` is free JSON guarded by a deny-list. Replacing it with typed fields only would be
-    stronger and would need every wrapper setting Krama sets per run to be named in the contract.
+10. **The overlay.** Decided (owner, 2026-12-16): the deny-list stays first and always applies; an allow-list, `*` by
+    default, may be narrowed by the organisation and by the runner's local policy (section 8.1). Typed fields only would
+    still be stronger and would need every wrapper setting Krama sets per run to be named in the contract.
 11. **The in-process runner and secrets.** It is treated like a client runner (it resolves references itself). If the
     local server should keep resolving and hand values to it, the rule in section 9 changes from "hosted only".

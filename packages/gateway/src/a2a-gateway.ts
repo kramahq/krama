@@ -48,6 +48,7 @@ import {
   redact,
   type EgressPolicy,
   type ProxyConfig,
+  type AgentTransport,
   type RequestAuth,
   type TlsMaterial,
 } from './egress.js';
@@ -128,6 +129,12 @@ export interface GatewayOptions {
   cardTtlMs?: number;
   /** Budget for the calls that are not a delegation: reading a card, cancelling. Default 10 s. */
   requestTimeoutMs?: number;
+  /**
+   * How to reach an agent that runs under a runner (ADR-0035): a transport over the runner's link, addressed by run and
+   * agent instance. `undefined` for an agent reached directly. Everything else (the egress checks, the tap, the codec) is
+   * the same either way.
+   */
+  transportFor?: (agent: AgentRef) => AgentTransport | undefined;
   /** Sees every request and stream frame, for the run's transcript. A tap that throws is ignored. */
   tap?: GatewayTap;
   /**
@@ -256,10 +263,12 @@ export class A2AGateway implements AgentGateway {
 
     const policy = this.policy(agent);
     const proxy = this.proxyFor(agent);
+    const transport = agent.external ? undefined : this.o.transportFor?.(agent);
     const fetchImpl = this.guardedFetch(
       createSafeFetch({
         policy,
         proxy,
+        ...(transport ? { transport } : {}),
         credentialsFor: this.credentialsFor,
         authFor: this.authFor(policy, proxy),
         tlsFor: (o) => this.o.tls?.[o],

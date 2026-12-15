@@ -1,0 +1,101 @@
+import { arch, platform, release } from 'node:os';
+import { join } from 'node:path';
+import type { BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
+import type { AgentRef } from '@kramahq/engine';
+import {
+  RemoteAgentRuntime,
+  RunnerHub,
+  forwardToHttp,
+  type RemoteAgentEvent,
+} from '@kramahq/runner-hub';
+import { memoryConnector } from '@kramahq/runner-link';
+import { LinkedRunner } from '@kramahq/runner-core';
+
+/** The in-process runner's identity. It is the built-in organisation's, and its kind is fixed (PROTOCOL.md 1). */
+export const IN_PROCESS_RUNNER_ID = 'rnr_inprocess';
+
+export interface AgentRunners {
+  /** The control plane's end of every runner link. */
+  hub: RunnerHub;
+  /** The engine's agent runtime: every agent is started through a runner, by the runner protocol. */
+  runtime: RemoteAgentRuntime;
+  /** This server's own runner, connected to the hub over the in-memory transport. */
+  inProcess: LinkedRunner;
+  /** The gateway's way to an agent behind a runner. */
+  transportFor: (agent: AgentRef) => ReturnType<RemoteAgentRuntime['transportFor']>;
+  /** Reaps agents a crashed previous server left behind, then connects the in-process runner. */
+  start(): Promise<void>;
+  /** Stops every agent, then the runner and the hub. */
+  close(): Promise<void>;
+}
+
+const os = (): 'windows' | 'macos' | 'linux' =>
+  platform() === 'win32' ? 'windows' : platform() === 'darwin' ? 'macos' : 'linux';
+
+/**
+ * The runners of a local install (ADR-0035, ADR-0037): the hub, and the in-process runner on the in-memory transport, so
+ * a laptop exercises the same protocol code as the hosted service. There is no other path: the server never starts an
+ * agent process except through a runner.
+ */
+export function createAgentRunners(o: {
+  orgId: string;
+  backends: BackendRegistry;
+  runtime: Omit<RuntimeOptions, 'events' | 'catalog'>;
+  /** The base URLs of the orchestrator's MCP endpoint and the event sink, once they listen. */
+  endpoints: () => { mcp?: string | undefined; events?: string | undefined };
+  /** Where `agent.*` events are recorded. */
+  events: (e: RemoteAgentEvent) => unknown;
+  onError?: (e: unknown, where: string) => void;
+}): AgentRunners {
+  const hub = new RunnerHub({
+    endpoints: {
+      mcp: forwardToHttp(() => o.endpoints().mcp),
+      events: forwardToHttp(() => o.endpoints().events),
+    },
+    ...(o.onError ? { onError: o.onError } : {}),
+  });
+  const workspaceRoot = join(o.runtime.dataDir, 'workspaces');
+  const runtime = new RemoteAgentRuntime({
+    hub,
+    ids: o.runtime.ids,
+    orgId: o.orgId,
+    endpoints: o.endpoints,
+    // The in-process runner shares this machine; a remote runner's workspace is browsed through it (M13.2e).
+    workspacePath: (runner, workspaceId) =>
+      runner.kind === 'inprocess' ? join(workspaceRoot, ...workspaceId.split('/')) : undefined,
+    resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
+    events: o.events,
+    ...(o.onError ? { onError: o.onError } : {}),
+  });
+  const identity = { orgId: o.orgId, runnerId: IN_PROCESS_RUNNER_ID, kind: 'inprocess' as const };
+  const inProcess = new LinkedRunner({
+    runtime: { ...o.runtime, catalog: o.backends },
+    connect: memoryConnector((t) => hub.accept(t, identity)),
+    runner: { id: IN_PROCESS_RUNNER_ID, kind: 'inprocess', version: '0.0.0', name: 'in-process' },
+    capabilities: {
+      os: { platform: os(), arch: arch(), release: release().slice(0, 128) },
+      backends: o.backends
+        .list()
+        .map((b) => ({ id: b.id, installed: true, signedIn: 'unknown' as const })),
+      labels: ['local'],
+      capacity: { maxAgents: 1000, runningAgents: 0 },
+      acceptsUnattended: true,
+    },
+    backoff: { initialMs: 10, maxMs: 1000 },
+    ...(o.onError ? { onError: o.onError } : {}),
+  });
+  return {
+    hub,
+    runtime,
+    inProcess,
+    transportFor: (agent) => runtime.transportFor(agent),
+    async start() {
+      await inProcess.start();
+    },
+    async close() {
+      await runtime.shutdown();
+      await inProcess.shutdown();
+      hub.close();
+    },
+  };
+}

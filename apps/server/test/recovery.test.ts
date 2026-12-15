@@ -61,7 +61,8 @@ beforeEach(() => {
   const spawned = new Map<string, { id: string; url: string; role: string; backend: string }>();
   let n = 0;
   vi.spyOn(ProcessAgentRuntime.prototype, 'spawn').mockImplementation(async (spec) => {
-    const id = `agt_fake${++n}`;
+    // The runner reports the agent under the instance id it was asked to start, in the protocol's shape.
+    const id = spec.instanceId ?? `agt_fake${++n}`;
     const agent = {
       id,
       url: `http://127.0.0.1:1/${id}`,
@@ -69,7 +70,7 @@ beforeEach(() => {
       backend: 'a2a-demo',
     };
     spawned.set(id, agent);
-    return { ...agent, status: 'ready' } as never;
+    return { ...agent, status: 'idle', startedAt: new Date().toISOString() } as never;
   });
   vi.spyOn(ProcessAgentRuntime.prototype, 'ref').mockImplementation((id) => spawned.get(id));
   vi.spyOn(ProcessAgentRuntime.prototype, 'stop').mockImplementation(

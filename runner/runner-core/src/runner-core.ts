@@ -35,6 +35,8 @@ export interface RunnerCoreOptions {
   publish?: Publish;
   /** What this machine allows. Default: everything. */
   policy?: LocalPolicy;
+  /** How long an agent's event call waits for delivery while the control plane is reachable. Default 5 s. */
+  eventWaitMs?: number;
   /** Bounds of the event spool. */
   spool?: SpoolOptions;
   /** How long a call to the MCP or artifacts endpoint waits for an unreachable control plane. Default 60 s. */
@@ -97,6 +99,8 @@ export class RunnerCore {
   private readonly placed = new Map<string, Placed>();
   private readonly stopAvailability: () => void;
   private pumping = false;
+  /** Agents waiting for their event to reach the control plane, by request. */
+  private readonly landed = new Map<EndpointRequest, () => void>();
   private retryTimer: NodeJS.Timeout | undefined;
   private retryMs = 0;
   private delivered = 0;
@@ -271,7 +275,24 @@ export class RunnerCore {
         return json(503, { error: 'the runner cannot hold more events now' }, [
           ['retry-after', '5'],
         ]);
+      // While the control plane is reachable, the agent's call returns once its event has arrived (as it did before
+      // runners), so a run never totals its usage ahead of the agent's last report. When it is not, or delivery is
+      // slow, the event stays spooled and is sent later, in order.
+      const arrived = this.upstream.available
+        ? new Promise<void>((resolve) => this.landed.set(request, resolve))
+        : undefined;
       void this.pump();
+      if (arrived) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          arrived,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, this.o.eventWaitMs ?? 5_000);
+          }),
+        ]);
+        clearTimeout(timer);
+        this.landed.delete(request);
+      }
       return json(202, { status: 'accepted' });
     }
 
@@ -331,6 +352,7 @@ export class RunnerCore {
           return;
         }
         this.spool.shift();
+        this.landed.get(request)?.();
         this.retryMs = 0;
         if (res.status < 300) this.delivered++;
         else this.rejected++;

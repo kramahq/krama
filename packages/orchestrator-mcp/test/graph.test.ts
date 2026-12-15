@@ -155,7 +155,9 @@ describe('a run over an agent graph (native delegation)', () => {
         auth: { mode: 'bearer', token: '${VENDOR_TOKEN}' },
       },
     ]);
-    expect(spawned[0]!.env).toMatchObject({ VENDOR_TOKEN: 'tok-123' });
+    // Bound by reference, so the runner resolves it and no value travels in the spawn (ADR-0035).
+    expect(spawned[0]!.definition.backend.secrets).toMatchObject({ VENDOR_TOKEN: 'vendor-token' });
+    expect(JSON.stringify(spawned[0]!.env ?? {})).not.toContain('tok-123');
     // The leaf calls nobody.
     expect(spawned.find((x) => x.definition.id === 'researcher')!.overrides).toBeUndefined();
 

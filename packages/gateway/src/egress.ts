@@ -118,8 +118,25 @@ export interface RequestAuth {
   rejected(): void;
 }
 
+/**
+ * How a request reaches an agent that is not on this machine's network: for example over a runner's link (ADR-0035),
+ * where the agent is named by run and instance and never by address. It is given the request after every check of the
+ * safe fetch, and its response passes through the same checks (no redirects, the size cap) as a direct one.
+ */
+export type AgentTransport = (
+  url: URL,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: unknown;
+    signal?: AbortSignal | null;
+  },
+) => Promise<Response>;
+
 export interface SafeFetchOptions {
   policy: EgressPolicy;
+  /** Sends the request instead of a direct connection (an agent behind a runner). Default: a direct connection. */
+  transport?: AgentTransport;
   /** Default `none`. Applies only to destinations the proxy's own `NO_PROXY` list does not exclude. */
   proxy?: ProxyConfig;
   /** TLS material for a destination origin. */
@@ -210,13 +227,22 @@ export function createSafeFetch(o: SafeFetchOptions): typeof fetch {
       const headers = { ...base };
       for (const [k, v] of Object.entries((await auth?.headers()) ?? {}))
         headers[k.toLowerCase()] = v;
+      const method = init?.method ?? source?.method ?? 'GET';
+      const signal = init?.signal ?? o.signal ?? null;
+      if (o.transport)
+        return (await o.transport(url, {
+          method,
+          headers,
+          ...(body !== undefined && body !== null ? { body } : {}),
+          signal,
+        })) as unknown as Awaited<ReturnType<typeof undiciFetch>>;
       return undiciFetch(url, {
-        method: init?.method ?? source?.method ?? 'GET',
+        method,
         headers,
         body: body as never,
         redirect: 'manual',
         dispatcher: dispatcherFor(url.origin),
-        signal: init?.signal ?? o.signal ?? null,
+        signal,
       });
     };
     let res = await send();

@@ -1,0 +1,449 @@
+import { createHash } from 'node:crypto';
+import { relative, sep } from 'node:path';
+import type { RuntimeDefinition, RuntimeSpawnSpec } from '@kramahq/agent-runtime';
+import {
+  ControlFailure,
+  LinkClosedError,
+  OutcomeUnknownError,
+  RunnerLink,
+  type Clock,
+  type Connector,
+  type IncomingStream,
+  type RunnerLinkOptions,
+} from '@kramahq/runner-link';
+import {
+  OVERLAY_ALLOW_ALL,
+  narrowOverlayAllow,
+  overlayConfigViolations,
+  type AgentStreamOpen,
+  type ControlErrorCode,
+  type RunnerAgent as ProtocolAgent,
+  type SpawnParams,
+} from '@kramahq/runner-protocol';
+import { RunnerError } from './errors.js';
+import { RunnerCore, type RunnerAgent, type RunnerCoreOptions } from './runner-core.js';
+import {
+  UpstreamUnavailableError,
+  type AgentStatusEvent,
+  type EndpointRequest,
+  type EndpointResponse,
+  type Upstream,
+} from './upstream.js';
+
+/**
+ * What a runner is started from, as the control plane serves it with `bundle.fetch`. A bundle is JSON; its digest is the
+ * sha256 of these exact bytes. A local bundle (the in-process runner) may name the agent's own directory on this machine.
+ */
+export interface AgentBundle {
+  definition: RuntimeDefinition;
+  baseConfig?: { json: Record<string, unknown> } | { dir: string };
+}
+
+export const bundleDigestOf = (bytes: Uint8Array): `sha256:${string}` =>
+  `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+
+/**
+ * The runner core's upstream over the runner link: a stand-in's request becomes an HTTP stream to the named endpoint,
+ * with the runner's statement of who is calling, and an agent's status becomes an `agent.status` event.
+ */
+export class LinkUpstream implements Upstream {
+  private link: RunnerLink | undefined;
+  private readonly listeners = new Set<(available: boolean) => void>();
+  private up = false;
+
+  constructor(private readonly describe: (event: AgentStatusEvent) => ProtocolAgent | undefined) {}
+
+  /** @internal */
+  attach(link: RunnerLink): void {
+    this.link = link;
+    link.on('state', (s) => this.set(s === 'connected'));
+  }
+
+  private set(up: boolean): void {
+    if (up === this.up) return;
+    this.up = up;
+    for (const l of [...this.listeners]) l(up);
+  }
+
+  get available(): boolean {
+    return this.up;
+  }
+
+  onAvailability(listener: (available: boolean) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async request(req: EndpointRequest, signal?: AbortSignal): Promise<EndpointResponse> {
+    const link = this.link;
+    if (!link || !this.up) throw new UpstreamUnavailableError();
+    let stream;
+    try {
+      stream = link.openStream({
+        target: { kind: 'endpoint', endpoint: req.endpoint },
+        binding: req.binding as never,
+        method: req.method,
+        path: req.path,
+        headers: req.headers,
+        requestId: req.requestId,
+        replay: req.replay,
+        noBody: req.body.length === 0,
+      });
+    } catch (e) {
+      if (e instanceof LinkClosedError) throw new UpstreamUnavailableError(e.message);
+      throw e;
+    }
+    const onAbort = () => stream.abort('canceled');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      if (req.body.length) {
+        await stream.write(req.body);
+        await stream.end();
+      }
+      const res = await stream.response;
+      return { status: res.status, headers: res.headers, body: res.body };
+    } catch (e) {
+      // Never written to any connection: certainly not sent, so the core may send it again.
+      if (e instanceof OutcomeUnknownError && !e.uncertain)
+        throw new UpstreamUnavailableError(e.message);
+      throw e;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async event(event: AgentStatusEvent): Promise<void> {
+    const agent = this.describe(event);
+    if (!agent || !this.link || !this.up) throw new UpstreamUnavailableError();
+    await this.link.emit('agent.status', { agent, at: event.at });
+  }
+}
+
+export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'> {
+  connect: Connector;
+  runner: RunnerLinkOptions['runner'];
+  capabilities: RunnerLinkOptions['capabilities'];
+  clock?: Clock;
+  /**
+   * The overlay keys this machine lets a control plane set, as dotted paths (`*`: everything not denied). The deny-list
+   * of dangerous keys is applied whatever this says; this list can only narrow what the control plane may set.
+   */
+  overlayAllow?: readonly string[];
+  /** Waits between attempts to connect. */
+  backoff?: RunnerLinkOptions['backoff'];
+}
+
+interface Placed {
+  digest: string;
+  restarts: number;
+  /** The port it last listened on, asked for again when the same instance is started afresh. */
+  port?: number;
+}
+
+const BUNDLE_MAX = 64 * 1024 * 1024;
+
+/**
+ * A runner: the runner core on one end of the runner link (ADR-0035). It answers the control plane's requests (spawn,
+ * stop, restart, list, release), forwards its A2A streams to the agents it started for the run they name, and sends the
+ * agents' calls to the control plane through their stand-ins. The in-process runner of a local install is one of these
+ * over the in-memory transport; a runner on a user's machine is the same over a WebSocket.
+ */
+export class LinkedRunner {
+  readonly core: RunnerCore;
+  readonly link: RunnerLink;
+  private readonly upstream: LinkUpstream;
+  private readonly placed = new Map<string, Placed>();
+  private readonly overlayAllow: string[];
+
+  constructor(o: LinkedRunnerOptions) {
+    this.overlayAllow = narrowOverlayAllow(o.overlayAllow ?? OVERLAY_ALLOW_ALL);
+    this.upstream = new LinkUpstream((e) => this.describeEvent(e));
+    this.core = new RunnerCore({ ...o, upstream: this.upstream });
+    this.link = new RunnerLink({
+      connect: o.connect,
+      runner: o.runner,
+      capabilities: o.capabilities,
+      ...(o.clock ? { clock: o.clock } : {}),
+      ...(o.backoff ? { backoff: o.backoff } : {}),
+      handlers: {
+        request: (req) => this.serve(req.method, req.params as never),
+        stream: (s) => void this.forwardToAgent(s),
+      },
+    });
+    this.upstream.attach(this.link);
+  }
+
+  /** Reaps agents a previous runner left behind, then connects. Resolves with the first session. */
+  async start(): Promise<{ reaped: string[] }> {
+    const r = await this.core.start();
+    await this.link.start();
+    return r;
+  }
+
+  async shutdown(): Promise<void> {
+    await this.core.shutdown();
+    this.link.close();
+  }
+
+  // ---- control requests ----------------------------------------------------
+
+  private async serve(method: string, params: never): Promise<unknown> {
+    try {
+      switch (method) {
+        case 'agent.spawn':
+          return await this.spawn(params as SpawnParams);
+        case 'agent.stop': {
+          const { agentInstanceId } = params as { agentInstanceId: string };
+          const running = this.core
+            .list()
+            .some((a) => a.id === agentInstanceId && a.status !== 'stopped');
+          await this.core.stop(agentInstanceId);
+          return { stopped: running };
+        }
+        case 'agent.restart': {
+          const { agentInstanceId } = params as { agentInstanceId: string };
+          const p = this.placed.get(agentInstanceId);
+          const agent = await this.core.restart(agentInstanceId);
+          if (p) p.restarts++;
+          return { agent: this.toProtocol(agent) };
+        }
+        case 'agent.list': {
+          const { runId, agentInstanceIds } = params as {
+            runId?: string;
+            agentInstanceIds?: string[];
+          };
+          return {
+            agents: this.core
+              .list()
+              .filter(
+                (a) =>
+                  (!runId || a.runId === runId) &&
+                  (!agentInstanceIds || agentInstanceIds.includes(a.id)),
+              )
+              .map((a) => this.toProtocol(a)),
+          };
+        }
+        case 'run.release': {
+          const { runId } = params as { runId: string };
+          const stopped = await this.core.releaseRun(runId);
+          for (const id of stopped) this.placed.delete(id);
+          return { stopped };
+        }
+        default:
+          // Workspace browsing is answered by the runner in M13.2e; until then the control plane reads local disk.
+          throw new ControlFailure({
+            code: 'unavailable',
+            message: `${method} is not served by this runner yet`,
+            retryable: false,
+          });
+      }
+    } catch (e) {
+      throw asFailure(e);
+    }
+  }
+
+  private async spawn(p: SpawnParams): Promise<unknown> {
+    const config = p.overlay.config;
+    const refused = overlayConfigViolations(config ?? {}, this.overlayAllow);
+    if (refused.length)
+      throw new RunnerError(
+        refused.some((v) => v.rule === 'no_generic_exec') ? 'forbidden' : 'policy_denied',
+        refused.map((v) => v.message).join('; '),
+      );
+
+    const existing = this.placed.get(p.agentInstanceId);
+    const running = this.core
+      .list()
+      .find((a) => a.id === p.agentInstanceId && a.status !== 'stopped');
+    if (existing && running) {
+      if (existing.digest !== p.bundle.digest)
+        throw new RunnerError('conflict', `Agent ${p.agentInstanceId} is running another bundle.`);
+      return { agent: this.toProtocol(running), alreadyRunning: true };
+    }
+
+    const bundle = await this.fetchBundle(p.bundle.digest);
+    if (bundle.definition.backend.wrapper !== p.backend)
+      throw new RunnerError(
+        'invalid_params',
+        `The bundle uses ${bundle.definition.backend.wrapper}, not ${p.backend}.`,
+      );
+    const { mcp, ...overrides } = (config ?? {}) as Record<string, unknown>;
+    const secrets = {
+      ...(bundle.definition.backend.secrets ?? {}),
+      ...Object.fromEntries(p.secrets.map((s) => [s.env, s.ref])),
+    };
+    const definition: RuntimeDefinition = {
+      ...bundle.definition,
+      backend: {
+        ...bundle.definition.backend,
+        ...(Object.keys(secrets).length ? { secrets } : {}),
+      },
+    };
+    const spec: RuntimeSpawnSpec = {
+      definition,
+      instanceId: p.agentInstanceId,
+      assignment: { runId: p.runId },
+      workspace: p.workspace,
+      ...(existing?.port ? { preferredPort: existing.port } : {}),
+      ...(bundle.baseConfig ? { baseConfig: bundle.baseConfig } : {}),
+      ...(p.overlay.systemPrompt ? { systemPrompt: p.overlay.systemPrompt } : {}),
+      ...(p.overlay.allowedTools ? { allowedTools: p.overlay.allowedTools } : {}),
+      ...(mcp && typeof mcp === 'object' ? { mcp: mcp as Record<string, unknown> } : {}),
+      ...(Object.keys(overrides).length ? { overrides } : {}),
+      ...(Object.keys(p.env).length ? { env: p.env } : {}),
+    };
+    const agent = await this.core.spawn({
+      runId: p.runId,
+      spec,
+      endpoints: p.endpoints,
+      peers: p.peers.map((x) => x.agentInstanceId),
+    });
+    this.placed.set(p.agentInstanceId, {
+      digest: p.bundle.digest,
+      restarts: existing?.restarts ?? 0,
+      ...(agent.port ? { port: agent.port } : {}),
+    });
+    return { agent: this.toProtocol(agent), alreadyRunning: false };
+  }
+
+  /** Reads a bundle by digest, in ranges, and checks the digest of the whole before using any of it. */
+  private async fetchBundle(digest: string): Promise<AgentBundle> {
+    const parts: Buffer[] = [];
+    let offset = 0;
+    for (;;) {
+      const r = await this.link.request('bundle.fetch', {
+        digest: digest as `sha256:${string}`,
+        offset,
+      });
+      const chunk = Buffer.from(r.data, 'base64');
+      parts.push(chunk);
+      offset += chunk.length;
+      if (offset > BUNDLE_MAX) throw new RunnerError('too_large', 'The bundle is too large.');
+      if (r.eof || chunk.length === 0) break;
+    }
+    const bytes = Buffer.concat(parts);
+    if (bundleDigestOf(bytes) !== digest)
+      throw new RunnerError('digest_mismatch', 'The bundle does not match its digest.');
+    try {
+      return JSON.parse(bytes.toString('utf8')) as AgentBundle;
+    } catch {
+      throw new RunnerError('bundle_unavailable', 'The bundle is not readable.');
+    }
+  }
+
+  // ---- A2A streams ---------------------------------------------------------
+
+  /**
+   * An A2A request from the control plane, forwarded to the agent's own loopback listener if this runner started it for
+   * the run the stream names. Once a byte may have reached the agent the request is never made again here.
+   */
+  private async forwardToAgent(stream: IncomingStream & { open: AgentStreamOpen }): Promise<void> {
+    const open = stream.open;
+    const target = this.core.agentTarget(open.runId, open.target.agentInstanceId);
+    if (!target.allowed || !target.url) {
+      stream.abort(target.allowed ? 'agent_not_running' : target.code, { dispatched: false });
+      return;
+    }
+    const ctl = new AbortController();
+    void stream.done.catch(() => ctl.abort());
+    let res: Response;
+    try {
+      const body = open.noBody ? undefined : await stream.body.bytes();
+      const headers = new Headers();
+      for (const [k, v] of open.headers) headers.append(k, v);
+      res = await fetch(`${target.url}${open.path}`, {
+        method: open.method,
+        headers,
+        ...(body && body.length ? { body } : {}),
+        redirect: 'manual',
+        signal: ctl.signal,
+      });
+    } catch (e) {
+      // A refused connection means nothing reached the agent.
+      const refused = /ECONNREFUSED/.test(String((e as { cause?: unknown }).cause ?? e));
+      stream.abort('upstream_unreachable', {
+        ...(refused ? { dispatched: false } : {}),
+        message: 'the agent could not be reached',
+      });
+      return;
+    }
+    try {
+      const headers: [string, string][] = [];
+      res.headers.forEach((v, k) => headers.push([k, v]));
+      await stream.respond(res.status, headers);
+      if (res.body)
+        for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>)
+          await stream.write(chunk);
+      await stream.end();
+    } catch {
+      ctl.abort();
+      stream.abort('upstream_reset', { message: 'the agent closed the response' });
+    }
+  }
+
+  // ---- shapes --------------------------------------------------------------
+
+  private toProtocol(a: RunnerAgent): ProtocolAgent {
+    const p = this.placed.get(a.id);
+    const root = this.core.runtime.workspaceRoot;
+    const ws = a.workspace?.path
+      ? relative(root, a.workspace.path).split(sep).join('/')
+      : undefined;
+    return {
+      agentInstanceId: a.id as ProtocolAgent['agentInstanceId'],
+      runId: a.runId as ProtocolAgent['runId'],
+      digest: (p?.digest ?? `sha256:${'0'.repeat(64)}`) as ProtocolAgent['digest'],
+      backend: a.backend,
+      role: a.role,
+      status: a.status,
+      startedAt: a.startedAt,
+      ...(a.lastHealthAt ? { lastHealthAt: a.lastHealthAt } : {}),
+      restarts: p?.restarts ?? 0,
+      ...(ws && !ws.startsWith('..') && ws.length <= 128 ? { workspaceId: ws } : {}),
+    };
+  }
+
+  private describeEvent(e: AgentStatusEvent): ProtocolAgent | undefined {
+    const p = this.placed.get(e.agentInstanceId);
+    if (p && e.type === 'agent.restarted') p.restarts++;
+    const a = this.core.list().find((x) => x.id === e.agentInstanceId);
+    if (!a) return undefined;
+    return {
+      ...this.toProtocol(a),
+      status: e.status,
+      ...(e.detail ? { detail: e.detail.slice(0, 2000) } : {}),
+    };
+  }
+}
+
+const CODES = new Set<string>([
+  'invalid_params',
+  'not_found',
+  'conflict',
+  'forbidden',
+  'policy_denied',
+  'consent_required',
+  'backend_unavailable',
+  'backend_signed_out',
+  'capacity_exhausted',
+  'bundle_unavailable',
+  'digest_mismatch',
+  'too_large',
+  'unavailable',
+]);
+
+/** A failure as the control plane hears it: the runner's own code, or the runtime's start error as a message. */
+function asFailure(e: unknown): unknown {
+  if (e instanceof ControlFailure) return e;
+  const message = (e instanceof Error ? e.message : String(e)).slice(0, 2000) || 'failed';
+  if (e instanceof RunnerError)
+    return new ControlFailure({ code: e.code, message, retryable: false });
+  const code = (e as { code?: unknown }).code;
+  if (code === 'backend_unknown')
+    return new ControlFailure({ code: 'backend_unavailable', message, retryable: false });
+  return new ControlFailure({
+    code: (typeof code === 'string' && CODES.has(code) ? code : 'internal') as ControlErrorCode,
+    message,
+    retryable: false,
+  });
+}

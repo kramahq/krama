@@ -804,6 +804,18 @@ describe('artifacts', () => {
 });
 
 describe('packs, definitions, backends and fleet', () => {
+  it('starts agents only through a runner: the in-process one, connected to the hub over the in-memory link', () => {
+    expect(krama.runners.hub.runners()).toEqual([
+      expect.objectContaining({
+        runnerId: 'rnr_inprocess',
+        orgId: 'org_local',
+        kind: 'inprocess',
+        connected: true,
+      }),
+    ]);
+    expect(krama.runtime).toBe(krama.runners.runtime);
+  });
+
   it('reads packs', async () => {
     const list = (await call('GET', '/packs?tag=demo')).json() as { items: { id: string }[] };
     expect(list.items.map((p) => p.id)).toEqual([DEMO_PACK.id]);

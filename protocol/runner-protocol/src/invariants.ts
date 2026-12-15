@@ -35,7 +35,9 @@ export type InvariantRule =
   | 'no_credential_in_spawn'
   | 'stream_binding'
   | 'no_arbitrary_target'
-  | 'stand_in_undeclared';
+  | 'stand_in_undeclared'
+  /** An overlay key outside the allow-list (see `overlay.ts`); policy, not checked by `checkFrame`. */
+  | 'overlay_not_allowed';
 
 export interface Violation {
   rule: InvariantRule;

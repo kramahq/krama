@@ -1,0 +1,376 @@
+import type { Agent } from '@kramahq/contract';
+import type { AgentFilter, AgentRef, AgentRuntime, SpawnSpec } from '@kramahq/engine';
+import { ControlRequestError } from '@kramahq/runner-link';
+import type { RunnerAgent as ProtocolAgent } from '@kramahq/runner-protocol';
+import { agentAddress, hubTransport, type HubTransport } from './a2a.js';
+import { RunnerUnavailableError, type RunnerHub, type RunnerInfo } from './hub.js';
+import { toSpawnParams } from './spawn-mapping.js';
+
+/** What happened to an agent, in the shape the event log records (`agent.spawned`, `agent.idle`, …). */
+export interface RemoteAgentEvent {
+  type: string;
+  subject: { type: 'agent'; id: string };
+  data: { agentId: string; status: Agent['status']; role: string; backend: string } & Record<
+    string,
+    unknown
+  >;
+}
+
+export interface RemoteAgentRuntimeOptions {
+  hub: RunnerHub;
+  ids: { next<P extends string>(prefix: P): `${P}_${string}` };
+  /** The organisation the agents are started for. */
+  orgId: string;
+  /**
+   * Which runner starts this agent. Default: the first connected runner of the organisation (in a local install, the
+   * in-process runner).
+   */
+  place?: (spec: SpawnSpec, runners: RunnerInfo[]) => string | undefined;
+  /** The base URLs of the control plane's endpoints as specs name them, so they become stand-in references. */
+  endpoints: () => { mcp?: string | undefined; events?: string | undefined };
+  /** The overlay keys this organisation lets a spawn set (default `*`). */
+  overlayAllow?: () => readonly string[] | undefined;
+  /** Where an agent's workspace is on this machine, when its runner is in this process. */
+  workspacePath?: (runner: RunnerInfo, workspaceId: string) => string | undefined;
+  /** Whether a backend resumes sessions by context id, for `Agent.session`. */
+  resumable?: (backend: string) => boolean | undefined;
+  /** Told what happened to each agent. A failure to record is ignored. */
+  events?: (event: RemoteAgentEvent) => unknown;
+  /** How long a spawn may take on the runner. Default 120 s. */
+  spawnTimeoutMs?: number;
+  /** How long other control requests may take. Default 30 s. */
+  requestTimeoutMs?: number;
+  onError?: (e: unknown, where: string) => void;
+}
+
+/** A runner refused or failed a control request. */
+export class RemoteAgentError extends Error {
+  override name = 'RemoteAgentError';
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const STATUS_EVENT: Record<Agent['status'], string> = {
+  starting: 'agent.spawned',
+  idle: 'agent.idle',
+  busy: 'agent.busy',
+  unhealthy: 'agent.unhealthy',
+  stopped: 'agent.stopped',
+};
+
+interface Mirror {
+  agent: Agent;
+  runnerId: string;
+  restarts: number;
+}
+
+/**
+ * The engine's `AgentRuntime` on runners (ADR-0035): it starts, stops, restarts and lists agents by the runner
+ * protocol's control requests, through the hub. The engine reads agents synchronously, so the runtime keeps a mirror of
+ * each agent, updated by the runner's answers and its `agent.status` events, and reconciled with `agent.list` when a
+ * runner comes back with a new session. An agent's address is its hub address (`agentAddress`): the gateway reaches it
+ * through the hub's transport, never by host and port.
+ */
+export class RemoteAgentRuntime implements AgentRuntime {
+  private readonly agents = new Map<string, Mirror>();
+  private readonly off: (() => void)[] = [];
+  readonly transport: HubTransport;
+
+  constructor(private readonly o: RemoteAgentRuntimeOptions) {
+    this.transport = hubTransport(o.hub);
+    this.off.push(o.hub.on('agent.status', (e) => this.onStatus(e.runnerId, e.agent)));
+    this.off.push(
+      o.hub.on('session', ({ runnerId, status }) => {
+        if (status !== 'resumed') void this.reconcile(runnerId);
+      }),
+    );
+  }
+
+  /** The gateway's transport for an agent that runs on a runner; `undefined` for any other. */
+  transportFor(agent: AgentRef): HubTransport | undefined {
+    return this.agents.has(agent.id) ? this.transport : undefined;
+  }
+
+  async spawn(spec: SpawnSpec): Promise<Agent> {
+    const runId = spec.assignment?.runId;
+    if (!runId) throw new RemoteAgentError('invalid_params', 'An agent is started for a run');
+    const id = spec.instanceId ?? this.o.ids.next('agt');
+    const runners = this.o.hub.runners({ orgId: this.o.orgId });
+    const runnerId = this.o.place
+      ? this.o.place(spec, runners)
+      : (runners.find((r) => r.connected) ?? runners[0])?.runnerId;
+    if (!runnerId)
+      throw new RunnerUnavailableError(
+        `No runner of ${this.o.orgId} is connected to start ${spec.definition.role}`,
+      );
+    const hub = this.o.hub;
+    const mapped = toSpawnParams(spec, {
+      orgId: this.o.orgId,
+      runId,
+      agentInstanceId: id,
+      endpoints: this.o.endpoints(),
+      leaseTtlMs: hub.leaseTtlMs,
+      agentOfHost: (host) => hub.agentOfHost(host)?.agentInstanceId,
+      ...(this.o.overlayAllow?.() ? { overlayAllow: this.o.overlayAllow()! } : {}),
+    });
+    const digest = hub.putBundle(mapped.bundle, runnerId);
+    const prior = hub.binding(id);
+    // On record before the spawn leaves: the agent may call the control plane while it starts.
+    hub.bind({
+      agentInstanceId: id,
+      runnerId,
+      orgId: this.o.orgId,
+      runId,
+      endpoints: mapped.params.endpoints ?? [],
+      digest,
+      secretRefs: mapped.secretRefs,
+      credentials: mapped.credentials,
+    });
+    let result;
+    try {
+      result = await hub.request(
+        runnerId,
+        'agent.spawn',
+        { ...mapped.params, bundle: { ...mapped.params.bundle, digest } },
+        { deadlineMs: this.o.spawnTimeoutMs ?? 120_000 },
+      );
+    } catch (e) {
+      if (prior) hub.bind(prior);
+      else hub.unbind(id);
+      throw this.failure(e, `starting ${spec.definition.role}`);
+    }
+    const agent: Agent = {
+      id: id as Agent['id'],
+      definitionId: spec.definition.id,
+      role: spec.definition.role,
+      ...(spec.definition.variant ? { variant: spec.definition.variant } : {}),
+      backend: result.agent.backend,
+      ...(spec.definition.backend.model ? { model: spec.definition.backend.model } : {}),
+      status: result.agent.status,
+      url: agentAddress(id),
+      startedAt: result.agent.startedAt,
+      ...(result.agent.lastHealthAt ? { lastHealthAt: result.agent.lastHealthAt } : {}),
+      ...(spec.assignment
+        ? { assignment: spec.assignment as NonNullable<Agent['assignment']> }
+        : {}),
+      ...this.workspace(runnerId, spec.workspace.mode, result.agent.workspaceId),
+      ...this.session(result.agent.backend),
+      links: {},
+    };
+    this.agents.set(id, { agent, runnerId, restarts: result.agent.restarts });
+    // The card is read through the link, as the gateway reads it, so `Agent.card` says what the agent says.
+    const card = await this.readCard(agent).catch(() => undefined);
+    if (card) agent.card = card;
+    return structuredClone(agent);
+  }
+
+  async stop(id: string): Promise<void> {
+    const m = this.agents.get(id);
+    const binding = this.o.hub.binding(id);
+    if (!m || !binding || m.agent.status === 'stopped') return;
+    // Refused from now on, whatever the runner still has in flight for it.
+    this.o.hub.setStopped(id, true);
+    try {
+      await this.o.hub.request(
+        binding.runnerId,
+        'agent.stop',
+        { agentInstanceId: id as never },
+        this.deadline(),
+      );
+    } catch (e) {
+      if (!(e instanceof RunnerUnavailableError)) throw this.failure(e, `stopping ${m.agent.role}`);
+    }
+    this.markStopped(m);
+  }
+
+  async restart(id: string): Promise<Agent> {
+    const m = this.agents.get(id);
+    const binding = this.o.hub.binding(id);
+    if (!m || !binding) throw new RemoteAgentError('not_found', `Agent not found: ${id}`);
+    let result;
+    try {
+      result = await this.o.hub.request(
+        binding.runnerId,
+        'agent.restart',
+        { agentInstanceId: id as never },
+        {
+          deadlineMs: this.o.spawnTimeoutMs ?? 120_000,
+        },
+      );
+    } catch (e) {
+      throw this.failure(e, `restarting ${m.agent.role}`);
+    }
+    this.o.hub.setStopped(id, false);
+    m.restarts = result.agent.restarts;
+    m.agent.status = result.agent.status;
+    m.agent.startedAt = result.agent.startedAt;
+    if (!m.agent.assignment) m.agent.assignment = { runId: binding.runId as never };
+    return structuredClone(m.agent);
+  }
+
+  get(id: string): Agent | undefined {
+    const m = this.agents.get(id);
+    return m ? structuredClone(m.agent) : undefined;
+  }
+
+  list(f: AgentFilter = {}): Agent[] {
+    return [...this.agents.values()]
+      .map((m) => m.agent)
+      .filter(
+        (a) =>
+          (!f.status || f.status.includes(a.status)) &&
+          (!f.role || a.role === f.role) &&
+          (!f.runId || a.assignment?.runId === f.runId),
+      )
+      .map((a) => structuredClone(a));
+  }
+
+  assign(id: string, assignment: Agent['assignment'] | undefined): void {
+    const m = this.agents.get(id);
+    if (!m || m.agent.status === 'stopped' || m.agent.status === 'starting') return;
+    if (assignment) m.agent.assignment = assignment;
+    else delete m.agent.assignment;
+    this.setStatus(m, assignment ? 'busy' : 'idle');
+  }
+
+  ref(id: string): AgentRef | undefined {
+    const a = this.agents.get(id)?.agent;
+    return a && a.status !== 'stopped'
+      ? { id: a.id, url: a.url, role: a.role, backend: a.backend }
+      : undefined;
+  }
+
+  /** Stops every agent this runtime started (best effort), then stops listening to the hub. */
+  async shutdown(): Promise<void> {
+    await Promise.allSettled(
+      [...this.agents.values()]
+        .filter((m) => m.agent.status !== 'stopped')
+        .map((m) => this.stop(m.agent.id)),
+    );
+    for (const off of this.off.splice(0)) off();
+  }
+
+  /** A run is over: the hub forgets its bindings and replay records once its agents are stopped. */
+  releaseRun(runId: string): void {
+    this.o.hub.forgetRun(runId);
+  }
+
+  // ---- what runners report -------------------------------------------------
+
+  private onStatus(runnerId: string, a: ProtocolAgent): void {
+    const m = this.agents.get(a.agentInstanceId);
+    if (!m || m.runnerId !== runnerId) return;
+    if (a.lastHealthAt) m.agent.lastHealthAt = a.lastHealthAt;
+    if (a.restarts > m.restarts) {
+      m.restarts = a.restarts;
+      m.agent.startedAt = a.startedAt;
+      this.emit('agent.restarted', m, a.status);
+    }
+    // Busy and idle are the control plane's own (`assign`); the runner speaks for starting, health and exits.
+    const next: Agent['status'] =
+      a.status === 'idle' || a.status === 'busy'
+        ? m.agent.status === 'busy' || m.agent.status === 'idle'
+          ? m.agent.status
+          : m.agent.assignment && m.agent.status !== 'starting'
+            ? 'busy'
+            : 'idle'
+        : a.status;
+    if (next === 'stopped') this.markStopped(m, a.detail);
+    else if (next !== m.agent.status) this.setStatus(m, next, a.detail);
+  }
+
+  /** After a runner's new session (it or the server restarted, or the session was reset): what is really running. */
+  private async reconcile(runnerId: string): Promise<void> {
+    const mine = [...this.agents.values()].filter(
+      (m) => m.runnerId === runnerId && m.agent.status !== 'stopped',
+    );
+    if (!mine.length) return;
+    try {
+      const { agents } = await this.o.hub.request(runnerId, 'agent.list', {}, this.deadline());
+      const there = new Map(agents.map((a) => [a.agentInstanceId as string, a]));
+      for (const m of mine) {
+        const a = there.get(m.agent.id);
+        if (!a) this.markStopped(m, 'not running on its runner any more');
+        else this.onStatus(runnerId, a);
+      }
+    } catch (e) {
+      this.o.onError?.(e, 'reconcile agents');
+    }
+  }
+
+  // ---- helpers -------------------------------------------------------------
+
+  private markStopped(m: Mirror, detail?: string): void {
+    if (m.agent.status === 'stopped') return;
+    delete m.agent.assignment;
+    this.setStatus(m, 'stopped', detail);
+  }
+
+  private setStatus(m: Mirror, status: Agent['status'], detail?: string): void {
+    m.agent.status = status;
+    this.emit(STATUS_EVENT[status], m, status, detail);
+  }
+
+  private emit(type: string, m: Mirror, status: Agent['status'], detail?: string): void {
+    if (!this.o.events) return;
+    try {
+      const r = this.o.events({
+        type,
+        subject: { type: 'agent', id: m.agent.id },
+        data: {
+          agentId: m.agent.id,
+          status,
+          role: m.agent.role,
+          backend: m.agent.backend,
+          ...(detail ? { reason: detail } : {}),
+        },
+      });
+      if (r && typeof (r as Promise<unknown>).then === 'function')
+        (r as Promise<unknown>).then(undefined, () => undefined);
+    } catch {
+      /* recording is best effort */
+    }
+  }
+
+  private async readCard(agent: Agent): Promise<Record<string, unknown> | undefined> {
+    const res = await this.transport(new URL(`${agent.url}/.well-known/agent-card.json`), {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return undefined;
+    const card = (await res.json()) as unknown;
+    return card && typeof card === 'object' && !Array.isArray(card)
+      ? (card as Record<string, unknown>)
+      : undefined;
+  }
+
+  private workspace(
+    runnerId: string,
+    mode: 'isolated' | 'shared',
+    workspaceId: string | undefined,
+  ): Pick<Agent, 'workspace'> {
+    const runner = this.o.hub.runner(runnerId);
+    const path = runner && workspaceId ? this.o.workspacePath?.(runner, workspaceId) : undefined;
+    return path ? { workspace: { mode, path } } : {};
+  }
+
+  private session(backend: string): Pick<Agent, 'session'> {
+    const r = this.o.resumable?.(backend);
+    return r === undefined ? {} : { session: { resumable: r } };
+  }
+
+  private deadline(): { deadlineMs: number } {
+    return { deadlineMs: this.o.requestTimeoutMs ?? 30_000 };
+  }
+
+  private failure(e: unknown, doing: string): Error {
+    if (e instanceof ControlRequestError)
+      return new RemoteAgentError(e.error.code, `${doing}: ${e.error.message}`);
+    return e instanceof Error ? e : new Error(`${doing}: ${String(e)}`);
+  }
+}

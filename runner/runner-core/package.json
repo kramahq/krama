@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@kramahq/agent-runtime": "workspace:*",
+    "@kramahq/runner-link": "workspace:*",
     "@kramahq/runner-protocol": "workspace:*"
   }
 }
