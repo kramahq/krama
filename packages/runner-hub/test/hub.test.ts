@@ -292,3 +292,120 @@ describe('A2A over the link: what may be opened again', () => {
     });
   });
 });
+
+describe('artifacts by reference go through the hub like any call of an agent', () => {
+  const setup = async () => {
+    const seen: HubEndpointRequest[] = [];
+    const hub = new RunnerHub({
+      endpoints: {
+        artifacts: async (req) => {
+          seen.push(req);
+          return {
+            status: 200,
+            headers: [['content-type', 'text/plain']],
+            body: (async function* () {
+              yield new TextEncoder().encode('artifact ');
+              yield new TextEncoder().encode('bytes');
+            })(),
+          };
+        },
+      },
+    });
+    const a = await runner(hub, 'rnr_a');
+    const b = await runner(hub, 'rnr_b');
+    const agent = (id: string, endpoints: ('mcp' | 'artifacts')[], runId = 'run_1') =>
+      hub.bind({
+        agentInstanceId: id,
+        runnerId: 'rnr_a',
+        orgId: 'org_local',
+        runId,
+        endpoints,
+        digest: `sha256:${'a'.repeat(64)}`,
+        secretRefs: [],
+        credentials: {},
+      });
+    agent('agt_A1', ['artifacts']);
+    agent('agt_A2', ['mcp']);
+    return { hub, a, b, seen };
+  };
+  let n = 0;
+  const read = (link: RunnerLink, binding: { runId: string; agentInstanceId: string }) => {
+    const s = link.openStream({
+      target: { kind: 'endpoint', endpoint: 'artifacts' },
+      binding: binding as never,
+      method: 'GET',
+      path: '/api/v1/artifacts/art_1/content?ticket=tk_once',
+      headers: [],
+      requestId: `art-${++n}-xxxxxxxx`,
+      replay: 'idempotent',
+      noBody: true,
+    });
+    return s.response;
+  };
+  const code = async (p: Promise<unknown>) => {
+    const e = await p.then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(StreamAbortedError);
+    return (e as StreamAbortedError).code;
+  };
+
+  it('streams the content to the agent whose spawn granted the endpoint, with the path and ticket as asked', async () => {
+    const { a, seen } = await setup();
+    const res = await read(a, { runId: 'run_1', agentInstanceId: 'agt_A1' });
+    expect(res.status).toBe(200);
+    expect(await res.body.text()).toBe('artifact bytes');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      endpoint: 'artifacts',
+      method: 'GET',
+      path: '/api/v1/artifacts/art_1/content?ticket=tk_once',
+      binding: { agentInstanceId: 'agt_A1', runId: 'run_1', runnerId: 'rnr_a' },
+    });
+  });
+
+  it('refuses another run, another runner, an agent that was not granted it, a stopped agent and a forgotten one', async () => {
+    const { hub, a, b, seen } = await setup();
+    expect(await code(read(a, { runId: 'run_2', agentInstanceId: 'agt_A1' }))).toBe(
+      'binding_invalid',
+    );
+    expect(await code(read(b, { runId: 'run_1', agentInstanceId: 'agt_A1' }))).toBe(
+      'binding_invalid',
+    );
+    expect(await code(read(a, { runId: 'run_1', agentInstanceId: 'agt_A2' }))).toBe('not_allowed');
+    hub.setStopped('agt_A1', true);
+    expect(await code(read(a, { runId: 'run_1', agentInstanceId: 'agt_A1' }))).toBe(
+      'binding_invalid',
+    );
+    hub.setStopped('agt_A1', false);
+    hub.unbind('agt_A1');
+    expect(await code(read(a, { runId: 'run_1', agentInstanceId: 'agt_A1' }))).toBe(
+      'binding_invalid',
+    );
+    expect(seen).toEqual([]);
+  });
+
+  it('grants the endpoint in a spawn when the control plane has an address for it', () => {
+    const spec = {
+      definition: {
+        id: 'author/default',
+        role: 'author',
+        name: 'Author',
+        description: 'Writes',
+        backend: { wrapper: 'a2a-demo' },
+      },
+      workspace: { mode: 'shared', key: 'run_1' },
+    } as SpawnSpec;
+    const ctx = {
+      orgId: 'org_local',
+      runId: 'run_1',
+      agentInstanceId: 'agt_Me',
+      endpoints: { artifacts: 'http://127.0.0.1:3000' },
+      leaseTtlMs: 60_000,
+      agentOfHost: () => undefined,
+    };
+    expect(toSpawnParams(spec, ctx).params.endpoints).toEqual(['artifacts']);
+    expect(toSpawnParams(spec, { ...ctx, endpoints: {} }).params.endpoints).toEqual([]);
+  });
+});

@@ -204,6 +204,8 @@ export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnM
       if (id) peerNames.set(id, a.name);
     }
   const rewritten = visit(config) as Record<string, unknown>;
+  // An artifact an agent is given by reference is fetched through its stand-in, whatever the spec names.
+  if (bases.some(([e]) => e === 'artifacts')) endpoints.add('artifacts');
 
   for (const name of Object.keys(env))
     if (!SPAWN_ENV_NAME.test(name))

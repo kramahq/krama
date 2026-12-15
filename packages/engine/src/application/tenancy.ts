@@ -25,6 +25,8 @@ const SHARED = [
   'backends',
   'graphs',
   'agents',
+  // Holds no files itself: it asks the runner that does, for the organisation it was built for (and fails closed for others).
+  'workspaces',
   'fireTimes',
 ] as const satisfies readonly (keyof TenantPorts)[];
 

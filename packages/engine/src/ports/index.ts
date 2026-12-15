@@ -765,6 +765,87 @@ export interface AgentRuntime {
   shutdown(): Promise<void>;
 }
 
+// ---- Workspaces ------------------------------------------------------------
+
+/** One workspace of a run, as the machine that holds it describes it. */
+export interface WorkspaceInfo {
+  /** `shared`, or the name of an agent's private directory. */
+  id: string;
+  mode: 'isolated' | 'shared';
+  /** The agents that work in it. */
+  agents: string[];
+}
+
+export interface WorkspaceEntry {
+  name: string;
+  /** Relative to the workspace root, with forward slashes. */
+  path: string;
+  type: 'file' | 'dir';
+  size?: number;
+}
+
+export interface WorkspaceGitStatus {
+  branch?: string;
+  files: { path: string; status: 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked' }[];
+}
+
+/** A piece of a file. */
+export interface WorkspaceFileRange {
+  /** The whole file's size, in bytes. */
+  size: number;
+  offset: number;
+  bytes: Uint8Array;
+  /** This piece reaches the end of the file. */
+  eof: boolean;
+  /** When the file last changed (ISO 8601), if the machine says. */
+  modifiedAt?: string;
+}
+
+/** Why a workspace call failed. `unavailable`: the machine that holds the workspace cannot be reached now. */
+export type WorkspaceErrorCode =
+  'not_found' | 'invalid' | 'forbidden' | 'too_large' | 'unavailable';
+
+export class WorkspaceError extends Error {
+  override name = 'WorkspaceError';
+  constructor(
+    readonly code: WorkspaceErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Looks into the workspaces of a run: the directories its agents work in, wherever they run (ADR-0035). The control
+ * plane never reads an agent's disk itself; the machine that holds the workspace answers, and refuses any path that
+ * leaves it. Paths are relative to the workspace, with forward slashes. Failures are `WorkspaceError`s.
+ */
+export interface WorkspaceBrowser {
+  /** The workspaces of a run: the shared one, and one private directory per agent that had its own. */
+  list(runId: string): Promise<WorkspaceInfo[]>;
+  /** The entries of one directory (the root when `path` is empty), folders first. `truncated`: there are more. */
+  tree(
+    runId: string,
+    workspaceId: string,
+    path?: string,
+  ): Promise<{ entries: WorkspaceEntry[]; truncated: boolean }>;
+  /** A piece of a file: at most `maxBytes` from `offset` (the machine may return fewer). */
+  read(
+    runId: string,
+    workspaceId: string,
+    path: string,
+    range?: { offset?: number; maxBytes?: number },
+  ): Promise<WorkspaceFileRange>;
+  /** Empty when the workspace is not a repository of its own. */
+  gitStatus(runId: string, workspaceId: string): Promise<WorkspaceGitStatus>;
+  /** Changes against `base` (default `HEAD`); empty when there is nothing to compare. `truncated`: it was cut short. */
+  diff(
+    runId: string,
+    workspaceId: string,
+    base?: string,
+  ): Promise<{ base: string; diff: string; truncated: boolean }>;
+}
+
 /** Read access to registered backends (A2A wrappers). Adding a provider adds a descriptor; the engine never changes. */
 export interface BackendCatalog {
   list(): BackendDescriptor[];
@@ -891,6 +972,8 @@ export interface Ports {
   /** Resolves what a graph pack will run; set once the agent directory exists. */
   graphs?: GraphResolver;
   agents?: AgentRuntime;
+  /** How the workspaces of a run are looked into: answered by the machine that holds them. */
+  workspaces?: WorkspaceBrowser;
   /** Fire times of time triggers. Required by the schedule service for cron, interval and once schedules. */
   fireTimes?: FireTimes;
 }

@@ -58,6 +58,14 @@ export interface AgentBinding {
   stopped?: boolean;
 }
 
+/** Which runner a run was placed on, for as long as the hub remembers it (after its agents are forgotten too). */
+export interface RunPlacement {
+  runnerId: string;
+  orgId: string;
+}
+
+const PLACEMENT_LIMIT = 10_000;
+
 /** A call an agent made to a stand-in, as the hub hands it to the endpoint's handler, with the binding it checked. */
 export interface HubEndpointRequest {
   endpoint: LogicalEndpoint;
@@ -117,6 +125,7 @@ export class RunnerHub {
   private readonly infos = new Map<string, RunnerInfo>();
   private readonly bindings = new Map<string, AgentBinding>();
   private readonly byHost = new Map<string, string>();
+  private readonly placements = new Map<string, RunPlacement>();
   private readonly bundles = new Map<string, { bytes: Buffer; runners: Set<string> }>();
   private readonly guards = new Map<string, { opened: RunReplayGuard; received: RunReplayGuard }>();
   private readonly listeners = new Map<keyof HubEvents, Set<(v: never) => void>>();
@@ -231,6 +240,27 @@ export class RunnerHub {
   bind(binding: AgentBinding): void {
     this.bindings.set(binding.agentInstanceId, { ...binding });
     this.byHost.set(binding.agentInstanceId.toLowerCase(), binding.agentInstanceId);
+    this.place(binding.runId, { runnerId: binding.runnerId, orgId: binding.orgId });
+  }
+
+  /**
+   * Remembers where a run is, so its workspaces can be browsed after its agents are gone. Kept (oldest forgotten first)
+   * when the agents' own records are swept.
+   */
+  place(runId: string, placement: RunPlacement): void {
+    this.placements.delete(runId);
+    this.placements.set(runId, placement);
+    if (this.placements.size > PLACEMENT_LIMIT)
+      this.placements.delete(this.placements.keys().next().value!);
+  }
+
+  placementOf(runId: string): RunPlacement | undefined {
+    return this.placements.get(runId);
+  }
+
+  /** The agents of a run the hub has a record of. */
+  bindingsOfRun(runId: string): AgentBinding[] {
+    return [...this.bindings.values()].filter((b) => b.runId === runId);
   }
 
   binding(agentInstanceId: string): AgentBinding | undefined {
@@ -258,6 +288,11 @@ export class RunnerHub {
   /** A run is over: its agents' bindings and its replay records go. */
   forgetRun(runId: string): void {
     for (const [id, b] of [...this.bindings]) if (b.runId === runId) this.unbind(id);
+    this.forgetReplay(runId);
+  }
+
+  /** Forgets what the replay guards hold for a run. */
+  forgetReplay(runId: string): void {
     for (const g of this.guards.values()) {
       g.opened.forgetRun(runId);
       g.received.forgetRun(runId);

@@ -263,7 +263,8 @@ export class RunnerCore {
         ...r,
         requestId: randomUUID(),
         binding,
-        replay: r.endpoint === 'events' ? 'idempotent' : 'never',
+        // Events carry their own ids and artifact content is a read: both may be asked again under the same request id.
+        replay: r.endpoint === 'events' || r.endpoint === 'artifacts' ? 'idempotent' : 'never',
       },
     });
     if (frame.kind !== 'endpoint.request') throw new Error('publish changed the kind of a frame');

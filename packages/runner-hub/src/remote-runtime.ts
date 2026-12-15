@@ -38,11 +38,25 @@ export interface RemoteAgentRuntimeOptions {
    */
   backendAuth?: (backend: string) => BackendAuth | undefined;
   /** The base URLs of the control plane's endpoints as specs name them, so they become stand-in references. */
-  endpoints: () => { mcp?: string | undefined; events?: string | undefined };
+  endpoints: () => {
+    mcp?: string | undefined;
+    events?: string | undefined;
+    /** Where an agent fetches the content of an artifact it was given by reference (a one-use link). */
+    artifacts?: string | undefined;
+  };
   /** The overlay keys this organisation lets a spawn set (default `*`). */
   overlayAllow?: () => readonly string[] | undefined;
   /** Where an agent's workspace is on this machine, when its runner is in this process. */
   workspacePath?: (runner: RunnerInfo, workspaceId: string) => string | undefined;
+  /**
+   * How long a stopped agent stays in the hub's records and in this runtime's mirror (so it can be read, listed and
+   * restarted) before it is forgotten. Default 10 minutes; 0 sweeps at the next pass.
+   */
+  stoppedGraceMs?: number;
+  /** How often stopped agents are swept. Default one minute; 0 turns the timer off (call `sweep`). */
+  sweepEveryMs?: number;
+  /** Milliseconds, for the grace period. Default the wall clock. */
+  now?: () => number;
   /** Whether a backend resumes sessions by context id, for `Agent.session`. */
   resumable?: (backend: string) => boolean | undefined;
   /** Told what happened to each agent. A failure to record is ignored. */
@@ -77,6 +91,10 @@ interface Mirror {
   agent: Agent;
   runnerId: string;
   restarts: number;
+  /** The run it was started for (the assignment is dropped when it stops). */
+  runId?: string;
+  /** When it was seen stopped (`now()`), for the sweep. */
+  stoppedAt?: number;
 }
 
 /**
@@ -89,6 +107,7 @@ interface Mirror {
 export class RemoteAgentRuntime implements AgentRuntime {
   private readonly agents = new Map<string, Mirror>();
   private readonly off: (() => void)[] = [];
+  private sweeper: NodeJS.Timeout | undefined;
   readonly transport: HubTransport;
 
   constructor(private readonly o: RemoteAgentRuntimeOptions) {
@@ -99,6 +118,35 @@ export class RemoteAgentRuntime implements AgentRuntime {
         if (status !== 'resumed') void this.reconcile(runnerId);
       }),
     );
+    const every = o.sweepEveryMs ?? 60_000;
+    if (every > 0) {
+      this.sweeper = setInterval(() => this.sweep(), every);
+      this.sweeper.unref();
+    }
+  }
+
+  /**
+   * Forgets the agents that have been stopped for longer than the grace period: the mirror's copy, and the hub's record
+   * of them (their streams were already refused). A run with no record left has its replay records dropped too, but the
+   * hub still remembers where the run was, so its workspaces can be read. Returns the ids forgotten.
+   */
+  sweep(): string[] {
+    const now = (this.o.now ?? Date.now)();
+    const grace = this.o.stoppedGraceMs ?? 10 * 60_000;
+    const gone: string[] = [];
+    const runs = new Set<string>();
+    for (const [id, m] of [...this.agents]) {
+      if (m.agent.status !== 'stopped' || m.stoppedAt === undefined) continue;
+      if (now - m.stoppedAt < grace) continue;
+      this.agents.delete(id);
+      this.o.hub.unbind(id);
+      gone.push(id);
+      const runId = m.agent.assignment?.runId ?? m.runId;
+      if (runId) runs.add(runId);
+    }
+    for (const runId of runs)
+      if (this.o.hub.bindingsOfRun(runId).length === 0) this.o.hub.forgetReplay(runId);
+    return gone;
   }
 
   /** The gateway's transport for an agent that runs on a runner; `undefined` for any other. */
@@ -184,7 +232,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       ...this.session(result.agent.backend),
       links: {},
     };
-    this.agents.set(id, { agent, runnerId, restarts: result.agent.restarts });
+    this.agents.set(id, { agent, runnerId, restarts: result.agent.restarts, runId });
     // The card is read through the link, as the gateway reads it, so `Agent.card` says what the agent says.
     const card = await this.readCard(agent).catch(() => undefined);
     if (card) agent.card = card;
@@ -228,6 +276,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       throw this.failure(e, `restarting ${m.agent.role}`);
     }
     this.o.hub.setStopped(id, false);
+    delete m.stoppedAt;
     m.restarts = result.agent.restarts;
     m.agent.status = result.agent.status;
     m.agent.startedAt = result.agent.startedAt;
@@ -275,6 +324,8 @@ export class RemoteAgentRuntime implements AgentRuntime {
         .map((m) => this.stop(m.agent.id)),
     );
     for (const off of this.off.splice(0)) off();
+    clearInterval(this.sweeper);
+    this.sweeper = undefined;
   }
 
   /** A run is over: the hub forgets its bindings and replay records once its agents are stopped. */
@@ -330,6 +381,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
   private markStopped(m: Mirror, detail?: string): void {
     if (m.agent.status === 'stopped') return;
     delete m.agent.assignment;
+    m.stoppedAt = (this.o.now ?? Date.now)();
     this.setStatus(m, 'stopped', detail);
   }
 

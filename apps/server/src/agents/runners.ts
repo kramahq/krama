@@ -8,6 +8,7 @@ import {
   SecretBroker,
   type BrokerRecord,
   type OrgSecretStore,
+  RunnerWorkspaceBrowser,
   forwardToHttp,
   type RemoteAgentEvent,
 } from '@kramahq/runner-hub';
@@ -22,6 +23,8 @@ export interface AgentRunners {
   hub: RunnerHub;
   /** The engine's agent runtime: every agent is started through a runner, by the runner protocol. */
   runtime: RemoteAgentRuntime;
+  /** The workspaces of runs, read from the runner that holds them. */
+  workspaces: RunnerWorkspaceBrowser;
   /** This server's own runner, connected to the hub over the in-memory transport. */
   inProcess: LinkedRunner;
   /** The gateway's way to an agent behind a runner. */
@@ -45,7 +48,12 @@ export function createAgentRunners(o: {
   backends: BackendRegistry;
   runtime: Omit<RuntimeOptions, 'events' | 'catalog'>;
   /** The base URLs of the orchestrator's MCP endpoint and the event sink, once they listen. */
-  endpoints: () => { mcp?: string | undefined; events?: string | undefined };
+  endpoints: () => {
+    mcp?: string | undefined;
+    events?: string | undefined;
+    /** This server's own address, where an attached file is fetched by a one-use link. */
+    artifacts?: string | undefined;
+  };
   /** Where `agent.*` events are recorded. */
   events: (e: RemoteAgentEvent) => unknown;
   /**
@@ -68,6 +76,7 @@ export function createAgentRunners(o: {
     endpoints: {
       mcp: forwardToHttp(() => o.endpoints().mcp),
       events: forwardToHttp(() => o.endpoints().events),
+      artifacts: forwardToHttp(() => o.endpoints().artifacts),
     },
     ...(o.onError ? { onError: o.onError } : {}),
   });
@@ -77,7 +86,7 @@ export function createAgentRunners(o: {
     ids: o.runtime.ids,
     orgId: o.orgId,
     endpoints: o.endpoints,
-    // The in-process runner shares this machine; a remote runner's workspace is browsed through it (M13.2e).
+    // The in-process runner shares this machine, so its agents' workspace path is known; browsing goes through the port.
     workspacePath: (runner, workspaceId) =>
       runner.kind === 'inprocess' ? join(workspaceRoot, ...workspaceId.split('/')) : undefined,
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
@@ -85,6 +94,7 @@ export function createAgentRunners(o: {
     events: o.events,
     ...(o.onError ? { onError: o.onError } : {}),
   });
+  const workspaces = new RunnerWorkspaceBrowser({ hub, orgId: o.orgId });
   const identity = { orgId: o.orgId, runnerId: IN_PROCESS_RUNNER_ID, kind: 'inprocess' as const };
   const inProcess = new LinkedRunner({
     runtime: { ...o.runtime, catalog: o.backends },
@@ -105,6 +115,7 @@ export function createAgentRunners(o: {
   return {
     hub,
     runtime,
+    workspaces,
     inProcess,
     transportFor: (agent) => runtime.transportFor(agent),
     async start() {
