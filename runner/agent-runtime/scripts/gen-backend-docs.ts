@@ -35,6 +35,14 @@ const page = (d: ReturnType<typeof reg.list>[number]): string => {
         `- **${p.id}**${p.optional ? ' (optional)' : ''}: ${p.description}${p.install?.any ? `. Install: ${code(p.install.any)}` : ''}${p.install?.macos ? `. macOS: ${code(p.install.macos)}` : ''}${p.install?.windows ? `. Windows: ${code(p.install.windows)}` : ''}${p.install?.linux ? `. Linux: ${code(p.install.linux)}` : ''}`,
     )
     .join('\n');
+  const auth = d.auth
+    ? d.auth.modes
+        .map(
+          (m) =>
+            `| ${code(m.mode)}${m.mode === d.auth!.default ? ' (default)' : ''} | ${m.env.map(code).join(', ')} | ${m.confirmed ? 'yes' : 'no'} | ${esc(m.description)} |`,
+        )
+        .join('\n')
+    : '';
   const cap = d.capabilities;
   return `# ${d.label} (\`${d.id}\`)
 
@@ -58,6 +66,14 @@ ${d.description ?? ''}
 ## Prerequisites
 
 ${pre}
+
+## Authentication
+
+A hosted agent only uses an \`apiKey\` or \`cloudCredential\` the organisation gave; \`subscriptionLogin\` is the person's own login on their own machine and is never used hosted. An agent states its mode with \`backend.authMode\`.
+
+| Mode | Environment | Confirmed | Description |
+|---|---|---|---|
+${auth || '| _not declared_ | | | |'}
 
 ## Environment
 

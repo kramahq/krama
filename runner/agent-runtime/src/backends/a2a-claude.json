@@ -199,5 +199,32 @@
     "sideband": true,
     "resumableSessions": true
   },
+  "auth": {
+    "default": "subscriptionLogin",
+    "modes": [
+      {
+        "mode": "subscriptionLogin",
+        "description": "The Claude Code login (Pro or Max plan) of the person on the machine where the agent runs. Never used hosted.",
+        "confirmed": true
+      },
+      {
+        "mode": "apiKey",
+        "description": "An Anthropic API key.",
+        "env": ["ANTHROPIC_API_KEY"],
+        "confirmed": true
+      },
+      {
+        "mode": "cloudCredential",
+        "description": "Claude on Amazon Bedrock or Google Vertex AI, with the cloud account's own credentials. Taken from Claude Code's documentation; not yet confirmed through the wrapper.",
+        "env": [
+          "CLAUDE_CODE_USE_BEDROCK",
+          "AWS_REGION",
+          "AWS_ACCESS_KEY_ID",
+          "AWS_SECRET_ACCESS_KEY"
+        ],
+        "confirmed": false
+      }
+    ]
+  },
   "models": ["claude-opus-5-5", "claude-sonnet-5-5"]
 }

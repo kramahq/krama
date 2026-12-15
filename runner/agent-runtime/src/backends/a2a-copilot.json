@@ -135,5 +135,23 @@
     "sideband": true,
     "resumableSessions": true
   },
+  "auth": {
+    "default": "subscriptionLogin",
+    "modes": [
+      {
+        "mode": "subscriptionLogin",
+        "description": "The GitHub CLI login, or a token (`GITHUB_TOKEN`) that carries a person's Copilot seat. A seat belongs to a person, so it is never used hosted.",
+        "env": ["GITHUB_TOKEN"],
+        "options": ["githubToken"],
+        "confirmed": true
+      },
+      {
+        "mode": "apiKey",
+        "description": "Bring your own key: a model provider and key set in the `provider` option instead of a Copilot seat.",
+        "options": ["provider"],
+        "confirmed": false
+      }
+    ]
+  },
   "models": ["gpt-4.1", "claude-sonnet-4.5", "claude-opus-4.6"]
 }

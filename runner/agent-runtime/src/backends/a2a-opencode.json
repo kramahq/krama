@@ -149,5 +149,20 @@
     "sideband": true,
     "resumableSessions": true
   },
+  "auth": {
+    "default": "subscriptionLogin",
+    "modes": [
+      {
+        "mode": "subscriptionLogin",
+        "description": "Whatever the OpenCode server was signed in with. It may be a plan login, and Krama cannot tell, so this is the default and is never used hosted.",
+        "confirmed": false
+      },
+      {
+        "mode": "apiKey",
+        "description": "Provider API keys held by the OpenCode server (its own `opencode auth` store or environment). The wrapper itself only sends the server password.",
+        "confirmed": false
+      }
+    ]
+  },
   "models": []
 }

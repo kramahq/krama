@@ -89,6 +89,39 @@ export const backendCapabilities = z.object({
   resumableSessions: z.boolean(),
 });
 
+/**
+ * How a backend authenticates to its model provider (ADR-0035 and OD9 of the hosted-runners spec). Hosted agents only
+ * use a credential the organisation gave: an API key or a cloud/enterprise credential, never a consumer subscription.
+ * `subscriptionLogin` is the user's own CLI login on their own machine; it is never placed on a hosted runner.
+ */
+export const backendAuthMode = z.enum(['apiKey', 'cloudCredential', 'subscriptionLogin']);
+export type BackendAuthMode = z.infer<typeof backendAuthMode>;
+
+export const backendAuthEntry = z.object({
+  mode: backendAuthMode,
+  /** For a person: what this mode is and where it comes from. */
+  description: z.string(),
+  /** Environment variables this mode needs. A pack binds each by name under `secrets`; the runner resolves it where it runs. */
+  env: z.array(z.string()).default([]),
+  /** Provider options (dotted keys) this mode needs, if it is set in the config rather than the environment. */
+  options: z.array(z.string()).default([]),
+  /** Checked against the wrapper's own options. `false`: believed from its documentation, not yet confirmed. */
+  confirmed: z.boolean().default(false),
+});
+export type BackendAuthEntry = z.infer<typeof backendAuthEntry>;
+
+export const backendAuth = z
+  .object({
+    /** What the wrapper uses when nothing is configured, on a machine where its CLI is signed in. */
+    default: backendAuthMode,
+    modes: z.array(backendAuthEntry).min(1),
+  })
+  .refine((a) => a.modes.some((m) => m.mode === a.default), {
+    message: 'The default mode must be one of the modes the backend lists',
+    path: ['default'],
+  });
+export type BackendAuth = z.infer<typeof backendAuth>;
+
 export const backendDescriptor = z.object({
   $schema: z.string().optional(),
   /** Wrapper id; this is `AgentDefinition.backend.wrapper`. */
@@ -118,6 +151,8 @@ export const backendDescriptor = z.object({
   env: z.array(backendEnvVar),
   prerequisites: z.array(backendPrerequisite),
   capabilities: backendCapabilities,
+  /** The ways this backend can authenticate. Absent: not declared, so a hosted placement is refused. */
+  auth: backendAuth.optional(),
   /** Suggested models for pickers. Any model string the wrapper accepts still works. */
   models: z.array(z.string()).default([]),
   /** Where this descriptor came from. Set by the loader, not by authors. */

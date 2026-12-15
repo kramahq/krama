@@ -4358,6 +4358,7 @@ export interface OperationTypes {
             };
             definition?: string;
             git?: string;
+            authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
             secrets?: { [key: string]: string };
             subAgents?: { agent: string; hint?: string }[];
           };
@@ -4525,6 +4526,7 @@ export interface OperationTypes {
           };
           definition?: string;
           git?: string;
+          authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
@@ -4725,6 +4727,7 @@ export interface OperationTypes {
           };
           definition?: string;
           git?: string;
+          authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
@@ -4925,6 +4928,7 @@ export interface OperationTypes {
           };
           definition?: string;
           git?: string;
+          authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
@@ -5089,6 +5093,7 @@ export interface OperationTypes {
           };
           definition?: string;
           git?: string;
+          authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
@@ -5253,6 +5258,7 @@ export interface OperationTypes {
           };
           definition?: string;
           git?: string;
+          authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
@@ -5417,6 +5423,7 @@ export interface OperationTypes {
           };
           definition?: string;
           git?: string;
+          authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
@@ -5667,6 +5674,7 @@ export interface OperationTypes {
           options?: { [key: string]: unknown };
           common?: { [key: string]: unknown };
           secrets?: { [key: string]: string };
+          authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
         };
         skills: { id: string; sha?: string }[];
         mcpServers: string[];
@@ -5718,6 +5726,7 @@ export interface OperationTypes {
         options?: { [key: string]: unknown };
         common?: { [key: string]: unknown };
         secrets?: { [key: string]: string };
+        authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
       };
       skills: { id: string; sha?: string }[];
       mcpServers: string[];
@@ -5806,6 +5815,7 @@ export interface OperationTypes {
         options?: { [key: string]: unknown };
         common?: { [key: string]: unknown };
         secrets?: { [key: string]: string };
+        authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
       };
       skills: { id: string; sha?: string }[];
       mcpServers: string[];
@@ -5890,6 +5900,7 @@ export interface OperationTypes {
         options?: { [key: string]: unknown };
         common?: { [key: string]: unknown };
         secrets?: { [key: string]: string };
+        authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
       };
       skills: { id: string; sha?: string }[];
       mcpServers: string[];
@@ -5938,6 +5949,7 @@ export interface OperationTypes {
         options?: { [key: string]: unknown };
         common?: { [key: string]: unknown };
         secrets?: { [key: string]: string };
+        authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
       };
       skills: { id: string; sha?: string }[];
       mcpServers: string[];
@@ -6201,6 +6213,16 @@ export interface OperationTypes {
           sideband: boolean;
           resumableSessions: boolean;
         };
+        auth?: {
+          default: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+          modes: {
+            mode: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            description: string;
+            env: string[];
+            options: string[];
+            confirmed: boolean;
+          }[];
+        };
         models: string[];
         origin?: 'builtin' | 'user' | 'pack';
       }[];
@@ -6258,6 +6280,16 @@ export interface OperationTypes {
         cost: 'reported' | 'partial' | 'not_reported' | 'unknown';
         sideband: boolean;
         resumableSessions: boolean;
+      };
+      auth?: {
+        default: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+        modes: {
+          mode: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+          description: string;
+          env: string[];
+          options: string[];
+          confirmed: boolean;
+        }[];
       };
       models: string[];
       origin?: 'builtin' | 'user' | 'pack';
@@ -6484,6 +6516,7 @@ export interface OperationTypes {
             options?: { [key: string]: unknown };
             common?: { [key: string]: unknown };
             secrets?: { [key: string]: string };
+            authMode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
           };
           skills: { id: string; sha?: string }[];
           mcpServers: string[];

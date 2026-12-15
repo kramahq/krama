@@ -1,5 +1,6 @@
 import {
   artifactTypeDef,
+  backendAuthMode,
   externalAgent,
   jsonSchema,
   memoryAccess,
@@ -27,6 +28,7 @@ const agentEntry = z
     external: externalAgent.optional(),
     role: z.string().optional(),
     description: z.string().optional(),
+    authMode: backendAuthMode.optional(),
     secrets: z.record(z.string(), z.string()).optional(),
     subAgents: z.array(subAgentRef).optional(),
   })

@@ -165,5 +165,21 @@
     "sideband": true,
     "resumableSessions": true
   },
+  "auth": {
+    "default": "subscriptionLogin",
+    "modes": [
+      {
+        "mode": "subscriptionLogin",
+        "description": "The Codex CLI login (`codex login`, ChatGPT plan) of the person on the machine where the agent runs. Never used hosted.",
+        "confirmed": true
+      },
+      {
+        "mode": "apiKey",
+        "description": "An OpenAI API key.",
+        "env": ["OPENAI_API_KEY"],
+        "confirmed": true
+      }
+    ]
+  },
   "models": ["gpt-5-codex", "o4-mini"]
 }
