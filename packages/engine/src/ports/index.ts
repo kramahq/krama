@@ -320,9 +320,20 @@ export interface OrganizationRepository {
   list(): Promise<Organization[]>;
 }
 
+/**
+ * The timer loop's view of the job queues of every organisation. Each job `claimDue` returns carries the organisation
+ * whose queue held it (`job.orgId`); `complete` and `fail` act on the job wherever it is.
+ */
+export type JobsAcrossOrgs = Pick<JobQueue, 'claimDue' | 'complete' | 'fail'>;
+
 /** The root of storage: the organisations, and the store of each. It has no repositories of its own. */
 export interface TenantStore extends OrgScoped<Store> {
   organizations: OrganizationRepository;
+  /**
+   * Claims due jobs across every organisation in one step, fairly between them. Optional: without it the timer loop
+   * asks each organisation's queue in turn (see `jobsAcrossOrgs`).
+   */
+  allOrgJobs?: JobsAcrossOrgs;
 }
 
 // ---- Events ----------------------------------------------------------------

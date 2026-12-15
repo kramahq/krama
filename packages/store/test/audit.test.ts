@@ -8,10 +8,17 @@ import type { AuditTamper } from '@kramahq/engine/testing';
 import { canonicalJson } from '@kramahq/engine';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openPglite, openPostgres, type OpenedStore } from '../src/index.js';
+import { ORG_LOCAL } from '@kramahq/contract';
+import {
+  openPglite,
+  openPostgres,
+  type OpenedStore,
+  type PgAuditLedger,
+  type PgStore,
+} from '../src/index.js';
 
-const open: OpenedStore[] = [];
-const track = async (p: Promise<OpenedStore>) => {
+const open: Pick<OpenedStore, 'close'>[] = [];
+const track = async <T extends Pick<OpenedStore, 'close'>>(p: Promise<T>) => {
   const o = await p;
   open.push(o);
   return o;
@@ -46,7 +53,15 @@ const refused = async (p: Promise<unknown>, re: RegExp) => {
 };
 
 /** Changes rows the way someone with write access to the tables would: with the guard triggers switched off. */
-function tamperOf(o: OpenedStore): AuditTamper {
+/** An opened database as the built-in organisation sees it: its ledger and its store. */
+type Local = Omit<OpenedStore, 'ledger' | 'store'> & { ledger: PgAuditLedger; store: PgStore };
+const local = (o: OpenedStore): Local => ({
+  ...o,
+  ledger: o.ledger.forOrg(ORG_LOCAL),
+  store: o.store.forOrg(ORG_LOCAL),
+});
+
+function tamperOf(o: Pick<OpenedStore, 'db'>): AuditTamper {
   const run = async (stmt: ReturnType<typeof sql>) => {
     await o.db.execute(sql`alter table audit_records disable trigger user`);
     await o.db.execute(sql`alter table audit_heads disable trigger user`);
@@ -76,7 +91,7 @@ function tamperOf(o: OpenedStore): AuditTamper {
   };
 }
 
-async function clean(o: OpenedStore) {
+async function clean(o: Pick<OpenedStore, 'db'>) {
   await o.db.execute(sql`alter table audit_records disable trigger user`);
   await o.db.execute(sql`alter table audit_heads disable trigger user`);
   await o.db.execute(sql`delete from audit_records`);
@@ -93,7 +108,8 @@ const d = (chain: string, extra: Partial<AuditDraft> = {}): AuditDraft => ({
   ...extra,
 });
 
-function suites(name: string, make: () => Promise<OpenedStore>, skip = false) {
+function suites(name: string, open: () => Promise<OpenedStore>, skip = false) {
+  const make = async () => local(await open());
   describe.skipIf(skip)(`${name} audit ledger`, () => {
     auditLedgerContract({ describe, it, expect } as never, async () => {
       const o = await make();
@@ -212,11 +228,11 @@ describe('audit ledger persistence', () => {
   it('survives a restart: records, heads and chain order', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama audit with spaces-'));
     try {
-      const a = await openPglite(dir);
+      const a = local(await openPglite(dir));
       await a.ledger.append(d('run:r1', { payload: { n: 1 } }));
       const last = (await a.ledger.append(d('run:r1', { payload: { n: 2 } }))).record;
       await a.close();
-      const b = await openPglite(dir);
+      const b = local(await openPglite(dir));
       expect(await b.ledger.head('run:r1')).toEqual({ seq: 2, hash: last.hash });
       const next = (await b.ledger.append(d('run:r1'))).record;
       expect(next).toMatchObject({ seq: 3, prev: last.hash });
@@ -228,7 +244,8 @@ describe('audit ledger persistence', () => {
   });
 });
 
-function transactional(name: string, open: () => Promise<OpenedStore>, skip = false) {
+function transactional(name: string, openIt: () => Promise<OpenedStore>, skip = false) {
+  const open = async () => local(await openIt());
   describe.skipIf(skip)(`the ledger inside a store transaction (M5.5) on ${name}`, () => {
     /** A chain of its own per test, so tests on a shared Postgres do not see each other's records. */
     let chain = '';

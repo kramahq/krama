@@ -29,6 +29,13 @@
       "when": 1797332377395,
       "tag": "0003_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797363162091,
+      "tag": "0004_organizations",
+      "breakpoints": true
     }
   ]
 }

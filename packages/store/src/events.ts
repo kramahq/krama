@@ -4,11 +4,13 @@ import {
   type EventDraft,
   type EventLog,
   type EventReadOptions,
+  type OrgScoped,
 } from '@kramahq/engine';
-import type { EventEnvelope } from '@kramahq/contract';
-import { and, asc, count, desc, eq, gt, like, lt, max, min, or, sql, type SQL } from 'drizzle-orm';
+import type { EventEnvelope, OrgId } from '@kramahq/contract';
+import { and, asc, desc, eq, gt, like, lt, max, min, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from './db.js';
 import { events } from './schema.js';
+import { OrgDb, type RlsAccess } from './scope.js';
 
 export interface PgEventLogOptions {
   clock?: Clock;
@@ -91,112 +93,181 @@ function matches(e: EventEnvelope, topics: string[] | undefined): boolean {
   });
 }
 
+type Listener = { orgId: OrgId; fn: (e: EventEnvelope) => void; topics?: string[] };
+
 /**
- * `EventLog` on the database: persisted, cursor-ordered, replayable. Clients that drop resume with the last cursor and
- * receive exactly what they missed; a cursor older than retention gets `CursorGoneError` (HTTP 410).
+ * The event logs of every organisation on one database (ADR-0036). `forOrg` hands out one organisation's log: it reads,
+ * counts, prunes and delivers that organisation's events only.
+ */
+export class PgEventLogs implements OrgScoped<PgEventLog> {
+  private readonly listeners = new Set<Listener>();
+  private readonly appends = new Map<OrgId, number>();
+  constructor(
+    private readonly db: Db,
+    private readonly access: RlsAccess,
+    private readonly o: PgEventLogOptions = {},
+  ) {}
+  forOrg(orgId: OrgId): PgEventLog {
+    return new PgEventLog(new OrgDb(this.db, orgId, this.access), this.o, {
+      listeners: this.listeners,
+      appends: this.appends,
+    });
+  }
+}
+
+/**
+ * One organisation's `EventLog` on the database: persisted, cursor-ordered, replayable. Clients that drop resume with the
+ * last cursor and receive exactly what they missed; a cursor older than retention gets `CursorGoneError` (HTTP 410).
+ * Cursors come from one sequence for the whole database, so an organisation's cursors increase but skip the numbers of
+ * other organisations' events.
  */
 export class PgEventLog implements EventLog {
-  private listeners = new Set<{ fn: (e: EventEnvelope) => void; topics?: string[] }>();
-  private appends = 0;
+  private readonly listeners: Set<Listener>;
+  private readonly appends: Map<OrgId, number>;
   private readonly retainCount: number;
   private readonly retainMs: number;
   private readonly pruneEvery: number;
   private readonly now: () => Date;
+  private readonly orgId: OrgId;
 
   constructor(
-    private readonly db: Db,
+    private readonly s: OrgDb,
     o: PgEventLogOptions = {},
+    shared: { listeners: Set<Listener>; appends: Map<OrgId, number> } = {
+      listeners: new Set(),
+      appends: new Map(),
+    },
   ) {
+    this.orgId = s.orgId;
+    this.listeners = shared.listeners;
+    this.appends = shared.appends;
     this.retainCount = o.retainCount ?? 100_000;
     this.retainMs = o.retainMs ?? 24 * 3_600_000;
     this.pruneEvery = o.pruneEvery ?? 500;
     this.now = o.clock ? () => o.clock!.now() : () => new Date();
   }
 
+  private mine() {
+    return eq(events.orgId, this.orgId);
+  }
+
   async append(d: EventDraft): Promise<EventEnvelope> {
     const at = this.now().toISOString();
-    const [row] = await this.db
-      .insert(events)
-      .values({
-        type: d.type,
-        at,
-        runId: d.runId ?? null,
-        subjectType: d.subject.type,
-        subjectId: d.subject.id,
-        data: { data: d.data ?? null, ...(d.actor ? { actor: d.actor } : {}) },
-      })
-      .returning({ seq: events.seq });
+    const [row] = await this.s.run((db) =>
+      db
+        .insert(events)
+        .values({
+          orgId: this.orgId,
+          type: d.type,
+          at,
+          runId: d.runId ?? null,
+          subjectType: d.subject.type,
+          subjectId: d.subject.id,
+          data: { data: d.data ?? null, ...(d.actor ? { actor: d.actor } : {}) },
+        })
+        .returning({ seq: events.seq }),
+    );
     const env: EventEnvelope = { ...structuredClone(d), id: cursorOf(row!.seq), at, schema: 1 };
-    for (const l of this.listeners) if (matches(env, l.topics)) l.fn(structuredClone(env));
-    if (++this.appends % this.pruneEvery === 0 || this.retainCount < 1000)
+    for (const l of this.listeners)
+      if (l.orgId === this.orgId && matches(env, l.topics)) l.fn(structuredClone(env));
+    const n = (this.appends.get(this.orgId) ?? 0) + 1;
+    this.appends.set(this.orgId, n);
+    if (n % this.pruneEvery === 0 || this.retainCount < 1000)
       await this.prune().catch(() => undefined);
     return env;
   }
 
   async read(o: EventReadOptions = {}): Promise<EventEnvelope[]> {
     const after = o.after ? Number(o.after) : 0;
-    if (o.after !== undefined && Number.isFinite(after) && after > 0) {
-      const [m] = await this.db
-        .select({ floor: min(events.seq), top: max(events.seq) })
-        .from(events);
-      // Gone only when events existed beyond the cursor that were pruned: the cursor is below the oldest kept event.
-      if (m?.floor != null && after + 1 < m.floor) throw new CursorGoneError(o.after);
-    }
-    const rows = await this.db
-      .select()
-      .from(events)
-      .where(and(gt(events.seq, after), topicCondition(o.topics)))
-      .orderBy(asc(events.seq))
-      .limit(o.limit ?? 200);
-    return rows.map((r) => {
-      const body = r.data as { data: unknown; actor?: EventEnvelope['actor'] };
-      return {
-        id: cursorOf(r.seq),
-        type: r.type,
-        at: r.at,
-        schema: 1,
-        ...(r.runId ? { runId: r.runId as EventEnvelope['runId'] } : {}),
-        subject: { type: r.subjectType, id: r.subjectId },
-        ...(body.actor ? { actor: body.actor } : {}),
-        data: body.data,
-      };
+    return this.s.run(async (db) => {
+      if (o.after !== undefined && Number.isFinite(after) && after > 0) {
+        const [m] = await db
+          .select({ floor: min(events.seq) })
+          .from(events)
+          .where(this.mine());
+        // Gone when the cursor is below the oldest event kept. The sequence is shared with other organisations, so
+        // this also answers 410 in the rare case that the cursor's own event was the newest one pruned.
+        if (m?.floor != null && after + 1 < m.floor) throw new CursorGoneError(o.after);
+      }
+      const rows = await db
+        .select()
+        .from(events)
+        .where(and(this.mine(), gt(events.seq, after), topicCondition(o.topics)))
+        .orderBy(asc(events.seq))
+        .limit(o.limit ?? 200);
+      return rows.map((r) => {
+        const body = r.data as { data: unknown; actor?: EventEnvelope['actor'] };
+        return {
+          id: cursorOf(r.seq),
+          type: r.type,
+          at: r.at,
+          schema: 1,
+          ...(r.runId ? { runId: r.runId as EventEnvelope['runId'] } : {}),
+          subject: { type: r.subjectType, id: r.subjectId },
+          ...(body.actor ? { actor: body.actor } : {}),
+          data: body.data,
+        };
+      });
     });
   }
 
   subscribe(fn: (e: EventEnvelope) => void, topics?: string[]): () => void {
-    const l = { fn, ...(topics ? { topics } : {}) };
+    const l: Listener = { orgId: this.orgId, fn, ...(topics ? { topics } : {}) };
     this.listeners.add(l);
     return () => this.listeners.delete(l);
   }
 
   async latestCursor(): Promise<string | undefined> {
-    const [m] = await this.db.select({ top: max(events.seq) }).from(events);
+    const [m] = await this.s.run((db) =>
+      db
+        .select({ top: max(events.seq) })
+        .from(events)
+        .where(this.mine()),
+    );
     return m?.top != null ? cursorOf(m.top) : undefined;
   }
 
-  /** Drops events beyond the count that are also older than the age floor. Returns how many were removed. */
+  /**
+   * Drops this organisation's events beyond the count that are also older than the age floor. Returns how many were
+   * removed.
+   */
   async prune(): Promise<number> {
-    const [m] = await this.db.select({ top: max(events.seq), n: count() }).from(events);
-    if (!m?.top || m.n <= this.retainCount) return 0;
-    const cutoffSeq = m.top - this.retainCount;
-    const cutoffAt = new Date(this.now().getTime() - this.retainMs).toISOString();
-    const where =
-      this.retainMs > 0
-        ? and(lt(events.seq, cutoffSeq + 1), lt(events.at, cutoffAt))
-        : lt(events.seq, cutoffSeq + 1);
-    const gone = await this.db.delete(events).where(where).returning({ seq: events.seq });
-    return gone.length;
+    return this.s.run(async (db) => {
+      // The newest event that falls outside the count; it and everything older may go.
+      const [edge] = await db
+        .select({ seq: events.seq })
+        .from(events)
+        .where(this.mine())
+        .orderBy(desc(events.seq))
+        .limit(1)
+        .offset(this.retainCount);
+      if (!edge) return 0;
+      const cutoffAt = new Date(this.now().getTime() - this.retainMs).toISOString();
+      const old = lt(events.seq, edge.seq + 1);
+      const gone = await db
+        .delete(events)
+        .where(and(this.mine(), this.retainMs > 0 ? and(old, lt(events.at, cutoffAt)) : old))
+        .returning({ seq: events.seq });
+      return gone.length;
+    });
   }
 
   /** Oldest cursor still available (for the 410 snapshot hint). */
   async oldestCursor(): Promise<string | undefined> {
-    const [m] = await this.db.select({ floor: min(events.seq) }).from(events);
+    const [m] = await this.s.run((db) =>
+      db
+        .select({ floor: min(events.seq) })
+        .from(events)
+        .where(this.mine()),
+    );
     return m?.floor != null ? cursorOf(m.floor) : undefined;
   }
 
   /** Newest `n` events, newest first (diagnostics). */
   async recent(n = 20): Promise<EventEnvelope[]> {
-    const rows = await this.db.select().from(events).orderBy(desc(events.seq)).limit(n);
+    const rows = await this.s.run((db) =>
+      db.select().from(events).where(this.mine()).orderBy(desc(events.seq)).limit(n),
+    );
     return rows.map((r) => ({
       id: cursorOf(r.seq),
       type: r.type,
