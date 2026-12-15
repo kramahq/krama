@@ -36,6 +36,7 @@ const NAMED: Record<string, z.ZodType> = {
   MemoryScope: platform.memoryScope,
   Project: platform.project,
   Schedule: platform.schedule,
+  WebhookReceipt: platform.webhookReceipt,
   Operation: platform.operation,
   AuditEntry: platform.auditEntry,
   BackendDescriptor: backends.backendDescriptor,
@@ -133,6 +134,15 @@ export function buildOpenApi(version = '0.0.0'): OpenApiDocument {
         schema: { type: 'string' },
       });
 
+    for (const h of r.headers ?? [])
+      parameters.push({
+        name: h.name,
+        in: 'header',
+        required: h.required ?? false,
+        description: h.description,
+        schema: { type: 'string' },
+      });
+
     const status = String(r.status ?? 200);
     const responses: Record<string, Json> = {
       default: {
@@ -170,9 +180,22 @@ export function buildOpenApi(version = '0.0.0'): OpenApiDocument {
       };
     }
 
+    for (const x of r.alsoResponds ?? [])
+      responses[String(x.status)] = {
+        description: x.description,
+        content: x.schema
+          ? {
+              'application/json': {
+                schema: refOf(name(x.schema, `${cap(r.operationId)}Response`)),
+              },
+            }
+          : { 'application/problem+json': { schema: PROBLEM_REF } },
+      };
+
     const op: Json = {
       operationId: r.operationId,
       summary: r.summary,
+      ...(r.description ? { description: r.description } : {}),
       tags: [r.tag],
       'x-permission': r.perm,
       'x-cut1': r.cut1,

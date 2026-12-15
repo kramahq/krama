@@ -17,6 +17,11 @@ export interface EventClaims {
   agent: string;
   role: string;
   backend: string;
+  /**
+   * The agents (pack ids) that call this one. The wrappers do not yet pass the caller on to a sub-agent's events, so when
+   * exactly one agent can call it, the token is what says who did.
+   */
+  parents?: string[];
 }
 
 const hash = (t: string) => createHash('sha256').update(t).digest();
@@ -53,6 +58,7 @@ export class EventTokens {
       agent: c.agent,
       role: c.role,
       backend: c.backend,
+      ...(c.parents ? { parents: [...c.parents] } : {}),
     };
   }
 
@@ -169,6 +175,14 @@ export class AgentEventCollector {
       return park(`the event names run ${said} but its token belongs to ${claims.runId}`);
     if (!(await this.o.ports.store.runs.get(claims.runId))) return park('the run does not exist');
 
+    // The wrapper cannot yet say who called it. With a single possible caller the token settles it; with several, or
+    // when the event does name a caller, nothing is added.
+    const caller =
+      !wire.parentAgentId && claims.parents?.length === 1 ? claims.parents[0] : undefined;
+    const recorded: AgentEventWire & { parentAgentIdSource?: 'token' } = caller
+      ? { ...wire, parentAgentId: caller, parentAgentIdSource: 'token' }
+      : wire;
+
     await this.o.engine.ingest.ingest(
       {
         runId: claims.runId,
@@ -180,7 +194,7 @@ export class AgentEventCollector {
         ...(wire.eventId ? { eventId: wire.eventId } : {}),
         ...(wire.timestamp ? { at: wire.timestamp } : {}),
         ...(wire.traceId ? { traceId: wire.traceId } : {}),
-        wire,
+        wire: recorded,
       },
     );
     this.stats.accepted++;

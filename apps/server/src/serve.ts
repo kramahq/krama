@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { buildApi } from './api/app.js';
+import { buildApi, packageVersion } from './api/app.js';
 import { loadConfig, type ConfigInput, type ServerConfig } from './api/config.js';
 import { createKrama, type Krama, type KramaOptions } from './compose.js';
 
@@ -12,22 +12,62 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
+export interface ServeInput extends ConfigInput {
+  /** What the caller supplies besides the command line: packs built in, definitions, and the pieces tests replace. */
+  krama?: Partial<
+    Pick<
+      KramaOptions,
+      | 'packs'
+      | 'definitions'
+      | 'backends'
+      | 'resolveCommand'
+      | 'tickMs'
+      | 'clock'
+      | 'subAgents'
+      | 'engineVersion'
+    >
+  >;
+  /** Told about problems that do not stop the server (a pack that will not load, a failed job). Default: one line on stderr. */
+  onError?: (e: unknown, where: string) => void;
+}
+
+const MAX_LINE = 400;
+
+/** One clear line per problem. Only the message is written, never the error's other fields. */
+const toStderr = (e: unknown, where: string): void => {
+  const text = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim();
+  process.stderr.write(`krama: ${where}: ${text.slice(0, MAX_LINE)}\n`);
+};
+
 /**
- * Composes Krama, puts the HTTP API in front of it and starts listening. Packs and agent definitions come from the
- * caller until the pack loader exists (M6.1).
+ * Composes Krama, puts the HTTP API in front of it and starts listening. The packs it can run are those installed under
+ * `<home>`, those given with `--pack <dir>` (or `KRAMA_PACKS`), and any the caller passes in. A pack that does not load is
+ * reported and left out; it does not stop the server.
  */
-export async function serve(
-  input: ConfigInput & { krama?: Partial<Pick<KramaOptions, 'packs' | 'definitions'>> } = {},
-): Promise<RunningServer> {
+export async function serve(input: ServeInput = {}): Promise<RunningServer> {
   const config = loadConfig(input);
+  const onError = input.onError ?? toStderr;
   const krama = await createKrama({
+    // The version packs check their `engine` range against is the one this server reports.
+    engineVersion: packageVersion(),
+    ...input.krama,
+    onError,
     home: config.home,
+    ...(config.databaseUrl ? { databaseUrl: config.databaseUrl } : {}),
     packs: input.krama?.packs ?? [],
     definitions: input.krama?.definitions ?? [],
     policy: config.policy.engine,
+    recovery: config.recovery,
   });
   let app: FastifyInstance | undefined;
   try {
+    // Installed packs are read lazily; this is where one that no longer loads is first noticed.
+    for (const p of await krama.packs.problems())
+      onError(new Error(`${p.id} is installed but does not load: ${p.message}`), 'pack');
+    for (const dir of config.packs)
+      await krama.packs.addLocal(dir).catch((e: unknown) => {
+        onError(new Error(`skipped ${e instanceof Error ? e.message : dir}`), 'pack');
+      });
     app = await buildApi({ krama, config });
     const url = await app.listen({ host: config.host, port: config.port });
     let closed = false;

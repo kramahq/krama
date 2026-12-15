@@ -88,6 +88,14 @@ describe('built-in backends', () => {
     expect(by('a2a-antigravity').mapping.systemPrompt).toBe('systemInstructions');
     expect(by('a2a-antigravity').prerequisites.map((p) => p.id)).toContain('python');
     expect(by('a2a-opencode').prerequisites.map((p) => p.id)).toContain('server');
+    // OpenCode 2.x needs the server password; it is a secret, never written to the config file.
+    expect(by('a2a-opencode').options.find((o) => o.key === 'password')?.secret).toBe(true);
+    expect(by('a2a-opencode').options.map((o) => o.key)).toEqual(
+      expect.arrayContaining(['apiVersion', 'username']),
+    );
+    expect(by('a2a-opencode').env.find((v) => v.name === 'OPENCODE_SERVER_PASSWORD')?.secret).toBe(
+      true,
+    );
     // Dangerous switches are flagged for the consent screen.
     expect(
       by('a2a-claude').options.find((o) => o.key === 'dangerouslyAllowBypassPermissions')?.risk,
@@ -298,6 +306,28 @@ describe('launch plans per provider', () => {
     });
   });
 
+  it('claude accepts permissionMode "default", which the wrapper needs to ask a person', () => {
+    expect(
+      validateOptions(reg.get('a2a-claude')!, {
+        permissionMode: 'default',
+        workingDirectory: '/w',
+      }),
+    ).toEqual([]);
+  });
+
+  // `interactions` is a top-level wrapper section, not a provider key, so no descriptor option can carry it: it reaches a
+  // wrapper through the overrides of a spawn or through an agent's own config.
+  it('interactions reaches the wrapper config through overrides, on top of the provider section', () => {
+    const out = buildLaunch(
+      reg.get('a2a-claude')!,
+      { options: { permissionMode: 'default' } },
+      rt(),
+      { interactions: { mode: 'ask', timeoutMs: 600_000, onTimeout: 'deny' } },
+    );
+    expect(out.config.interactions).toEqual({ mode: 'ask', timeoutMs: 600_000, onTimeout: 'deny' });
+    expect(out.config.claude).toMatchObject({ permissionMode: 'default' });
+  });
+
   it('shared settings go to the shared sections; provider-only keys are rejected there', () => {
     const ok = plan(
       'a2a-codex',
@@ -314,8 +344,28 @@ describe('launch plans per provider', () => {
     expect(bad.ok).toBe(false);
   });
 
+  it('an agent definition can set interactions.mode through common, and no shipped descriptor sets it', () => {
+    const out = plan(
+      'a2a-claude',
+      { common: { interactions: { mode: 'ask', timeoutMs: 600_000 } } },
+      { ambientEnv: {} },
+    );
+    expect(out.problems.map((p) => p.code)).not.toContain('unknown_common');
+    expect(out.config.interactions).toEqual({ mode: 'ask', timeoutMs: 600_000 });
+    // Without it, nothing is added: the wrapper keeps its own default.
+    expect(plan('a2a-claude', {}, { ambientEnv: {} }).config.interactions).toBeUndefined();
+    expect(JSON.stringify(reg.list())).not.toContain('"interactions"');
+  });
+
+  // No shipped backend requires a key (each also accepts its CLI's own login), so these two use a
+  // descriptor that does.
+  const needsKey: BackendDescriptor = {
+    ...reg.get('a2a-claude')!,
+    env: [{ name: 'ANTHROPIC_API_KEY', description: 'key', required: true, secret: true }],
+  };
+
   it('reports a missing required credential instead of starting a doomed agent', () => {
-    const out = plan('a2a-claude');
+    const out = buildLaunch(needsKey, {}, rt());
     expect(out.problems).toEqual([
       expect.objectContaining({
         code: 'missing_env',
@@ -326,10 +376,10 @@ describe('launch plans per provider', () => {
   });
 
   it('reports a binding whose secret cannot be resolved', () => {
-    const out = plan(
-      'a2a-claude',
+    const out = buildLaunch(
+      needsKey,
       { secrets: { ANTHROPIC_API_KEY: 'gone' } },
-      { secretValues: {} },
+      rt({ secretValues: {} }),
     );
     expect(out.problems.map((p) => p.code)).toEqual(
       expect.arrayContaining(['unresolved_secret', 'missing_env']),
@@ -400,7 +450,7 @@ describe('doctor', () => {
   it('passes when everything is present', async () => {
     const r = await checkBackend(
       reg.get('a2a-claude')!,
-      prober({ node: true, 'a2a-claude': true }, { node: 'v22.1.0', 'a2a-claude': '0.4.1' }),
+      prober({ node: true, 'a2a-claude': true }, { node: 'v22.1.0', 'a2a-claude': '1.2.0' }),
       { env: { ANTHROPIC_API_KEY: 'k' } },
     );
     expect(r.ok).toBe(true);
@@ -411,7 +461,7 @@ describe('doctor', () => {
       reg.get('a2a-antigravity')!,
       prober(
         { node: true, 'a2a-antigravity': false, python3: false },
-        { node: 'v22.1.0', 'a2a-antigravity': '0.2.2' },
+        { node: 'v22.1.0', 'a2a-antigravity': '1.2.0' },
       ),
       { platform: 'win32' },
     );
@@ -420,7 +470,7 @@ describe('doctor', () => {
       ok: false,
       fix: 'winget install Python.Python.3.12',
     });
-    expect(r.items.find((i) => i.id === 'wrapper')?.fix).toBe('npm i -g a2a-antigravity@0.2.2');
+    expect(r.items.find((i) => i.id === 'wrapper')?.fix).toBe('npm i -g a2a-antigravity@1.2.0');
   });
 
   it('rejects a Node that is too old and a Python that is too old', async () => {
@@ -428,7 +478,7 @@ describe('doctor', () => {
       reg.get('a2a-antigravity')!,
       prober(
         { node: true, 'a2a-antigravity': true, python3: true },
-        { node: 'v18.0.0', python3: 'Python 3.9.1', 'a2a-antigravity': '0.2.2' },
+        { node: 'v18.0.0', python3: 'Python 3.9.1', 'a2a-antigravity': '1.2.0' },
       ),
     );
     expect(
@@ -442,7 +492,7 @@ describe('doctor', () => {
   it('probes a service by URL and treats optional prerequisites as non-blocking', async () => {
     const down = await checkBackend(
       reg.get('a2a-opencode')!,
-      prober({ node: true, 'a2a-opencode': true }, { node: 'v22.0.0', 'a2a-opencode': '1.7.2' }),
+      prober({ node: true, 'a2a-opencode': true }, { node: 'v22.0.0', 'a2a-opencode': '2.2.0' }),
     );
     expect(down.ok).toBe(false);
     expect(down.items.find((i) => i.id === 'server')?.ok).toBe(false);
@@ -450,7 +500,7 @@ describe('doctor', () => {
       reg.get('a2a-opencode')!,
       prober(
         { node: true, 'a2a-opencode': true, 'http://localhost:4096/': true },
-        { node: 'v22.0.0', 'a2a-opencode': '1.7.2' },
+        { node: 'v22.0.0', 'a2a-opencode': '2.2.0' },
       ),
     );
     expect(up.ok).toBe(true);
@@ -458,7 +508,7 @@ describe('doctor', () => {
       reg.get('a2a-copilot')!,
       prober(
         { node: true, 'a2a-copilot': true, gh: false },
-        { node: 'v22.0.0', 'a2a-copilot': '1.8.2' },
+        { node: 'v22.0.0', 'a2a-copilot': '3.1.0' },
       ),
     );
     expect(copilot.ok).toBe(true); // gh is optional (a token works instead)

@@ -219,9 +219,10 @@ describe.skipIf(!hasGit)('the Git agent pool over HTTP', { timeout: 120_000 }, (
       },
     );
     expect(launch.ok, JSON.stringify(launch.problems)).toBe(true);
-    expect(launch.config.claude).toMatchObject({
-      systemPromptAppend: 'Own persona.\n\nKrama protocol.',
-    });
+    // The agent's own persona comes first, then the Krama guide every agent gets, then this run's text.
+    const prompt = (launch.config.claude as { systemPromptAppend: string }).systemPromptAppend;
+    expect(prompt.startsWith('Own persona.\n\n# Krama guide v')).toBe(true);
+    expect(prompt.endsWith('\n\nKrama protocol.')).toBe(true);
     expect(launch.config.memory).toMatchObject({
       instructions: expect.stringContaining('instructions.md'),
     });

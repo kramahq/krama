@@ -59,8 +59,6 @@ ${d.description ?? ''}
 
 ${pre}
 
-Run \`krama doctor\` to check them on your machine.
-
 ## Environment
 
 | Variable | Required | | Description |

@@ -9,6 +9,8 @@ export interface Call {
   wireMethod: string;
   /** Params in the 0.3 shape (a 1.0 request is translated back, so one set of assertions serves both versions). */
   params: Json;
+  /** Params exactly as they arrived, in the wire version the fake speaks. */
+  wireParams: Json;
   headers: IncomingMessage['headers'];
 }
 
@@ -123,7 +125,13 @@ export class FakeA2A {
     const v1 = this.version === '1.0';
     const method = v1 ? (V1_METHODS[body.method] ?? body.method) : body.method;
     const params = v1 ? requestToLegacy(body.params) : body.params;
-    this.calls.push({ method, wireMethod: body.method, params, headers: req.headers });
+    this.calls.push({
+      method,
+      wireMethod: body.method,
+      params,
+      wireParams: body.params,
+      headers: req.headers,
+    });
     if (method === 'tasks/cancel') {
       const id = (body.params as { id: string }).id;
       const result = v1
@@ -203,6 +211,7 @@ export class FakeA2A {
       method,
       wireMethod: `${req.method} ${url}`,
       params: cancel ? { id: cancel[1]! } : requestToLegacy(params),
+      wireParams: params,
       headers: req.headers,
     });
     if (cancel) {
@@ -319,7 +328,11 @@ function requestToLegacy(p: Json): Json {
     message: {
       ...m,
       role: m.role === 'ROLE_USER' ? 'user' : 'agent',
-      parts: ((m.parts as Json[]) ?? []).map((x) => ({ kind: 'text', ...x })),
+      // A 1.0 part names its kind by the field it carries.
+      parts: ((m.parts as Json[]) ?? []).map((x) => ({
+        kind: x.data !== undefined ? 'data' : 'text',
+        ...x,
+      })),
     },
   };
 }

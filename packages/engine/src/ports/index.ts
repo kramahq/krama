@@ -17,6 +17,7 @@ import type {
   Project,
   Run,
   RunStatus,
+  Schedule,
   Spend,
   Step,
   Usage,
@@ -76,6 +77,8 @@ export interface RunRecord {
   /** A person gave the final approval a `review`-mode run needs before it can complete (M4.9). Cleared by a re-plan. */
   finalApproved?: boolean;
   idempotencyKey?: string;
+  /** Times this run was woken by a trigger; capped by platform policy so a run cannot sleep and wake for ever. */
+  wakes?: number;
 }
 
 export interface Page<T> {
@@ -162,7 +165,116 @@ export interface ArtifactCatalog {
   ): Promise<Artifact[]>;
 }
 
+// ---- Triggers --------------------------------------------------------------
+
+/**
+ * One thing to do at a time: the single timer row behind every trigger. A job knows nothing about agents, packs or
+ * prompts; `kind` names the handler that is given `payload` when the job is due. New kinds need no schema change.
+ *
+ * Kinds used by Krama itself: `schedule.fire` (payload `{ scheduleId, fireAt }`), `run.wake` (payload
+ * `{ runId, note }`), `decision.expire` (payload `{ decisionId }`), `memory.curate` (payload `{ runId }`).
+ */
+export interface Job {
+  id: `job_${string}`;
+  kind: string;
+  /** ISO-8601 UTC. The job is due when this is not after now. */
+  dueAt: string;
+  payload: Record<string, unknown>;
+  /**
+   * `pending`: waiting for `dueAt`. `claimed`: a server took it and holds the lease. `done`, `failed` and `canceled`
+   * are final.
+   */
+  status: 'pending' | 'claimed' | 'done' | 'failed' | 'canceled';
+  /** What the job belongs to, so its jobs can be listed and canceled together (`run:run_…`, `schedule:sch_…`). */
+  owner?: string;
+  /**
+   * At most one job that is not final may hold a given key; `enqueue` with a key already held returns that job
+   * instead of adding one. This is what makes a repeated enqueue harmless.
+   */
+  dedupeKey?: string;
+  /** Times a claim was taken. */
+  attempts: number;
+  /** While `claimed`: when the claim lapses and another server may take the job. ISO-8601 UTC. */
+  leaseUntil?: string;
+  /** The last failure, kept for the operator. Never a secret. */
+  lastError?: string;
+  createdAt: string;
+}
+
+/**
+ * A job time in the one form the queue compares as text: UTC with milliseconds, as `toISOString` writes it. Any other
+ * ISO form (no milliseconds, an offset) would sort wrongly against it, so every time is passed through here on its way in.
+ */
+export function jobTime(value: string): string {
+  const t = new Date(value);
+  if (Number.isNaN(t.getTime())) throw new RangeError(`Not a time: ${value}`);
+  return t.toISOString();
+}
+
+export type JobDraft = Pick<Job, 'kind' | 'dueAt' | 'payload'> &
+  Partial<Pick<Job, 'owner' | 'dedupeKey'>>;
+
+export interface JobQueue {
+  /** Adds a job, or returns the one already holding `dedupeKey`. */
+  enqueue(draft: JobDraft): Promise<Job>;
+  /**
+   * Takes up to `limit` due jobs, oldest `dueAt` first, in one atomic step so two servers never take the same one:
+   * `pending` jobs whose `dueAt` is not after `now`, and `claimed` jobs whose lease has lapsed. Each returned job is
+   * `claimed`, with `attempts` incremented and `leaseUntil` set to `now + leaseMs`.
+   */
+  claimDue(now: Date, limit: number, leaseMs: number): Promise<Job[]>;
+  /** Marks a claimed job `done`. */
+  complete(id: string): Promise<void>;
+  /**
+   * A claimed job did not succeed. With `retryAt` it goes back to `pending` with that `dueAt`; without, it becomes
+   * `failed`. `error` is stored as `lastError`.
+   */
+  fail(id: string, error: string, retryAt?: string): Promise<void>;
+  /** Cancels a job that is not final. Returns whether it changed anything. */
+  cancel(id: string): Promise<boolean>;
+  /** Cancels every job of an owner that is not final (a run that stopped, a schedule that was deleted). */
+  cancelByOwner(owner: string): Promise<number>;
+  get(id: string): Promise<Job | undefined>;
+  list(
+    query?: ListOptions & { owner?: string; kind?: string; status?: Job['status'][] },
+  ): Promise<Page<Job>>;
+}
+
+export interface ScheduleQuery extends ListOptions {
+  status?: Schedule['status'][];
+  projectId?: string;
+  packId?: string;
+}
+
+export interface ScheduleRepository {
+  get(id: string): Promise<Versioned<Schedule> | undefined>;
+  put(schedule: Schedule, expectedVersion?: number): Promise<Versioned<Schedule>>;
+  list(query?: ScheduleQuery): Promise<Page<Versioned<Schedule>>>;
+  delete(id: string): Promise<boolean>;
+}
+
+/** The triggers that fire by the clock. Webhook and event triggers fire when something arrives, not by time. */
+export type TimeTrigger = Extract<Schedule['trigger'], { type: 'cron' | 'interval' | 'once' }>;
+
+/**
+ * Works out when a time trigger fires. The engine owns no calendar maths; the server plugs in the scheduler package's
+ * functions, so the engine does not depend on it.
+ */
+export interface FireTimes {
+  /**
+   * The first fire strictly after `after`, or undefined when it never fires again. `anchor` keeps an interval on a fixed
+   * grid (`anchor + k * everySeconds`).
+   */
+  next(trigger: TimeTrigger, after: Date, anchor?: Date): Date | undefined;
+  /** What is wrong with the trigger, as a sentence for a person; undefined when it is fine. */
+  validate(trigger: TimeTrigger): string | undefined;
+}
+
 export interface Store {
+  /** Timer rows (triggers). Optional until both store adapters implement it; the trigger service requires it. */
+  jobs?: JobQueue;
+  /** Optional until both store adapters implement it. */
+  schedules?: ScheduleRepository;
   runs: RunRepository;
   decisions: DecisionRepository;
   steps: StepRepository;
@@ -371,6 +483,61 @@ export interface AgentRef {
 export type TaskState =
   'working' | 'input_required' | 'completed' | 'failed' | 'canceled' | 'timed_out';
 
+/** One choice of an agent's prompt. The id is the wrapper's own, so the answer needs no translation. */
+export interface AgentInteractionOption {
+  id: string;
+  label: string;
+  description?: string;
+  /** `allow_once`, `allow_always`, `reject_once`, `reject_always`; other values are passed on as they came. */
+  kind?: string;
+  /** A reject may carry a note for the model. */
+  allowsFeedback?: boolean;
+}
+
+/** What an agent put to a person: a permission ("Use Write?") or a question, in one shape for every wrapper. */
+export interface AgentInteraction {
+  /** The wrapper's id for it; the answer must name it. */
+  id: string;
+  /** `permission`, `confirm`, `question`, or a kind this version does not know. */
+  kind: 'permission' | 'confirm' | 'question' | (string & {});
+  title?: string;
+  text?: string;
+  /** What the agent wants to run, when the prompt is about a tool call. */
+  tool?: { name: string; input?: unknown };
+  /** `low`, `medium` or `high`. */
+  risk?: string;
+  options: AgentInteractionOption[];
+  questions?: {
+    id: string;
+    header?: string;
+    prompt: string;
+    options: { id: string; label: string; description?: string }[];
+    multi?: boolean;
+    allowFreeform?: boolean;
+    /** The answer must never be logged or stored in clear. */
+    secret?: boolean;
+  }[];
+  /** ISO time after which the wrapper treats the prompt as unanswered. */
+  expiresAt?: string;
+}
+
+/** A person's answer to an `AgentInteraction`, sent on the task that is waiting. Give one of the answer fields. */
+export interface InteractionAnswer {
+  taskId: string;
+  contextId?: string;
+  interactionId: string;
+  /** A permission's choice. */
+  optionId?: string;
+  /** Answers of a question, by question id. */
+  answers?: Record<string, { optionIds?: string[]; text?: string; freeText?: string }>;
+  values?: Record<string, unknown>;
+  declined?: boolean;
+  /** With `optionId` or `declined`: a note for the model. */
+  text?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 /** Normalised events from an agent turn (A2A task state plus the wrapper's sideband). */
 export type GatewayEvent =
   | {
@@ -381,6 +548,12 @@ export type GatewayEvent =
       text?: string;
       /** Set when `input_required` is a structured permission request rather than a question (wrapper task W3). */
       request?: { type: 'access'; path: string; mode?: 'read' | 'write' };
+      /** Set when `input_required` is the wrapper's structured prompt (a permission or a question) a person can answer. */
+      interaction?: AgentInteraction;
+      /** On `failed`: the agent's own reason code (`auth`, `backend`, `rate_limit`, ...), when it gave one. */
+      code?: string;
+      /** On `failed`: whether the agent says the same request may succeed if sent again. Absent when it did not say. */
+      retryable?: boolean;
     }
   | {
       kind: 'sideband';
@@ -542,6 +715,11 @@ export interface AgentGateway {
     taskId: string,
     opts?: { signal?: AbortSignal; timeoutMs?: number },
   ): AsyncIterable<GatewayEvent>;
+  /**
+   * Answers an `AgentInteraction` on the waiting task and yields the continued task's events like `send`. Optional: a
+   * gateway without it leaves an `input_required` step as it always was.
+   */
+  reply?(agent: AgentRef, answer: InteractionAnswer): AsyncIterable<GatewayEvent>;
 }
 
 /** Notified whenever a decision settles, including rejections, so a waiting executor never hangs. */
@@ -605,4 +783,6 @@ export interface Ports {
   /** Resolves what a graph pack will run; set once the agent directory exists. */
   graphs?: GraphResolver;
   agents?: AgentRuntime;
+  /** Fire times of time triggers. Required by the schedule service for cron, interval and once schedules. */
+  fireTimes?: FireTimes;
 }

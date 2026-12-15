@@ -20,11 +20,14 @@
     "lint": "eslint ."
   },
   "bin": {
-    "krama": "./dist/main.js"
+    "krama": "./dist/main.js",
+    "kramahq": "./dist/main.js"
   },
   "dependencies": {
     "@kramahq/agents": "workspace:*",
     "@kramahq/git": "workspace:*",
-    "@kramahq/pack": "workspace:*"
+    "@kramahq/pack": "workspace:*",
+    "@kramahq/sdk": "workspace:*",
+    "@kramahq/server": "workspace:*"
   }
 }

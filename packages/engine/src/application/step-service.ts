@@ -3,7 +3,18 @@ import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
 import { assertBackendAllowed, assertWithinBudget } from '../domain/invariants.js';
 import { createHash } from 'node:crypto';
-import type { AgentRef, DispatchAware, GatewayEvent, TaskSnapshot } from '../ports/index.js';
+import type {
+  AgentInteraction,
+  AgentRef,
+  DispatchAware,
+  GatewayEvent,
+  TaskSnapshot,
+} from '../ports/index.js';
+import {
+  planInteraction,
+  MAX_INTERACTIONS_PER_STEP,
+  type InteractionPlan,
+} from '../domain/interaction.js';
 import type { BudgetService } from './budget-service.js';
 import type { DecisionService } from './decision-service.js';
 import { findPhase, loadRun, nowIso, publish, runEvent, transcribe, type Ctx } from './context.js';
@@ -216,6 +227,8 @@ export class StepService {
     let error: string | undefined;
     let uncertain = false;
     let status = 'working' as StepStatus;
+    let interaction = undefined as AgentInteraction | undefined;
+    const prompts = { n: 0 };
     const dec = new TextDecoder();
 
     const saveStep = async (patch: Partial<Step>) => {
@@ -247,7 +260,11 @@ export class StepService {
       usage,
       seen,
       dec,
-      setQuestion: (q: string) => (question = q),
+      setQuestion: (q: string | undefined) => (question = q),
+      status: () => status,
+      interaction: () => interaction,
+      setInteraction: (i: AgentInteraction | undefined) => (interaction = i),
+      prompts,
       setStatus: (s: StepStatus) => (status = s),
       setError: (m: string) => (error = m),
       setAccess: (r: { path: string; mode?: 'read' | 'write' }) => (accessRequest = r),
@@ -278,6 +295,10 @@ export class StepService {
           uncertain = true;
           break;
         }
+        // A structured prompt (permission or question) is put to a person and answered on the waiting task; the step
+        // carries on from the answer. Anything this cannot answer faithfully is left as it was: the step ends here.
+        if (k.status() === 'input_required' && k.interaction() && gateway.reply)
+          await this.interact(k);
         // An agent asking to touch a path outside its workspace is not a question for the orchestrator: the
         // platform asks a person, then lets the same delegation carry on with the answer.
         const req = accessRequest as { path: string; mode?: 'read' | 'write' } | undefined;
@@ -556,6 +577,141 @@ export class StepService {
     return effect === 'grant_project' ? 'project' : effect === 'grant_once' ? 'once' : 'denied';
   }
 
+  /**
+   * Puts each structured prompt of the agent to a person as a Decision, answers it on the waiting task, and follows the
+   * task on through the one `handle` path, until the agent stops asking. Leaves the step `input_required` (as before) for
+   * a prompt it cannot answer faithfully. Throws when the answer cannot be delivered, which fails the step.
+   */
+  private async interact(k: Session): Promise<void> {
+    const { c } = this;
+    const gateway = c.p.gateway!;
+    const { input } = k;
+    while (k.status() === 'input_required') {
+      const it = k.interaction();
+      if (!it) return;
+      const plan = planInteraction(it, { role: input.agent.role, now: c.p.clock.now() });
+      if (!plan) return;
+      const taskId = k.step().a2a.taskId;
+      if (!taskId) throw new Error('The agent asked for input but gave no task to answer on');
+      if (++k.prompts.n > MAX_INTERACTIONS_PER_STEP) {
+        await gateway.cancel(input.agent, taskId).catch(() => undefined);
+        throw new Error(
+          `${input.agent.role} asked for input more than ${MAX_INTERACTIONS_PER_STEP} times in one step, so it was stopped`,
+        );
+      }
+      const verdict = await this.askInteraction(k, it, plan);
+      if (verdict.how === 'run_ended') {
+        await gateway.cancel(input.agent, taskId).catch(() => undefined);
+        k.setStatus('canceled');
+        k.setError('The run ended while the agent was waiting for an answer');
+        await k.saveStep({ status: 'canceled' });
+        return;
+      }
+      const body =
+        verdict.how === 'resolved'
+          ? plan.answer(verdict.optionId, verdict.input)
+          : plan.decline(
+              verdict.how === 'expired' ? 'Nobody answered in time.' : 'The request was withdrawn.',
+            );
+      k.setInteraction(undefined);
+      k.setQuestion(undefined);
+      k.setStatus('working');
+      await k.saveStep({ status: 'working' });
+      const contextId = k.step().a2a.contextId;
+      let heard = false;
+      try {
+        for await (const e of gateway.reply!(input.agent, {
+          ...body,
+          taskId,
+          interactionId: it.id,
+          ...(contextId ? { contextId } : {}),
+          ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+        })) {
+          heard = true;
+          await this.handle(e, k);
+        }
+      } catch (err) {
+        // The agent answered and the stream then broke: watch the task again. Nothing is sent a second time.
+        if (heard) await this.follow(k, err);
+        else
+          throw new Error(
+            `The answer could not be delivered to ${input.agent.role}: ${(err as Error).message}`,
+            { cause: err },
+          );
+      }
+    }
+  }
+
+  /**
+   * Raises the Decision for a prompt and waits. `expired` is not an answer: it comes back so the agent can be declined
+   * and the run, which the expiry blocked, carries on.
+   */
+  private async askInteraction(
+    k: Session,
+    it: AgentInteraction,
+    plan: InteractionPlan,
+  ): Promise<
+    | { how: 'resolved'; optionId: string; input?: string }
+    | { how: 'expired' | 'canceled' | 'run_ended' }
+  > {
+    const { c } = this;
+    const { input } = k;
+    const id = c.p.ids.next('dec');
+    // Subscribe before asking so a fast answer cannot be missed.
+    let off = () => {};
+    const settled = new Promise<'resolved' | 'expired' | 'run_ended'>((resolve) => {
+      off = c.p.events.subscribe(
+        (e) => {
+          if (e.type === 'run.stopped' || e.type === 'run.failed') resolve('run_ended');
+          if (e.subject.id === id && e.type === 'decision.resolved') resolve('resolved');
+          if (e.subject.id === id && e.type === 'decision.expired') resolve('expired');
+        },
+        [`run:${input.runId}`],
+      );
+    });
+    try {
+      await this.decisions.request({
+        decision: {
+          id,
+          kind: plan.kind,
+          runId: input.runId as Step['runId'],
+          phaseId: input.phaseId,
+          // Where the prompt came from; the contract has no field for the tool or its input, so they are in `question`.
+          subject: { type: 'agent_interaction', id: it.id },
+          title: plan.title,
+          question: plan.question,
+          context: { summary: plan.summary },
+          options: plan.options,
+          ...(plan.deadline ? { deadline: plan.deadline, onTimeout: 'expire' as const } : {}),
+          createdAt: nowIso(c),
+          links: {},
+        },
+        effects: plan.effects,
+      });
+      const now = (await c.p.store.decisions.get(id))?.value.decision.status;
+      const how =
+        now === 'resolved'
+          ? 'resolved'
+          : now === 'expired'
+            ? 'expired'
+            : now === 'canceled'
+              ? 'canceled'
+              : await settled;
+      if (how === 'run_ended' || how === 'canceled') return { how };
+      if (how === 'expired') {
+        await this.decisions.resumeAfterExpiry(id);
+        return { how };
+      }
+      const d = (await c.p.store.decisions.get(id))?.value.decision;
+      const r = d?.resolution;
+      if (!r) return { how: 'canceled' };
+      return { how: 'resolved', optionId: r.optionId, ...(r.input ? { input: r.input } : {}) };
+    } finally {
+      off();
+    }
+  }
+
   private async projectGrant(projectId: string, path: string): Promise<boolean> {
     const { items } = await this.c.p.store.audit.list({ action: 'access.granted', limit: 200 });
     return items.some(
@@ -662,6 +818,10 @@ export class StepService {
           seen: new Set(),
           dec: new TextDecoder(),
           setQuestion: () => undefined,
+          status: () => step.status,
+          interaction: () => undefined,
+          setInteraction: () => undefined,
+          prompts: { n: 0 },
           setStatus: () => undefined,
           setError: () => undefined,
           setAccess: () => undefined,
@@ -723,9 +883,13 @@ export class StepService {
             ...(e.contextId ? { contextId: e.contextId } : {}),
             ...(e.text !== undefined ? { text: e.text } : {}),
             ...(e.request ? { request: e.request } : {}),
+            ...(e.interaction
+              ? { interaction: { id: e.interaction.id, kind: e.interaction.kind } }
+              : {}),
           },
         });
         await k.saveStep({ a2a, status: mapped });
+        k.setInteraction(mapped === 'input_required' ? e.interaction : undefined);
         if (mapped === 'input_required' && e.text) k.setQuestion(e.text);
         if (mapped === 'input_required' && e.request)
           k.setAccess({
@@ -852,7 +1016,12 @@ interface Session {
   /** Artifacts already stored for this step, by name and content hash. */
   seen: Set<string>;
   dec: { decode(b: Uint8Array): string };
-  setQuestion: (q: string) => void;
+  setQuestion: (q: string | undefined) => void;
+  status: () => StepStatus;
+  interaction: () => AgentInteraction | undefined;
+  setInteraction: (i: AgentInteraction | undefined) => void;
+  /** Prompts raised so far in this step. */
+  prompts: { n: number };
   setStatus: (s: StepStatus) => void;
   setError: (m: string) => void;
   setAccess: (r: { path: string; mode?: 'read' | 'write' }) => void;

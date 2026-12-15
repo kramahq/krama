@@ -97,7 +97,11 @@ describe('platform routes', () => {
     expect(body.a2a.versions[0]).toBe('1.0');
     // Only what exists is advertised.
     expect(body.features.memory.enabled).toBe(false);
-    expect(body.features.schedules.enabled).toBe(false);
+    // Schedules run on the embedded store, the timer loop and the scheduler's calendar maths; `event` has no adapter yet.
+    expect(body.features.schedules).toEqual({
+      enabled: true,
+      triggers: ['cron', 'interval', 'once', 'webhook'],
+    });
     expect(body.backends.map((b) => b.wrapper)).toContain('a2a-claude');
   });
 
@@ -275,9 +279,9 @@ describe('conformance against the contract route table', () => {
       const res = await app.inject({ method: r.method, url: fill(r), headers });
       if (res.statusCode >= 400) {
         expect(res.headers['content-type'], r.operationId).toContain('application/problem+json');
-        expect([404, 422, 428, 501], `${r.operationId} -> ${res.statusCode}`).toContain(
-          res.statusCode,
-        );
+        // The webhook route has no token to give: an unsigned call is a 401, whatever the id.
+        const allowed = r.operationId === 'receiveWebhook' ? [401] : [404, 422, 428, 501];
+        expect(allowed, `${r.operationId} -> ${res.statusCode}`).toContain(res.statusCode);
       }
     }
   });

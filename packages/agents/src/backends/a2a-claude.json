@@ -6,9 +6,9 @@
   "package": {
     "name": "a2a-claude",
     "bin": "a2a-claude",
-    "install": "npm i -g a2a-claude@0.4.1",
+    "install": "npm i -g a2a-claude@1.2.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "minVersion": "0.4.1"
+    "minVersion": "1.2.0"
   },
   "launch": {
     "defaultPort": 3030,
@@ -103,9 +103,14 @@
       "description": "Model (e.g."
     },
     {
+      "key": "outputFormat",
+      "type": "object",
+      "description": "Structured output: a JSON schema the final answer must match."
+    },
+    {
       "key": "permissionMode",
       "type": "enum",
-      "values": ["acceptEdits", "dontAsk", "plan", "bypassPermissions"],
+      "values": ["acceptEdits", "dontAsk", "plan", "bypassPermissions", "default"],
       "description": "Permission mode.",
       "risk": "high"
     },
@@ -138,8 +143,8 @@
   "env": [
     {
       "name": "ANTHROPIC_API_KEY",
-      "description": "Anthropic API key for the Claude Agent SDK.",
-      "required": true,
+      "description": "Optional Anthropic API key; a local Claude Code login also authenticates the wrapper.",
+      "required": false,
       "secret": true
     },
     {
@@ -170,21 +175,21 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-claude", "--version"],
-        "expect": "^0\\.4\\.1$"
+        "expect": "^1\\.2\\.0$"
       },
       "install": {
-        "any": "npm i -g a2a-claude@0.4.1"
+        "any": "npm i -g a2a-claude@1.2.0"
       }
     },
     {
       "id": "auth",
-      "description": "ANTHROPIC_API_KEY is available to the agent",
+      "description": "ANTHROPIC_API_KEY or a local Claude Code login is available to the agent",
       "kind": "account",
       "check": {
         "manual": true
       },
       "install": {
-        "any": "Create a key at console.anthropic.com and bind it as a secret."
+        "any": "Run `claude` once and sign in, or create a key at console.anthropic.com and bind it as a secret."
       }
     }
   ],

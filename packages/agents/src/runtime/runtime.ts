@@ -16,6 +16,8 @@ import spawn from 'cross-spawn';
 import type { ChildProcess } from 'node:child_process';
 import { buildLaunch, deriveLaunch, type BuildProblem } from '../config-builder.js';
 import { Ledger, writeFileAtomic } from './ledger.js';
+import { resolveDirectLaunch } from './direct-launch.js';
+import { defaultListenerOps, type ListenerOps } from './listeners.js';
 import { LogTail } from './log-tail.js';
 import { PortAllocator } from './port-allocator.js';
 import { defaultKillOps, killTree, type KillOps } from './process-tree.js';
@@ -51,6 +53,8 @@ export interface RuntimeOptions {
   ambientEnv?: Record<string, string | undefined>;
   fetch?: typeof fetch;
   killOps?: KillOps;
+  /** Looks up who listens on a port; used to find a wrapper whose recorded pid is gone. */
+  listenerOps?: ListenerOps;
   /** Automatic restarts after an unexpected exit or a dead health check. */
   restart?: { max: number; backoffMs: number };
   health?: { intervalMs: number; timeoutMs: number; maxFailures: number };
@@ -87,6 +91,16 @@ const BASE_ENV = [
   'SystemRoot',
   'COMSPEC',
   'ComSpec',
+  // cmd.exe fills these in for whatever it starts; a wrapper started without it needs them given. Without PATHEXT a
+  // wrapper cannot find the tools it calls (a2a-copilot lost its login that way on a real run, 2026-12-15).
+  'PATHEXT',
+  'windir',
+  'WINDIR',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'USERNAME',
+  'ProgramData',
+  'PROGRAMDATA',
   'TEMP',
   'TMP',
   'TMPDIR',
@@ -109,6 +123,7 @@ export class ProcessAgentRuntime implements AgentRuntime {
   private readonly ports: PortAllocator;
   private readonly ledger: Ledger;
   private readonly ops: KillOps;
+  private readonly listenerOps: ListenerOps;
   private readonly doFetch: typeof fetch;
   private timers: NodeJS.Timeout[] = [];
 
@@ -117,6 +132,7 @@ export class ProcessAgentRuntime implements AgentRuntime {
     this.ports = o.ports ?? new PortAllocator();
     this.ledger = new Ledger(join(o.dataDir, 'agents', 'ledger.json'));
     this.ops = o.killOps ?? defaultKillOps;
+    this.listenerOps = o.listenerOps ?? defaultListenerOps;
     this.doFetch = o.fetch ?? fetch;
   }
 
@@ -129,6 +145,8 @@ export class ProcessAgentRuntime implements AgentRuntime {
       answers: async (port) =>
         (await this.probe(`http://127.0.0.1:${port}`, '/.well-known/agent-card.json')).ok,
       kill: (pid) => killTree(pid, { ops: this.ops, graceMs: this.o.stopGraceMs ?? 3000 }),
+      listeners: (port) => this.listenerOps.listeners(port),
+      platform: this.ops.platform,
     });
     const h = this.o.health ?? { intervalMs: 15_000, timeoutMs: 3000, maxFailures: 3 };
     if (h.intervalMs > 0)
@@ -305,7 +323,20 @@ export class ProcessAgentRuntime implements AgentRuntime {
     const base: Record<string, string> = { NO_COLOR: '1' };
     const ambient = this.o.ambientEnv ?? process.env;
     for (const k of BASE_ENV) if (ambient[k] !== undefined) base[k] = ambient[k]!;
-    const cmd = this.o.resolveCommand?.(descriptor) ?? { command: plan.command, args: [] };
+    const childEnv = { ...base, ...plan.env, ...(spec.env ?? {}) };
+    // On Windows start node on the wrapper's script, not its .cmd shim: the shim leaves cmd.exe as the
+    // recorded pid, and once that is gone a tree kill cannot find the real process.
+    // `KRAMA_AGENT_SHIM_LAUNCH=1` keeps the old way, for a wrapper that turns out to need its shim.
+    const asGiven = this.o.resolveCommand?.(descriptor) ?? { command: plan.command, args: [] };
+    const cmd =
+      ambient['KRAMA_AGENT_SHIM_LAUNCH'] === '1'
+        ? asGiven
+        : resolveDirectLaunch(asGiven, {
+            platform: this.ops.platform,
+            env: childEnv,
+            execPath: process.execPath,
+            cwd: workDir,
+          });
 
     const now = this.o.clock.now().toISOString();
     const agent: Agent = {
@@ -350,7 +381,7 @@ export class ProcessAgentRuntime implements AgentRuntime {
     try {
       child = spawn(cmd.command, [...cmd.args, ...plan.args], {
         cwd: workDir,
-        env: { ...base, ...plan.env, ...(spec.env ?? {}) },
+        env: childEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         windowsHide: true,
@@ -383,7 +414,7 @@ export class ProcessAgentRuntime implements AgentRuntime {
         `Is ${descriptor.package.bin} installed? ${descriptor.package.install}`,
       );
     }
-    await this.ledger.add({ id, pid: child.pid, port, startedAt: now });
+    await this.ledger.add({ id, pid: child.pid, port, startedAt: now, configPath });
     if (!prior) await this.emit('agent.spawned', agent);
 
     const ready = await this.waitReady(entry, descriptor, exited);

@@ -14,6 +14,8 @@ export const runStatus = z.enum([
   'running',
   'paused',
   'awaiting_decision',
+  /** Asleep until a trigger wakes it (a time it set itself, or a person resuming it early). */
+  'waiting',
   'blocked',
   'completed',
   'failed',
@@ -136,6 +138,8 @@ export const run = z.object({
   workItem: workItem.optional(),
   status: runStatus,
   statusReason: z.string().optional(),
+  /** Set while `waiting`: when the run wakes and the note its orchestrator left for itself. */
+  wake: z.object({ at: iso, note: z.string().optional(), count: z.number().int() }).optional(),
   mode: z.enum(['autopilot', 'review']),
   orchestrator: z.object({
     agentId: id('agt').optional(),

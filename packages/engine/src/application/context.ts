@@ -8,7 +8,14 @@ import type {
 } from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
-import type { Ports, RunRecord, Store, TranscriptWrite, Versioned } from '../ports/index.js';
+import type {
+  JobQueue,
+  Ports,
+  RunRecord,
+  Store,
+  TranscriptWrite,
+  Versioned,
+} from '../ports/index.js';
 
 /** Platform policy the engine enforces regardless of orchestrator quality. */
 export interface Policy {
@@ -22,6 +29,8 @@ export interface Policy {
   defaultDelegation?: DelegationMode;
   /** Budget raise multiplier when a person raises the cap without giving a number. */
   raiseFactor?: number;
+  /** Most times one run may be woken by a trigger (default 50), so it cannot sleep and wake for ever. */
+  maxWakes?: number;
 }
 
 export const SYSTEM: ActorRef = { type: 'system', id: 'engine', name: 'Engine' };
@@ -164,4 +173,23 @@ export const auditActorOf = (a: ActorRef): AuditActor => ({
  */
 export async function transcribe(c: Ctx, w: TranscriptWrite): Promise<void> {
   await c.p.transcript?.record(w);
+}
+
+/** The job queue of a store, or a clear error when this deployment has none. */
+export function needJobs(store: Store): JobQueue {
+  if (!store.jobs) throw new DomainError('triggers_unavailable', 'Triggers are not available');
+  return store.jobs;
+}
+
+/** A run that has ended has nothing left to wake, expire or curate: its timers go with it. Call inside the transaction. */
+export async function releaseRunJobs(tx: Store, runId: string): Promise<void> {
+  await tx.jobs?.cancelByOwner(`run:${runId}`);
+}
+
+/**
+ * The error a job handler throws for "not ready, try again then". The timer loop recognises it by `name`, so the engine
+ * does not need to import it.
+ */
+export function retryLater(message: string, at: Date): Error & { at: Date } {
+  return Object.assign(new Error(message), { name: 'RetryLater', at });
 }

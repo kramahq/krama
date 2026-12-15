@@ -1,11 +1,23 @@
-import type { Artifact, AuditEntry, MemoryRecord, Project, Step } from '@kramahq/contract';
+import { randomUUID } from 'node:crypto';
+import type {
+  Artifact,
+  AuditEntry,
+  MemoryRecord,
+  Project,
+  Schedule,
+  Step,
+} from '@kramahq/contract';
 import {
+  jobTime,
   VersionConflictError,
   type ArtifactCatalog,
   type AuditLog,
   type DecisionQuery,
   type DecisionRecord,
   type DecisionRepository,
+  type Job,
+  type JobDraft,
+  type JobQueue,
   type ListOptions,
   type MemoryQuery,
   type MemoryStore,
@@ -14,20 +26,24 @@ import {
   type RunQuery,
   type RunRecord,
   type RunRepository,
+  type ScheduleQuery,
+  type ScheduleRepository,
   type StepRepository,
   type UsageEntry,
   type UsageLedger,
   type Versioned,
 } from '@kramahq/engine';
-import { and, asc, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from './db.js';
 import {
   artifacts,
   audit,
   decisions,
+  jobs,
   memoryRecords,
   projects,
   runs,
+  schedules,
   steps,
   usageEntries,
 } from './schema.js';
@@ -433,6 +449,217 @@ export class PgMemory implements MemoryStore {
             .limit(limit)
             .offset(offset)
         ).map((r) => ({ value: r.data as MemoryRecord, version: r.version })),
+      q,
+    );
+  }
+}
+
+export class PgSchedules implements ScheduleRepository {
+  constructor(private readonly db: Db) {}
+  private cols = (s: Schedule, version: number) => ({
+    version,
+    status: s.status,
+    packId: s.pack.id,
+    projectId: s.projectId ?? null,
+    data: s,
+  });
+  private async version(id: string) {
+    return (
+      await this.db.select({ v: schedules.version }).from(schedules).where(eq(schedules.id, id))
+    )[0]?.v;
+  }
+  async get(id: string) {
+    const row = (await this.db.select().from(schedules).where(eq(schedules.id, id)))[0];
+    return row ? { value: row.data as Schedule, version: row.version } : undefined;
+  }
+  async put(s: Schedule, expected?: number) {
+    const version = await versionedWrite(
+      s.id,
+      expected,
+      () =>
+        this.db
+          .insert(schedules)
+          .values({ id: s.id, ...this.cols(s, 1) })
+          .onConflictDoNothing({ target: schedules.id })
+          .returning({ version: schedules.version }),
+      (next) =>
+        this.db
+          .update(schedules)
+          .set(this.cols(s, next))
+          .where(and(eq(schedules.id, s.id), eq(schedules.version, next - 1)))
+          .returning({ version: schedules.version }),
+      () => this.version(s.id),
+    );
+    return { value: structuredClone(s), version };
+  }
+  async list(q: ScheduleQuery = {}) {
+    const cond = where(
+      q.status?.length ? inArray(schedules.status, q.status) : undefined,
+      q.projectId ? eq(schedules.projectId, q.projectId) : undefined,
+      q.packId ? eq(schedules.packId, q.packId) : undefined,
+    );
+    return page(
+      async (limit, offset) =>
+        (
+          await this.db
+            .select()
+            .from(schedules)
+            .where(cond)
+            .orderBy(asc(schedules.id))
+            .limit(limit)
+            .offset(offset)
+        ).map((r) => ({ value: r.data as Schedule, version: r.version })),
+      q,
+    );
+  }
+  async delete(id: string) {
+    return (
+      (await this.db.delete(schedules).where(eq(schedules.id, id)).returning({ id: schedules.id }))
+        .length > 0
+    );
+  }
+}
+
+const NOT_FINAL = ['pending', 'claimed'];
+
+/**
+ * Every state change is one statement, so two servers cannot both take a job. `claimDue` picks its rows with
+ * `FOR UPDATE SKIP LOCKED`: a second caller skips rows the first has locked instead of waiting for them.
+ */
+export class PgJobs implements JobQueue {
+  constructor(private readonly db: Db) {}
+  private toJob = (r: typeof jobs.$inferSelect): Job => ({
+    id: r.id as Job['id'],
+    kind: r.kind,
+    dueAt: r.dueAt,
+    payload: r.payload as Record<string, unknown>,
+    status: r.status as Job['status'],
+    ...(r.owner !== null ? { owner: r.owner } : {}),
+    ...(r.dedupeKey !== null ? { dedupeKey: r.dedupeKey } : {}),
+    attempts: r.attempts,
+    ...(r.leaseUntil !== null ? { leaseUntil: r.leaseUntil } : {}),
+    ...(r.lastError !== null ? { lastError: r.lastError } : {}),
+    createdAt: r.createdAt,
+  });
+  private byDue = (a: Job, b: Job) =>
+    a.dueAt === b.dueAt ? (a.id < b.id ? -1 : 1) : a.dueAt < b.dueAt ? -1 : 1;
+
+  async enqueue(d: JobDraft) {
+    const row = {
+      id: `job_${randomUUID()}`,
+      kind: d.kind,
+      dueAt: jobTime(d.dueAt),
+      payload: d.payload,
+      status: 'pending',
+      owner: d.owner ?? null,
+      dedupeKey: d.dedupeKey ?? null,
+      attempts: 0,
+      createdAt: new Date().toISOString(),
+    };
+    if (d.dedupeKey === undefined) {
+      return this.toJob((await this.db.insert(jobs).values(row).returning())[0]!);
+    }
+    // The unique index only covers jobs that are not final. If the holder finishes between our insert and our
+    // read, the key is free again, so try once more.
+    for (let i = 0; i < 3; i++) {
+      const made = (await this.db.insert(jobs).values(row).onConflictDoNothing().returning())[0];
+      if (made) return this.toJob(made);
+      const held = (
+        await this.db
+          .select()
+          .from(jobs)
+          .where(and(eq(jobs.dedupeKey, d.dedupeKey), inArray(jobs.status, NOT_FINAL)))
+      )[0];
+      if (held) return this.toJob(held);
+    }
+    throw new Error(`Could not enqueue a job for dedupe key ${d.dedupeKey}`);
+  }
+
+  async claimDue(now: Date, limit: number, leaseMs: number) {
+    if (limit <= 0) return [];
+    const t = now.toISOString();
+    const due = this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        or(
+          and(eq(jobs.status, 'pending'), lte(jobs.dueAt, t)),
+          and(eq(jobs.status, 'claimed'), lte(jobs.leaseUntil, t)),
+        ),
+      )
+      .orderBy(asc(jobs.dueAt), asc(jobs.id))
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    const rows = await this.db
+      .update(jobs)
+      .set({
+        status: 'claimed',
+        attempts: sql`${jobs.attempts} + 1`,
+        leaseUntil: new Date(now.getTime() + leaseMs).toISOString(),
+      })
+      .where(inArray(jobs.id, due))
+      .returning();
+    return rows.map(this.toJob).sort(this.byDue);
+  }
+
+  async complete(id: string) {
+    await this.db
+      .update(jobs)
+      .set({ status: 'done', leaseUntil: null })
+      .where(and(eq(jobs.id, id), eq(jobs.status, 'claimed')));
+  }
+  async fail(id: string, error: string, retryAt?: string) {
+    await this.db
+      .update(jobs)
+      .set({
+        status: retryAt === undefined ? 'failed' : 'pending',
+        ...(retryAt === undefined ? {} : { dueAt: jobTime(retryAt) }),
+        lastError: error,
+        leaseUntil: null,
+      })
+      .where(and(eq(jobs.id, id), eq(jobs.status, 'claimed')));
+  }
+  async cancel(id: string) {
+    return (
+      (
+        await this.db
+          .update(jobs)
+          .set({ status: 'canceled', leaseUntil: null })
+          .where(and(eq(jobs.id, id), inArray(jobs.status, NOT_FINAL)))
+          .returning({ id: jobs.id })
+      ).length > 0
+    );
+  }
+  async cancelByOwner(owner: string) {
+    return (
+      await this.db
+        .update(jobs)
+        .set({ status: 'canceled', leaseUntil: null })
+        .where(and(eq(jobs.owner, owner), inArray(jobs.status, NOT_FINAL)))
+        .returning({ id: jobs.id })
+    ).length;
+  }
+  async get(id: string) {
+    const row = (await this.db.select().from(jobs).where(eq(jobs.id, id)))[0];
+    return row ? this.toJob(row) : undefined;
+  }
+  async list(q: ListOptions & { owner?: string; kind?: string; status?: Job['status'][] } = {}) {
+    const cond = where(
+      q.owner !== undefined ? eq(jobs.owner, q.owner) : undefined,
+      q.kind !== undefined ? eq(jobs.kind, q.kind) : undefined,
+      q.status?.length ? inArray(jobs.status, q.status) : undefined,
+    );
+    return page(
+      async (limit, offset) =>
+        (
+          await this.db
+            .select()
+            .from(jobs)
+            .where(cond)
+            .orderBy(asc(jobs.dueAt), asc(jobs.id))
+            .limit(limit)
+            .offset(offset)
+        ).map(this.toJob),
       q,
     );
   }

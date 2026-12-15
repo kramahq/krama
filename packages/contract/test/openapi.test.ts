@@ -53,6 +53,39 @@ describe('openapi', () => {
     }
   });
 
+  it('documents the webhook: its headers, its answers, and that the token is the schedule id', () => {
+    const op = doc.paths['/triggers/webhooks/{token}']!['post'] as {
+      description: string;
+      parameters: { name: string; in: string }[];
+      responses: Record<string, { content?: Record<string, { schema: unknown }> }>;
+    };
+    expect(op.description).toContain('`{token}` is the id of the schedule');
+    const headers = op.parameters.filter((p) => p.in === 'header').map((p) => p.name);
+    expect(headers).toEqual(
+      expect.arrayContaining([
+        'x-krama-timestamp',
+        'x-krama-signature',
+        'x-hub-signature-256',
+        'x-krama-delivery',
+        'x-github-delivery',
+      ]),
+    );
+    expect(Object.keys(op.responses)).toEqual(
+      expect.arrayContaining(['200', '202', '400', '401', '413', 'default']),
+    );
+    expect(op.responses['200']!.content!['application/json']!.schema).toEqual({
+      $ref: '#/components/schemas/WebhookReceipt',
+    });
+    expect(op.responses['401']!.content!['application/problem+json']).toBeDefined();
+    expect(Object.keys(doc.components.schemas['WebhookReceipt']!['properties'] as object)).toEqual([
+      'outcome',
+      'runId',
+      'reason',
+      'status',
+      'error',
+    ]);
+  });
+
   it('does not forbid unknown properties (additive v1)', () => {
     expect(JSON.stringify(doc)).not.toContain('"additionalProperties":false');
   });

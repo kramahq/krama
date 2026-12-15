@@ -6,9 +6,9 @@
   "package": {
     "name": "a2a-opencode",
     "bin": "a2a-opencode",
-    "install": "npm i -g a2a-opencode@1.7.2",
+    "install": "npm i -g a2a-opencode@2.2.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "minVersion": "1.7.2"
+    "minVersion": "2.2.0"
   },
   "launch": {
     "defaultPort": 3000,
@@ -27,6 +27,13 @@
       "key": "agent",
       "type": "string",
       "description": "Default agent (e.g."
+    },
+    {
+      "key": "apiVersion",
+      "type": "enum",
+      "values": ["auto", "1", "2"],
+      "description": "Which OpenCode server API generation to speak.",
+      "default": "auto"
     },
     {
       "key": "baseUrl",
@@ -49,6 +56,12 @@
       "description": "Default model (e.g."
     },
     {
+      "key": "password",
+      "type": "string",
+      "description": "Server password for OpenCode 2.x (`opencode serve` prints one at startup and requires HTTP Basic auth).",
+      "secret": true
+    },
+    {
       "key": "projectDirectory",
       "type": "string",
       "description": "Target project directory for all OpenCode API calls"
@@ -63,12 +76,26 @@
       "type": "enum",
       "values": ["append", "replace"],
       "description": "How the system prompt is applied when injected into the first user message."
+    },
+    {
+      "key": "username",
+      "type": "string",
+      "description": "Basic-auth username sent with the password (default: \"opencode\")."
     }
   ],
   "env": [
     {
       "name": "OPENCODE_URL",
       "description": "URL of the running OpenCode server (default http://localhost:4096)."
+    },
+    {
+      "name": "OPENCODE_SERVER_PASSWORD",
+      "description": "Password of an OpenCode 2.x server (HTTP Basic auth). Not needed for 1.x.",
+      "secret": true
+    },
+    {
+      "name": "OPENCODE_API_VERSION",
+      "description": "OpenCode server API generation: auto, 1 or 2 (same as options.apiVersion)."
     },
     {
       "name": "OPENCODE_MODEL",
@@ -98,10 +125,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-opencode", "--version"],
-        "expect": "^1\\.7\\.2$"
+        "expect": "^2\\.2\\.0$"
       },
       "install": {
-        "any": "npm i -g a2a-opencode@1.7.2"
+        "any": "npm i -g a2a-opencode@2.2.0"
       }
     },
     {
@@ -112,7 +139,7 @@
         "url": "http://localhost:4096/"
       },
       "install": {
-        "any": "Install OpenCode (opencode.ai) and run `opencode serve`."
+        "any": "Install OpenCode (opencode.ai) and run `opencode serve`. OpenCode 2.x prints a server password at startup; bind it as OPENCODE_SERVER_PASSWORD."
       }
     }
   ],

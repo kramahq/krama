@@ -6,6 +6,16 @@ import { serve } from './serve.js';
 try {
   const s = await serve({ argv: process.argv.slice(2) });
   console.log(`Krama API listening on ${s.url}/api/v1 (home ${s.config.home})`);
+  // Only the host is shown: the connection string holds a password.
+  if (s.config.databaseUrl)
+    console.log(`Database: Postgres at ${new URL(s.config.databaseUrl).host}`);
+  const packs = await s.krama.packs.list();
+  console.log(
+    packs.length
+      ? `Packs: ${packs.map((p) => p.id).join(', ')}`
+      : 'Packs: none (install one, or start with --pack <dir>)',
+  );
+  console.log(`Recovery after a restart: ${s.config.recovery}`);
   console.log(`Policy: ${s.config.policySources.join(' < ')}`);
   if (s.config.tokenGenerated)
     console.log(`A new access token was written to ${s.config.home}/token`);

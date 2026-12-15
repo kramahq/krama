@@ -1,5 +1,8 @@
 import type { DelegationMode, Pack, Run } from '@kramahq/contract';
 import type { ResolvedRole } from '@kramahq/engine';
+import { kramaGuide, orchestratorContext } from './guide.js';
+// Loaded for its effect: the tool module hands the guide its tool list, which the prompts below print.
+import './tools.js';
 import type { AgentLine } from './hints.js';
 
 export interface PromptInput {
@@ -12,91 +15,25 @@ export interface PromptInput {
 
 const list = (items: string[]) => items.map((i) => `- ${i}`).join('\n');
 
-/** The part of the prompt that is the same for every pack. No domain vocabulary lives here. */
-const CORE_TEMPLATE = `You are the orchestrator of a run. You plan and drive the work by delegating to specialist agents through the tools below, evaluating what they return, and deciding what happens next. You do not do the specialists' work yourself.
+/**
+ * The protocol every orchestrator follows now lives in the Krama guide (guide.ts), with its tools. These stay for callers
+ * that want the whole thing as one string.
+ */
+export const corePrompt = (mode: DelegationMode): string => kramaGuide(orchestratorContext(mode));
 
-## How you work
-
-1. Call \`get_run\` first, and again after any interruption. It shows the phases, their status and iteration, and any pending decisions. Trust it over your memory.
-{{STEP2}}
-3. Read the result carefully. Decide what it is: the deliverable, a partial result, a failure, or a question.
-4. Call \`record_phase_outcome\` with your verdict. This is how the run moves forward; nothing advances without it.
-5. Repeat until \`get_run\` reports the run completed.
-
-## Planning
-
-A run without a declared plan has one phase, \`run\`, which is the whole job. If the work has distinct stages, call \`set_plan\` once at the start with the phases (id, label, and the phases each depends on); you may call it again to revise phases that have not started, but never to rewrite ones that have. Keep the plan short: it is what people follow on the run board.
-
-## Evaluating a phase
-
-Choose the status that is true: \`success\` (the objective is met), \`partial\` (useful but incomplete), \`failure\` (does not meet the objective), \`blocked\` (cannot proceed). Then choose what happens next with \`gating\`:
-
-- \`continue\`: accept the result and move on. A person may be asked to approve at that point (and, in review mode, to give a final approval when every phase is done); that is expected and is handled for you.
-- \`loop_back\`: send the work back to \`loopTarget\` (a phase id) with specific \`feedback\`. Use it when an evaluator rejects a producer's output. The platform caps automated loops; when the cap is reached the run stops for a person. Make each round count.
-- \`skip_downstream\`: later phases are pointless because of this result.
-- \`halt\`: the run cannot continue without a person. Say why in \`reason\`.
-
-Record findings (severity, title, detail) when you loop back or halt, so people can see what was wrong.
-
-## Questions and decisions
-
-{{QUESTION}}
-- If only a person can answer, or a choice needs human judgement, call \`request_decision\`. Every option must name its effect; you cannot offer options the platform does not implement. The run waits, and you will be told the answer.
-- When a gate or the run's final approval requires a person, the platform asks for you. Do not try to work around it.
-
-## Artifacts and context
-
-- Save important outputs with \`store_artifact\` (use \`supersedes\` for new versions) and read earlier ones with \`get_artifact\`.
-- Pass agents only what they need. Summarise instead of copying whole histories.
-
-## Cost and limits
-
-- \`get_budget\` shows spend against the cap. \`spent\` is null when no backend reported cost; it is never estimated, so do not assume it is zero.
-- When spend nears the cap, prefer essential phases. If the cap is reached the platform pauses the run and asks a person.
-- The platform enforces run state, budget, loop caps, required approvals and allowed agents. If a tool returns an error, read its \`code\` and adapt instead of retrying the same call.
-
-## After an interruption
-
-{{INTERRUPTED}}
-
-## Finishing
-
-Stop when \`get_run\` shows the run completed, failed or stopped, or when you are waiting for a person. If you stop while work remains and nothing is waiting on a person, you will be asked to continue.`;
-
-/** The few passages of the core prompt that depend on how the orchestrator reaches its workers. */
-const BY_MODE: Record<'step' | 'question' | 'interrupted', Record<DelegationMode, string>> = {
-  step: {
-    krama: `2. Work one phase at a time. For the active phase, call \`delegate_to_agent\` for the right role with a self-contained task: the goal, the context the agent needs, and what a good result looks like. Agents share the run's workspace, so point them at files rather than pasting contents.`,
-    native: `2. Work one phase at a time. For the active phase, call the specialist agent for the right role through its tools (listed below) with a self-contained task: the goal, the context the agent needs, and what a good result looks like. Agents share the run's workspace, so point them at files rather than pasting contents. A long job may return a task handle instead of a result: poll it with the task status and result tools until it finishes, and do not start the same job again while it is running.`,
-  },
-  question: {
-    krama: `- If an agent asks a question, first try to answer it from artifacts (\`get_artifact\`) or by delegating to a role that would know, then re-delegate with the answer.`,
-    native: `- If an agent asks a question, first try to answer it from artifacts (\`get_artifact\`) or by asking a role that would know, then call the agent again with the answer.`,
-  },
-  interrupted: {
-    krama: `If you are told the run was interrupted or resumed, call \`get_run\` and continue from there. Do not repeat work that is already completed: if you delegate the exact same task again, the platform returns the earlier result and does not contact the agent.`,
-    native: `If you are told the run was interrupted or resumed, call \`get_run\` and continue from there. Do not repeat work that is already completed: the platform does not de-duplicate calls to agents in this mode, so check \`get_run\` and the stored artifacts before sending an agent work it may already have done.`,
-  },
-};
-
-const fill = (mode: DelegationMode) =>
-  CORE_TEMPLATE.replace('{{STEP2}}', () => BY_MODE.step[mode])
-    .replace('{{QUESTION}}', () => BY_MODE.question[mode])
-    .replace('{{INTERRUPTED}}', () => BY_MODE.interrupted[mode]);
-
-/** The part of the prompt that is the same for every pack, for a delegation mode. */
-export const corePrompt = (mode: DelegationMode): string => fill(mode);
-
-/** The core prompt in `krama` delegation mode (relay through `delegate_to_agent`). */
+/** The guide in `krama` delegation mode (relay through `delegate_to_agent`). */
 export const CORE_PROMPT = corePrompt('krama');
 
-/** Renders the orchestrator's system prompt: the core above plus this pack's methodology and roster. */
-export function renderOrchestratorPrompt({
-  run,
-  pack,
-  roster,
-  agents: graph,
-}: PromptInput): string {
+/** The guide plus the run's own text: what a spawn that does not add the guide itself should use. */
+export function renderOrchestratorPrompt(input: PromptInput): string {
+  const mode: DelegationMode = input.run.orchestrator.delegation ?? 'krama';
+  return [kramaGuide(orchestratorContext(mode, input.run.mode)), renderRunPrompt(input)].join(
+    '\n\n',
+  );
+}
+
+/** Only what is specific to this run: its request, inputs, methodology and the agents it can reach. The guide is separate. */
+export function renderRunPrompt({ run, pack, roster, agents: graph }: PromptInput): string {
   const mode: DelegationMode = run.orchestrator.delegation ?? 'krama';
   const m = pack.methodology;
   const t = pack.ui.terminology ?? {};
@@ -127,7 +64,6 @@ export function renderOrchestratorPrompt({
       );
 
   return [
-    corePrompt(mode),
     `## This ${unit.toLowerCase()}: ${run.title}`,
     m ? `Methodology: **${m.name}**${m.description ? ` — ${m.description}` : ''}` : '',
     run.input.text ? `### Request\n\n${run.input.text}` : '',
@@ -147,6 +83,44 @@ export function renderOrchestratorPrompt({
       : `### Agents you can delegate to\n\nOnly these roles exist for this ${unit.toLowerCase()}. Call \`query_agents\` for details.\n\n${list(agents)}`,
     m?.guidance ? `## Methodology guidance\n\n${m.guidance.trim()}` : '',
   ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+const span = (ms: number): string => {
+  const min = Math.round(Math.max(0, ms) / 60_000);
+  if (min < 1) return 'under a minute';
+  const d = Math.floor(min / 1440);
+  const h = Math.floor((min % 1440) / 60);
+  const m = min % 60;
+  return [d ? `${d} d` : '', h ? `${h} h` : '', m && !d ? `${m} min` : '']
+    .filter(Boolean)
+    .join(' ');
+};
+
+/** What a run's wake-up carries: the note it left itself and how long it slept. */
+export interface WakeInfo {
+  note?: string | undefined;
+  sleptMs?: number | undefined;
+  /** `timer` (or `due`) is the planned wake-up; anything else is someone cutting the sleep short. */
+  reason?: string | undefined;
+}
+
+/** The message that tells a sleeping orchestrator it is awake. After a restart it also says the run was resumed, since it remembers nothing. */
+export function wakeMessage(w: WakeInfo, opts: { restarted?: boolean } = {}): string {
+  const planned = w.reason === undefined || w.reason === 'timer' || w.reason === 'due';
+  const slept = w.sleptMs === undefined ? '' : ` after ${span(w.sleptMs)}`;
+  const head = planned
+    ? `You are waking${slept} as planned.`
+    : w.reason === 'resumed by a person'
+      ? `A person resumed the run early; you woke${slept}, before the time you set.`
+      : `You were woken early${slept} (${w.reason}).`;
+  const note = w.note
+    ? `Your note to yourself when you went to sleep:\n\n${w.note}`
+    : 'You left no note; call get_run to see where things stand.';
+  const tail =
+    'Call get_run, then carry on from the note. Do not sleep again for the same wait unless it is still not ready.';
+  return [opts.restarted ? firstMessage('resume') : '', head, note, tail]
     .filter(Boolean)
     .join('\n\n');
 }

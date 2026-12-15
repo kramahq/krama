@@ -13,7 +13,9 @@ export type RunTrigger =
   | 'fail'
   | 'stop'
   | 'interrupt'
-  | 'recover';
+  | 'recover'
+  | 'sleep'
+  | 'wake';
 
 type Table = Record<RunStatus, Partial<Record<RunTrigger, RunStatus>>>;
 
@@ -29,6 +31,7 @@ const TABLE: Table = {
   running: {
     pause: 'paused',
     await_decision: 'awaiting_decision',
+    sleep: 'waiting',
     block: 'blocked',
     complete: 'completed',
     fail: 'failed',
@@ -43,6 +46,14 @@ const TABLE: Table = {
     fail: 'failed',
     stop: 'stopped',
     interrupt: 'interrupted',
+  },
+  // Asleep until a trigger fires `wake`. A person may `resume` it early; a restart does not disturb it.
+  waiting: {
+    wake: 'running',
+    resume: 'running',
+    pause: 'paused',
+    fail: 'failed',
+    stop: 'stopped',
   },
   blocked: {
     unblock: 'running',

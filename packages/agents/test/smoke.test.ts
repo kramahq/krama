@@ -74,6 +74,9 @@ describe.skipIf(!enabled)(`smoke: ${backend}`, () => {
       events.push(e);
 
     const last = events.filter((e) => e.kind === 'state').at(-1);
+    // A failed run says why (the agent's own text, code and whether a retry may help); print it before the check hides it.
+    if (last?.kind === 'state' && last.state !== 'completed')
+      console.log(`[smoke] ${backend}: ended ${JSON.stringify(last)}`);
     expect(last).toMatchObject({ state: 'completed' });
     const answer = events
       .filter((e) => e.kind === 'artifact')

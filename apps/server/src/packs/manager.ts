@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { remoteAllowed, type LockEntry, type SourceRef, type Sources } from '@kramahq/git';
 import {
   diffLoads,
@@ -98,6 +99,14 @@ export interface PackManagerOptions {
 
 const REGISTRY = 'registry.json';
 
+/** Each agent's wrapper config with its file paths made absolute, by agent id. */
+const agentConfigs = (load: PackLoad): Record<string, Record<string, unknown>> =>
+  Object.fromEntries(
+    Object.values(load.agents).flatMap((r) =>
+      r.config ? [[r.id, r.dir ? withAbsolutePaths(r.config, r.dir) : r.config]] : [],
+    ),
+  );
+
 const normSrc = (s: PackSource) => ({
   url: s.url,
   ref: s.ref?.trim() || 'HEAD',
@@ -116,6 +125,8 @@ export class PackManager implements PackRepository {
   private readonly loaded = new Map<string, Pack>();
   /** Each loaded version's agent configs, by `pack@sha`, for the runtime (`agentFiles`). */
   private readonly files = new Map<string, Record<string, Record<string, unknown>>>();
+  /** Packs read from a directory the operator named at start-up (`--pack`), by id; they ship with no commit. */
+  private readonly local = new Map<string, { pack: Pack; dir: string }>();
   private readonly now: () => Date;
 
   private constructor(private readonly o: PackManagerOptions) {
@@ -144,6 +155,72 @@ export class PackManager implements PackRepository {
     await rename(tmp, file);
   }
 
+  /** Packs that are not installed from git: the ones built into this server and the ones named at start-up. */
+  private bundled(): Pack[] {
+    return [...(this.o.builtin ?? []), ...[...this.local.values()].map((l) => l.pack)];
+  }
+
+  /**
+   * Reads a pack from a directory and makes it available, exactly as an installed one is read and checked (same loader,
+   * same backend and policy checks). It is not copied or pinned: the directory is the pack, and a change to it shows after a
+   * restart. Throws `PackError` with the loader's issues when the pack is not valid.
+   */
+  async addLocal(dir: string): Promise<Pack> {
+    const root = resolve(dir);
+    const load = await loadPackDir(root, this.loadEnv('locked'));
+    if (!load.ok || !load.file) {
+      const errors = load.issues.filter((i) => i.severity === 'error');
+      throw new PackError(
+        'invalid',
+        `${root}: ${errors.map((i) => i.message).join('; ') || 'the pack did not load'}`,
+        errors.map((i) => ({ severity: 'error' as const, message: i.message, path: i.path })),
+      );
+    }
+    if (!engineCompatible(load.file.engine, this.o.engineVersion))
+      throw new PackError(
+        'engine_incompatible',
+        `${root}: this pack needs Krama ${load.file.engine}; this is ${this.o.engineVersion}`,
+      );
+    const pack = toPack(load, {
+      source: { url: pathToFileURL(root).href, ref: 'local', sha: load.digest ?? 'local' },
+      trust: 'trusted', // the operator named this directory themselves
+      status: 'installed',
+      installedAt: this.now().toISOString(),
+      permissions: await permissionSurface(load, this.o.backends),
+      engineVersion: this.o.engineVersion,
+    });
+    if (this.entries.has(pack.id) || this.bundled().some((p) => p.id === pack.id))
+      throw new PackError('conflict', `${root}: a pack called ${pack.id} is already available`);
+    this.files.set(`${pack.id}@${pack.source.sha}`, agentConfigs(load));
+    this.local.set(pack.id, { pack, dir: root });
+    return pack;
+  }
+
+  /** Installed packs that no longer load (a missing checkout, a backend that is gone), for the start-up report. */
+  async problems(): Promise<{ id: string; message: string }[]> {
+    const out: { id: string; message: string }[] = [];
+    for (const e of this.entries.values()) {
+      try {
+        const { load } = await this.loadInstalled(e);
+        if (!load.ok)
+          out.push({
+            id: e.id,
+            message:
+              load.issues
+                .filter((i) => i.severity === 'error')
+                .map((i) => i.message)
+                .join('; ') || 'the pack did not load',
+          });
+      } catch (err) {
+        out.push({
+          id: e.id,
+          message: err instanceof Error ? err.message : 'the pack did not load',
+        });
+      }
+    }
+    return out;
+  }
+
   // ---- reading ------------------------------------------------------------------------------------------------------
 
   async list(): Promise<Pack[]> {
@@ -152,12 +229,12 @@ export class PackManager implements PackRepository {
       const p = await this.packOf(e).catch(() => undefined);
       if (p) installed.push(p);
     }
-    return [...(this.o.builtin ?? []), ...installed];
+    return [...this.bundled(), ...installed];
   }
 
   /** With a `sha`, the version pinned at that commit (a run keeps the one it started with); without, the current one. */
   async get(id: string, sha?: string): Promise<Pack | undefined> {
-    const builtin = this.o.builtin?.find((p) => p.id === id);
+    const builtin = this.bundled().find((p) => p.id === id);
     if (builtin) return builtin;
     const e = this.entries.get(id);
     if (!e) return undefined;
@@ -186,13 +263,15 @@ export class PackManager implements PackRepository {
 
   /** The directory an installed pack is checked out in (read-only), for browsing its files. */
   async rootOf(id: string): Promise<string> {
+    const local = this.local.get(id);
+    if (local) return local.dir;
     if (this.o.builtin?.some((p) => p.id === id))
       throw new PackError('not_found', `${id} ships with Krama and has no files to browse`);
     return (await this.loadInstalled(this.entry(id))).dir;
   }
 
   async manifest(id: string): Promise<unknown> {
-    const builtin = this.o.builtin?.find((p) => p.id === id);
+    const builtin = this.bundled().find((p) => p.id === id);
     if (builtin) return builtin;
     const e = this.entry(id);
     const { load } = await this.loadInstalled(e);
@@ -237,14 +316,7 @@ export class PackManager implements PackRepository {
     const hit = this.loaded.get(key);
     if (hit) return hit;
     const { load } = await this.loadInstalled(e, v);
-    this.files.set(
-      `${e.id}@${v.sha}`,
-      Object.fromEntries(
-        Object.values(load.agents).flatMap((r) =>
-          r.config ? [[r.id, r.dir ? withAbsolutePaths(r.config, r.dir) : r.config]] : [],
-        ),
-      ),
-    );
+    this.files.set(`${e.id}@${v.sha}`, agentConfigs(load));
     const pack = toPack(load, {
       source: { ...v.source, sha: v.sha },
       trust: e.trust,
@@ -434,7 +506,7 @@ export class PackManager implements PackRepository {
     actor: ActorRef,
   ): Promise<Pack> {
     const held = this.take(req.previewId, req.manifestDigest, 'install');
-    if (this.entries.has(held.packId) || this.o.builtin?.some((p) => p.id === held.packId))
+    if (this.entries.has(held.packId) || this.bundled().some((p) => p.id === held.packId))
       throw new PackError(
         'conflict',
         `A pack called ${held.packId} is already installed; update it instead`,

@@ -1,7 +1,14 @@
 import type { BackendDescriptor, Pack, PackAgent } from '@kramahq/contract';
 import { StaticSecretResolver } from '@kramahq/engine/testing';
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderAgentsSection, resolveGraphBackends } from '../src/index.js';
+import { GUIDE_HEADER, renderAgentsSection, resolveGraphBackends } from '../src/index.js';
+
+/** Every agent Krama starts carries the guide, once. */
+const expectGuideOnce = (specs: readonly { systemPrompt?: string }[]) => {
+  expect(specs.length).toBeGreaterThan(0);
+  for (const x of specs)
+    expect((x.systemPrompt ?? '').split(GUIDE_HEADER), x.systemPrompt).toHaveLength(2);
+};
 import { def, pack } from './rig.js';
 import {
   call,
@@ -168,7 +175,8 @@ describe('a run over an agent graph (native delegation)', () => {
     const reviewer = s.p.agents.spawned.find((x) => x.definition.id === 'reviewer')!;
     // The agent's own config is passed through untouched; its prompt gets the section appended.
     expect(reviewer.baseConfig).toEqual({ json: catalogue().reviewer!.config });
-    expect(reviewer.systemPrompt).toBe(
+    // The hints are in the guide now, after its other sections.
+    expect(reviewer.systemPrompt).toContain(
       '## Agents you can call\n- researcher: Looks things up. When to use: verify facts.',
     );
     expect(reviewer.definition.backend.wrapper).toBe('a2a-claude');
@@ -182,13 +190,17 @@ describe('a run over an agent graph (native delegation)', () => {
     expect(planner.systemPrompt).toContain('Internal policy questions');
     expect(planner.systemPrompt).not.toContain('delegate_to_agent');
     expect(planner.systemPrompt).not.toContain('stray');
+    expectGuideOnce(s.p.agents.spawned);
+    // The planner has Krama's tools and the guide lists them; a worker has none and gets no list.
+    expect(planner.systemPrompt).toContain('## Tools');
+    expect(reviewer.systemPrompt).not.toContain('## Tools');
     expect(planner.mcp).toMatchObject({ krama: { type: 'http' } });
     expect(planner.env?.KRAMA_MCP_TOKEN).toBeTruthy();
 
     // A definition-sourced agent keeps its persona and gets the hint section after it.
     const author = s.p.agents.spawned.find((x) => x.definition.id === 'author/default')!;
     expect(author.baseConfig).toBeUndefined();
-    expect(author.systemPrompt).toBe(
+    expect(author.systemPrompt).toContain(
       '## Agents you can call\n- vendor: A vendor research service. When to use: Market data we do not have.',
     );
   });
@@ -260,6 +272,8 @@ describe('where agents report their activity', () => {
       agent: 'researcher',
       role: 'researcher',
       backend: 'a2a-codex',
+      // Who can call it, so its events can be tied to the caller even if the wrapper does not say.
+      parents: expect.arrayContaining(['planner']),
     });
     // Every worker has its own token; the orchestrator, which Krama calls itself, has none.
     const tokens = spawned
@@ -267,6 +281,11 @@ describe('where agents report their activity', () => {
       .map((x) => sink(x)!.httpHeaders.Authorization);
     expect(new Set(tokens).size).toBe(3);
     expect(sink(spawned.find((x) => x.definition.id === 'planner')!)).toBeUndefined();
+    // An agent that calls others is told its own name, for the bridge to stamp on its calls; one that calls nobody is not.
+    const envOf = (id: string) => spawned.find((x) => x.definition.id === id)!.env;
+    expect(envOf('planner')).toMatchObject({ A2A_MCP_PARENT_AGENT_ID: 'planner' });
+    expect(envOf('reviewer')).toMatchObject({ A2A_MCP_PARENT_AGENT_ID: 'reviewer' });
+    expect(envOf('researcher')?.A2A_MCP_PARENT_AGENT_ID).toBeUndefined();
     // The sink keeps the subAgents the same spec carries.
     expect(researcher.overrides).not.toHaveProperty('subAgents');
     expect(spawned.find((x) => x.definition.id === 'reviewer')!.overrides).toHaveProperty(
@@ -629,6 +648,7 @@ describe('an agents-only pack completes in both delegation modes (M4.9)', () => 
     expect(orch.systemPrompt).toContain('**researcher**');
     expect(orch.systemPrompt).not.toContain('Methodology:');
     expect(orch.systemPrompt).toContain('set_plan');
+    expectGuideOnce(s.p.agents.spawned);
     expect(s.errors).toEqual([]);
   });
 

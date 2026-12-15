@@ -9,6 +9,7 @@ export const PROBLEM_TYPE_BASE = 'https://kramahq.dev/problems/';
 /** Codes this server raises beyond the contract's table (still RFC 7807 `Problem`s with a stable `code`). */
 const EXTRA_CODES = {
   not_implemented: 501,
+  bad_request: 400,
   payload_too_large: 413,
   precondition_required: 428,
   internal: 500,
@@ -29,6 +30,7 @@ const TITLES: Record<string, string> = {
   rate_limited: 'Too many requests',
   gone: 'Gone',
   not_implemented: 'Not implemented',
+  bad_request: 'Bad request',
   payload_too_large: 'Payload too large',
   internal: 'Internal error',
 };
