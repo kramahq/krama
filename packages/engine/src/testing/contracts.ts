@@ -1,4 +1,4 @@
-import type { Decision, Run } from '@kramahq/contract';
+import type { Decision, Run, Schedule } from '@kramahq/contract';
 import { openDecision } from '../domain/decision.js';
 import {
   CursorGoneError,
@@ -52,6 +52,19 @@ export const sampleRun = (id: string, over: Partial<Run> = {}): RunRecord => ({
     ...over,
   },
   loops: {},
+});
+
+export const sampleSchedule = (id: string, over: Partial<Schedule> = {}): Schedule => ({
+  id: id as Schedule['id'],
+  name: `Schedule ${id}`,
+  pack: { id: 'pack_a' as Schedule['pack']['id'], pin: 'latest' },
+  trigger: { type: 'interval', everySeconds: 3600 },
+  input: {},
+  policies: { overlap: 'skip', missedFire: 'drop', maxConcurrent: 1 },
+  budget: { perRun: { amount: 5, currency: 'USD' } },
+  status: 'active',
+  links: {},
+  ...over,
 });
 
 const sampleDecision = (id: string, runId: string, over: Partial<Decision> = {}) =>
@@ -273,6 +286,304 @@ export function storeContract(h: Harness, make: () => Store | Promise<Store>): v
         expect(await s.artifacts.listByRun('run_1', { type: 'doc' })).toHaveLength(1);
         expect((await s.artifacts.findSuperseding('art_1'))?.id).toBe('art_2');
         expect(await s.artifacts.findSuperseding('art_2')).toBeUndefined();
+      });
+    });
+
+    describe('jobs', () => {
+      const t0 = new Date('2026-10-03T09:00:00.000Z');
+      const iso = (ms: number) => new Date(t0.getTime() + ms).toISOString();
+      const job = (s: Store, dueMs: number, over: object = {}) =>
+        s.jobs!.enqueue({ kind: 'k', dueAt: iso(dueMs), payload: { n: dueMs }, ...over });
+
+      it('enqueues a pending job and reads it back', async () => {
+        const s = await make();
+        const j = await s.jobs!.enqueue({
+          kind: 'schedule.fire',
+          dueAt: iso(0),
+          payload: { scheduleId: 'sch_1', fireAt: iso(0) },
+          owner: 'schedule:sch_1',
+        });
+        expect(j.id.startsWith('job_')).toBe(true);
+        expect(j).toMatchObject({
+          kind: 'schedule.fire',
+          status: 'pending',
+          attempts: 0,
+          owner: 'schedule:sch_1',
+          dueAt: iso(0),
+          payload: { scheduleId: 'sch_1', fireAt: iso(0) },
+        });
+        expect(j.leaseUntil).toBeUndefined();
+        expect(j.lastError).toBeUndefined();
+        expect(j.createdAt).toBeDefined();
+        expect(await s.jobs!.get(j.id)).toEqual(j);
+        expect(await s.jobs!.get('job_nope')).toBeUndefined();
+      });
+      it('returns the job holding a dedupe key, and allows a new one once it is final', async () => {
+        const s = await make();
+        const a = await job(s, 0, { dedupeKey: 'k1' });
+        const b = await job(s, 5, { dedupeKey: 'k1' });
+        expect(b.id).toBe(a.id);
+        expect((await s.jobs!.list()).items).toHaveLength(1);
+        await s.jobs!.claimDue(t0, 10, 1000); // claimed is not final: still held
+        expect((await job(s, 5, { dedupeKey: 'k1' })).id).toBe(a.id);
+        await s.jobs!.complete(a.id);
+        const c = await job(s, 5, { dedupeKey: 'k1' });
+        expect(c.id === a.id).toBe(false);
+        expect(c.status).toBe('pending');
+        await s.jobs!.cancel(c.id);
+        expect((await job(s, 5, { dedupeKey: 'k1' })).id === c.id).toBe(false);
+        // Other keys, and jobs without one, are unaffected.
+        expect((await job(s, 0, { dedupeKey: 'k2' })).id === a.id).toBe(false);
+        expect((await job(s, 0)).id === (await job(s, 0)).id).toBe(false);
+      });
+      it('claims only due pending jobs, oldest first, up to the limit', async () => {
+        const s = await make();
+        const late = await job(s, 5000);
+        const c = await job(s, 300);
+        const a = await job(s, 100);
+        const b = await job(s, 200);
+        const claimed = await s.jobs!.claimDue(new Date(iso(1000)), 2, 60_000);
+        expect(claimed.map((j) => j.id)).toEqual([a.id, b.id]);
+        expect(claimed[0]).toMatchObject({
+          status: 'claimed',
+          attempts: 1,
+          leaseUntil: iso(1000 + 60_000),
+        });
+        expect((await s.jobs!.get(a.id))?.status).toBe('claimed');
+        expect((await s.jobs!.get(c.id))?.status).toBe('pending');
+        const rest = await s.jobs!.claimDue(new Date(iso(1000)), 10, 60_000);
+        expect(rest.map((j) => j.id)).toEqual([c.id]); // `late` is not due; a, b are claimed
+        expect((await s.jobs!.get(late.id))?.status).toBe('pending');
+        expect(await s.jobs!.claimDue(new Date(iso(1000)), 0, 60_000)).toHaveLength(0);
+      });
+      it('treats a job due exactly now as due', async () => {
+        const s = await make();
+        await job(s, 0);
+        expect(await s.jobs!.claimDue(new Date(iso(-1)), 5, 1000)).toHaveLength(0);
+        expect(await s.jobs!.claimDue(t0, 5, 1000)).toHaveLength(1);
+      });
+      it('hands a claimed job out again only after its lease lapses, with attempts + 1', async () => {
+        const s = await make();
+        const j = await job(s, 0);
+        expect(await s.jobs!.claimDue(t0, 5, 1000)).toHaveLength(1);
+        expect(await s.jobs!.claimDue(new Date(iso(999)), 5, 1000)).toHaveLength(0);
+        const again = await s.jobs!.claimDue(new Date(iso(1000)), 5, 2000);
+        expect(again.map((x) => x.id)).toEqual([j.id]);
+        expect(again[0]).toMatchObject({ status: 'claimed', attempts: 2, leaseUntil: iso(3000) });
+      });
+      it('completes a claimed job and never hands it out again', async () => {
+        const s = await make();
+        const j = await job(s, 0);
+        await s.jobs!.complete(j.id); // not claimed yet: nothing happens
+        expect((await s.jobs!.get(j.id))?.status).toBe('pending');
+        await s.jobs!.claimDue(t0, 5, 1000);
+        await s.jobs!.complete(j.id);
+        expect((await s.jobs!.get(j.id))?.status).toBe('done');
+        expect(await s.jobs!.claimDue(new Date(iso(100_000)), 5, 1000)).toHaveLength(0);
+      });
+      it('fails a job for good, or puts it back as pending with a new due time', async () => {
+        const s = await make();
+        const a = await job(s, 0);
+        const b = await job(s, 0);
+        await s.jobs!.claimDue(t0, 5, 1000);
+        await s.jobs!.fail(a.id, 'boom');
+        expect(await s.jobs!.get(a.id)).toMatchObject({ status: 'failed', lastError: 'boom' });
+        expect(await s.jobs!.claimDue(new Date(iso(100_000)), 5, 1000)).toHaveLength(1); // only b's lease lapsed
+        await s.jobs!.fail(b.id, 'later', iso(50_000));
+        const got = await s.jobs!.get(b.id);
+        expect(got).toMatchObject({
+          status: 'pending',
+          dueAt: iso(50_000),
+          lastError: 'later',
+          attempts: 2,
+        });
+        expect(got?.leaseUntil).toBeUndefined();
+        expect(await s.jobs!.claimDue(new Date(iso(49_999)), 5, 1000)).toHaveLength(0);
+        const retry = await s.jobs!.claimDue(new Date(iso(50_000)), 5, 1000);
+        expect(retry[0]).toMatchObject({ id: b.id, attempts: 3 });
+      });
+      it('cancels only jobs that are not final, and says whether it changed anything', async () => {
+        const s = await make();
+        const a = await job(s, 0);
+        const b = await job(s, 0);
+        expect(await s.jobs!.cancel(a.id)).toBe(true);
+        expect((await s.jobs!.get(a.id))?.status).toBe('canceled');
+        expect(await s.jobs!.cancel(a.id)).toBe(false);
+        expect(await s.jobs!.cancel('job_nope')).toBe(false);
+        await s.jobs!.claimDue(t0, 5, 1000);
+        expect(await s.jobs!.cancel(b.id)).toBe(true); // a claimed job can be canceled
+        const c = await job(s, 0);
+        await s.jobs!.claimDue(t0, 5, 1000);
+        await s.jobs!.complete(c.id);
+        expect(await s.jobs!.cancel(c.id)).toBe(false);
+        expect((await s.jobs!.get(c.id))?.status).toBe('done');
+        expect(await s.jobs!.claimDue(new Date(iso(100_000)), 5, 1000)).toHaveLength(0);
+      });
+      it('cancels every non-final job of an owner and counts them', async () => {
+        const s = await make();
+        const done = await job(s, 0, { owner: 'run:run_1' });
+        await s.jobs!.claimDue(t0, 1, 1000);
+        await s.jobs!.complete(done.id);
+        const a = await job(s, 1, { owner: 'run:run_1' });
+        const b = await job(s, 2, { owner: 'run:run_1' });
+        await s.jobs!.claimDue(new Date(iso(1)), 1, 1000); // a is claimed, b is pending
+        const other = await job(s, 3, { owner: 'run:run_2' });
+        const none = await job(s, 4);
+        expect(await s.jobs!.cancelByOwner('run:run_1')).toBe(2);
+        expect(await s.jobs!.cancelByOwner('run:run_1')).toBe(0);
+        expect((await s.jobs!.get(a.id))?.status).toBe('canceled');
+        expect((await s.jobs!.get(b.id))?.status).toBe('canceled');
+        expect((await s.jobs!.get(done.id))?.status).toBe('done');
+        expect((await s.jobs!.get(other.id))?.status).toBe('pending');
+        expect((await s.jobs!.get(none.id))?.status).toBe('pending');
+      });
+      it('lists with filters and pages', async () => {
+        const s = await make();
+        const a = await job(s, 100, { kind: 'run.wake', owner: 'run:run_1' });
+        const b = await job(s, 200, { kind: 'schedule.fire', owner: 'schedule:sch_1' });
+        const c = await job(s, 300, { kind: 'schedule.fire', owner: 'schedule:sch_1' });
+        await s.jobs!.claimDue(new Date(iso(100)), 1, 1000);
+        const ids = (p: { items: { id: string }[] }) => p.items.map((j) => j.id);
+        expect(ids(await s.jobs!.list())).toEqual([a.id, b.id, c.id]);
+        expect(ids(await s.jobs!.list({ owner: 'schedule:sch_1' }))).toEqual([b.id, c.id]);
+        expect(ids(await s.jobs!.list({ kind: 'run.wake' }))).toEqual([a.id]);
+        expect(ids(await s.jobs!.list({ status: ['claimed'] }))).toEqual([a.id]);
+        expect(ids(await s.jobs!.list({ status: ['pending', 'done'] }))).toEqual([b.id, c.id]);
+        expect(ids(await s.jobs!.list({ kind: 'schedule.fire', status: ['claimed'] }))).toEqual([]);
+        const p1 = await s.jobs!.list({ limit: 2 });
+        expect(ids(p1)).toEqual([a.id, b.id]);
+        expect(p1.nextCursor).toBeDefined();
+        const p2 = await s.jobs!.list({
+          limit: 2,
+          ...(p1.nextCursor ? { cursor: p1.nextCursor } : {}),
+        });
+        expect(ids(p2)).toEqual([c.id]);
+        expect(p2.nextCursor).toBeUndefined();
+      });
+      it('stores a time given in another ISO form as UTC with milliseconds, and refuses what is not a time', async () => {
+        const s = await make();
+        const j = await s.jobs!.enqueue({
+          kind: 'k',
+          dueAt: '2026-01-01T05:30:00+05:30',
+          payload: {},
+        });
+        expect(j.dueAt).toBe('2026-01-01T00:00:00.000Z');
+        expect(await s.jobs!.claimDue(new Date('2026-01-01T00:00:00.000Z'), 5, 1000)).toHaveLength(
+          1,
+        );
+        await expect(s.jobs!.enqueue({ kind: 'k', dueAt: 'soon', payload: {} })).rejects.toThrow(
+          RangeError,
+        );
+      });
+      it('never hands the same job to two concurrent claimers', async () => {
+        const s = await make();
+        for (let i = 0; i < 20; i++) await job(s, i);
+        const now = new Date(iso(1000));
+        const got = await Promise.all(
+          Array.from({ length: 4 }, () => s.jobs!.claimDue(now, 6, 60_000)),
+        );
+        const ids = got.flat().map((j) => j.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(ids).toHaveLength(20);
+        expect(got.every((g) => g.length <= 6)).toBe(true);
+      });
+      it('rolls back with the transaction', async () => {
+        const s = await make();
+        const keep = await job(s, 0, { dedupeKey: 'keep' });
+        await rejects(
+          h,
+          s.transaction(async (tx) => {
+            await job(tx, 0, { dedupeKey: 'gone' });
+            await tx.jobs!.cancel(keep.id);
+            await tx.jobs!.claimDue(t0, 5, 1000);
+            throw new Error('boom3');
+          }),
+          'boom3',
+        );
+        expect((await s.jobs!.list()).items.map((j) => j.id)).toEqual([keep.id]);
+        expect(await s.jobs!.get(keep.id)).toEqual(keep);
+        await s.transaction(async (tx) => {
+          await job(tx, 0, { dedupeKey: 'kept' });
+        });
+        expect((await s.jobs!.list()).items).toHaveLength(2);
+      });
+    });
+
+    describe('schedules', () => {
+      it('creates, reads back and versions', async () => {
+        const s = await make();
+        const v1 = await s.schedules!.put(sampleSchedule('sch_1'));
+        expect(v1.version).toBe(1);
+        expect((await s.schedules!.get('sch_1'))?.value.name).toBe('Schedule sch_1');
+        const v2 = await s.schedules!.put({ ...v1.value, name: 'Renamed' }, v1.version);
+        expect(v2.version).toBe(2);
+        expect((await s.schedules!.get('sch_1'))?.value.name).toBe('Renamed');
+        expect(await s.schedules!.get('sch_nope')).toBeUndefined();
+      });
+      it('rejects creating twice and stale versions (optimistic concurrency)', async () => {
+        const s = await make();
+        const v1 = await s.schedules!.put(sampleSchedule('sch_1'));
+        await rejects(h, s.schedules!.put(sampleSchedule('sch_1')), VersionConflictError);
+        await rejects(h, s.schedules!.put(sampleSchedule('sch_2'), 1), VersionConflictError);
+        await s.schedules!.put(v1.value, v1.version);
+        await rejects(h, s.schedules!.put(v1.value, v1.version), VersionConflictError);
+      });
+      it('does not alias stored data', async () => {
+        const s = await make();
+        const v = await s.schedules!.put(sampleSchedule('sch_1'));
+        v.value.name = 'mutated';
+        expect((await s.schedules!.get('sch_1'))?.value.name).toBe('Schedule sch_1');
+      });
+      it('filters by status, project and pack, and pages', async () => {
+        const s = await make();
+        await s.schedules!.put(sampleSchedule('sch_1'));
+        await s.schedules!.put(
+          sampleSchedule('sch_2', { status: 'paused', projectId: 'proj_a' as never }),
+        );
+        await s.schedules!.put(
+          sampleSchedule('sch_3', { pack: { id: 'pack_b' as never, pin: 'latest' } }),
+        );
+        const ids = (p: { items: { value: Schedule }[] }) => p.items.map((i) => i.value.id);
+        expect(ids(await s.schedules!.list())).toEqual(['sch_1', 'sch_2', 'sch_3']);
+        expect(ids(await s.schedules!.list({ status: ['paused'] }))).toEqual(['sch_2']);
+        expect(ids(await s.schedules!.list({ status: ['active', 'paused'] }))).toHaveLength(3);
+        expect(ids(await s.schedules!.list({ projectId: 'proj_a' }))).toEqual(['sch_2']);
+        expect(ids(await s.schedules!.list({ packId: 'pack_b' }))).toEqual(['sch_3']);
+        expect(ids(await s.schedules!.list({ packId: 'pack_a', status: ['active'] }))).toEqual([
+          'sch_1',
+        ]);
+        const p1 = await s.schedules!.list({ limit: 2 });
+        expect(ids(p1)).toEqual(['sch_1', 'sch_2']);
+        expect(p1.nextCursor).toBeDefined();
+        const p2 = await s.schedules!.list({
+          limit: 2,
+          ...(p1.nextCursor ? { cursor: p1.nextCursor } : {}),
+        });
+        expect(ids(p2)).toEqual(['sch_3']);
+      });
+      it('deletes and says whether anything was there', async () => {
+        const s = await make();
+        await s.schedules!.put(sampleSchedule('sch_1'));
+        expect(await s.schedules!.delete('sch_1')).toBe(true);
+        expect(await s.schedules!.get('sch_1')).toBeUndefined();
+        expect(await s.schedules!.delete('sch_1')).toBe(false);
+        const again = await s.schedules!.put(sampleSchedule('sch_1')); // a deleted id can be created again
+        expect(again.version).toBe(1);
+      });
+      it('rolls back with the transaction', async () => {
+        const s = await make();
+        await s.schedules!.put(sampleSchedule('sch_keep'));
+        await rejects(
+          h,
+          s.transaction(async (tx) => {
+            await tx.schedules!.put(sampleSchedule('sch_new'));
+            await tx.schedules!.delete('sch_keep');
+            throw new Error('boom4');
+          }),
+          'boom4',
+        );
+        expect(await s.schedules!.get('sch_new')).toBeUndefined();
+        expect(await s.schedules!.get('sch_keep')).toBeDefined();
       });
     });
 

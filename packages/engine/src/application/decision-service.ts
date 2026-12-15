@@ -10,8 +10,8 @@ import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
 import { assertCanAdvance } from '../domain/invariants.js';
 import { transitionPhase } from '../domain/phase-machine.js';
-import { transitionRun } from '../domain/run-machine.js';
-import type { RunRecord, Store } from '../ports/index.js';
+import { isTerminalRun, transitionRun } from '../domain/run-machine.js';
+import { jobTime, type Job, type RunRecord, type Store } from '../ports/index.js';
 import {
   audit,
   auditActorOf,
@@ -19,6 +19,8 @@ import {
   nowIso,
   phaseEvent,
   publish,
+  releaseRunJobs,
+  retryLater,
   runEvent,
   transcribe,
   type Ctx,
@@ -53,6 +55,15 @@ export class DecisionService {
         events.push(runEvent(rec.run, 'run.updated'));
       }
       await tx.decisions.put(record);
+      // The deadline is a timer: the loop expires the decision when it is due, without anyone having to sweep.
+      if (record.decision.deadline && tx.jobs)
+        await tx.jobs.enqueue({
+          kind: 'decision.expire',
+          dueAt: jobTime(record.decision.deadline),
+          payload: { decisionId: record.decision.id },
+          ...(runId ? { owner: `run:${runId}` } : {}),
+          dedupeKey: `decision.expire:${record.decision.id}`,
+        });
       events.unshift({
         type: 'decision.requested',
         subject: { type: 'decision', id: record.decision.id },
@@ -159,22 +170,48 @@ export class DecisionService {
     for (const { value } of items) {
       const d = value.decision;
       if (!d.deadline || d.deadline > now) continue;
-      const auto =
-        d.onTimeout === 'auto_approve'
-          ? d.options.find((o) => value.effects[o.id] === 'advance')
-          : d.onTimeout === 'auto_reject'
-            ? d.options.find((o) => value.effects[o.id] === 'halt')
-            : undefined;
-      if (auto)
-        await this.resolve(
-          d.id,
-          { optionId: auto.id },
-          { type: 'system', id: 'timeout', name: 'Timeout' },
-        );
-      else await this.expire(d.id);
+      await this.timeOut(value);
       done.push(d.id);
     }
     return done;
+  }
+
+  /** What a decision does when its deadline passes: the automatic answer its `onTimeout` names, or expiry. */
+  private async timeOut(value: DecisionRecord): Promise<void> {
+    const d = value.decision;
+    const auto =
+      d.onTimeout === 'auto_approve'
+        ? d.options.find((o) => value.effects[o.id] === 'advance')
+        : d.onTimeout === 'auto_reject'
+          ? d.options.find((o) => value.effects[o.id] === 'halt')
+          : undefined;
+    if (auto)
+      await this.resolve(
+        d.id,
+        { optionId: auto.id },
+        { type: 'system', id: 'timeout', name: 'Timeout' },
+      );
+    else await this.expire(d.id);
+  }
+
+  /**
+   * Job handler for `decision.expire`. Safe to repeat: a decision that is already settled (or gone) is left alone, and
+   * one that someone answers while this runs is not an error.
+   */
+  async handleExpireJob(job: Job): Promise<void> {
+    const decisionId = job.payload.decisionId;
+    if (typeof decisionId !== 'string') throw new Error('decision.expire job has no decisionId');
+    const cur = await this.c.p.store.decisions.get(decisionId);
+    if (!cur || cur.value.decision.status !== 'pending') return;
+    const deadline = cur.value.decision.deadline;
+    if (deadline && deadline > nowIso(this.c))
+      throw retryLater('The decision is not due yet', new Date(deadline));
+    try {
+      await this.timeOut(cur.value);
+    } catch (e) {
+      if (e instanceof DomainError && e.code === 'decision_resolved') return;
+      throw e;
+    }
   }
 
   async expire(decisionId: string): Promise<Decision> {
@@ -216,6 +253,28 @@ export class DecisionService {
     });
     await publish(c, out.events);
     return out.d;
+  }
+
+  /**
+   * After a decision expired that nobody is blocked on any more (an agent prompt that was declined for lack of an
+   * answer): takes the run out of the `blocked` state the expiry put it in. Leaves it alone if anything else changed it.
+   */
+  async resumeAfterExpiry(decisionId: string): Promise<void> {
+    const { c } = this;
+    const events = await c.p.store.transaction(async (tx) => {
+      const d = (await tx.decisions.get(decisionId))?.value.decision;
+      if (!d?.runId || d.status !== 'expired') return [];
+      const cur = await tx.runs.get(d.runId);
+      if (!cur || cur.value.run.status !== 'blocked') return [];
+      if (cur.value.run.statusReason !== `Decision expired: ${d.title}`) return [];
+      const rec: RunRecord = structuredClone(cur.value);
+      rec.run.status = transitionRun(rec.run.status, 'unblock');
+      delete rec.run.statusReason;
+      rec.run.updatedAt = nowIso(c);
+      await tx.runs.put(rec, cur.version);
+      return [runEvent(rec.run, 'run.updated')];
+    });
+    await publish(c, events);
   }
 
   // ---- effects -------------------------------------------------------------
@@ -429,6 +488,7 @@ export class DecisionService {
 
     run.updatedAt = now;
     await tx.runs.put(r, cur.version);
+    if (isTerminalRun(run.status)) await releaseRunJobs(tx, run.id);
     events.push(runEvent(run, 'run.updated'));
     return events;
   }

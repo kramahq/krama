@@ -3,8 +3,8 @@ import { addSpend, aggregateUsage } from '../domain/cost.js';
 import type { DomainEvent } from '../domain/events.js';
 import { budgetAction } from '../domain/invariants.js';
 import { openDecision } from '../domain/decision.js';
-import { transitionRun } from '../domain/run-machine.js';
-import { SYSTEM, loadRun, nowIso, publish, runEvent, type Ctx } from './context.js';
+import { isTerminalRun, transitionRun } from '../domain/run-machine.js';
+import { SYSTEM, loadRun, nowIso, publish, releaseRunJobs, runEvent, type Ctx } from './context.js';
 
 export interface UsageReport {
   runId: string;
@@ -164,6 +164,7 @@ export class BudgetService {
         }
       }
       await tx.runs.put(rec, cur.version);
+      if (isTerminalRun(run.status)) await releaseRunJobs(tx, run.id);
       return events;
     });
     await publish(c, events, actor);

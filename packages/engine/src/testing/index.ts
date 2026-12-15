@@ -3,3 +3,4 @@ export * from './contracts.js';
 export * from './demo-pack.js';
 export * from './audit-fakes.js';
 export * from './audit-contract.js';
+export * from './fire-times.js';

@@ -7,12 +7,15 @@ import type {
   Pack,
   Project,
   Run,
+  Schedule,
   Step,
   AuditEntry,
 } from '@kramahq/contract';
 import type { DecisionRecord } from '../domain/decision.js';
 import { InMemoryAuditBlobs, InMemoryAuditLedger } from './audit-fakes.js';
+import { FakeFireTimes } from './fire-times.js';
 import {
+  jobTime,
   CursorGoneError,
   VersionConflictError,
   type AgentFilter,
@@ -34,7 +37,11 @@ import {
   type EventLog,
   type EventReadOptions,
   type GatewayEvent,
+  type InteractionAnswer,
   type IdGenerator,
+  type Job,
+  type JobDraft,
+  type JobQueue,
   type ListOptions,
   type MemoryQuery,
   type MemoryStore,
@@ -48,6 +55,8 @@ import {
   type RunQuery,
   type RunRecord,
   type RunRepository,
+  type ScheduleQuery,
+  type ScheduleRepository,
   type SecretResolver,
   type SendMessage,
   type Store,
@@ -95,6 +104,9 @@ class VersionedMap<T extends { id: string }> {
     const next = { value: structuredClone(value), version: (cur?.version ?? 0) + 1 };
     this.m.set(value.id, next);
     return { value: structuredClone(next.value), version: next.version };
+  }
+  delete(id: string): boolean {
+    return this.m.delete(id);
   }
   all(): Versioned<T>[] {
     return [...this.m.values()].map((v) => ({
@@ -291,6 +303,133 @@ class MemUsage implements UsageLedger {
   }
 }
 
+class MemSchedules implements ScheduleRepository {
+  readonly map = new VersionedMap<Schedule>();
+  async get(id: string) {
+    return this.map.get(id);
+  }
+  async put(s: Schedule, expected?: number) {
+    return this.map.put(s, expected);
+  }
+  async list(q: ScheduleQuery = {}) {
+    const rows = this.map
+      .all()
+      .filter(
+        ({ value: s }) =>
+          (!q.status || q.status.includes(s.status)) &&
+          (!q.projectId || s.projectId === q.projectId) &&
+          (!q.packId || s.pack.id === q.packId),
+      )
+      .sort((a, b) => (a.value.id < b.value.id ? -1 : a.value.id > b.value.id ? 1 : 0));
+    return paginate(rows, q);
+  }
+  async delete(id: string) {
+    return this.map.delete(id);
+  }
+}
+
+const isFinal = (j: Job) => j.status === 'done' || j.status === 'failed' || j.status === 'canceled';
+
+/** Single-threaded, so every method here is atomic the way the real queue's single statements are. */
+class MemJobs implements JobQueue {
+  private m = new Map<string, Job>();
+  private n = 0;
+  constructor(private readonly clock: Clock) {}
+  snapshot() {
+    return new Map([...this.m].map(([k, v]) => [k, structuredClone(v)]));
+  }
+  restore(s: Map<string, Job>) {
+    this.m = new Map(s);
+  }
+  async enqueue(d: JobDraft) {
+    if (d.dedupeKey !== undefined) {
+      const held = [...this.m.values()].find((j) => j.dedupeKey === d.dedupeKey && !isFinal(j));
+      if (held) return structuredClone(held);
+    }
+    const job: Job = {
+      id: `job_${String(++this.n).padStart(6, '0')}`,
+      kind: d.kind,
+      dueAt: jobTime(d.dueAt),
+      payload: structuredClone(d.payload),
+      status: 'pending',
+      ...(d.owner !== undefined ? { owner: d.owner } : {}),
+      ...(d.dedupeKey !== undefined ? { dedupeKey: d.dedupeKey } : {}),
+      attempts: 0,
+      createdAt: this.clock.now().toISOString(),
+    };
+    this.m.set(job.id, job);
+    return structuredClone(job);
+  }
+  async claimDue(now: Date, limit: number, leaseMs: number) {
+    const t = now.toISOString();
+    const due = [...this.m.values()]
+      .filter(
+        (j) =>
+          (j.status === 'pending' && j.dueAt <= t) ||
+          (j.status === 'claimed' && j.leaseUntil !== undefined && j.leaseUntil <= t),
+      )
+      .sort((a, b) => (a.dueAt === b.dueAt ? (a.id < b.id ? -1 : 1) : a.dueAt < b.dueAt ? -1 : 1))
+      .slice(0, Math.max(0, limit));
+    for (const j of due) {
+      j.status = 'claimed';
+      j.attempts += 1;
+      j.leaseUntil = new Date(now.getTime() + leaseMs).toISOString();
+    }
+    return due.map((j) => structuredClone(j));
+  }
+  async complete(id: string) {
+    const j = this.m.get(id);
+    if (j?.status === 'claimed') {
+      j.status = 'done';
+      delete j.leaseUntil;
+    }
+  }
+  async fail(id: string, error: string, retryAt?: string) {
+    const j = this.m.get(id);
+    if (j?.status !== 'claimed') return;
+    j.lastError = error;
+    delete j.leaseUntil;
+    if (retryAt === undefined) j.status = 'failed';
+    else {
+      j.status = 'pending';
+      j.dueAt = jobTime(retryAt);
+    }
+  }
+  async cancel(id: string) {
+    const j = this.m.get(id);
+    if (!j || isFinal(j)) return false;
+    j.status = 'canceled';
+    delete j.leaseUntil;
+    return true;
+  }
+  async cancelByOwner(owner: string) {
+    let n = 0;
+    for (const j of this.m.values()) {
+      if (j.owner !== owner || isFinal(j)) continue;
+      j.status = 'canceled';
+      delete j.leaseUntil;
+      n++;
+    }
+    return n;
+  }
+  async get(id: string) {
+    const j = this.m.get(id);
+    return j ? structuredClone(j) : undefined;
+  }
+  async list(q: ListOptions & { owner?: string; kind?: string; status?: Job['status'][] } = {}) {
+    const rows = [...this.m.values()]
+      .filter(
+        (j) =>
+          (q.owner === undefined || j.owner === q.owner) &&
+          (q.kind === undefined || j.kind === q.kind) &&
+          (!q.status || q.status.includes(j.status)),
+      )
+      .sort((a, b) => (a.dueAt === b.dueAt ? (a.id < b.id ? -1 : 1) : a.dueAt < b.dueAt ? -1 : 1))
+      .map((j) => structuredClone(j));
+    return paginate(rows, q);
+  }
+}
+
 /** In-memory Store. `transaction` snapshots every collection and restores them if the callback throws. */
 export class InMemoryStore implements Store {
   readonly runs = new MemRuns();
@@ -300,7 +439,13 @@ export class InMemoryStore implements Store {
   readonly projects = new MemProjects();
   readonly audit = new MemAudit();
   readonly usage = new MemUsage();
+  readonly schedules = new MemSchedules();
+  readonly jobs: MemJobs;
   private depth = 0;
+
+  constructor(clock: Clock = new FakeClock()) {
+    this.jobs = new MemJobs(clock);
+  }
 
   async transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T> {
     if (this.depth > 0) return fn(this);
@@ -312,6 +457,8 @@ export class InMemoryStore implements Store {
       c: this.artifacts.snapshot(),
       a: this.audit.entries.length,
       u: this.usage.entries.length,
+      sc: this.schedules.map.snapshot(),
+      j: this.jobs.snapshot(),
     };
     this.depth++;
     try {
@@ -324,6 +471,8 @@ export class InMemoryStore implements Store {
       this.artifacts.restore(snap.c);
       this.audit.entries.length = snap.a;
       this.usage.entries.length = snap.u;
+      this.schedules.map.restore(snap.sc);
+      this.jobs.restore(snap.j);
       throw e;
     } finally {
       this.depth--;
@@ -573,6 +722,9 @@ export type GatewayTurn =
 export class FakeAgentGateway implements AgentGateway {
   readonly sent: { agent: AgentRef; text: string; contextId?: string; messageId?: string }[] = [];
   readonly canceled: string[] = [];
+  /** Every answer to an agent prompt, in order. */
+  readonly replies: { agent: AgentRef; answer: InteractionAnswer }[] = [];
+  private readonly answers: Record<string, GatewayTurn[]> = {};
   constructor(private readonly script: Record<string, GatewayTurn[]> = {}) {}
   queue(role: string, ...turns: GatewayTurn[]): void {
     (this.script[role] ??= []).push(...turns);
@@ -595,6 +747,25 @@ export class FakeAgentGateway implements AgentGateway {
   }
   async cancel(_agent: AgentRef, taskId: string) {
     this.canceled.push(taskId);
+  }
+  /** Queues what the agent does after its next prompt is answered (events, or a function that may throw). */
+  queueReply(role: string, ...turns: GatewayTurn[]): void {
+    (this.answers[role] ??= []).push(...turns);
+  }
+  async *reply(agent: AgentRef, answer: InteractionAnswer): AsyncIterable<GatewayEvent> {
+    this.replies.push({ agent, answer });
+    const turn = this.answers[agent.role]?.shift() ?? [
+      { kind: 'state', state: 'completed', taskId: answer.taskId },
+    ];
+    const msg: SendMessage = {
+      text: answer.text ?? '',
+      ...(answer.signal ? { signal: answer.signal } : {}),
+    };
+    const events = typeof turn === 'function' ? await turn(msg, agent) : turn;
+    for await (const e of events as AsyncIterable<GatewayEvent> | GatewayEvent[]) {
+      if (answer.signal?.aborted) return;
+      yield e;
+    }
   }
   /** Tasks `getTask`, `listTasks` and `subscribe` know about; set by a test. */
   readonly tasks = new Map<string, TaskSnapshot>();
@@ -706,6 +877,7 @@ export interface FakePorts extends Ports {
   agents: FakeAgentRuntime;
   ledger: InMemoryAuditLedger;
   auditBlobs: InMemoryAuditBlobs;
+  fireTimes: FakeFireTimes;
 }
 
 /** A complete set of in-memory ports for tests, demos and the walking skeleton. */
@@ -713,7 +885,7 @@ export function createFakePorts(packs: Pack[] = []): FakePorts {
   const clock = new FakeClock();
   const ids = new SequentialIds();
   return {
-    store: new InMemoryStore(),
+    store: new InMemoryStore(clock),
     events: new InMemoryEventLog(clock),
     artifacts: new InMemoryArtifactStore(clock, ids),
     packs: new FakePackRepository(packs),
@@ -727,6 +899,7 @@ export function createFakePorts(packs: Pack[] = []): FakePorts {
     auditBlobs: new InMemoryAuditBlobs(),
     gateway: new FakeAgentGateway(),
     agents: new FakeAgentRuntime(),
+    fireTimes: new FakeFireTimes(),
   };
 }
 

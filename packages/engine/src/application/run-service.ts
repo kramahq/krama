@@ -6,17 +6,19 @@ import { checkPackInputs } from '../domain/pack-inputs.js';
 import { applyPlan, implicitPhase, validatePlan, type PlanPhase } from '../domain/plan.js';
 import { assertBackendAllowed, requiredGatesAfter } from '../domain/invariants.js';
 import { transitionPhase } from '../domain/phase-machine.js';
-import { transitionRun, type RunTrigger } from '../domain/run-machine.js';
-import { VersionConflictError, type RunRecord } from '../ports/index.js';
+import { isTerminalRun, transitionRun, type RunTrigger } from '../domain/run-machine.js';
+import { VersionConflictError, type Job, type RunRecord, type Store } from '../ports/index.js';
 import {
   SYSTEM,
   audit,
   auditActorOf,
   findPhase,
   loadRun,
+  needJobs,
   nowIso,
   phaseEvent,
   publish,
+  releaseRunJobs,
   runEvent,
   transcribe,
   type Ctx,
@@ -32,19 +34,32 @@ export interface RunPatch {
 }
 
 const DEFAULT_MAX_LOOPS = 2;
+const DEFAULT_MAX_WAKES = 50;
+/** A sleep longer than this is almost certainly a mistake; a run that must wait longer can sleep again when it wakes. */
+const MAX_SLEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** What `RunService.create` takes besides the command, for runs that something other than a person starts. */
+export interface CreateRunOptions {
+  idempotencyKey?: string;
+  /** Who started the run; a person's run is `manual`. */
+  trigger?: Run['trigger'];
+  /** Run this exact version of the pack (a schedule pinned to a commit) instead of the current one. */
+  packSha?: string;
+  /**
+   * What the trigger carried (a webhook body, an event). Kept in the run's params under `trigger`, and left out of the
+   * check against the pack's input schema because the pack did not ask for it.
+   */
+  triggerData?: Record<string, unknown>;
+}
 const DEFAULT_DELEGATION = 'native' as const;
 
 export class RunService {
   constructor(private readonly c: Ctx) {}
 
   /** Creates a run in `planning`. Idempotent per key. */
-  async create(
-    cmd: CreateRun,
-    actor: ActorRef,
-    opts: { idempotencyKey?: string } = {},
-  ): Promise<Run> {
+  async create(cmd: CreateRun, actor: ActorRef, opts: CreateRunOptions = {}): Promise<Run> {
     const { c } = this;
-    const pack = await c.p.packs.get(cmd.packId);
+    const pack = await c.p.packs.get(cmd.packId, opts.packSha);
     if (!pack)
       throw new DomainError('not_found', `Pack ${cmd.packId} not found`, { packId: cmd.packId });
     // What the pack declares it needs is checked here, so every caller gets the same answer as the New Run form.
@@ -90,7 +105,12 @@ export class RunService {
       const run: Run = {
         id: c.p.ids.next('run'),
         title: cmd.title ?? cmd.input.text?.slice(0, 80) ?? pack.name,
-        input: cmd.input,
+        input: opts.triggerData
+          ? {
+              ...cmd.input,
+              params: { ...cmd.input.params, trigger: opts.triggerData },
+            }
+          : cmd.input,
         pack: { id: pack.id, version: pack.version, sha: pack.source.sha },
         ...(cmd.projectId ? { projectId: cmd.projectId } : {}),
         ...(cmd.workItem ? { workItem: cmd.workItem } : {}),
@@ -105,7 +125,7 @@ export class RunService {
         },
         currentPhaseIds: [],
         pendingDecisions: 0,
-        trigger: { type: 'manual' },
+        trigger: opts.trigger ?? { type: 'manual' },
         labels: cmd.labels ?? [],
         createdBy: actor,
         createdAt: now,
@@ -272,6 +292,129 @@ export class RunService {
   resume(runId: string, actor: ActorRef): Promise<Run> {
     return this.control(runId, actor, 'resume', 'run.updated');
   }
+
+  /**
+   * The run goes to sleep until `until` (an ISO time between now and 30 days ahead), leaving itself a note. A wake-up job
+   * brings it back; a person can resume it earlier. The number of wake-ups per run is capped (`maxWakes`).
+   */
+  async sleep(
+    runId: string,
+    input: { until: string; note?: string },
+    actor: ActorRef,
+  ): Promise<Run> {
+    const { c } = this;
+    needJobs(c.p.store);
+    const at = new Date(input.until);
+    if (Number.isNaN(at.getTime()))
+      throw new DomainError('invalid_option', `"${input.until}" is not a time`, {
+        errors: [{ field: 'until', message: 'must be an ISO-8601 time' }],
+      });
+    const now = c.p.clock.now().getTime();
+    if (at.getTime() <= now)
+      throw new DomainError('invalid_option', 'The wake-up time must be in the future', {
+        errors: [{ field: 'until', message: 'must be in the future' }],
+      });
+    if (at.getTime() - now > MAX_SLEEP_MS)
+      throw new DomainError('invalid_option', 'A run cannot sleep for more than 30 days at once', {
+        errors: [{ field: 'until', message: 'must be within 30 days' }],
+      });
+    const until = at.toISOString();
+    return this.mutate(runId, actor, async (rec, tx) => {
+      const run = rec.run;
+      // The state is checked first so a run that cannot sleep says why, not that it ran out of wake-ups.
+      run.status = transitionRun(run.status, 'sleep');
+      const wakes = rec.wakes ?? 0;
+      const max = c.policy.maxWakes ?? DEFAULT_MAX_WAKES;
+      if (wakes >= max)
+        throw new DomainError('wake_cap_reached', `This run has been woken ${max} times already`, {
+          wakes,
+          max,
+        });
+      delete run.statusReason;
+      run.wake = { at: until, count: wakes, ...(input.note ? { note: input.note } : {}) };
+      // One wake-up at a time: a new sleep replaces the one before it.
+      await cancelWakeJobs(tx, runId);
+      await needJobs(tx).enqueue({
+        kind: 'run.wake',
+        dueAt: until,
+        payload: { runId, ...(input.note ? { note: input.note } : {}) },
+        owner: `run:${runId}`,
+        dedupeKey: `wake:${runId}:${until}`,
+      });
+      await audit(c, tx, actor, 'run.sleep', { type: 'run', id: runId }, { until, wakes });
+      return [
+        runEvent(run, 'run.waiting', {
+          until,
+          count: wakes,
+          ...(input.note ? { note: input.note } : {}),
+        }),
+      ];
+    });
+  }
+
+  /**
+   * Wakes a sleeping run. Anything but `waiting` changes nothing and returns the run, so a late or repeated wake-up job is
+   * harmless.
+   */
+  async wake(
+    runId: string,
+    actor: ActorRef = SYSTEM,
+    opts: { reason?: string } = {},
+  ): Promise<Run> {
+    const { c } = this;
+    const out = await c.p.store.transaction(async (tx) => {
+      const cur = await loadRun(tx, runId);
+      if (cur.value.run.status !== 'waiting') return { run: cur.value.run, events: [] };
+      const rec: RunRecord = structuredClone(cur.value);
+      const events = await this.wakeUp(rec, tx, 'wake', opts.reason ?? 'due');
+      rec.run.updatedAt = nowIso(c);
+      await tx.runs.put(rec, cur.version);
+      await audit(
+        c,
+        tx,
+        actor,
+        'run.wake',
+        { type: 'run', id: runId },
+        { reason: opts.reason ?? 'due' },
+      );
+      return { run: rec.run, events };
+    });
+    await publish(c, out.events, actor);
+    return out.run;
+  }
+
+  /**
+   * Job handler for `run.wake`. Safe to repeat. A job older than the sleep the run is in now (the person resumed it early
+   * and it slept again) is ignored, so it cannot cut the new sleep short.
+   */
+  async handleWakeJob(job: Job): Promise<void> {
+    const runId = job.payload.runId;
+    if (typeof runId !== 'string') throw new Error('run.wake job has no runId');
+    const cur = await this.c.p.store.runs.get(runId);
+    if (!cur) return;
+    const wake = cur.value.run.wake;
+    if (wake && Date.parse(job.dueAt) < Date.parse(wake.at)) return;
+    await this.wake(runId, SYSTEM, { reason: 'timer' });
+  }
+
+  /** The bookkeeping of a wake-up, however it came: back to `running`, the sleep cleared, the wake counted. */
+  private async wakeUp(
+    rec: RunRecord,
+    tx: Store,
+    trigger: 'wake' | 'resume',
+    reason: string,
+  ): Promise<DomainEvent[]> {
+    const run = rec.run;
+    run.status = transitionRun(run.status, trigger);
+    delete run.statusReason;
+    // The sleep began when the run was last written (the sleep itself); nothing else touches a waiting run.
+    const sleptMs = Math.max(0, this.c.p.clock.now().getTime() - Date.parse(run.updatedAt));
+    const note = run.wake?.note;
+    delete run.wake;
+    rec.wakes = (rec.wakes ?? 0) + 1;
+    await cancelWakeJobs(tx, run.id);
+    return [runEvent(run, 'run.woken', { note, sleptMs, reason })];
+  }
   async stop(runId: string, actor: ActorRef, reason?: string): Promise<Run> {
     return this.control(runId, actor, 'stop', 'run.stopped', reason ?? 'Stopped');
   }
@@ -422,10 +565,22 @@ export class RunService {
   ): Promise<Run> {
     return this.mutate(runId, actor, async (rec, tx) => {
       const run = rec.run;
-      run.status = transitionRun(run.status, trigger);
-      if (trigger === 'resume') delete run.statusReason;
-      else if (reason) run.statusReason = reason;
       const events: DomainEvent[] = [];
+      if (trigger === 'resume' && run.status === 'waiting') {
+        // A person cutting a sleep short is an early wake-up.
+        events.push(...(await this.wakeUp(rec, tx, 'resume', 'resumed by a person')));
+        await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId });
+        return events;
+      }
+      run.status = transitionRun(run.status, trigger);
+      if (trigger === 'resume') {
+        delete run.statusReason;
+        // A run paused while asleep has no wake-up to wait for any more.
+        if (run.wake) {
+          delete run.wake;
+          await cancelWakeJobs(tx, runId);
+        }
+      } else if (reason) run.statusReason = reason;
       if (trigger === 'stop') {
         run.endedAt = nowIso(this.c);
         for (const { value } of (await tx.decisions.list({ runId, status: ['pending'] })).items) {
@@ -461,9 +616,23 @@ export class RunService {
       const evs = await fn(rec, tx);
       rec.run.updatedAt = nowIso(c);
       await tx.runs.put(rec, cur.version);
+      // A run that ended has nothing left to wake or expire.
+      if (isTerminalRun(rec.run.status)) await releaseRunJobs(tx, runId);
       return { run: rec.run, events: evs };
     });
     await publish(c, events, actor);
     return run;
   }
+}
+
+/** Cancels the pending wake-up jobs of a run (the wake-up that was replaced, or is no longer wanted). */
+async function cancelWakeJobs(tx: Store, runId: string): Promise<void> {
+  const jobs = tx.jobs;
+  if (!jobs) return;
+  const { items } = await jobs.list({
+    owner: `run:${runId}`,
+    kind: 'run.wake',
+    status: ['pending', 'claimed'],
+  });
+  for (const j of items) await jobs.cancel(j.id);
 }

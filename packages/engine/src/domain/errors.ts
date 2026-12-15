@@ -13,7 +13,9 @@ export type DomainErrorCode =
   | 'unknown_phase'
   | 'not_found'
   | 'roster_unsatisfied'
-  | 'invalid_graph';
+  | 'invalid_graph'
+  | 'triggers_unavailable'
+  | 'wake_cap_reached';
 
 /** Contract problem code a domain error maps to at the API edge. */
 const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
@@ -30,6 +32,8 @@ const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
   not_found: 'not_found',
   roster_unsatisfied: 'roster_unsatisfied',
   invalid_graph: 'validation_failed',
+  triggers_unavailable: 'conflict',
+  wake_cap_reached: 'conflict',
 };
 
 /** A rule of the platform was violated. Never thrown for ordinary outcomes (those are return values). */
