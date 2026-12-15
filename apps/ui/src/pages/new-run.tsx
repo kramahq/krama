@@ -1,16 +1,19 @@
 import { useNavigate } from '@tanstack/react-router';
 import type { DelegationMode, Pack } from '@kramahq/contract';
+import { ApiError } from '@kramahq/sdk';
 import { Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { useCreateRun, usePacks } from '@/api/queries';
+import { useMemo, useState, type ClipboardEvent } from 'react';
+import { useCapabilities, useCreateRun, usePacks } from '@/api/queries';
 import { ALL_PROJECTS, useProject } from '@/app/project';
 import { TeamPanel } from '@/components/team-panel';
 import { PackInputs } from '@/components/pack-inputs';
+import { AttachFiles } from '@/components/attach-files';
 import { BackendSetup } from '@/components/backend-setup';
 import { Badge, Button, Card, PageHeader, Segmented, Skeleton } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { formatSpend } from '@/lib/format';
+import { useAttachments } from '@/lib/use-attachments';
 import { inputModel, readInputs, type InputDraft } from '@/lib/pack-inputs';
 
 /** History only: what runs of this pack have cost, as the providers reported it. No history, nothing is shown. */
@@ -25,6 +28,11 @@ export function NewRunPage() {
   const toast = useToast();
   const packs = usePacks();
   const create = useCreateRun();
+  const caps = useCapabilities();
+  // Absent on a server that predates attachments: then there is nothing to show.
+  const attach = caps.data?.features.attachments;
+  const files = useAttachments(attach?.enabled ? attach : undefined);
+  const [attachError, setAttachError] = useState<string | undefined>(undefined);
   const { selected, projects } = useProject();
 
   const installed = useMemo(
@@ -65,15 +73,19 @@ export function NewRunPage() {
     !!pack &&
     pack.engine.compatible &&
     budgetOk &&
-    inputs.errors.length === 0;
+    inputs.errors.length === 0 &&
+    !files.uploading;
 
   function start() {
     if (!pack || !ready || create.isPending) return;
+    setAttachError(undefined);
     create.mutate(
       {
         packId: pack.id,
         input: {
           text: text.trim(),
+          // Only finished uploads: a failed row is left behind.
+          ...(attach?.enabled && files.ids.length ? { attachments: files.ids as never } : {}),
           ...(Object.keys(inputs.params).length ? { params: inputs.params } : {}),
         },
         title: text.trim().split('\n')[0]!.slice(0, 80),
@@ -84,9 +96,27 @@ export function NewRunPage() {
       },
       {
         onSuccess: (run) => void navigate({ to: '/runs/$runId', params: { runId: run.id } }),
-        onError: (e) => toast.error('Could not start the run', e.message),
+        onError: (e) => {
+          // The server's word on the files goes next to them, not in a toast.
+          const bad =
+            e instanceof ApiError &&
+            e.status === 422 &&
+            e.problem?.errors?.find((x) => x.field.startsWith('input.attachments'));
+          if (bad) setAttachError(bad.message);
+          else toast.error('Could not start the run', e.message);
+        },
       },
     );
+  }
+
+  // A pasted image or file is attached; pasted text stays text.
+  function paste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!attach?.enabled) return;
+    const data = e.clipboardData;
+    const pasted = Array.from(data.files ?? []);
+    if (pasted.length === 0 || data.getData('text/plain')) return;
+    e.preventDefault();
+    files.add(pasted);
   }
 
   return (
@@ -103,11 +133,27 @@ export function NewRunPage() {
               autoFocus
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onPaste={paste}
               rows={7}
               placeholder="Describe the outcome you want, in your own words. Link a ticket or paste the details if there are any."
               className="rounded-card border border-line2 bg-raised p-3.5 text-[15px] leading-relaxed"
             />
           </label>
+
+          {attach?.enabled && (
+            <AttachFiles
+              rows={files.rows}
+              notices={files.notices}
+              serverError={attachError}
+              maxBytes={attach.maxBytes}
+              onAdd={(f) => {
+                setAttachError(undefined);
+                files.add(f);
+              }}
+              onRemove={files.remove}
+              onRetry={files.retry}
+            />
+          )}
 
           <label className="flex flex-col gap-1.5">
             <span className="text-sm font-medium">Project</span>
@@ -262,7 +308,9 @@ export function NewRunPage() {
               Start run
             </Button>
             <span className="text-xs text-ink3">
-              Starts in planning. You can pause or stop at any time.
+              {files.uploading
+                ? 'Waiting for the files to finish uploading.'
+                : 'Starts in planning. You can pause or stop at any time.'}
             </span>
           </div>
         </div>

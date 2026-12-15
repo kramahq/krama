@@ -69,6 +69,14 @@ export const useRuns = (q?: RunQuery) =>
 export const useRun = (id: string) =>
   useQuery({ queryKey: keys.run(id), queryFn: () => api.runs.get(id, ['phases']) });
 
+/** An artifact's details (name, type, size). They do not change, so they are cached for a while. */
+export const useArtifact = (id: string) =>
+  useQuery({
+    queryKey: ['artifact', id] as const,
+    queryFn: () => api.artifacts.get(id),
+    staleTime: 5 * 60_000,
+  });
+
 export const useDecisions = (q?: DecisionQuery) =>
   useQuery({
     queryKey: keys.decisions(q),

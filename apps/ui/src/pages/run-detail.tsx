@@ -30,6 +30,7 @@ import {
   useRunDecisions,
 } from '@/api/queries';
 import { ActivityFeed } from '@/components/activity-feed';
+import { AttachedFiles } from '@/components/run-attachments';
 import { LiveView } from '@/components/live/live-view';
 import { RunStatusBadge } from '@/components/run-bits';
 import { TeamPanel } from '@/components/team-panel';
@@ -357,6 +358,7 @@ function Overview({ run }: { run: Run }) {
           <div className="mb-2 text-[11px] tracking-wide text-ink3 uppercase">Request</div>
           <RichText text={run.input.text ?? 'No request text.'} className="text-sm" />
         </Card>
+        <AttachedFiles ids={run.input.attachments} />
       </div>
     </div>
   );
@@ -512,7 +514,7 @@ export function RunDetailPage() {
 
       {view === 'live' ? (
         <div className="flex-1 pt-3">
-          <LiveView run={r} />
+          <LiveView run={r} onShowDetails={() => chooseView('details')} />
         </div>
       ) : (
         <>
