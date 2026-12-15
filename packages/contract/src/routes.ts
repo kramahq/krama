@@ -32,6 +32,15 @@ import {
   skill,
 } from './schemas/catalog.js';
 import {
+  authSession,
+  createIdentityConnection,
+  identityConnection,
+  signInCallbackQuery,
+  signInQuery,
+  signOutResult,
+  updateIdentityConnection,
+} from './schemas/identity.js';
+import {
   auditEntry,
   budget,
   capabilities,
@@ -67,7 +76,7 @@ export interface RouteDef {
   /** Success body; omit for 204. */
   response?: z.ZodType;
   /** Success status (default 200). */
-  status?: 200 | 201 | 202 | 204;
+  status?: 200 | 201 | 202 | 204 | 303;
   /** Needs the `Idempotency-Key` header. */
   idempotent?: boolean;
   /** Needs `If-Match`. */
@@ -88,6 +97,11 @@ export interface RouteDef {
    * own body handling, instead of through the generic JSON path.
    */
   rawBody?: { description: string };
+  /**
+   * The answer is a redirect (`303 See Other` with a `Location`), for a browser to follow: the steps of signing in with an
+   * identity provider. There is no body.
+   */
+  redirect?: { description: string };
   /** Present in Cut 1 (UI-CUT-1). */
   cut1: boolean;
 }
@@ -133,7 +147,16 @@ const asyncOp: Opts = { status: 202, response: operation };
     { response: capabilities },
   );
   d('GET', '/health', 'getHealth', 'Liveness and component status', 'public', { response: health });
-  d('GET', '/me', 'getMe', 'Identity, roles, permissions, preferences', 'any', { response: me });
+  d('GET', '/me', 'getMe', 'Identity, roles, permissions, preferences', 'any', {
+    response: me,
+    headers: [
+      {
+        name: 'X-Krama-Org',
+        description:
+          'The organisation to act in, for a caller that belongs to several; every route takes it. Absent: the first in `organizations`.',
+      },
+    ],
+  });
   d('PATCH', '/me/preferences', 'patchPreferences', 'Update UI preferences', 'any', {
     body: generic,
     response: me,
@@ -158,6 +181,114 @@ const asyncOp: Opts = { status: 202, response: operation };
     response: generic,
     ...later(),
   });
+}
+
+// ---- Identity (ADR-0038) ---------------------------------------------------
+{
+  // Sign-in arrives with the hosted service (M13), after the first UI cut: the mock does not serve these routes.
+  const d0 = def('Identity');
+  const d: typeof d0 = (method, path, operationId, summary, perm, o = {}) =>
+    d0(method, path, operationId, summary, perm, later(o));
+  d('GET', '/auth/sign-in', 'signIn', 'Start signing in with an identity provider', 'public', {
+    query: signInQuery,
+    status: 303,
+    redirect: {
+      description:
+        "To the provider's authorization endpoint (authorization code flow with PKCE, `state` and `nonce`), or back to the app with `?signInError=` when no provider takes this address.",
+    },
+    description:
+      'For a browser. The organisation is found from the domain of `email`, or named with `org`. Sets a short-lived, HttpOnly cookie that ties the answer to this browser.',
+  });
+  d(
+    'GET',
+    '/orgs/{orgId}/sign-in',
+    'signInToOrganization',
+    "Start signing in at an organisation's own address",
+    'public',
+    {
+      query: signInQuery.pick({ connection: true, email: true, returnTo: true }),
+      status: 303,
+      redirect: { description: "To the provider's authorization endpoint" },
+    },
+  );
+  d('GET', '/auth/callback', 'completeSignIn', "The provider's answer (redirect URI)", 'public', {
+    query: signInCallbackQuery,
+    status: 303,
+    redirect: {
+      description:
+        'Back to the app with a session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), or with `?signInError=` when the answer is refused.',
+    },
+    description:
+      'The exact redirect URI to register with the provider is `<public URL>/api/v1/auth/callback`. The answer is checked for `state`, `iss` (RFC 9207), PKCE and the ID token (signature from the provider JWKS, issuer, audience, expiry, `nonce`).',
+  });
+  d(
+    'GET',
+    '/auth/session',
+    'getSession',
+    'Whether the caller is signed in, and the CSRF token',
+    'public',
+    {
+      response: authSession,
+    },
+  );
+  d('POST', '/auth/sign-out', 'signOut', 'End the session', 'public', {
+    response: signOutResult,
+    description:
+      "Ends the session on this server and clears its cookie. With a session it needs the `X-Krama-CSRF` header. `redirectTo` is the provider's end-session address (OpenID Connect RP-initiated logout), when it has one.",
+  });
+  d(
+    'GET',
+    '/identity/connections',
+    'listIdentityConnections',
+    "The organisation's identity providers",
+    'admin',
+    {
+      response: page(identityConnection),
+    },
+  );
+  d(
+    'POST',
+    '/identity/connections',
+    'createIdentityConnection',
+    'Connect an identity provider',
+    'admin',
+    {
+      body: createIdentityConnection,
+      response: identityConnection,
+      status: 201,
+    },
+  );
+  d(
+    'GET',
+    '/identity/connections/{id}',
+    'getIdentityConnection',
+    'One identity provider connection',
+    'admin',
+    {
+      response: identityConnection,
+    },
+  );
+  d(
+    'PATCH',
+    '/identity/connections/{id}',
+    'updateIdentityConnection',
+    'Change an identity provider connection',
+    'admin',
+    {
+      body: updateIdentityConnection,
+      response: identityConnection,
+    },
+  );
+  d(
+    'DELETE',
+    '/identity/connections/{id}',
+    'deleteIdentityConnection',
+    'Remove an identity provider connection',
+    'admin',
+    {
+      status: 204,
+    },
+  );
 }
 
 // ---- Events ----------------------------------------------------------------

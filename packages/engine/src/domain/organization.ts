@@ -2,6 +2,7 @@ import {
   ORG_LOCAL,
   isOrgId,
   type OrgId,
+  type OrgRole,
   type Organization,
   type Principal,
 } from '@kramahq/contract';
@@ -27,7 +28,7 @@ export function requireOrgId(value: unknown): OrgId {
 }
 
 /** The roles a principal holds in one organisation; none outside its memberships. */
-export function rolesIn(principal: Pick<Principal, 'memberships'>, orgId: OrgId): string[] {
+export function rolesIn(principal: Pick<Principal, 'memberships'>, orgId: OrgId): OrgRole[] {
   return principal.memberships.find((m) => m.orgId === orgId)?.roles ?? [];
 }
 

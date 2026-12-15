@@ -110,6 +110,126 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  signIn: {
+    method: 'GET',
+    path: '/auth/sign-in',
+    tag: 'Identity',
+    perm: 'public',
+    kind: 'raw',
+    status: 303,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  signInToOrganization: {
+    method: 'GET',
+    path: '/orgs/{orgId}/sign-in',
+    tag: 'Identity',
+    perm: 'public',
+    kind: 'raw',
+    status: 303,
+    params: ['orgId'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  completeSignIn: {
+    method: 'GET',
+    path: '/auth/callback',
+    tag: 'Identity',
+    perm: 'public',
+    kind: 'raw',
+    status: 303,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getSession: {
+    method: 'GET',
+    path: '/auth/session',
+    tag: 'Identity',
+    perm: 'public',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  signOut: {
+    method: 'POST',
+    path: '/auth/sign-out',
+    tag: 'Identity',
+    perm: 'public',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  listIdentityConnections: {
+    method: 'GET',
+    path: '/identity/connections',
+    tag: 'Identity',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  createIdentityConnection: {
+    method: 'POST',
+    path: '/identity/connections',
+    tag: 'Identity',
+    perm: 'admin',
+    kind: 'json',
+    status: 201,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getIdentityConnection: {
+    method: 'GET',
+    path: '/identity/connections/{id}',
+    tag: 'Identity',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateIdentityConnection: {
+    method: 'PATCH',
+    path: '/identity/connections/{id}',
+    tag: 'Identity',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  deleteIdentityConnection: {
+    method: 'DELETE',
+    path: '/identity/connections/{id}',
+    tag: 'Identity',
+    perm: 'admin',
+    kind: 'empty',
+    status: 204,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   streamEvents: {
     method: 'GET',
     path: '/events',
@@ -1639,7 +1759,7 @@ export interface OperationTypes {
         };
         eventReplay: boolean;
         multiProject: boolean;
-        auth: { mode: 'token' | 'oidc'; roles: string[] };
+        auth: { mode: 'token' | 'oidc'; roles: string[]; signIn?: boolean };
       };
       workItemSources: { id: string; label: string; searchable: boolean; connected: boolean }[];
       backends: { wrapper: string; label: string; models: string[]; canOrchestrate: boolean }[];
@@ -1686,9 +1806,12 @@ export interface OperationTypes {
       name: string;
       email?: string;
       orgId: string;
-      roles: string[];
+      roles: ('viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin')[];
       permissions: string[];
-      organizations: { orgId: string; roles: string[] }[];
+      organizations: {
+        orgId: string;
+        roles: ('viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin')[];
+      }[];
       preferences: { [key: string]: unknown };
     };
   };
@@ -1702,9 +1825,12 @@ export interface OperationTypes {
       name: string;
       email?: string;
       orgId: string;
-      roles: string[];
+      roles: ('viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin')[];
       permissions: string[];
-      organizations: { orgId: string; roles: string[] }[];
+      organizations: {
+        orgId: string;
+        roles: ('viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin')[];
+      }[];
       preferences: { [key: string]: unknown };
     };
   };
@@ -1792,6 +1918,215 @@ export interface OperationTypes {
     query: undefined;
     body: { [key: string]: unknown };
     response: { [key: string]: unknown };
+  };
+  /** GET /auth/sign-in: Start signing in with an identity provider */
+  signIn: {
+    params: undefined;
+    query: { email?: string; org?: string; connection?: string; returnTo?: string };
+    body: undefined;
+    response: Response;
+  };
+  /** GET /orgs/{orgId}/sign-in: Start signing in at an organisation's own address */
+  signInToOrganization: {
+    params: { orgId: string };
+    query: { connection?: string; email?: string; returnTo?: string };
+    body: undefined;
+    response: Response;
+  };
+  /** GET /auth/callback: The provider's answer (redirect URI) */
+  completeSignIn: {
+    params: undefined;
+    query: {
+      code?: string;
+      state?: string;
+      iss?: string;
+      error?: string;
+      error_description?: string;
+      session_state?: string;
+    };
+    body: undefined;
+    response: Response;
+  };
+  /** GET /auth/session: Whether the caller is signed in, and the CSRF token */
+  getSession: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      authenticated: boolean;
+      method?: 'token' | 'session';
+      csrfToken?: string;
+      expiresAt?: string;
+      signInAvailable: boolean;
+    };
+  };
+  /** POST /auth/sign-out: End the session */
+  signOut: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: { redirectTo?: string };
+  };
+  /** GET /identity/connections: The organisation's identity providers */
+  listIdentityConnections: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      items: {
+        id: string;
+        orgId: string;
+        name: string;
+        issuer: string;
+        clientId: string;
+        clientAuth: 'client_secret_basic' | 'private_key_jwt';
+        credentialSet: boolean;
+        publicJwk?: { [key: string]: unknown };
+        scopes: string[];
+        allowedDomains: string[];
+        defaultRole?: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+        roleMapping?: {
+          claim: string;
+          values: {
+            [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+          };
+        };
+        enabled: boolean;
+        source: 'api' | 'config';
+        createdAt: string;
+        updatedAt: string;
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** POST /identity/connections: Connect an identity provider */
+  createIdentityConnection: {
+    params: undefined;
+    query: undefined;
+    body: {
+      name: string;
+      issuer: string;
+      clientId: string;
+      clientAuth: 'client_secret_basic' | 'private_key_jwt';
+      clientSecret?: string;
+      privateKeyJwk?: { kty: string; alg: string; d: string; [key: string]: unknown };
+      scopes?: string[];
+      allowedDomains: string[];
+      defaultRole?: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      roleMapping?: {
+        claim: string;
+        values: {
+          [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+        };
+      };
+      enabled?: boolean;
+    };
+    response: {
+      id: string;
+      orgId: string;
+      name: string;
+      issuer: string;
+      clientId: string;
+      clientAuth: 'client_secret_basic' | 'private_key_jwt';
+      credentialSet: boolean;
+      publicJwk?: { [key: string]: unknown };
+      scopes: string[];
+      allowedDomains: string[];
+      defaultRole?: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      roleMapping?: {
+        claim: string;
+        values: {
+          [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+        };
+      };
+      enabled: boolean;
+      source: 'api' | 'config';
+      createdAt: string;
+      updatedAt: string;
+    };
+  };
+  /** GET /identity/connections/{id}: One identity provider connection */
+  getIdentityConnection: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      id: string;
+      orgId: string;
+      name: string;
+      issuer: string;
+      clientId: string;
+      clientAuth: 'client_secret_basic' | 'private_key_jwt';
+      credentialSet: boolean;
+      publicJwk?: { [key: string]: unknown };
+      scopes: string[];
+      allowedDomains: string[];
+      defaultRole?: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      roleMapping?: {
+        claim: string;
+        values: {
+          [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+        };
+      };
+      enabled: boolean;
+      source: 'api' | 'config';
+      createdAt: string;
+      updatedAt: string;
+    };
+  };
+  /** PATCH /identity/connections/{id}: Change an identity provider connection */
+  updateIdentityConnection: {
+    params: { id: string };
+    query: undefined;
+    body: {
+      name?: string;
+      issuer?: string;
+      clientId?: string;
+      clientAuth?: 'client_secret_basic' | 'private_key_jwt';
+      clientSecret?: string;
+      privateKeyJwk?: { kty: string; alg: string; d: string; [key: string]: unknown };
+      scopes?: string[];
+      allowedDomains?: string[];
+      defaultRole?: ('viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin') | null;
+      roleMapping?: {
+        claim: string;
+        values: {
+          [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+        };
+      } | null;
+      enabled?: boolean;
+    };
+    response: {
+      id: string;
+      orgId: string;
+      name: string;
+      issuer: string;
+      clientId: string;
+      clientAuth: 'client_secret_basic' | 'private_key_jwt';
+      credentialSet: boolean;
+      publicJwk?: { [key: string]: unknown };
+      scopes: string[];
+      allowedDomains: string[];
+      defaultRole?: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      roleMapping?: {
+        claim: string;
+        values: {
+          [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+        };
+      };
+      enabled: boolean;
+      source: 'api' | 'config';
+      createdAt: string;
+      updatedAt: string;
+    };
+  };
+  /** DELETE /identity/connections/{id}: Remove an identity provider connection */
+  deleteIdentityConnection: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: void;
   };
   /** GET /events: SSE stream; `?after=` with `Accept: application/json` replays a page */
   streamEvents: {
