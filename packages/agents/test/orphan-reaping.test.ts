@@ -352,7 +352,8 @@ const answersOn = (port: number) =>
   );
 
 describe('a crash that leaves only the real process behind', () => {
-  it.skipIf(process.platform !== 'win32')(
+  // Not on CI: the process query takes over a minute on hosted Windows runners (kramahq/krama#77).
+  it.skipIf(process.platform !== 'win32' || !!process.env['CI'])(
     'is found by port and config path and killed, through a real .cmd shim',
     async () => {
       const dir = tmp();
