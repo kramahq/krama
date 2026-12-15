@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RunnerError, WorkspaceFiles, parseGitStatus } from '../src/index.js';
+import { RunnerError, WorkspaceFiles, parseGitStatus, workspaceIdOf } from '../src/index.js';
 
 let dir: string;
 let root: string;
@@ -52,6 +52,23 @@ describe('a runner shows the workspaces of a run', () => {
       { id: 'agt_private', mode: 'isolated', agents: ['agt_private'] },
     ]);
     expect(await files.list('run_none')).toEqual([]);
+  });
+
+  it('names a workspace one way everywhere: an agent reports the id `workspace.list` gives', async () => {
+    const private_ = join(root, 'runs', 'run_1', 'agents', 'agt_private');
+    expect(workspaceIdOf(root, shared)).toBe('shared');
+    expect(workspaceIdOf(root, private_)).toBe('agt_private');
+    for (const w of await files.list('run_1')) {
+      const dirOf = w.mode === 'shared' ? shared : join(root, 'runs', 'run_1', 'agents', w.id);
+      expect(workspaceIdOf(root, dirOf)).toBe(w.id);
+      // ... and `workspace.tree` takes it as it is.
+      await expect(files.tree('run_1', workspaceIdOf(root, dirOf)!, '')).resolves.toBeDefined();
+    }
+    // Never a path, and nothing outside the layout.
+    expect(workspaceIdOf(root, join(root, 'runs', 'run_1'))).toBeUndefined();
+    expect(workspaceIdOf(root, join(shared, 'src'))).toBeUndefined();
+    expect(workspaceIdOf(root, join(dir, 'elsewhere'))).toBeUndefined();
+    expect(workspaceIdOf(root, root)).toBeUndefined();
   });
 
   it('browses a directory, folders first, and says when it cut the list', async () => {

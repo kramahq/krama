@@ -11,3 +11,4 @@ export * from './runner-core.js';
 export * from './linked-runner.js';
 export * from './leases.js';
 export * from './workspaces.js';
+export * from './inputs.js';

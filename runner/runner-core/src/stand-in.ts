@@ -28,6 +28,49 @@ export interface StandInOptions {
   onError?: (e: unknown) => void;
 }
 
+const MARKER = 'krama-standin://endpoint/';
+const TEXTUAL = /^(application\/(json|[a-z.+-]*\+json)|text\/event-stream)\b/i;
+
+/**
+ * Where a reference to `endpoint` ends in `text`, or the length of a tail that may still become one: a chunk may end in
+ * the middle of `krama-standin://endpoint/art`, which the next chunk completes.
+ */
+function pendingTail(text: string): number {
+  const from = Math.max(0, text.length - (MARKER.length + 16));
+  for (let i = text.indexOf('k', from); i !== -1; i = text.indexOf('k', i + 1)) {
+    const t = text.slice(i);
+    if (MARKER.startsWith(t) || (t.startsWith(MARKER) && /^[a-z]*$/.test(t.slice(MARKER.length))))
+      return t.length;
+  }
+  return 0;
+}
+
+/**
+ * The body with every stand-in reference to a granted endpoint replaced by this stand-in's own origin, so a link in a
+ * tool result (`krama-standin://endpoint/artifacts/api/v1/...`) works from where the agent runs. Works on a stream: a
+ * reference split across two chunks is held back until it is whole.
+ */
+async function* resolveRefs(
+  body: AsyncIterable<Uint8Array>,
+  granted: readonly string[],
+  origin: string,
+): AsyncGenerator<Uint8Array> {
+  const dec = new TextDecoder();
+  const enc = new TextEncoder();
+  const re = new RegExp(`krama-standin://endpoint/(${granted.join('|')})(?![A-Za-z0-9_-])`, 'g');
+  const swap = (s: string) => s.replace(re, origin);
+  let carry = '';
+  for await (const chunk of body) {
+    const text = carry + dec.decode(chunk, { stream: true });
+    const hold = pendingTail(text);
+    carry = text.slice(text.length - hold);
+    const ready = text.slice(0, text.length - hold);
+    if (ready) yield enc.encode(swap(ready));
+  }
+  const rest = carry + dec.decode();
+  if (rest) yield enc.encode(swap(rest));
+}
+
 const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
 const requestHeaderNames: readonly string[] = REQUEST_HEADERS;
 const responseHeaderNames: readonly string[] = RESPONSE_HEADERS;
@@ -123,8 +166,16 @@ export class StandIn {
         if (responseHeaderNames.includes(k.toLowerCase())) out.push(k, v);
       res.writeHead(answer.status, out);
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      if (answer.body) {
-        for await (const chunk of answer.body) {
+      // The control plane cannot know this stand-in's address, so a tool result names its endpoints by reference.
+      const textual = answer.headers.some(
+        ([k, v]) => k.toLowerCase() === 'content-type' && TEXTUAL.test(v),
+      );
+      const body =
+        answer.body && endpoint === 'mcp' && textual
+          ? resolveRefs(answer.body, this.o.endpoints, this.base)
+          : answer.body;
+      if (body) {
+        for await (const chunk of body) {
           if (aborted.signal.aborted) break;
           if (!res.write(chunk))
             await new Promise<void>((resolve) => {
