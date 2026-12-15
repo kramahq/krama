@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
-import type {
-  ActivityItem,
-  Agent,
-  Artifact,
-  Decision,
-  Pack,
-  Run,
-  RunCost,
-  Spend,
+import {
+  ORG_LOCAL,
+  type ActivityItem,
+  type Agent,
+  type Artifact,
+  type Decision,
+  type OrgUsage,
+  type Pack,
+  type QuotaLimits,
+  type Run,
+  type RunCost,
+  type Spend,
 } from '@kramahq/contract';
 import type { FastifyReply } from 'fastify';
 import type { EventBus } from './bus.js';
@@ -28,6 +31,48 @@ export interface Ctx {
   state: MockState;
   bus: EventBus;
   autoProgress: boolean;
+}
+
+const OPEN: Run['status'][] = [
+  'planning',
+  'running',
+  'paused',
+  'awaiting_decision',
+  'waiting',
+  'blocked',
+  'interrupted',
+];
+const openRuns = (s: MockState): number => s.runs.filter((r) => OPEN.includes(r.status)).length;
+
+/** The mock holds one organisation and leaves it unlimited until a limit is set, like a local install. */
+function orgUsage(s: MockState, orgId: string): OrgUsage {
+  if (orgId !== ORG_LOCAL) throw notFound('Organisation', orgId);
+  const limits: QuotaLimits = {
+    concurrentRuns: null,
+    runsPerDay: null,
+    sandboxMinutesPerMonth: null,
+    storageBytes: null,
+    runners: null,
+    ...s.quotas,
+  };
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  return {
+    orgId: ORG_LOCAL,
+    limits,
+    overrides: s.quotas,
+    usage: {
+      concurrentRuns: openRuns(s),
+      runsPerDay: s.runs.filter((r) => r.createdAt.startsWith(today)).length,
+      sandboxMinutesPerMonth: 0,
+      storageBytes: s.artifacts.reduce((n, a) => n + a.size, 0),
+      runners: 0,
+    },
+    queuedRuns: s.runs.filter((r) => r.status === 'queued').length,
+    period: { day: today, month: today.slice(0, 7) },
+    storageCovers: ['artifacts'],
+    canEdit: true,
+  };
 }
 
 const page = <T>(items: T[], q: Record<string, string | undefined>) => {
@@ -246,6 +291,9 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       const pack = find(s.packs, b.packId, 'Pack');
       const now = new Date().toISOString();
       const id = `run_${Date.now().toString(36).toUpperCase()}`;
+      // At its limit of open runs the organisation queues the new one, as the real server does.
+      const max = s.quotas.concurrentRuns ?? null;
+      const queued = max !== null && openRuns(s) >= max;
       const r: Run = {
         id: id as Run['id'],
         title: b.title ?? b.input.text?.slice(0, 60) ?? pack.name,
@@ -253,7 +301,12 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         pack: { id: pack.id, version: pack.version, sha: pack.source.sha },
         ...(b.projectId ? { projectId: b.projectId } : {}),
         ...(b.workItem ? { workItem: b.workItem } : {}),
-        status: 'planning',
+        status: queued ? 'queued' : 'planning',
+        ...(queued
+          ? {
+              statusReason: `Your organisation is at its limit of ${max} active ${max === 1 ? 'run' : 'runs'}; this one starts when one finishes.`,
+            }
+          : {}),
         mode: b.mode ?? 'review',
         orchestrator: {
           definitionId: 'orchestrator/default',
@@ -286,7 +339,7 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         })),
       };
       s.runs.unshift(r);
-      bus.emit('run.created', { type: 'run', id }, { status: 'planning' }, id);
+      bus.emit('run.created', { type: 'run', id }, { status: r.status }, id);
       const start = () => {
         r.status = 'running';
         const first = r.phases![0];
@@ -297,7 +350,9 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         }
         touchRun(s, bus, r, 'run.planned', { phases: r.phases!.map((p) => p.id) });
       };
-      if (autoProgress) setTimeout(start, 1200).unref();
+      if (queued) {
+        // Waiting runs are left for a person to stop; the mock does not model slots opening.
+      } else if (autoProgress) setTimeout(start, 1200).unref();
       else start();
       if (typeof key === 'string') idempotentRuns.set(key, r);
       reply.code(201);
@@ -746,6 +801,11 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         };
       });
       return { groupBy, rows };
+    },
+    getOrgUsage: (req) => orgUsage(s, req.params.orgId!),
+    setOrgQuotas: (req) => {
+      s.quotas = req.body.limits;
+      return orgUsage(s, req.params.orgId!);
     },
     listAudit: (req) => page(s.audit, req.query),
     listAllowedBackends: () => ({

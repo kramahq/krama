@@ -11,6 +11,7 @@ import type {
   MemoryRecord,
   MemoryScope,
   Operation,
+  QuotaOverrides,
   Pack,
   Project,
   Run,
@@ -56,6 +57,8 @@ export interface MockState {
   seq: number;
   /** Simulated outage: SSE stays silent when true. */
   streamPaused: boolean;
+  /** The limits set for the one organisation the mock holds. */
+  quotas: QuotaOverrides;
 }
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -108,5 +111,6 @@ export function createState(): MockState {
     events: [],
     seq: 1,
     streamPaused: false,
+    quotas: {},
   };
 }

@@ -326,6 +326,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
     secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),
     maskSecret: (value, ref) => redactor.addValue(value, `secret:${ref}`),
+    // A runner over its organisation's limit is refused before it says anything (the server's own runner is not counted).
+    admit: async (identity, connectedOthers) => {
+      if (identity.kind === 'inprocess') return undefined;
+      const refusal = await engines
+        .forOrg(identity.orgId as OrgId)
+        .quotas.runnerRefusal(connectedOthers);
+      return refusal ? `quota_exceeded: ${refusal.message}` : undefined;
+    },
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const runtime = runners.runtime;
@@ -657,6 +665,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       })
       .catch((e: unknown) => o.onError?.(e, 'recover'));
   }
+  // Runs that were waiting for a slot when the last process stopped start now, in every organisation that has room.
+  for (const orgId of orgs.list())
+    await engines
+      .forOrg(orgId)
+      .runs.promoteQueued()
+      .catch((e: unknown) => o.onError?.(e, 'promote-queued'));
   // Last, so a job that is already due starts against a complete server.
   // The loop takes due jobs from every organisation's queue and runs each in the organisation it came from.
   const ticker = ports.store.jobs

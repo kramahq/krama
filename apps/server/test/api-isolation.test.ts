@@ -112,6 +112,13 @@ const CLASSIFIED: Record<string, Entry> = {
   cancelOperation: S({ own: [200, 409] }), // 409: the preview has finished
   getSettings: NI,
   patchSettings: NI,
+  // Quotas
+  getOrgUsage: BY(
+    'quotas-api.test.ts: an administrator reads only its own organisation, and a platform administrator any',
+  ),
+  setOrgQuotas: BY(
+    'quotas-api.test.ts: only a platform administrator sets limits, for any organisation',
+  ),
   // Identity
   signIn: PUBLIC(BROWSER_FLOW),
   signInToOrganization: PUBLIC(BROWSER_FLOW),

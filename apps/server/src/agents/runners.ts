@@ -14,6 +14,7 @@ import {
   serveRunArtifacts,
   type RemoteAgentEvent,
   type RunArtifact,
+  type RunnerHubOptions,
 } from '@kramahq/runner-hub';
 import type { SpawnInput } from '@kramahq/runner-protocol';
 import { memoryConnector } from '@kramahq/runner-link';
@@ -89,6 +90,8 @@ export function createAgentRunners(o: {
   onSecretsIssued?: (r: BrokerRecord) => void;
   /** Development: a connected runner of a user's machine is chosen before the in-process one. */
   preferClientRunner?: boolean;
+  /** Whether a runner may connect (its organisation's runner limit); a reason refuses it. */
+  admit?: RunnerHubOptions['admit'];
   onError?: (e: unknown, where: string) => void;
 }): AgentRunners {
   const hub = new RunnerHub({
@@ -107,6 +110,7 @@ export function createAgentRunners(o: {
           })
         : forwardToHttp(() => o.endpoints().artifacts),
     },
+    ...(o.admit ? { admit: o.admit } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const workspaceRoot = join(o.runtime.dataDir, 'workspaces');

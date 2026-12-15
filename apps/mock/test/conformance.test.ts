@@ -14,6 +14,7 @@ const sample = (path: string): string =>
     .replace('{phaseId}', 'inception')
     .replace('{mid}', 'msg_1')
     .replace('{kind}', 'thumbnail')
+    .replace('{orgId}', 'org_local')
     .replace(/^\/runs\/\{id\}/, '/runs/run_01J9PART')
     .replace(/^\/decisions\/\{id\}/, '/decisions/dec_INPUT')
     .replace(/^\/artifacts\/\{id\}/, '/artifacts/art_req1')

@@ -198,6 +198,11 @@ export async function registerUpload(
           );
         if (declared > maxUploadBytes) throw tooLarge();
 
+        // Over the storage limit, nothing is read: the organisation is told before the bytes are sent.
+        await ctx.krama
+          .forOrg(orgId)
+          .quotas.assertCanStore(Number.isFinite(declared) ? declared : 0);
+
         const stream = req.body as Readable | undefined;
         if (!stream || typeof stream[Symbol.asyncIterator] !== 'function')
           throw invalid('body', 'The file is empty');
