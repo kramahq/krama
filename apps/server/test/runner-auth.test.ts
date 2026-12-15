@@ -110,6 +110,43 @@ describe('metadata and keys', () => {
   });
 });
 
+describe('the signing keys', () => {
+  it('make one key at first, replace it when it is old, and retire all but the newest when replicas raced', async () => {
+    const { MemorySigningKeys } = await import('@kramahq/engine/testing');
+    const { SigningKeys } = await import('../src/runner-auth/index.js');
+    let now = 1_000_000;
+    const storage = new MemorySigningKeys();
+    const keys = new SigningKeys(storage, {
+      now: () => now,
+      rotateAfterMs: 1000,
+      retireAfterMs: 500,
+    });
+    expect(await keys.refresh()).toBe(true);
+    const first = keys.current.kid;
+    expect(keys.privateJwks().keys).toHaveLength(1);
+    expect(keys.publicJwks().keys[0]).not.toHaveProperty('d');
+    expect(await keys.refresh()).toBe(false); // nothing to do
+    now += 1500; // old: replaced, the old one is published a little longer
+    await keys.refresh();
+    expect(keys.current.kid).not.toBe(first);
+    expect(keys.publicJwks().keys.map((k) => k.kid)).toContain(first);
+    now += 600; // the old one retires
+    await keys.refresh();
+    expect(keys.publicJwks().keys.map((k) => k.kid)).toEqual([keys.current.kid]);
+    // Two replicas each made a key at once: both are live until the next look, which keeps the newest.
+    const other = new SigningKeys(storage, {
+      now: () => now,
+      rotateAfterMs: 10_000,
+      retireAfterMs: 500,
+    });
+    await other.rotate();
+    await keys.refresh();
+    const live = (await storage.list()).filter((k) => k.retireAt === undefined);
+    expect(live).toHaveLength(1);
+    expect(keys.current.kid).toBe(live[0]!.kid);
+  });
+});
+
 describe('PKCE and the redirect URI', () => {
   const challenge = (v: string) => createHash('sha256').update(v).digest('base64url');
   const authorize = (over: Record<string, string | undefined> = {}) => {

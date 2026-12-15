@@ -49,7 +49,13 @@ export class SigningKeys {
     for (const k of all)
       if (k.retireAt !== undefined && k.retireAt <= at) await this.storage.remove(k.kid);
     all = all.filter((k) => k.retireAt === undefined || k.retireAt > at);
-    const current = all.filter((k) => k.retireAt === undefined).at(-1);
+    const live = all.filter((k) => k.retireAt === undefined);
+    const current = live.at(-1);
+    // Two replicas starting together may each have made a key: the newest signs, the others are retired like any replaced key.
+    for (const k of live.slice(0, -1)) {
+      await this.storage.retire(k.kid, at + this.retireAfterMs);
+      k.retireAt = at + this.retireAfterMs;
+    }
     if (!current || at - current.createdAt >= this.rotateAfterMs) {
       const made = await this.generate(at);
       await this.storage.add(made);
