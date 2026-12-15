@@ -1,8 +1,16 @@
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
 import type { BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
-import type { AgentRef, RunnerGracePolicy } from '@kramahq/engine';
+import type {
+  AgentRef,
+  JoinTokenMinter,
+  RunnerConnections,
+  RunnerGracePolicy,
+  RunnerProvisioner,
+  RunnerRequest,
+} from '@kramahq/engine';
 import {
+  JoinTokens,
   RemoteAgentRuntime,
   type RemoteAgentRuntimeOptions,
   RunnerHub,
@@ -19,6 +27,7 @@ import {
 import type { SpawnInput } from '@kramahq/runner-protocol';
 import { memoryConnector } from '@kramahq/runner-link';
 import { LinkedRunner } from '@kramahq/runner-core';
+import { HostedRunners } from './hosted.js';
 
 /** The in-process runner's identity. It is the built-in organisation's, and its kind is fixed (PROTOCOL.md 1). */
 export const IN_PROCESS_RUNNER_ID = 'rnr_inprocess';
@@ -38,6 +47,13 @@ export interface AgentRunners {
    * Returns it started; `close()` stops it with the rest.
    */
   attachInProcess(orgId: string): Promise<LinkedRunner>;
+  /**
+   * The join tokens hosted sandboxes dial in with. The runner link's WebSocket endpoint (M13.3a) hands the token a
+   * sandbox presents to `hub.acceptJoin`.
+   */
+  joinTokens: JoinTokens;
+  /** Sandboxes for hosted runs, when a provisioner is configured. */
+  hosted?: HostedRunners;
   /** The gateway's way to an agent behind a runner. */
   transportFor: (agent: AgentRef) => ReturnType<RemoteAgentRuntime['transportFor']>;
   /** Reaps agents a crashed previous server left behind, then connects the in-process runner. */
@@ -94,10 +110,27 @@ export function createAgentRunners(o: {
   preferClientRunner?: boolean;
   /** Whether a runner may connect (its organisation's runner limit); a reason refuses it. */
   admit?: RunnerHubOptions['admit'];
+  /**
+   * Hosted placement (M13.4a): a run for which `isHosted` is true gets a sandbox from the provisioner before its first
+   * agent is placed, and loses it when `isRunOver` says so. Without it every agent runs on the in-process runner.
+   */
+  hosted?: {
+    /** Builds the provisioner, given what it needs from the hub. */
+    provisioner: (deps: {
+      tokens: JoinTokenMinter;
+      connections: RunnerConnections;
+    }) => RunnerProvisioner;
+    isHosted: (runId: string) => Promise<boolean>;
+    isRunOver: (runId: string) => Promise<boolean>;
+    request?: Pick<RunnerRequest, 'resources' | 'labels'>;
+    sweepEveryMs?: number;
+  };
   onError?: (e: unknown, where: string) => void;
 }): AgentRunners {
+  const joinTokens = new JoinTokens();
   const hub = new RunnerHub({
     ...(o.runnerGrace ? { gracePolicy: o.runnerGrace } : {}),
+    joinTokens,
     broker: new SecretBroker({
       store: o.secretStore,
       ...(o.maskSecret ? { mask: o.maskSecret } : {}),
@@ -116,6 +149,17 @@ export function createAgentRunners(o: {
     ...(o.admit ? { admit: o.admit } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
+  const hosted = o.hosted
+    ? new HostedRunners({
+        provisioner: o.hosted.provisioner({ tokens: joinTokens, connections: hub }),
+        orgId: o.orgId,
+        isHosted: o.hosted.isHosted,
+        isRunOver: o.hosted.isRunOver,
+        ...(o.hosted.request ? { request: o.hosted.request } : {}),
+        ...(o.hosted.sweepEveryMs !== undefined ? { sweepEveryMs: o.hosted.sweepEveryMs } : {}),
+        ...(o.onError ? { onError: o.onError } : {}),
+      })
+    : undefined;
   const workspaceRoot = join(o.runtime.dataDir, 'workspaces');
   const runtime = new RemoteAgentRuntime({
     hub,
@@ -134,6 +178,7 @@ export function createAgentRunners(o: {
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
     backendAuth: (b) => o.backends.get(b)?.auth,
     events: o.events,
+    ...(hosted ? { beforePlace: (_spec, runId) => hosted.ensure(runId) } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const workspaces = new RunnerWorkspaceBrowser({ hub, orgId: o.orgId });
@@ -169,12 +214,16 @@ export function createAgentRunners(o: {
       await runner.start();
       return runner;
     },
+    joinTokens,
+    ...(hosted ? { hosted } : {}),
     transportFor: (agent) => runtime.transportFor(agent),
     async start() {
+      await hosted?.start();
       await inProcess.start();
     },
     async close() {
       await runtime.shutdown();
+      await hosted?.close();
       await inProcess.shutdown();
       for (const r of attached) await r.shutdown();
       hub.close();

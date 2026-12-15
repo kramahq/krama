@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_MAX_ATTACHMENTS, type StoredConnection } from '@kramahq/engine';
 import { SecretBox } from '@kramahq/store';
 import { IdentityFileError, readIdentityFile, type IdentityFile } from '../identity/directory.js';
+import { HostedConfigError, readHostedConfig, type HostedConfig } from '../agents/hosted-config.js';
 import {
   policyFile,
   policyFromEnv,
@@ -79,6 +80,11 @@ export interface ServerConfig {
    * `<home>/identity.key`. Never logged or returned by the API.
    */
   identityKey?: Uint8Array;
+  /**
+   * Hosted placement (M13.4a): runs of the chosen packs get a sandbox container each, through the Docker provisioner.
+   * Absent (the default): every agent runs on the in-process runner.
+   */
+  hosted?: HostedConfig;
 }
 
 export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
@@ -140,6 +146,11 @@ const OPTIONS = {
   'public-url': { type: 'string' },
   'dev-runner-connect': { type: 'boolean' },
   identity: { type: 'string' },
+  provisioner: { type: 'string' },
+  'runner-image': { type: 'string' },
+  'runner-control-url': { type: 'string' },
+  'docker-host': { type: 'string' },
+  'hosted-packs': { type: 'string' },
 } as const;
 
 /** A positive number of megabytes from a flag or variable, as bytes. */
@@ -297,10 +308,19 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
       throw new ConfigError('KRAMA_IDENTITY_KEY must be 32 bytes written as base64');
     }
 
+  let hosted: HostedConfig | undefined;
+  try {
+    hosted = readHostedConfig(args, env, { port, publicUrl });
+  } catch (e) {
+    if (e instanceof HostedConfigError) throw new ConfigError(e.message);
+    throw e;
+  }
+
   return {
     home,
     host,
     packs,
+    ...(hosted ? { hosted } : {}),
     ...(identity ? { identity } : {}),
     ...(identityKey ? { identityKey } : {}),
     attachments: {
