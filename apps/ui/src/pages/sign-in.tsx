@@ -23,6 +23,8 @@ const SIGN_IN_ERRORS: Record<string, string> = {
     'More than one organisation takes that address. Use your organisation’s own sign-in link.',
   domain_not_allowed: 'Your organisation does not let that address sign in here.',
   email_unverified: 'Your identity provider has not verified that address.',
+  email_verification_unknown:
+    'Your identity provider did not say whether that address is verified, so this organisation does not accept it. Ask an administrator.',
   email_missing: 'Your identity provider did not share an email address.',
   not_a_member: 'You are not a member of this organisation yet. Ask an administrator.',
   expired: 'The sign-in took too long or was started elsewhere. Try again.',

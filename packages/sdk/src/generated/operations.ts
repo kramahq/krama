@@ -1991,6 +1991,7 @@ export interface OperationTypes {
             [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
           };
         };
+        trustUnverifiedEmail: boolean;
         enabled: boolean;
         source: 'api' | 'config';
         createdAt: string;
@@ -2020,6 +2021,7 @@ export interface OperationTypes {
           [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
         };
       };
+      trustUnverifiedEmail?: boolean;
       enabled?: boolean;
     };
     response: {
@@ -2040,6 +2042,7 @@ export interface OperationTypes {
           [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
         };
       };
+      trustUnverifiedEmail: boolean;
       enabled: boolean;
       source: 'api' | 'config';
       createdAt: string;
@@ -2069,6 +2072,7 @@ export interface OperationTypes {
           [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
         };
       };
+      trustUnverifiedEmail: boolean;
       enabled: boolean;
       source: 'api' | 'config';
       createdAt: string;
@@ -2095,6 +2099,7 @@ export interface OperationTypes {
           [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
         };
       } | null;
+      trustUnverifiedEmail?: boolean;
       enabled?: boolean;
     };
     response: {
@@ -2115,6 +2120,7 @@ export interface OperationTypes {
           [key: string]: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
         };
       };
+      trustUnverifiedEmail: boolean;
       enabled: boolean;
       source: 'api' | 'config';
       createdAt: string;

@@ -142,6 +142,15 @@ describe('sign-in', () => {
       expect((await screen.findByRole('alert')).textContent).toMatch(/does not let that address/);
     });
 
+    it('says when the provider did not vouch for the address', async () => {
+      answer({ authenticated: false, signInAvailable: true });
+      window.history.replaceState(null, '', '/?signInError=email_verification_unknown');
+      renderApp('/runs', { token: null });
+      expect((await screen.findByRole('alert')).textContent).toMatch(
+        /did not say whether that address is verified/,
+      );
+    });
+
     it('shows the app to a browser with a session, without any token', async () => {
       answer({ authenticated: true, method: 'session', csrfToken: 'c1', signInAvailable: true });
       renderApp('/runs', { token: null });

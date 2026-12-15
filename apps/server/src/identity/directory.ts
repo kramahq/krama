@@ -24,8 +24,8 @@ import { z } from 'zod';
 const clone = <T>(v: T): T => structuredClone(v);
 
 /**
- * The identity directory held in memory, optionally seeded from the server's identity file. What is changed through the
- * API lasts until the process stops; a database adapter replaces this once the store keeps organisations on its rows.
+ * The identity directory held in memory, optionally seeded from the server's identity file, for tests and embedding
+ * hosts. The server itself keeps identity in its database (`PgIdentityDirectory`).
  */
 export class MemoryIdentityDirectory implements IdentityDirectory {
   private readonly byId = new Map<ConnectionId, StoredConnection>();
@@ -128,6 +128,8 @@ const fileConnection = z
     allowedDomains: z.array(emailDomain).min(1),
     defaultRole: orgRole.optional(),
     roleMapping: roleMapping.optional(),
+    /** Let in people whose provider does not say whether their address is verified (default false). */
+    trustUnverifiedEmail: z.boolean().default(false),
     enabled: z.boolean().default(true),
   })
   .strict();
@@ -192,6 +194,7 @@ export function readIdentityFile(
       allowedDomains: c.allowedDomains,
       ...(c.defaultRole ? { defaultRole: c.defaultRole } : {}),
       ...(c.roleMapping ? { roleMapping: c.roleMapping } : {}),
+      ...(c.trustUnverifiedEmail ? { trustUnverifiedEmail: true } : {}),
       enabled: c.enabled,
       source: 'config',
       createdAt: now,
@@ -203,7 +206,7 @@ export function readIdentityFile(
         throw new IdentityFileError(
           `Connection ${c.id} needs clientSecretEnv naming a set environment variable`,
         );
-      return { ...base, clientSecret: secret };
+      return { ...base, clientSecret: secret, credentialRef: { env: c.clientSecretEnv! } };
     }
     let jwkText: string | undefined;
     if (c.privateKeyFile) {
@@ -228,7 +231,9 @@ export function readIdentityFile(
       throw new IdentityFileError(
         `Connection ${c.id}: the private key must be a JWK with kty, alg and d`,
       );
-    return { ...base, privateKeyJwk: ok.data };
+    // Storage keeps only where the key is; the value read here is what this process signs with.
+    const credentialRef = c.privateKeyFile ? { file: c.privateKeyFile } : { env: c.privateKeyEnv! };
+    return { ...base, privateKeyJwk: ok.data, credentialRef };
   });
   return { connections, session: parsed.data.session };
 }

@@ -40,6 +40,7 @@ export function toApiConnection(c: StoredConnection): IdentityConnection {
     allowedDomains: c.allowedDomains,
     ...(c.defaultRole ? { defaultRole: c.defaultRole } : {}),
     ...(c.roleMapping ? { roleMapping: c.roleMapping } : {}),
+    trustUnverifiedEmail: c.trustUnverifiedEmail === true,
     enabled: c.enabled,
     source: c.source,
     createdAt: c.createdAt,
@@ -224,6 +225,7 @@ export function identityHandlers(o: {
         allowedDomains: b.allowedDomains,
         ...(b.defaultRole ? { defaultRole: b.defaultRole } : {}),
         ...(b.roleMapping ? { roleMapping: b.roleMapping } : {}),
+        ...(b.trustUnverifiedEmail ? { trustUnverifiedEmail: true } : {}),
         enabled: b.enabled,
         source: 'api',
         createdAt: at,
@@ -245,6 +247,9 @@ export function identityHandlers(o: {
         ...(b.scopes !== undefined ? { scopes: b.scopes } : {}),
         ...(b.allowedDomains !== undefined ? { allowedDomains: b.allowedDomains } : {}),
         ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
+        ...(b.trustUnverifiedEmail !== undefined
+          ? { trustUnverifiedEmail: b.trustUnverifiedEmail }
+          : {}),
         clientAuth,
         updatedAt: now(),
       };

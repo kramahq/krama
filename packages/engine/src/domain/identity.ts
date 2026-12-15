@@ -5,11 +5,17 @@ export interface SignInPolicy {
   allowedDomains: readonly string[];
   defaultRole?: OrgRole | undefined;
   roleMapping?: RoleMapping | undefined;
+  /** Let in an address the provider says nothing about (no `email_verified`). Off unless the connection opts in. */
+  trustUnverifiedEmail?: boolean | undefined;
 }
 
 /** Why a person who proved who they are to the provider is still not let in. */
 export type SignInRefusal =
-  'email_missing' | 'email_unverified' | 'domain_not_allowed' | 'not_a_member';
+  | 'email_missing'
+  | 'email_unverified'
+  | 'email_verification_unknown'
+  | 'domain_not_allowed'
+  | 'not_a_member';
 
 export type SignInOutcome =
   | { ok: true; email: string; roles: OrgRole[] }
@@ -47,7 +53,9 @@ export function rolesFromClaims(
  * Decides a sign-in from the claims the provider vouched for (an ID token already checked, plus UserInfo) and the roles the
  * person already holds in the connection's organisation.
  *
- * - The email address must be present, not marked unverified, and in one of the connection's domains (exact match).
+ * - The email address must be present, verified, and in one of the connection's domains (exact match). An address the
+ *   provider marks unverified is always refused; one it says nothing about (no `email_verified`) is refused unless the
+ *   connection opts in with `trustUnverifiedEmail`.
  * - With a role mapping, the roles come from the provider at every sign-in: the mapped ones, else the default role, else
  *   none (and any held before are revoked).
  * - Without one, a member keeps their roles; a newcomer gets the default role (just-in-time membership) or is refused.
@@ -61,7 +69,10 @@ export function resolveSignIn(
   const domain = email ? emailDomainOf(email) : undefined;
   if (!email || !domain) return { ok: false, reason: 'email_missing', revoke: false };
   const verified = claims['email_verified'];
-  if (verified === false || verified === 'false')
+  if (verified === undefined || verified === null) {
+    if (!policy.trustUnverifiedEmail)
+      return { ok: false, reason: 'email_verification_unknown', revoke: false };
+  } else if (verified !== true && verified !== 'true')
     return { ok: false, reason: 'email_unverified', revoke: false };
   if (!policy.allowedDomains.includes(domain))
     return { ok: false, reason: 'domain_not_allowed', revoke: false };
