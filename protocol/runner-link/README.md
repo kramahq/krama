@@ -79,7 +79,8 @@ A request handler returns the result or throws `ControlFailure` (answered as `er
   deadline) pending requests and streams fail with `OutcomeUnknownError`; `uncertain: false` only when their frame was
   never written to any connection. Pass persistent `ReplayGuard`s when the ids must outlive the link object.
 - **Liveness.** `ping` after `heartbeat.intervalMs` without sending; `heartbeat_timeout` after `heartbeat.timeoutMs`
-  without receiving. The runner reconnects with backoff and resumes; the control plane keeps a session for
+  without receiving. A `ping` is answered with a `pong` and with an `ack` of the receiver's position, and a sender whose
+  frames stay unacknowledged for `ACK_STALL_MS` pings to ask for it, so a lost `ack` never leaves it waiting. The runner reconnects with backoff and resumes; the control plane keeps a session for
   `sessionTtlMs` after a drop, then answers `reset` (`expired`).
 - **Handshake.** Version by `negotiateProtocol`, features by `negotiateFeatures`, `reject` with `version_unsupported`,
   `unauthorized` or `runner_kind_not_allowed` (the kind comes from the control plane's records, not from `hello`).
@@ -91,3 +92,27 @@ stream handler and abort with `dispatched: false` when it refuses.
 
 `createMemoryPipe` (latency, `drop` or `disconnect` per message, an observer of the wire) and `ManualClock` let tests
 decide when each frame arrives and each timer fires. The property tests run with `KRAMA_PROPERTY_RUNS` (default 60).
+
+- **Refusals that keep the connection.** A request for a method this end does not know is answered `method_not_found`;
+  one for a known method with params that do not fit is answered `invalid_params`. Both take their number. An unknown
+  event is ignored.
+- **A first window.** When `welcome` sets `initialStreamCredit` to 0 the receiver of a new stream grants one chunk
+  (`maxChunkBytes`) at once, so a body can start.
+
+## Conformance
+
+`@kramahq/runner-protocol` publishes a conformance kit (`conformance/v1/`): scripted exchanges in JSON that any
+implementation of either end can be played against. This package has the harness, `@kramahq/runner-link/conformance`,
+and runs the whole kit against its own `RunnerLink` and `LinkServer` in its tests (frame replay on a manual clock, a few
+seconds in all). To run the kit against another implementation, such as a released runner, give `runExchange` a
+`SubjectFactory` for it:
+
+```ts
+import { exchangeApplies, runExchange, type KitExchange } from '@kramahq/runner-link/conformance';
+
+for (const exchange of kit as KitExchange[])
+  if (exchangeApplies(exchange, 'runner'))
+    await runExchange(exchange, 'runner', { subject: myRunner });
+```
+
+The kit's README describes the file format and what each exchange requires.
