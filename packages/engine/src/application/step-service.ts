@@ -401,6 +401,7 @@ export class StepService {
           ...(input.signal ? { signal: input.signal } : {}),
           correlation: {
             runId: input.runId,
+            orgId: c.p.orgId,
             ...(input.phaseId ? { phaseId: input.phaseId } : {}),
             stepId: k.step().id,
           },

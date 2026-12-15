@@ -711,6 +711,8 @@ export interface SendMessage {
    */
   correlation?: {
     runId: string;
+    /** The organisation of the run. Not sent to the agent; it tells the gateway tap whose transcript the call belongs to. */
+    orgId?: string;
     phaseId?: string;
     stepId?: string;
     traceId?: string;
@@ -724,6 +726,8 @@ export interface SpawnSpec {
   instanceId?: string;
   /** Start on this port when it is free: the address agents that call this one were configured with. */
   preferredPort?: number;
+  /** The organisation the agent works for. Default: the one the runtime was made for. */
+  orgId?: OrgId;
   assignment?: Agent['assignment'];
   /** `isolated`: a private directory for this agent. `shared`: one directory shared by `key` (usually a run id). */
   workspace: { mode: 'isolated' | 'shared'; key: string };
@@ -747,7 +751,12 @@ export interface SpawnSpec {
   env?: Record<string, string>;
 }
 
-export type AgentFilter = { status?: Agent['status'][]; role?: string; runId?: string };
+export type AgentFilter = {
+  orgId?: OrgId;
+  status?: Agent['status'][];
+  role?: string;
+  runId?: string;
+};
 
 /** Runs and supervises agent processes (A2A wrappers). The engine only sees this port. */
 export interface AgentRuntime {
@@ -860,6 +869,8 @@ export interface BackendCatalog {
 export interface GraphResolver {
   resolve(
     pack: Pack,
+    /** The organisation the run is for, whose agent definitions the graph is resolved against. */
+    orgId?: OrgId,
   ): { root: { backend: string; model?: string }; backends: string[] } | undefined;
 }
 
@@ -910,6 +921,8 @@ export interface AgentGateway {
 export interface RunExecutor {
   onDecisionResolved(signal: {
     runId: string;
+    /** The organisation the decision (and its run) belongs to. */
+    orgId: OrgId;
     decisionId: string;
     effect: string;
     optionId: string;

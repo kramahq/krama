@@ -79,7 +79,7 @@ export class RunService {
       ...cmd.orchestrator,
       delegation: cmd.orchestrator?.delegation ?? c.policy.defaultDelegation ?? DEFAULT_DELEGATION,
     } as Run['orchestrator'];
-    const graph = pack.agents ? c.p.graphs?.resolve(pack) : undefined;
+    const graph = pack.agents ? c.p.graphs?.resolve(pack, c.p.orgId) : undefined;
     if (graph) {
       // A graph pack names its own orchestrator, so what the run records is what will really start, and the policy applies
       // to every agent Krama will start for it. A caller cannot swap the orchestrator of a graph yet: say so, not ignore it.

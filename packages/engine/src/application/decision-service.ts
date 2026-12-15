@@ -152,6 +152,7 @@ export class DecisionService {
     if (out.effect && out.decision.runId && c.p.executor) {
       await c.p.executor.onDecisionResolved({
         runId: out.decision.runId,
+        orgId: c.p.orgId,
         decisionId: out.decision.id,
         effect: out.effect,
         optionId: cmd.optionId,

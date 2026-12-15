@@ -422,11 +422,15 @@ export function workHandlers(o: WorkOptions): Handlers {
       if (!['paused', 'interrupted', 'blocked', 'waiting'].includes(run.status))
         throw new ApiProblem('conflict', `A run that is ${run.status} cannot be resumed`);
       // The runner moves the run back to `running` and picks the orchestrator's work up again.
-      await krama.runner.resume(id, {
-        type: 'user',
-        id: req.principal.id,
-        name: req.principal.name,
-      });
+      await krama.runner.resume(
+        id,
+        {
+          type: 'user',
+          id: req.principal.id,
+          name: req.principal.name,
+        },
+        req.orgId,
+      );
       return presentRun((await loadRun(orgOf(req), id)).value.run, true);
     },
 

@@ -1,4 +1,4 @@
-import type { Run } from '@kramahq/contract';
+import type { OrgId, Run } from '@kramahq/contract';
 import { DomainError, safeFileName, uniqueFileNames, type Ports } from '@kramahq/engine';
 import { z } from 'zod';
 import { ScopeError } from './errors.js';
@@ -17,7 +17,12 @@ export interface AttachmentSettings {
 }
 
 /** A link an agent can fetch an artifact from, valid for `ttlSeconds`; `undefined` when this server has no address to give. */
-export type DownloadUrl = (artifactId: string, ttlSeconds: number) => Promise<string | undefined>;
+export type DownloadUrl = (
+  artifactId: string,
+  ttlSeconds: number,
+  /** The organisation of the run the link is for: the link opens that organisation's artifact. */
+  orgId: OrgId,
+) => Promise<string | undefined>;
 
 /** What a worker needs to reach Krama's file tools: an MCP entry and the environment variable holding its token. */
 export type WorkerAccess = (
@@ -331,6 +336,6 @@ async function linkFor(
 ): Promise<{ url: string; presigned: boolean } | undefined> {
   const direct = await c.ports.artifacts.urlFor?.(id, { ttlSeconds: DOWNLOAD_TTL_SECONDS });
   if (direct) return { url: direct, presigned: true };
-  const own = await c.downloadUrl?.(id, DOWNLOAD_TTL_SECONDS);
+  const own = await c.downloadUrl?.(id, DOWNLOAD_TTL_SECONDS, c.ports.orgId);
   return own ? { url: own, presigned: false } : undefined;
 }

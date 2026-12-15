@@ -45,7 +45,8 @@ export async function ensureWorker(
   if (!agentId || !runtime.ref(agentId)) {
     // A role of a graph pack starts from its own spec (its config and persona); a roster role from its definition.
     if (resolved.spawn) {
-      agentId = (await runtime.spawn(await resolved.spawn(run))).id;
+      agentId = (await runtime.spawn({ orgId: env.ports.orgId, ...(await resolved.spawn(run)) }))
+        .id;
       env.state.agents.set(slot, agentId);
       const started = runtime.ref(agentId);
       if (!started)
@@ -68,6 +69,7 @@ export async function ensureWorker(
     const files = await attachedFiles(env.ports, run, env.attachments?.delivery ?? 'workspace');
     const access = files.length ? env.workerAccess?.(run, definition.backend.wrapper) : undefined;
     const spawned = await runtime.spawn({
+      orgId: env.ports.orgId,
       definition,
       ...(baseConfig ? { baseConfig } : {}),
       workspace: { mode: 'shared', key: run.id },
@@ -149,7 +151,13 @@ export async function ensureInstance(
   if (!id) {
     const base = await spec();
     const preferredPort = portOf(before);
-    id = (await runtime.spawn({ ...base, ...(preferredPort ? { preferredPort } : {}) })).id;
+    id = (
+      await runtime.spawn({
+        orgId: env.ports.orgId,
+        ...base,
+        ...(preferredPort ? { preferredPort } : {}),
+      })
+    ).id;
     env.state.agents.set(slot, id);
   }
   const ref = runtime.ref(id);

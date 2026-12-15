@@ -1,4 +1,4 @@
-import type { Run } from '@kramahq/contract';
+import type { OrgId, Run } from '@kramahq/contract';
 import type { Engine, Job, Ports } from '@kramahq/engine';
 import type { OrchestratorRunner } from '@kramahq/orchestrator-mcp';
 
@@ -93,9 +93,13 @@ async function allRunning(ports: Ports): Promise<Run[]> {
  * 4. `auto`: the runner restarts each interrupted orchestrator with the brief that says it is a new process. Either way the
  *    runner watches the runs that are asleep, so a wake-up reaches them.
  *
+ * It recovers one organisation's runs, in that organisation; the server calls it once for each organisation it holds.
+ *
  * Runs `awaiting_decision`, `paused` and `blocked` are left as they are; so are runs `waiting`, which keep their wake-up.
  */
 export async function recoverRuns(o: {
+  /** The organisation whose runs are recovered: its engine and ports are the ones given here. */
+  orgId: OrgId;
   engine: Engine;
   ports: Ports;
   runner: OrchestratorRunner;
@@ -139,7 +143,7 @@ export async function recoverRuns(o: {
 
   // Interrupted runs wait for a person in `manual` mode; the sleeping ones are watched in both.
   const resumed = await runner
-    .recoverAll({ interrupted: mode === 'auto' })
+    .recoverAll({ interrupted: mode === 'auto', orgId: o.orgId })
     .catch((e: unknown) => (report(e, 'recover'), [] as string[]));
   return { interrupted, resumed, held };
 }

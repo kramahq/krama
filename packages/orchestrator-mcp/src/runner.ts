@@ -1,12 +1,10 @@
-import type { EventEnvelope, Run } from '@kramahq/contract';
+import { ORG_LOCAL, type EventEnvelope, type OrgId, type Run } from '@kramahq/contract';
 import {
   DomainError,
   isTerminalRun,
   resolveRoster,
   type AgentRef,
-  type Engine,
   type GatewayEvent,
-  type Ports,
   type RunExecutor,
   type SpawnSpec,
 } from '@kramahq/engine';
@@ -20,21 +18,25 @@ import {
   startWorkers,
   type GraphEnv,
 } from './graph.js';
+import { resolverOf, type OrgAccess, type OrgContext, type OrgResolver } from './orgs.js';
 import type { AgentEventCollector } from './collector.js';
 import { attachedFiles } from './attachments.js';
 import { firstMessage, renderOrchestratorPrompt, renderRunPrompt, wakeMessage } from './prompt.js';
 import type { OrchestratorMcp } from './server.js';
 import type { SubAgentsOptions } from './subagents.js';
 import { mcpEntryFor } from './tokens.js';
-import type { AgentDirectory } from './tools.js';
 
-export interface RunnerOptions {
-  engine: Engine;
-  ports: Ports;
+export type RunnerOptions = OrgAccess & RunnerSettings;
+
+interface RunnerSettings {
+  /**
+   * Called before the runner first acts for an organisation (starting, resuming or recovering one of its runs), so a
+   * resolver that needs the organisation opened (its packs, its agent definitions) can do so.
+   */
+  prepare?: (orgId: OrgId) => Promise<void>;
   mcp: OrchestratorMcp;
   /** Base URL of the MCP endpoint, as reachable from the agent (loopback). */
   mcpBaseUrl: string;
-  directory: AgentDirectory;
   /** How often to ask the orchestrator to continue when it stops with work left. Default 2. */
   maxNudges?: number;
   /** Time one orchestrator turn may take. Default 6 h (turns include long delegations). */
@@ -53,6 +55,8 @@ export interface RunnerOptions {
 
 interface Drive {
   runId: string;
+  /** The organisation of the run: its engine and ports are the only ones this drive uses. */
+  org: OrgContext;
   abort: AbortController;
   /** Aborts only the current orchestrator turn (pause, block, stop). */
   turn?: AbortController;
@@ -102,13 +106,21 @@ export class OrchestratorRunner implements RunExecutor {
   private readonly drives = new Map<string, Drive>();
   /** Runs that were waiting for a person when this process started: nobody is driving them until an answer arrives. */
   private readonly undriven = new Set<string>();
-  constructor(private readonly o: RunnerOptions) {}
+  private readonly forOrg: OrgResolver;
+  /** The organisation a call without one is for: the only one of a single-organisation setup, else the built-in one. */
+  private readonly home: OrgId;
+  constructor(private readonly o: RunnerOptions) {
+    this.forOrg = resolverOf(o);
+    this.home = o.ports?.orgId ?? ORG_LOCAL;
+  }
 
   /** Plans (if needed) and starts driving a run. Returns once the orchestrator has been started. */
-  async start(runId: string): Promise<void> {
-    const run = await this.run(runId);
-    if (run.status === 'planning') await this.o.engine.runs.plan(runId);
-    this.begin(runId, firstMessage('start'));
+  async start(runId: string, orgId: OrgId = this.home): Promise<void> {
+    await this.o.prepare?.(orgId);
+    const org = this.forOrg(orgId);
+    const run = await this.run(org, runId);
+    if (run.status === 'planning') await org.engine.runs.plan(runId);
+    this.begin(org, runId, firstMessage('start'));
   }
 
   /** Continues a run after a pause, a block or a restart: orphaned steps are failed (so they can be retried), then driving resumes. */
@@ -118,14 +130,17 @@ export class OrchestratorRunner implements RunExecutor {
       type: 'system',
       id: 'engine',
     },
+    orgId: OrgId = this.home,
   ): Promise<void> {
-    await this.o.engine.steps.failOrphaned(runId);
-    const run = await this.run(runId);
+    await this.o.prepare?.(orgId);
+    const org = this.forOrg(orgId);
+    await org.engine.steps.failOrphaned(runId);
+    const run = await this.run(org, runId);
     let existing = this.drives.get(runId);
     if (existing?.ended) existing = undefined;
     // A person waking a sleeper early: a drive must be watching, or the wake-up (and the note in it) is missed.
     if (run.status === 'waiting' && !existing) {
-      this.begin(runId, undefined, { asleep: { note: run.wake?.note }, afterRestart: true });
+      this.begin(org, runId, undefined, { asleep: { note: run.wake?.note }, afterRestart: true });
       existing = this.drives.get(runId);
     }
     // Paused while asleep, the wake-up is cancelled; the note is the only thing left of the plan.
@@ -134,14 +149,18 @@ export class OrchestratorRunner implements RunExecutor {
       ? `You had put the run to sleep, then it was paused, so the wake-up is cancelled. Your note from then:\n\n${pausedNote}`
       : undefined;
     if (['paused', 'interrupted', 'blocked', 'waiting'].includes(run.status))
-      await this.o.engine.runs.resume(runId, actor);
+      await org.engine.runs.resume(runId, actor);
     if (existing) {
       if (aside) existing.inbox.push(aside);
       existing.needsResume = true;
       this.notify(existing);
       return;
     }
-    this.begin(runId, aside ? `${firstMessage('resume')}\n\n${aside}` : firstMessage('resume'));
+    this.begin(
+      org,
+      runId,
+      aside ? `${firstMessage('resume')}\n\n${aside}` : firstMessage('resume'),
+    );
   }
 
   /**
@@ -149,19 +168,21 @@ export class OrchestratorRunner implements RunExecutor {
    * runs until it is woken, and then its orchestrator is told it is a new process, with the note it left. With
    * `interrupted: false` the interrupted runs are left for a person to resume (the sleeping ones are still watched).
    */
-  async recoverAll(opts: { interrupted?: boolean } = {}): Promise<string[]> {
+  async recoverAll(opts: { interrupted?: boolean; orgId?: OrgId } = {}): Promise<string[]> {
+    await this.o.prepare?.(opts.orgId ?? this.home);
+    const org = this.forOrg(opts.orgId ?? this.home);
     const { items } =
       opts.interrupted === false
         ? { items: [] }
-        : await this.o.ports.store.runs.list({ status: ['interrupted'] });
-    for (const { value } of items) await this.resume(value.run.id);
-    const deciding = await this.o.ports.store.runs.list({ status: ['awaiting_decision'] });
+        : await org.ports.store.runs.list({ status: ['interrupted'] });
+    for (const { value } of items) await this.resume(value.run.id, undefined, org.orgId);
+    const deciding = await org.ports.store.runs.list({ status: ['awaiting_decision'] });
     for (const { value } of deciding.items) this.undriven.add(value.run.id);
-    const asleep = await this.o.ports.store.runs.list({ status: ['waiting'] });
+    const asleep = await org.ports.store.runs.list({ status: ['waiting'] });
     for (const { value } of asleep.items) {
       const live = this.drives.get(value.run.id);
       if (!live || live.ended)
-        this.begin(value.run.id, undefined, {
+        this.begin(org, value.run.id, undefined, {
           asleep: { note: value.run.wake?.note },
           afterRestart: true,
         });
@@ -191,16 +212,19 @@ export class OrchestratorRunner implements RunExecutor {
 
   async onDecisionResolved(sig: {
     runId: string;
+    orgId: OrgId;
     decisionId: string;
     effect: string;
     optionId: string;
     input?: string;
   }): Promise<void> {
-    const dec = (await this.o.ports.store.decisions.get(sig.decisionId))?.value.decision;
+    await this.o.prepare?.(sig.orgId);
+    const org = this.forOrg(sig.orgId);
+    const dec = (await org.ports.store.decisions.get(sig.decisionId))?.value.decision;
     // A schedule an agent proposed takes effect (or goes) here, whether or not a drive is watching the run.
     const scheduled =
       dec?.subject?.type === 'schedule'
-        ? await this.settleSchedule(dec.subject.id, sig)
+        ? await this.settleSchedule(org, dec.subject.id, sig)
         : undefined;
     let d = this.drives.get(sig.runId);
     if (d?.ended) d = undefined;
@@ -220,11 +244,12 @@ export class OrchestratorRunner implements RunExecutor {
       // The run was waiting for this answer when the server restarted, so nobody is driving it. It is running now: start an
       // orchestrator, and tell it both that it is a new process and what was decided.
       const run = this.undriven.has(sig.runId)
-        ? await this.run(sig.runId).catch(() => undefined)
+        ? await this.run(org, sig.runId).catch(() => undefined)
         : undefined;
       if (run?.status === 'running') {
         this.undriven.delete(sig.runId);
         this.begin(
+          org,
           sig.runId,
           text ? `${firstMessage('resume')}\n\n${text}` : firstMessage('resume'),
         );
@@ -237,11 +262,12 @@ export class OrchestratorRunner implements RunExecutor {
 
   /** Activates a confirmed schedule or deletes a declined one. Returns what to tell the orchestrator. */
   private async settleSchedule(
+    org: OrgContext,
     scheduleId: string,
     sig: { decisionId: string; effect: string },
   ): Promise<string | undefined> {
     const actor = { type: 'system' as const, id: 'decision', name: `Decision ${sig.decisionId}` };
-    const { schedules } = this.o.engine;
+    const { schedules } = org.engine;
     try {
       if (sig.effect === 'proceed') {
         const s = (await schedules.activate(scheduleId, actor)).value;
@@ -264,6 +290,7 @@ export class OrchestratorRunner implements RunExecutor {
   // ---- the drive loop --------------------------------------------------------------
 
   private begin(
+    org: OrgContext,
     runId: string,
     first: string | undefined,
     sleeping?: { asleep: { note?: string | undefined }; afterRestart: boolean },
@@ -272,6 +299,7 @@ export class OrchestratorRunner implements RunExecutor {
     if (prior && !prior.ended) return;
     const d: Drive = {
       runId,
+      org,
       abort: new AbortController(),
       inbox: [],
       nudges: 0,
@@ -281,7 +309,7 @@ export class OrchestratorRunner implements RunExecutor {
       ...(sleeping ? { asleep: sleeping.asleep, afterRestart: sleeping.afterRestart } : {}),
     };
     // Wake on state changes; end the current turn when the run is paused, blocked or stopped.
-    d.unsubscribe = this.o.ports.events.subscribe(
+    d.unsubscribe = org.ports.events.subscribe(
       (e: EventEnvelope) => {
         if (e.type === 'run.waiting') {
           this.armGrace(d);
@@ -344,7 +372,7 @@ export class OrchestratorRunner implements RunExecutor {
     let message: string | undefined = first;
     for (;;) {
       if (d.abort.signal.aborted) return;
-      const run = await this.run(d.runId);
+      const run = await this.run(d.org, d.runId);
       if (isTerminalRun(run.status)) return;
 
       if (run.status === 'running') {
@@ -368,14 +396,14 @@ export class OrchestratorRunner implements RunExecutor {
         const turn = await this.turn(d, run, text);
         if (d.abort.signal.aborted) return;
         if (turn.state === 'input_required') {
-          await this.o.engine.decisions.request({
+          await d.org.engine.decisions.request({
             decision: {
-              id: this.o.ports.ids.next('dec'),
+              id: d.org.ports.ids.next('dec'),
               kind: 'input',
               runId: d.runId as Run['id'],
               title: 'The orchestrator needs your input',
               question: turn.text || 'The orchestrator asked for input.',
-              createdAt: this.o.ports.clock.now().toISOString(),
+              createdAt: d.org.ports.clock.now().toISOString(),
               links: {},
               options: [
                 {
@@ -390,15 +418,15 @@ export class OrchestratorRunner implements RunExecutor {
           });
         } else if (turn.state === 'failed' || turn.state === 'timed_out') {
           // It went to sleep and then failed: the run is not stuck, the wake-up message starts a new turn.
-          if ((await this.run(d.runId)).status === 'waiting') continue;
+          if ((await this.run(d.org, d.runId)).status === 'waiting') continue;
           const reason = `The orchestrator stopped unexpectedly: ${turn.text || turn.state}`;
-          await this.o.engine.runs.block(d.runId, reason).catch(() => undefined);
+          await d.org.engine.runs.block(d.runId, reason).catch(() => undefined);
           return; // a person resumes after fixing the cause
         } else if (turn.state === 'completed') {
-          const after = await this.run(d.runId);
+          const after = await this.run(d.org, d.runId);
           if (after.status === 'running' && d.inbox.length === 0) {
             if (d.nudges >= (this.o.maxNudges ?? 2)) {
-              await this.o.engine.runs
+              await d.org.engine.runs
                 .block(
                   d.runId,
                   'The orchestrator stopped before the run was finished and did not continue when asked.',
@@ -460,7 +488,7 @@ export class OrchestratorRunner implements RunExecutor {
     state: 'completed' | 'input_required' | 'failed' | 'timed_out' | 'canceled';
     text: string;
   }> {
-    const { ports } = this.o;
+    const { ports } = d.org;
     let agent: AgentRef;
     try {
       agent = await this.ensureAgent(d, run);
@@ -486,7 +514,11 @@ export class OrchestratorRunner implements RunExecutor {
         ...(d.contextId ? { contextId: d.contextId } : {}),
         timeoutMs: this.o.turnTimeoutMs ?? 6 * 60 * 60_000,
         signal: d.turn.signal,
-        correlation: { runId: run.id, ...(d.contextId ? { traceId: d.contextId } : {}) },
+        correlation: {
+          runId: run.id,
+          orgId: d.org.orgId,
+          ...(d.contextId ? { traceId: d.contextId } : {}),
+        },
       })) {
         await this.onEvent(d, run, agent, e, (s, t) => {
           state = s;
@@ -518,7 +550,7 @@ export class OrchestratorRunner implements RunExecutor {
       text?: string,
     ) => void,
   ): Promise<void> {
-    const { engine } = this.o;
+    const { engine } = d.org;
     switch (e.kind) {
       case 'state':
         if (e.contextId) d.contextId = e.contextId;
@@ -546,7 +578,8 @@ export class OrchestratorRunner implements RunExecutor {
   }
 
   private async ensureAgent(d: Drive, run: Run): Promise<AgentRef> {
-    const { ports, mcp, directory } = this.o;
+    const { ports, directory } = d.org;
+    const { mcp } = this.o;
     const runtime = ports.agents;
     if (!runtime) throw new DomainError('not_found', 'No agent runtime is configured');
     const existing = d.agentId ? runtime.ref(d.agentId) : undefined;
@@ -587,7 +620,7 @@ export class OrchestratorRunner implements RunExecutor {
         directory,
         subAgents: this.o.subAgents,
         events: undefined,
-        workerAccess: (r: Run, b: string) => mcp.workerAccess(r, b),
+        workerAccess: (r: Run, b: string) => mcp.workerAccess(r, b, d.org.orgId),
         attachments: mcp.attachments,
       };
       const roles = graphRoles(relayEnv, pack) ?? [];
@@ -605,7 +638,7 @@ export class OrchestratorRunner implements RunExecutor {
           delegation: mode,
           governance: {
             baseUrl: this.o.mcpBaseUrl,
-            token: mcp.tokens.issue(run.id, undefined, mode),
+            token: mcp.tokens.issue(run.id, undefined, mode, 'orchestrator', d.org.orgId),
           },
         },
       );
@@ -630,7 +663,7 @@ export class OrchestratorRunner implements RunExecutor {
         events: collector
           ? { url: collector.url, issue: (claims) => collector.tokens.issue(claims) }
           : undefined,
-        workerAccess: (r, b) => mcp.workerAccess(r, b),
+        workerAccess: (r, b) => mcp.workerAccess(r, b, d.org.orgId),
         attachments: mcp.attachments,
       };
       const { agents, stale } = await startWorkers(env, run, pack, plan, graph);
@@ -648,7 +681,7 @@ export class OrchestratorRunner implements RunExecutor {
         delegation: mode,
         governance: {
           baseUrl: this.o.mcpBaseUrl,
-          token: mcp.tokens.issue(run.id, undefined, mode),
+          token: mcp.tokens.issue(run.id, undefined, mode, 'orchestrator', d.org.orgId),
         },
       });
     } else {
@@ -664,7 +697,7 @@ export class OrchestratorRunner implements RunExecutor {
       mcp.tokens.revokeRun(run.id, 'orchestrator');
       const entry = mcpEntryFor(
         this.o.mcpBaseUrl,
-        mcp.tokens.issue(run.id, undefined, mode),
+        mcp.tokens.issue(run.id, undefined, mode, 'orchestrator', d.org.orgId),
         undefined,
         definition.backend.wrapper,
       );
@@ -687,7 +720,7 @@ export class OrchestratorRunner implements RunExecutor {
       d.contextId = undefined;
       d.restarted = true;
     }
-    const spawned = await runtime.spawn(spec);
+    const spawned = await runtime.spawn({ orgId: ports.orgId, ...spec });
     d.agentId = spawned.id;
     const ref = runtime.ref(spawned.id);
     if (!ref) throw new Error('The orchestrator agent stopped right after starting');
@@ -697,21 +730,21 @@ export class OrchestratorRunner implements RunExecutor {
   private async cleanup(d: Drive): Promise<void> {
     d.unsubscribe?.();
     clearTimeout(d.grace);
-    const run = await this.run(d.runId).catch(() => undefined);
+    const run = await this.run(d.org, d.runId).catch(() => undefined);
     // While the run can still continue (waiting, blocked, paused) keep its agents; otherwise release everything.
     if (!run || isTerminalRun(run.status)) {
       // The run is over: whatever the record is missing is written down before the run's agents go away.
-      await this.o.ports.transcript?.closeRun(d.runId).catch(() => undefined);
+      await d.org.ports.transcript?.closeRun(d.runId).catch(() => undefined);
       this.o.collector?.tokens.revokeRun(d.runId);
       const workers = this.o.mcp.releaseRun(d.runId);
       for (const id of [...workers, ...(d.agentId ? [d.agentId] : [])])
-        await this.o.ports.agents?.stop(id).catch(() => undefined);
+        await d.org.ports.agents?.stop(id).catch(() => undefined);
     }
     if (this.drives.get(d.runId) === d) this.drives.delete(d.runId);
   }
 
-  private async run(runId: string): Promise<Run> {
-    const r = await this.o.ports.store.runs.get(runId);
+  private async run(org: OrgContext, runId: string): Promise<Run> {
+    const r = await org.ports.store.runs.get(runId);
     if (!r) throw new DomainError('not_found', `Run ${runId} not found`);
     return r.value.run;
   }

@@ -241,7 +241,11 @@ describe('runs', () => {
       .mockImplementation(async (id, actor) => void (await krama.engine.runs.resume(id, actor!)));
     const resumed = await call('POST', `/runs/${run.id}/resume`, { body: {} });
     expect((resumed.json() as Run).status).toBe('running');
-    expect(resume).toHaveBeenCalledWith(run.id, expect.objectContaining({ id: 'u_local' }));
+    expect(resume).toHaveBeenCalledWith(
+      run.id,
+      expect.objectContaining({ id: 'u_local' }),
+      'org_local',
+    );
     const notPaused = await call('POST', `/runs/${run.id}/resume`);
     expect(notPaused.statusCode).toBe(409);
     resume.mockRestore();

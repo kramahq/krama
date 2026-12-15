@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { API_BASE_PATH } from '@kramahq/contract';
+import type { Engine } from '@kramahq/engine';
 import type { FastifyInstance } from 'fastify';
 import type { ApiContext } from './context.js';
 import { WEBHOOK_SEEN_KIND } from '../compose.js';
@@ -77,13 +78,20 @@ export async function registerWebhook(app: FastifyInstance, ctx: () => ApiContex
           (github ? header(req.headers['x-hub-signature-256']) : kramaSig)?.trim() ?? '',
         )?.[1];
 
+        // The URL names a schedule and no organisation: the schedule's own organisation is the one it fires in. Every
+        // organisation is asked, so the work does not depend on where the schedule is.
         let secret: string | undefined;
         let found = false;
+        let org: Engine | undefined;
         if (SCHEDULE_ID.test(id)) {
-          const cur = await krama.ports.store.schedules?.get(id);
-          if (cur && cur.value.trigger.type === 'webhook') {
-            found = true;
-            secret = await krama.ports.secrets.resolve(cur.value.trigger.secretRef);
+          for (const orgId of krama.orgs.list()) {
+            const engine = krama.forOrg(orgId);
+            const cur = await engine.ports.store.schedules?.get(id);
+            if (cur && cur.value.trigger.type === 'webhook' && !found) {
+              found = true;
+              org = engine;
+              secret = await engine.ports.secrets.resolve(cur.value.trigger.secretRef);
+            }
           }
         }
         // The same work whatever was wrong, so timing does not say whether the id exists.
@@ -92,10 +100,11 @@ export async function registerWebhook(app: FastifyInstance, ctx: () => ApiContex
         const expected = mac.update(raw).digest();
         const given = Buffer.from(supplied ?? '', 'hex');
         const same = given.length === expected.length && timingSafeEqual(given, expected);
-        if (!found || !secret || !same || (!github && timestamp === undefined)) throw rejected();
+        if (!found || !org || !secret || !same || (!github && timestamp === undefined))
+          throw rejected();
 
         // From here the caller has shown it holds the secret, so saying what is wrong reveals nothing.
-        const now = krama.ports.clock.now();
+        const now = org.ports.clock.now();
         if (!github) {
           const sent = /^\d{1,12}$/.test(timestamp!) ? Number(timestamp) * 1000 : NaN;
           if (!(Math.abs(now.getTime() - sent) <= WEBHOOK_TOLERANCE_MS))
@@ -120,7 +129,7 @@ export async function registerWebhook(app: FastifyInstance, ctx: () => ApiContex
           );
 
         // Remember the delivery for a day. A second record under the same key is the replay: the queue hands back the first.
-        const jobs = krama.ports.store.jobs;
+        const jobs = org.ports.store.jobs;
         if (!jobs) throw new Error('The job queue is not available');
         const nonce = randomBytes(8).toString('hex');
         const seen = await jobs.enqueue({
@@ -134,7 +143,7 @@ export async function registerWebhook(app: FastifyInstance, ctx: () => ApiContex
 
         let result;
         try {
-          result = await krama.engine.schedules.fire(
+          result = await org.schedules.fire(
             id,
             { at: uniqueAt(now), payload: asPayload(raw) },
             { type: 'schedule', id },

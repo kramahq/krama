@@ -1,9 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { DelegationMode } from '@kramahq/contract';
+import { ORG_LOCAL, type DelegationMode, type OrgId } from '@kramahq/contract';
 
 /** What a token allows: acting as the orchestrator of exactly one run, with the tool surface its delegation mode implies. */
 export interface Scope {
   runId: string;
+  /** The organisation of the run: where every call made with this token acts. */
+  orgId: OrgId;
   /** A worker's token opens only the tools that fetch the run's attached files. */
   role: 'orchestrator' | 'worker';
   delegation: DelegationMode;
@@ -29,10 +31,12 @@ export class TokenRegistry {
     ttlMs = 6 * 60 * 60_000,
     delegation: DelegationMode = 'krama',
     role: Scope['role'] = 'orchestrator',
+    orgId: OrgId = ORG_LOCAL,
   ): string {
     const token = `krm_${randomBytes(32).toString('base64url')}`;
     this.byHash.set(hash(token).toString('hex'), {
       runId,
+      orgId,
       role,
       delegation,
       expiresAt: this.now() + ttlMs,

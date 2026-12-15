@@ -491,6 +491,7 @@ export async function specFor(
           // The wrapper does not substitute variables in header values, so the token is written into the owner-only derived config.
           httpHeaders: {
             Authorization: `Bearer ${env.events.issue({
+              orgId: env.ports.orgId,
               runId: run.id,
               instanceId,
               agent: id,
@@ -582,8 +583,8 @@ export async function startWorkers(
     if (id === graph.orchestrator || plan.agents[id]!.external) continue;
     const children = childrenOf(env, plan, graph, id, agents);
     // It holds an address that moved: stop it so it starts again with the current ones.
-    if (stale.has(id)) await env.mcp.stopInstance(run, id);
-    const { ref, moved } = await env.mcp.ensureInstance(run, id, () =>
+    if (stale.has(id)) await env.mcp.stopInstance(env.ports.orgId, run, id);
+    const { ref, moved } = await env.mcp.ensureInstance(env.ports.orgId, run, id, () =>
       specFor(env, run, pack, plan, id, children),
     );
     agents.set(id, ref);

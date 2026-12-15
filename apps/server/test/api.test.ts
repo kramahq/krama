@@ -436,6 +436,7 @@ describe('POST /agent-events', () => {
 
   it('accepts and parks an event whose run is unknown', async () => {
     const token = krama.collector.tokens.issue({
+      orgId: 'org_local',
       runId: 'run_missing' as never,
       instanceId: 'inst_1',
       agent: 'author',

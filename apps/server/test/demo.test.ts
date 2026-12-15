@@ -169,3 +169,44 @@ describe.skipIf(!slow)('the run transcript', () => {
     SLOW,
   );
 });
+
+// Real scripted agent processes in another organisation: slow, so only with KRAMA_SLOW_TESTS=1 (the quick version of this,
+// with stand-in agents, is in `runs-per-org.test.ts`).
+describe.skipIf(!slow)('the demo pack in another organisation', () => {
+  it.each(['native', 'krama'] as const)(
+    'completes on real agent processes, recording only in that organisation (%s)',
+    async (mode) => {
+      const seen: { own: string[]; ownSources: string[]; elsewhere: unknown[]; events: number }[] =
+        [];
+      const r = await runDemo({
+        ...quiet,
+        mode,
+        orgId: 'org_second' as never,
+        inspect: async (k, runId, orgId) => {
+          const own = await k.forOrg(orgId).ports.ledger!.read(`run:${runId}`, { limit: 5000 });
+          const local = k.forOrg('org_local' as never);
+          seen.push({
+            own: [...new Set(own.map((x) => x.kind))],
+            ownSources: [...new Set(own.map((x) => x.source))],
+            elsewhere: [
+              ...(await local.ports.ledger!.read(`run:${runId}`, { limit: 5000 })),
+              ...(await local.ports.events.read({ topics: [`run:${runId}`], limit: 5000 })),
+            ],
+            events: (await k.forOrg(orgId).ports.events.read({ topics: [`run:${runId}`] })).length,
+          });
+        },
+      });
+      expect(r.status).toBe('completed');
+      expect(tokens(r.orchestratorUsage)).toBe(560);
+      expect(tokens(r.workerUsage)).toBe(780);
+      const s = seen[0]!;
+      expect(s.own).toEqual(
+        expect.arrayContaining(['tool.call', 'a2a.request', 'decision.resolved']),
+      );
+      expect(s.ownSources).toEqual(expect.arrayContaining(['mcp', 'gateway-tap']));
+      expect(s.events).toBeGreaterThan(0);
+      expect(s.elsewhere).toEqual([]);
+    },
+    SLOW,
+  );
+});
