@@ -94,6 +94,7 @@ describe('persistence', () => {
         '0002_audit_ledger',
         '0003_triggers',
         '0004_organizations',
+        '0005_identity',
       ]);
       await a.store.local().runs.put(sampleRun('run_1'));
       await a.store.local().audit.append({

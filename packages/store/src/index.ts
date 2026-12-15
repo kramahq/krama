@@ -6,4 +6,22 @@ export * from './repos.js';
 export { schema, type Db } from './db.js';
 export { PgEventLog, PgEventLogs, cursorOf, type PgEventLogOptions } from './events.js';
 export { PgAuditLedger, PgAuditLedgers, type PgAuditLedgerOptions } from './audit.js';
-export { APP_ROLE, OrgDb, TENANT_TABLES, prepareRls, type RlsAccess } from './scope.js';
+export {
+  APP_ROLE,
+  IDENTITY_LOOKUP_TABLES,
+  OrgDb,
+  TENANT_TABLES,
+  prepareRls,
+  withLookup,
+  type RlsAccess,
+} from './scope.js';
+export { SecretBox } from './secret-box.js';
+export {
+  PgIdentityDirectory,
+  PgSessionStorage,
+  PgSignInAttemptStorage,
+  pgIdentity,
+  type CredentialResolver,
+  type PgIdentity,
+  type PgIdentityOptions,
+} from './identity.js';

@@ -1,5 +1,8 @@
 import {
+  bigint,
   bigserial,
+  boolean,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -281,4 +284,130 @@ export const jobs = pgTable(
       .on(t.orgId, t.dedupeKey)
       .where(sql`${t.status} in ('pending', 'claimed')`),
   ],
+);
+
+// ---- Identity (ADR-0038) ------------------------------------------------------------
+//
+// People, their memberships, the providers each organisation connects, sign-in sessions and attempts. Every table is
+// under forced row-level security (migration 0005). The organisation-owned ones (connections, their domains,
+// memberships) follow the organisation of the transaction like every tenant table. Sign-in has to find some things
+// before any organisation is known; each such lookup is a narrow, named exception in the table's one policy, opened by a
+// setting that names exactly what is looked up (a domain, a person, a session's digest), so a transaction that sets
+// nothing sees nothing:
+//
+// - `identity_connection_domains` with `app.identity_domain` = a domain: which (organisation, connection) pairs take that
+//   domain, nothing more; `*` only tells whether any connection exists. The connection itself is then read in its own
+//   organisation's transaction.
+// - `identity_users` with `app.user_id`, or `app.user_issuer` and `app.user_subject`: that one person.
+// - `identity_memberships` with `app.user_id`: that person's memberships, in every organisation.
+// - `identity_sessions` with `app.session_key` (one session), `app.user_id` (that person's sessions), or
+//   `app.identity_sweep` = a time (only sessions that have ended by then, to remove them).
+// - `identity_sign_in_attempts` with `app.attempt_key` (one attempt), `app.identity_sweep` (expired ones), or
+//   `app.identity_attempts` = `count` (to count open attempts; each row is a digest, an encrypted blob and a time).
+// - `identity_connections` with `app.identity_config` = `prune`: connections from the server's identity file, to remove
+//   those no longer in it. Nothing can be written that way.
+//
+// Credentials, ID tokens and sign-in attempts are stored encrypted (AES-256-GCM, see `SecretBox`), or as a reference to
+// an environment variable or file; sessions and attempts are keyed by the digest of their cookie value.
+
+/** A person, as the provider's subject at the provider's issuer. Not tenant data: a person may belong to several. */
+export const identityUsers = pgTable(
+  'identity_users',
+  {
+    id: text('id').primaryKey(),
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    name: text('name').notNull(),
+    email: text('email'),
+    createdAt: text('created_at').notNull(),
+    lastSignInAt: text('last_sign_in_at'),
+  },
+  (t) => [uniqueIndex('identity_users_subject_idx').on(t.issuer, t.subject)],
+);
+
+/** A person's roles in an organisation. `seq` keeps the order they joined in. */
+export const identityMemberships = pgTable(
+  'identity_memberships',
+  {
+    orgId: orgId(),
+    userId: text('user_id').notNull(),
+    roles: jsonb('roles').notNull(),
+    seq: bigserial('seq', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.orgId, t.userId] }),
+    index('identity_memberships_user_idx').on(t.userId, t.seq),
+  ],
+);
+
+/**
+ * An organisation's connection to a provider. `data` holds everything but the credential; the credential is either
+ * `credential_sealed` (encrypted) or `credential_ref` (where to read it). Connection ids are unique across organisations,
+ * so a put for another organisation's id fails instead of creating a twin.
+ */
+export const identityConnections = pgTable(
+  'identity_connections',
+  {
+    orgId: orgId(),
+    id: text('id').primaryKey(),
+    seq: bigserial('seq', { mode: 'number' }).notNull(),
+    source: text('source').notNull(),
+    enabled: boolean('enabled').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    data: jsonb('data').notNull(),
+    credentialSealed: text('credential_sealed'),
+    credentialRef: jsonb('credential_ref'),
+  },
+  (t) => [index('identity_connections_org_idx').on(t.orgId, t.createdAt, t.seq)],
+);
+
+/** The lookup sign-in starts from: the email domains each enabled connection takes. Nothing else is in it. */
+export const identityConnectionDomains = pgTable(
+  'identity_connection_domains',
+  {
+    domain: text('domain').notNull(),
+    orgId: orgId(),
+    connectionId: text('connection_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.domain, t.orgId, t.connectionId] }),
+    index('identity_connection_domains_connection_idx').on(t.connectionId),
+    foreignKey({
+      name: 'identity_connection_domains_connection_fk',
+      columns: [t.connectionId],
+      foreignColumns: [identityConnections.id],
+    }).onDelete('cascade'),
+  ],
+);
+
+/** A sign-in session, under the digest of its cookie value. Times are epoch milliseconds. */
+export const identitySessions = pgTable(
+  'identity_sessions',
+  {
+    key: text('key').primaryKey(),
+    userId: text('user_id').notNull(),
+    orgId: text('org_id').notNull(),
+    connectionId: text('connection_id').notNull(),
+    idTokenSealed: text('id_token_sealed'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+    lastSeenAt: bigint('last_seen_at', { mode: 'number' }).notNull(),
+    idleMs: bigint('idle_ms', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    index('identity_sessions_user_idx').on(t.userId),
+    index('identity_sessions_expires_idx').on(t.expiresAt),
+  ],
+);
+
+/** A sign-in in progress, under the digest of its cookie value; everything it holds is in `sealed`. */
+export const identitySignInAttempts = pgTable(
+  'identity_sign_in_attempts',
+  {
+    key: text('key').primaryKey(),
+    sealed: text('sealed').notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [index('identity_sign_in_attempts_expires_idx').on(t.expiresAt)],
 );
