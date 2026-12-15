@@ -226,7 +226,7 @@ describe('hosted configuration', () => {
     ).toEqual({
       kind: 'docker',
       image: 'ghcr.io/x/runner:1.0.0',
-      controlUrl: 'wss://krama.example.com/runner-link',
+      controlUrl: 'wss://krama.example.com/api/v1/runners/connect',
       host: 'unix:///run/podman/podman.sock',
       hostedPacks: ['pack_a', 'pack_b'],
       resources: { memoryMb: 4096 },
@@ -237,7 +237,10 @@ describe('hosted configuration', () => {
         {},
         server,
       ),
-    ).toMatchObject({ hostedPacks: '*', controlUrl: 'ws://host.docker.internal:4747/runner-link' });
+    ).toMatchObject({
+      hostedPacks: '*',
+      controlUrl: 'ws://host.docker.internal:4747/api/v1/runners/connect',
+    });
   });
 
   it('rides in the server configuration, with nothing hosted by default', () => {

@@ -46,7 +46,7 @@ const num = (env: NodeJS.ProcessEnv, key: string): number | undefined => {
 /**
  * `--provisioner docker` (`KRAMA_PROVISIONER`), `--runner-image` (`KRAMA_RUNNER_IMAGE`), `--runner-control-url`
  * (`KRAMA_RUNNER_CONTROL_URL`; default: this server's public URL, or `host.docker.internal` and its port, with
- * `/runner-link`), `--docker-host` (`KRAMA_DOCKER_HOST`, else `DOCKER_HOST`), `--hosted-packs` (`KRAMA_HOSTED_PACKS`, a
+ * `/api/v1/runners/connect`), `--docker-host` (`KRAMA_DOCKER_HOST`, else `DOCKER_HOST`), `--hosted-packs` (`KRAMA_HOSTED_PACKS`, a
  * comma list or `*`), and from the environment `KRAMA_DOCKER_NETWORK`, `KRAMA_DOCKER_OWNER`, `KRAMA_DOCKER_RUNTIME`,
  * `KRAMA_DOCKER_PULL`, `KRAMA_SANDBOX_WORKSPACE`, `KRAMA_SANDBOX_CPUS`, `KRAMA_SANDBOX_MEMORY_MB`,
  * `KRAMA_SANDBOX_PIDS`, `KRAMA_SANDBOX_LIFETIME_SEC`.
@@ -67,7 +67,8 @@ export function readHostedConfig(
     );
   const explicit = (args['runner-control-url'] ?? env['KRAMA_RUNNER_CONTROL_URL'])?.trim();
   const base = server.publicUrl ?? `http://host.docker.internal:${server.port}`;
-  const controlUrl = explicit || `${base.replace(/^http/, 'ws').replace(/\/+$/, '')}/runner-link`;
+  const controlUrl =
+    explicit || `${base.replace(/^http/, 'ws').replace(/\/+$/, '')}/api/v1/runners/connect`;
   const packs = (args['hosted-packs'] ?? env['KRAMA_HOSTED_PACKS'])?.trim();
   const hostedPacks =
     !packs || packs === 'none'

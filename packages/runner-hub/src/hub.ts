@@ -350,6 +350,15 @@ export class RunnerHub {
     }
   }
 
+  /** Who a join token is for, without using it up (`undefined` when it does not check). */
+  peekJoin(token: string): { orgId: string; runId: string; runnerId: string } | undefined {
+    try {
+      return this.o.joinTokens?.peek(token);
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Resolves when the runner is connected. A runner already connected resolves at once. */
   whenConnected(
     runnerId: string,

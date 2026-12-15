@@ -75,6 +75,15 @@ export class JoinTokens implements JoinTokenMinter {
 
   /** Checks a token and uses it up. Throws `JoinTokenError`; never says why beyond the code. */
   redeem(token: string): JoinScope {
+    return this.check(token, true);
+  }
+
+  /** Checks a token without using it up, so a refusal can be answered before a connection is upgraded. */
+  peek(token: string): JoinScope {
+    return this.check(token, false);
+  }
+
+  private check(token: string, consume: boolean): JoinScope {
     const parts = token.split('.');
     if (parts.length !== 3 || parts[0] !== PREFIX) throw new JoinTokenError('malformed');
     const [, payload, mac] = parts as [string, string, string];
@@ -102,8 +111,10 @@ export class JoinTokens implements JoinTokenMinter {
     this.prune(now);
     const seen = this.used.get(jti) ?? { uses: 0, exp };
     if (seen.uses >= this.maxUses) throw new JoinTokenError('used');
-    seen.uses += 1;
-    this.used.set(jti, seen);
+    if (consume) {
+      seen.uses += 1;
+      this.used.set(jti, seen);
+    }
     return { orgId: org, runId: run, runnerId: rnr };
   }
 

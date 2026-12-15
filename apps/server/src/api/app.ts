@@ -346,12 +346,14 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   runnerAuth?.register(app);
   app.addHook('onClose', async () => runnerAuth?.close());
   // Runners connect with the identity they attached with (ADR-0038). Development adds an admin bearer token
-  // (`--dev-runner-connect`). With neither, the route does not exist.
-  if (config.devRunnerConnect || runnerAuth)
+  // (`--dev-runner-connect`). Where sandboxes are provisioned, the one-time join token of a sandbox is a third credential.
+  // With none of the three, the route does not exist.
+  if (config.devRunnerConnect || runnerAuth || krama.runners.hosted)
     await registerRunnerConnect(app, {
       hub: krama.runners.hub,
       ...(o.runnerConnect ? { limits: o.runnerConnect } : {}),
       ...(runnerAuth ? { verify: (req) => runnerAuth.verifyRunnerAccess(req) } : {}),
+      joinTokens: krama.runners.hosted !== undefined,
       ...(config.devRunnerConnect
         ? {
             // The bearer token alone, never a sign-in cookie, and an admin of the organisation it acts in.
