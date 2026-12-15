@@ -244,8 +244,8 @@ export class StepService {
       step = { ...step, ...patch };
       // Whatever moves the step on from `waiting_on_runner` (an event from the agent, the runner coming back) ends the wait.
       if (step.status !== 'waiting_on_runner' && step.runner) {
-        const { runner: _gone, ...rest } = step;
-        step = rest;
+        step = { ...step };
+        delete step.runner;
       }
       const cur = await c.p.store.steps.get(step.id);
       await c.p.store.steps.put(step, cur?.version);
