@@ -20,6 +20,7 @@ const make = async (maxBodyBytes?: number) => {
   const runId = await newRun(s);
   const claims: EventClaims = {
     runId,
+    orgId: 'org_local',
     instanceId: 'agt_w1',
     agent: 'researcher',
     role: 'researcher',

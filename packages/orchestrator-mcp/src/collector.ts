@@ -1,16 +1,14 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import {
-  correlationRunId,
-  signalsOfAgentEvent,
-  type AgentEventWire,
-  type Engine,
-  type Ports,
-} from '@kramahq/engine';
+import type { OrgId } from '@kramahq/contract';
+import { correlationRunId, signalsOfAgentEvent, type AgentEventWire } from '@kramahq/engine';
+import { resolverOf, type OrgAccess, type OrgResolver } from './orgs.js';
 
 /** What an event sink token says about the agent that holds it. Exact for per-run instances. */
 export interface EventClaims {
   runId: string;
+  /** The organisation of the run: the events are ingested and recorded there. */
+  orgId: OrgId;
   /** The running instance (`Agent.id`). */
   instanceId: string;
   /** The agent's id in the pack's graph. */
@@ -54,6 +52,7 @@ export class EventTokens {
     }
     return {
       runId: c.runId,
+      orgId: c.orgId,
       instanceId: c.instanceId,
       agent: c.agent,
       role: c.role,
@@ -91,9 +90,9 @@ export interface Parked {
   reason: string;
 }
 
-export interface CollectorOptions {
-  engine: Engine;
-  ports: Ports;
+export type CollectorOptions = OrgAccess & CollectorSettings;
+
+interface CollectorSettings {
   tokens?: EventTokens;
   /** Largest request body accepted. Default 256 KiB (the wrapper truncates tool output at 10,000 characters). */
   maxBodyBytes?: number;
@@ -118,9 +117,11 @@ export class AgentEventCollector {
   private readonly seen = new Set<string>();
   private http: Server | undefined;
   private base: string | undefined;
+  private readonly forOrg: OrgResolver;
 
   constructor(private readonly o: CollectorOptions) {
     this.tokens = o.tokens ?? new EventTokens();
+    this.forOrg = resolverOf(o);
   }
 
   /** Base URL once listening; agents post to `<url>/agent-events`. */
@@ -132,12 +133,13 @@ export class AgentEventCollector {
   /** Attributes one event reported by the agent that holds `claims`, and ingests it. */
   async receive(wire: AgentEventWire, claims: EventClaims): Promise<ReceiveResult> {
     const eventType = wire.eventType ?? 'unknown';
+    const org = this.forOrg(claims.orgId);
     const park = (reason: string): ReceiveResult => {
       this.stats.parked++;
       this.parked.push({ eventType, agent: claims.agent, reason });
       if (this.parked.length > PARKED_KEPT) this.parked.shift();
       // An event that cannot be attributed to a run is still on record, on the control chain, with what it said.
-      void this.o.ports.transcript
+      void org.ports.transcript
         ?.recordControl({
           actor: {
             type: 'agent',
@@ -173,7 +175,7 @@ export class AgentEventCollector {
     const said = correlationRunId(wire);
     if (said !== undefined && said !== claims.runId)
       return park(`the event names run ${said} but its token belongs to ${claims.runId}`);
-    if (!(await this.o.ports.store.runs.get(claims.runId))) return park('the run does not exist');
+    if (!(await org.ports.store.runs.get(claims.runId))) return park('the run does not exist');
 
     // The wrapper cannot yet say who called it. With a single possible caller the token settles it; with several, or
     // when the event does name a caller, nothing is added.
@@ -183,7 +185,7 @@ export class AgentEventCollector {
       ? { ...wire, parentAgentId: caller, parentAgentIdSource: 'token' }
       : wire;
 
-    await this.o.engine.ingest.ingest(
+    await org.engine.ingest.ingest(
       {
         runId: claims.runId,
         agent: { id: claims.instanceId, role: claims.role, backend: claims.backend },

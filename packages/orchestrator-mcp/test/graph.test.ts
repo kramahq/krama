@@ -269,6 +269,7 @@ describe('where agents report their activity', () => {
     expect(
       s.collector!.tokens.verify(events.httpHeaders.Authorization.replace('Bearer ', '')),
     ).toEqual({
+      orgId: 'org_local',
       runId,
       instanceId: researcher.instanceId,
       agent: 'researcher',
@@ -326,7 +327,7 @@ describe('where agents report their activity', () => {
     );
     await s.runner.start(runId);
     await until(() => seen.length > 0);
-    expect(seen[0]).toEqual({ runId });
+    expect(seen[0]).toEqual({ runId, orgId: 'org_local' });
   });
 });
 

@@ -32,6 +32,7 @@ async function make(restartOf?: { s: System; redactor: Redactor }) {
   const runId = await newRun(s);
   const claims: EventClaims = {
     runId,
+    orgId: 'org_local',
     instanceId: 'agt_w1',
     agent: 'researcher',
     role: 'researcher',

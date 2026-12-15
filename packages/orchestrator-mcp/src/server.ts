@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { Run } from '@kramahq/contract';
-import type { AgentRef, Engine, Ports, ResolvedRole, SpawnSpec } from '@kramahq/engine';
+import type { OrgId, Run } from '@kramahq/contract';
+import type { AgentRef, ResolvedRole, SpawnSpec } from '@kramahq/engine';
+import { resolverOf, type OrgAccess, type OrgResolver } from './orgs.js';
 import {
   ATTACHMENT_TOOL_NAMES,
   ToolContent,
@@ -10,20 +11,13 @@ import {
   type DownloadUrl,
 } from './attachments.js';
 import { toToolError } from './errors.js';
-import {
-  KRAMA_MODE_ONLY_TOOLS,
-  TOOLS,
-  type AgentDirectory,
-  type SharedState,
-  type ToolCtx,
-} from './tools.js';
+import { KRAMA_MODE_ONLY_TOOLS, TOOLS, type SharedState, type ToolCtx } from './tools.js';
 import { ensureInstance, ensureWorker, stopInstance, type Instance } from './workers.js';
 import { TokenRegistry, mcpEntryFor, type Scope } from './tokens.js';
 
-export interface OrchestratorMcpOptions {
-  engine: Engine;
-  ports: Ports;
-  directory: AgentDirectory;
+export type OrchestratorMcpOptions = OrgAccess & McpSettings;
+
+interface McpSettings {
   tokens?: TokenRegistry;
   /** How a run's attached files reach agents, and where its workspace is. Default: copied into the workspace, which is unknown, so not copied. */
   attachments?: AttachmentSettings;
@@ -52,8 +46,10 @@ export class OrchestratorMcp {
     urls: new Map(),
   };
   private http: Server | undefined;
+  private readonly forOrg: OrgResolver;
 
   constructor(private readonly o: OrchestratorMcpOptions) {
+    this.forOrg = resolverOf(o);
     this.tokens = o.tokens ?? new TokenRegistry();
     this.attachments = o.attachments ?? { delivery: 'workspace' };
   }
@@ -65,6 +61,7 @@ export class OrchestratorMcp {
   workerAccess(
     run: Run,
     backend: string,
+    orgId: OrgId,
   ): { mcp: Record<string, unknown>; env: Record<string, string> } | undefined {
     if (!this.baseUrl || (run.input.attachments ?? []).length === 0) return undefined;
     const token = this.tokens.issue(
@@ -72,6 +69,7 @@ export class OrchestratorMcp {
       undefined,
       run.orchestrator.delegation ?? 'krama',
       'worker',
+      orgId,
     );
     return mcpEntryFor(this.baseUrl, token, undefined, backend);
   }
@@ -79,15 +77,17 @@ export class OrchestratorMcp {
   /** An MCP server whose tools act as `scope`'s run. Exposed for in-process use and tests. */
   buildServer(scope: Scope): McpServer {
     const server = new McpServer({ name: 'krama-orchestrator', version: '0.0.0' });
+    // The run's own organisation, from the token: a call can reach no other.
+    const org = this.forOrg(scope.orgId);
     const ctx: ToolCtx = {
       scope,
-      engine: this.o.engine,
-      ports: this.o.ports,
-      directory: this.o.directory,
+      engine: org.engine,
+      ports: org.ports,
+      directory: org.directory,
       state: this.state,
       attachments: this.attachments,
       downloadUrl: this.o.downloadUrl,
-      workerAccess: (r, b) => this.workerAccess(r, b),
+      workerAccess: (r, b) => this.workerAccess(r, b, scope.orgId),
     };
     // The SDK types handlers per input shape; our tools are heterogeneous, so register through a loose signature.
     const register = server.registerTool.bind(server) as unknown as (
@@ -102,7 +102,7 @@ export class OrchestratorMcp {
         t.name,
         { title: t.title, description: t.description, inputSchema: t.input },
         async (args: unknown) => {
-          const transcript = this.o.ports.transcript;
+          const transcript = org.ports.transcript;
           const actor = {
             type: 'orchestrator' as const,
             id: scope.role === 'worker' ? 'worker' : 'orchestrator',
@@ -160,13 +160,14 @@ export class OrchestratorMcp {
   }
 
   /** Starts (or finds) the worker for a role and records it against the run, so `releaseRun` stops it with the run. */
-  ensureWorker(run: Run, resolved: ResolvedRole): Promise<AgentRef> {
+  ensureWorker(orgId: OrgId, run: Run, resolved: ResolvedRole): Promise<AgentRef> {
+    const org = this.forOrg(orgId);
     return ensureWorker(
       {
-        ports: this.o.ports,
-        directory: this.o.directory,
+        ports: org.ports,
+        directory: org.directory,
         state: this.state,
-        workerAccess: (r, b) => this.workerAccess(r, b),
+        workerAccess: (r, b) => this.workerAccess(r, b, orgId),
         attachments: this.attachments,
       },
       run,
@@ -175,9 +176,15 @@ export class OrchestratorMcp {
   }
 
   /** Starts (or finds) one agent of the run's graph, shared by every parent that references it. */
-  ensureInstance(run: Run, key: string, spec: () => Promise<SpawnSpec>): Promise<Instance> {
+  ensureInstance(
+    orgId: OrgId,
+    run: Run,
+    key: string,
+    spec: () => Promise<SpawnSpec>,
+  ): Promise<Instance> {
+    const org = this.forOrg(orgId);
     return ensureInstance(
-      { ports: this.o.ports, directory: this.o.directory, state: this.state },
+      { ports: org.ports, directory: org.directory, state: this.state },
       run,
       key,
       spec,
@@ -185,9 +192,10 @@ export class OrchestratorMcp {
   }
 
   /** Stops one agent of the run's graph and forgets it, so the next `ensureInstance` starts it afresh (on its old port when free). */
-  stopInstance(run: Run, key: string): Promise<void> {
+  stopInstance(orgId: OrgId, run: Run, key: string): Promise<void> {
+    const org = this.forOrg(orgId);
     return stopInstance(
-      { ports: this.o.ports, directory: this.o.directory, state: this.state },
+      { ports: org.ports, directory: org.directory, state: this.state },
       run,
       key,
     );
