@@ -41,6 +41,12 @@ export const featureName = z
   .regex(/^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)*$/)
   .max(64);
 
+/**
+ * Features of version 1 (section 10). `spawn.inputs`: the runner places the files named in `inputs` of an
+ * `agent.spawn` in the run's shared workspace, fetching them through the `artifacts` endpoint.
+ */
+export const SPAWN_INPUTS_FEATURE = 'spawn.inputs' as const;
+
 // ---- Identifiers -----------------------------------------------------------
 
 export const orgId = id('org');

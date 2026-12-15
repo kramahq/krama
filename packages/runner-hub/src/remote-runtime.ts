@@ -7,7 +7,11 @@ import {
   type SpawnSpec,
 } from '@kramahq/engine';
 import { ControlRequestError } from '@kramahq/runner-link';
-import type { RunnerAgent as ProtocolAgent } from '@kramahq/runner-protocol';
+import {
+  SPAWN_INPUTS_FEATURE,
+  type RunnerAgent as ProtocolAgent,
+  type SpawnInput,
+} from '@kramahq/runner-protocol';
 import { agentAddress, hubTransport, type HubTransport } from './a2a.js';
 import { RunnerUnavailableError, type RunnerHub, type RunnerInfo } from './hub.js';
 import { toSpawnParams } from './spawn-mapping.js';
@@ -46,8 +50,16 @@ export interface RemoteAgentRuntimeOptions {
   };
   /** The overlay keys this organisation lets a spawn set (default `*`). */
   overlayAllow?: () => readonly string[] | undefined;
-  /** Where an agent's workspace is on this machine, when its runner is in this process. */
-  workspacePath?: (runner: RunnerInfo, workspaceId: string) => string | undefined;
+  /**
+   * Where an agent's workspace is on this machine, when its runner is in this process. `workspaceId` is the protocol's
+   * id for it: `shared`, or the agent's directory name.
+   */
+  workspacePath?: (runner: RunnerInfo, runId: string, workspaceId: string) => string | undefined;
+  /**
+   * The files a run was given, which a runner places in the run's shared workspace before it starts an agent there
+   * (ADR-0034). Without it, or with none, nothing is placed.
+   */
+  inputs?: (runId: string) => Promise<readonly SpawnInput[]>;
   /**
    * How long a stopped agent stays in the hub's records and in this runtime's mirror (so it can be read, listed and
    * restarted) before it is forgotten. Default 10 minutes; 0 sweeps at the next pass.
@@ -179,12 +191,19 @@ export class RemoteAgentRuntime implements AgentRuntime {
         mode: spec.definition.backend.authMode,
         runner: placed.kind,
       });
+    const inputs = spec.workspace.mode === 'shared' ? await this.o.inputs?.(runId) : undefined;
+    if (inputs?.length && !hub.supports(runnerId, SPAWN_INPUTS_FEATURE))
+      throw new RemoteAgentError(
+        'unavailable',
+        `Runner ${runnerId} cannot receive attached files (it lacks ${SPAWN_INPUTS_FEATURE}); update it.`,
+      );
     const mapped = toSpawnParams(spec, {
       orgId: this.o.orgId,
       runId,
       agentInstanceId: id,
       endpoints: this.o.endpoints(),
       leaseTtlMs: hub.leaseTtlMs,
+      ...(inputs?.length ? { inputs } : {}),
       agentOfHost: (host) => hub.agentOfHost(host)?.agentInstanceId,
       ...(this.o.overlayAllow?.() ? { overlayAllow: this.o.overlayAllow()! } : {}),
     });
@@ -228,7 +247,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       ...(spec.assignment
         ? { assignment: spec.assignment as NonNullable<Agent['assignment']> }
         : {}),
-      ...this.workspace(runnerId, spec.workspace.mode, result.agent.workspaceId),
+      ...this.workspace(runnerId, runId, spec.workspace.mode, result.agent.workspaceId),
       ...this.session(result.agent.backend),
       links: {},
     };
@@ -426,11 +445,13 @@ export class RemoteAgentRuntime implements AgentRuntime {
 
   private workspace(
     runnerId: string,
+    runId: string,
     mode: 'isolated' | 'shared',
     workspaceId: string | undefined,
   ): Pick<Agent, 'workspace'> {
     const runner = this.o.hub.runner(runnerId);
-    const path = runner && workspaceId ? this.o.workspacePath?.(runner, workspaceId) : undefined;
+    const path =
+      runner && workspaceId ? this.o.workspacePath?.(runner, runId, workspaceId) : undefined;
     return path ? { workspace: { mode, path } } : {};
   }
 

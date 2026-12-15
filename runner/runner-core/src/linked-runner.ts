@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { relative, sep } from 'node:path';
 import type { RuntimeDefinition, RuntimeSpawnSpec, SecretSource } from '@kramahq/agent-runtime';
 import {
   ControlFailure,
@@ -13,6 +12,7 @@ import {
 } from '@kramahq/runner-link';
 import {
   OVERLAY_ALLOW_ALL,
+  SPAWN_INPUTS_FEATURE,
   narrowOverlayAllow,
   overlayConfigViolations,
   type AgentStreamOpen,
@@ -23,7 +23,7 @@ import {
 import { RunnerError } from './errors.js';
 import { publishAsIs } from './publish.js';
 import { LeaseKeeper } from './leases.js';
-import { WorkspaceFiles } from './workspaces.js';
+import { WorkspaceFiles, workspaceIdOf } from './workspaces.js';
 import { RunnerCore, type RunnerAgent, type RunnerCoreOptions } from './runner-core.js';
 import { BrokeredSecrets, SecretMask, maskingPublish } from './secrets.js';
 import {
@@ -213,6 +213,7 @@ export class LinkedRunner {
       connect: o.connect,
       runner: o.runner,
       capabilities: o.capabilities,
+      features: [SPAWN_INPUTS_FEATURE],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
       handlers: {
@@ -393,6 +394,7 @@ export class LinkedRunner {
         spec,
         endpoints: p.endpoints,
         peers: p.peers.map((x) => x.agentInstanceId),
+        inputs: p.inputs,
       });
     } finally {
       release();
@@ -511,9 +513,7 @@ export class LinkedRunner {
   private toProtocol(a: RunnerAgent): ProtocolAgent {
     const p = this.placed.get(a.id);
     const root = this.core.runtime.workspaceRoot;
-    const ws = a.workspace?.path
-      ? relative(root, a.workspace.path).split(sep).join('/')
-      : undefined;
+    const ws = a.workspace?.path ? workspaceIdOf(root, a.workspace.path) : undefined;
     return {
       agentInstanceId: a.id as ProtocolAgent['agentInstanceId'],
       runId: a.runId as ProtocolAgent['runId'],
@@ -524,7 +524,7 @@ export class LinkedRunner {
       startedAt: a.startedAt,
       ...(a.lastHealthAt ? { lastHealthAt: a.lastHealthAt } : {}),
       restarts: p?.restarts ?? 0,
-      ...(ws && !ws.startsWith('..') && ws.length <= 128 ? { workspaceId: ws } : {}),
+      ...(ws ? { workspaceId: ws } : {}),
     };
   }
 

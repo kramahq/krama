@@ -21,7 +21,7 @@ import {
   type GraphEnv,
 } from './graph.js';
 import type { AgentEventCollector } from './collector.js';
-import { ensureInputs } from './attachments.js';
+import { attachedFiles } from './attachments.js';
 import { firstMessage, renderOrchestratorPrompt, renderRunPrompt, wakeMessage } from './prompt.js';
 import type { OrchestratorMcp } from './server.js';
 import type { SubAgentsOptions } from './subagents.js';
@@ -69,8 +69,6 @@ interface Drive {
   ended: boolean;
   nudges: number;
   needsResume: boolean;
-  /** This drive has checked the run's files in the workspace against the stored bytes (once; later turns only look for missing ones). */
-  inputsChecked?: boolean;
   /** The orchestrator process was replaced mid-run; its next message must say so, since it remembers nothing. */
   restarted?: boolean;
   /** This drive picked up a sleeping run (after a restart): the note it left, until the wake-up arrives. */
@@ -556,9 +554,9 @@ export class OrchestratorRunner implements RunExecutor {
     const pack = await ports.packs.get(run.pack.id, run.pack.sha);
     if (!pack) throw new DomainError('not_found', `Pack ${run.pack.id} not found`);
 
-    // The workspace copy of the attached files is a cache: put back whatever is missing (all of it after a restart).
-    const files = await ensureInputs(ports, mcp.attachments, run, { verify: !d.inputsChecked });
-    d.inputsChecked = true;
+    // The workspace copy of the attached files is a cache the runner keeps: it fetches what is missing when it starts an
+    // agent, whether this run is new or recovered. Here only the names are settled, for the prompt.
+    const files = await attachedFiles(ports, run, mcp.attachments.delivery);
 
     // Runs created before delegation modes existed relayed through Krama.
     const mode = run.orchestrator.delegation ?? 'krama';

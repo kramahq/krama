@@ -7,6 +7,7 @@ import {
   overlayConfigViolations,
   spawnViolations,
   type LogicalEndpoint,
+  type SpawnInput,
   type SpawnParamsInput,
 } from '@kramahq/runner-protocol';
 import { isAgentAddress } from './a2a.js';
@@ -40,6 +41,8 @@ export interface SpawnMappingContext {
   /** The control plane's endpoints as the spec names them (their base URLs), so they become stand-in references. */
   endpoints: Partial<Record<LogicalEndpoint, string | undefined>>;
   leaseTtlMs: number;
+  /** Files the run was given, to place in its shared workspace before the agent starts (ADR-0034). */
+  inputs?: readonly SpawnInput[];
   /** The agent instance a hub address names (hub addresses are lower case; instance ids are not). */
   agentOfHost: (host: string) => string | undefined;
   /** The overlay keys this organisation lets a spawn set (default `*`). The deny-list applies whatever this says. */
@@ -206,6 +209,9 @@ export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnM
   const rewritten = visit(config) as Record<string, unknown>;
   // An artifact an agent is given by reference is fetched through its stand-in, whatever the spec names.
   if (bases.some(([e]) => e === 'artifacts')) endpoints.add('artifacts');
+  // The runner fetches the run's attached files through the same endpoint, so a spawn with inputs grants it.
+  const inputs = spec.workspace.mode === 'shared' ? [...(ctx.inputs ?? [])] : [];
+  if (inputs.length) endpoints.add('artifacts');
 
   for (const name of Object.keys(env))
     if (!SPAWN_ENV_NAME.test(name))
@@ -234,6 +240,7 @@ export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnM
       agentInstanceId: id as never,
     })),
     secrets: secretRefs.map(([name, ref]) => ({ env: name, ref })),
+    ...(inputs.length ? { inputs } : {}),
     env,
     unattended: false,
     lease: { ttlMs: ctx.leaseTtlMs },

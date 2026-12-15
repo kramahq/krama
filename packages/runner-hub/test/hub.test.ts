@@ -226,6 +226,28 @@ describe('a SpawnSpec as the protocol spawn', () => {
     expect(Buffer.from(m.bundle).equals(Buffer.from(toSpawnParams(spec(), ctx).bundle))).toBe(true);
   });
 
+  it('sends the files a run was given by reference, and grants the artifacts endpoint they come through', () => {
+    const inputs = [
+      {
+        artifactId: 'art_1',
+        name: 'brief.txt',
+        mediaType: 'text/plain',
+        size: 9,
+        sha256: 'a'.repeat(64),
+      },
+    ];
+    const shared = toSpawnParams(spec(), { ...ctx, inputs });
+    expect(shared.params.inputs).toEqual(inputs);
+    expect(shared.params.endpoints?.sort()).toEqual(['artifacts', 'events', 'mcp']);
+    // Only the run's shared workspace has an inputs folder; a private one is not given any.
+    const isolated = toSpawnParams(spec({ workspace: { mode: 'isolated', key: 'run_1' } }), {
+      ...ctx,
+      inputs,
+    });
+    expect(isolated.params.inputs).toBeUndefined();
+    expect(toSpawnParams(spec(), ctx).params.inputs).toBeUndefined();
+  });
+
   it('refuses a value in the environment, a dangerous key and a key outside the allow-list', () => {
     expect(() => toSpawnParams(spec({ env: { VENDOR_TOKEN: 'tok' } }), ctx)).toThrow(
       SpawnMappingError,

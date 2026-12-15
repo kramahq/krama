@@ -6,7 +6,21 @@ import { RunnerError } from './errors.js';
 /** The same rule the agent runtime applies to the names it puts in a workspace path. */
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 /** Names Windows opens as devices whatever the directory and extension. */
-const WINDOWS_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+export const WINDOWS_DEVICE =
+  /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+
+/**
+ * The id the protocol gives a workspace (`workspace.list`, `RunnerAgent.workspaceId`): `shared` for
+ * `<root>/runs/<run>/shared`, or the agent's directory name for `<root>/runs/<run>/agents/<id>`. `undefined` for a path
+ * that is neither (outside the root, or somewhere else in it).
+ */
+export function workspaceIdOf(root: string, path: string): string | undefined {
+  const parts = relative(root, path).split(sep);
+  if (parts[0] !== 'runs' || !parts[1]) return undefined;
+  if (parts.length === 3 && parts[2] === 'shared') return 'shared';
+  if (parts.length === 4 && parts[2] === 'agents' && SAFE.test(parts[3]!)) return parts[3];
+  return undefined;
+}
 
 export interface WorkspaceLimits {
   /** Most entries one directory listing returns. Default 5000. */

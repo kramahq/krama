@@ -129,7 +129,8 @@ export const ENDPOINT_RULES: Record<
   artifacts: {
     methods: ['GET'],
     path: new RegExp(`^${API_BASE_PATH}/artifacts/[A-Za-z0-9_-]{1,128}/content(\\?[^#]*)?$`),
-    description: 'Content of an artifact the run was given, by a one-use ticket.',
+    description:
+      'Content of an artifact the run was given: by a one-use ticket (a link an agent was handed), or, with none, an attachment the spawn named in `inputs`.',
   },
 };
 

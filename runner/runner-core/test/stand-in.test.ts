@@ -140,3 +140,61 @@ describe('stand-in', () => {
     await expect(send(origin, { path: '/agent-events', body: '{}' })).rejects.toThrow();
   });
 });
+
+describe('stand-in references in tool results', () => {
+  const REF = 'krama-standin://endpoint/artifacts/api/v1/artifacts/art_1/content?ticket=tk_1';
+
+  /** A stand-in whose MCP answer is `text` cut into `pieces` of the given length. */
+  async function answering(
+    text: string,
+    o: { pieces?: number; type?: string; endpoints?: ('mcp' | 'events' | 'artifacts')[] },
+  ) {
+    const s = new StandIn({
+      endpoints: o.endpoints ?? ['mcp', 'artifacts'],
+      handle: async () => ({
+        status: 200,
+        headers: [['content-type', o.type ?? 'application/json']],
+        body: (async function* () {
+          const bytes = new TextEncoder().encode(text);
+          const step = o.pieces ?? bytes.length;
+          for (let i = 0; i < bytes.length; i += step) yield bytes.subarray(i, i + step);
+        })(),
+      }),
+    });
+    open.push(s);
+    const origin = await s.listen();
+    return { origin, res: await send(origin, { path: '/mcp', body: '{}' }) };
+  }
+
+  it('replaces a reference with its own origin, wherever the answer is cut', async () => {
+    const json = JSON.stringify({
+      url: REF,
+      other: `see ${REF} and krama-standin://endpoint/artifacts`,
+    });
+    for (const pieces of [undefined, 1, 3, 7, 25, 26, 40]) {
+      const { origin, res } = await answering(json, { pieces });
+      expect(res.body, `pieces ${pieces}`).toBe(
+        json.replaceAll('krama-standin://endpoint/artifacts', origin),
+      );
+    }
+  });
+
+  it('does the same in an event stream and keeps multi-byte characters whole', async () => {
+    const sse = `event: message\ndata: {"url":"${REF}","note":"héllo ✓"}\n\n`;
+    const { origin, res } = await answering(sse, { pieces: 5, type: 'text/event-stream' });
+    expect(res.body).toBe(sse.replace('krama-standin://endpoint/artifacts', origin));
+  });
+
+  it('leaves alone an endpoint the spawn did not grant, and anything that is not JSON or events', async () => {
+    const ungranted = await answering(REF, { endpoints: ['mcp'] });
+    expect(ungranted.res.body).toBe(REF);
+    const binary = await answering(REF, { type: 'application/octet-stream' });
+    expect(binary.res.body).toBe(REF);
+  });
+
+  it('does not touch a name that merely starts like a granted one', async () => {
+    const text = 'krama-standin://endpoint/artifactsx/a krama-standin://endpoint/mcp';
+    const { origin, res } = await answering(text, { pieces: 4, endpoints: ['mcp', 'artifacts'] });
+    expect(res.body).toBe(`krama-standin://endpoint/artifactsx/a ${origin}`);
+  });
+});

@@ -7,12 +7,16 @@ import {
   type RuntimeOptions,
   type RuntimeSpawnSpec,
 } from '@kramahq/agent-runtime';
+import { join } from 'node:path';
 import {
   authorizeAgentStream,
+  primitives,
   type LogicalEndpoint,
+  type SpawnInput,
   type StreamDecision,
 } from '@kramahq/runner-protocol';
 import { RunnerError } from './errors.js';
+import { stageInputs } from './inputs.js';
 import { PolicyGate, type LocalPolicy } from './policy.js';
 import { publishAsIs, type Publish } from './publish.js';
 import { Spool, type SpoolOptions, type SpoolStats } from './spool.js';
@@ -57,6 +61,11 @@ export interface RunnerSpawn {
   endpoints?: readonly LogicalEndpoint[];
   /** Agents of the same run, on this runner, that this agent may call (by instance id). */
   peers?: readonly string[];
+  /**
+   * Files the run was given (ADR-0034), to fetch through the control plane's `artifacts` endpoint and place under
+   * `inputs/` in the run's shared workspace before the agent starts. Needs a shared workspace and the `artifacts` grant.
+   */
+  inputs?: readonly SpawnInput[];
 }
 
 /** An agent this runner started, and for which run. */
@@ -162,6 +171,15 @@ export class RunnerCore {
     if (this.placed.has(id) && this.runtime.ref(id))
       throw new RunnerError('conflict', `Agent ${id} is already running.`);
     const binding: Binding = { runId: req.runId, agentInstanceId: id };
+    if (req.inputs?.length) {
+      if (req.spec.workspace.mode !== 'shared')
+        throw new RunnerError('invalid_params', 'Inputs go in a shared workspace.');
+      await this.stageInputs(binding, {
+        workspaceKey: req.spec.workspace.key,
+        inputs: req.inputs,
+        endpoints,
+      });
+    }
     const standIn = endpoints.length
       ? new StandIn({
           endpoints,
@@ -188,6 +206,51 @@ export class RunnerCore {
       else this.placed.delete(id);
       throw e;
     }
+  }
+
+  /**
+   * Fetches the files a run was given through the control plane's `artifacts` endpoint, as the agent `binding` names, into
+   * `inputs/` of the run's shared workspace (`workspaceKey` is the spawn's). Repeating it only fetches what is missing.
+   */
+  async stageInputs(
+    binding: Binding,
+    o: {
+      workspaceKey: string;
+      inputs: readonly SpawnInput[];
+      /** What the spawn grants; `artifacts` is needed. */
+      endpoints: readonly LogicalEndpoint[];
+    },
+  ): Promise<void> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(o.workspaceKey) || o.workspaceKey.includes('..'))
+      throw new RunnerError('invalid_params', 'The workspace key is not valid.');
+    if (!o.endpoints.includes('artifacts'))
+      throw new RunnerError(
+        'forbidden',
+        'The spawn has inputs but does not grant the artifacts endpoint.',
+      );
+    await stageInputs({
+      dir: join(this.runtime.workspaceRoot, 'runs', o.workspaceKey, 'shared'),
+      files: o.inputs,
+      fetch: async (artifactId, signal) => {
+        const res = await this.forward(
+          binding,
+          {
+            endpoint: 'artifacts',
+            method: 'GET',
+            path: `${primitives.API_BASE_PATH}/artifacts/${artifactId}/content`,
+            headers: [],
+            body: new Uint8Array(),
+          },
+          signal ?? new AbortController().signal,
+        );
+        if (res.status === 200 && res.body) return res.body;
+        if (res.body) for await (const _ of res.body) void _;
+        throw new RunnerError(
+          res.status === 404 ? 'not_found' : res.status === 503 ? 'unavailable' : 'internal',
+          `The control plane answered ${res.status} for an attached file.`,
+        );
+      },
+    });
   }
 
   /** Stops one agent and its stand-in. Not an error when it is already stopped. */

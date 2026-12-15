@@ -1,3 +1,4 @@
+import { primitives } from '@kramahq/runner-protocol';
 import type { HubEndpointHandler } from './hub.js';
 
 /**
@@ -42,4 +43,58 @@ export function forwardToHttp(
 
 async function* once(text: string): AsyncIterable<Uint8Array> {
   yield new TextEncoder().encode(text);
+}
+
+/** The content of one artifact, read in ranges, as a store gives it. */
+export interface RunArtifact {
+  size: number;
+  /** The inclusive byte range `start..end`; `undefined` when the content is missing. */
+  read(range: { start: number; end: number }): Promise<Uint8Array | undefined>;
+}
+
+const CONTENT_PATH = new RegExp(
+  `^${primitives.API_BASE_PATH}/artifacts/([A-Za-z0-9_-]{1,128})/content$`,
+);
+const CHUNK = 1024 * 1024;
+
+const notFound = () => ({
+  status: 404,
+  headers: [['content-type', 'application/json']] as [string, string][],
+  body: once('{"error":"not found"}'),
+});
+
+/**
+ * The `artifacts` endpoint of a control plane that has agents on other machines. A request with a ticket is a link an
+ * agent was handed: it goes to `ticketed` (the HTTP API, which checks the ticket). A request with none is a runner
+ * placing a run's attached files in a workspace (`inputs` of a spawn): the binding the hub checked says which run is
+ * asking, and `open` finds the artifact only if that run was given it. The content is streamed in pieces.
+ */
+export function serveRunArtifacts(o: {
+  open: (runId: string, artifactId: string) => Promise<RunArtifact | undefined>;
+  ticketed: HubEndpointHandler;
+}): HubEndpointHandler {
+  return async (req) => {
+    const url = new URL(req.path, 'http://control-plane.invalid');
+    if (url.searchParams.has('ticket')) return o.ticketed(req);
+    const match = CONTENT_PATH.exec(url.pathname);
+    if (!match || url.search || req.method !== 'GET') return notFound();
+    const artifact = await o.open(req.binding.runId, match[1]!);
+    if (!artifact) return notFound();
+    return {
+      status: 200,
+      headers: [
+        ['content-type', 'application/octet-stream'],
+        ['cache-control', 'no-store'],
+      ],
+      body: pieces(artifact, req.signal),
+    };
+  };
+}
+
+async function* pieces(a: RunArtifact, signal: AbortSignal): AsyncIterable<Uint8Array> {
+  for (let at = 0; at < a.size && !signal.aborted; at += CHUNK) {
+    const piece = await a.read({ start: at, end: Math.min(a.size, at + CHUNK) - 1 });
+    if (!piece) throw new Error('The content of an artifact is missing');
+    yield piece;
+  }
 }

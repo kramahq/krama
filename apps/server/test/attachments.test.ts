@@ -414,11 +414,18 @@ describe('download links for agents', () => {
     expect(res.statusCode, res.body).toBe(201);
     return res.json() as Run;
   };
+  /**
+   * The link names the agent's own stand-in (`krama-standin://endpoint/artifacts/...`); its runner turns that into a
+   * loopback address, and the stand-in forwards the path and query to this server. This is the path the server sees.
+   */
+  const onThisServer = (url: string): string => {
+    expect(url.startsWith('krama-standin://endpoint/artifacts/')).toBe(true);
+    return url.slice('krama-standin://endpoint/artifacts'.length);
+  };
   const link = async (token: string, id: string): Promise<string> => {
     const r = await mcpTool(token, 'attachment_url', { id });
     expect(r.isError, JSON.stringify(r.structuredContent)).toBeFalsy();
-    const url = new URL(r.structuredContent['url']);
-    return `${url.pathname}${url.search}`;
+    return onThisServer(r.structuredContent['url']);
   };
   const fetchLink = (pathAndQuery: string) => app.inject({ method: 'GET', url: pathAndQuery }); // no Authorization header: the ticket is the credential
 
@@ -436,12 +443,9 @@ describe('download links for agents', () => {
       singleUse: true,
     });
     expect(r.structuredContent['url']).toMatch(
-      new RegExp(`^http://127\\.0\\.0\\.1:4747${V1}/artifacts/${a.id}/content\\?ticket=tk_`),
+      new RegExp(`^krama-standin://endpoint/artifacts${V1}/artifacts/${a.id}/content\\?ticket=tk_`),
     );
-    const path = (() => {
-      const u = new URL(r.structuredContent['url']);
-      return `${u.pathname}${u.search}`;
-    })();
+    const path = onThisServer(r.structuredContent['url']);
     const first = await fetchLink(path);
     expect(first.statusCode).toBe(200);
     expect(first.body).toBe('the attached bytes');
