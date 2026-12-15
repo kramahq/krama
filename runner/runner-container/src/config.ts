@@ -21,6 +21,8 @@ export interface ContainerRunnerConfig {
   version: string;
   /** How long the link may stay down before the runner gives up and exits. Default 2 minutes. */
   linkLostExitMs: number;
+  /** `ws://` to a non-loopback host is allowed (`KRAMA_ALLOW_INSECURE_LINK=1`): the sandbox reaches its host over a container network. */
+  allowInsecureLink: boolean;
   /** How long agents get to stop on shutdown. Default 10 s. */
   stopGraceMs: number;
   /**
@@ -55,7 +57,7 @@ const int = (
  *   M13.3b replaces it with the runner's own identity.
  * - `KRAMA_RUNNER_ID` (required), `KRAMA_ORG_ID`, `KRAMA_RUN_ID`.
  * - `KRAMA_RUNNER_DATA` (default `/workspace/.krama`), `KRAMA_MAX_AGENTS` (8), `KRAMA_BACKENDS` (comma list),
- *   `KRAMA_RUNNER_VERSION`, `KRAMA_LINK_LOST_EXIT_MS`, `KRAMA_STOP_GRACE_MS`.
+ *   `KRAMA_RUNNER_VERSION`, `KRAMA_LINK_LOST_EXIT_MS`, `KRAMA_STOP_GRACE_MS`, `KRAMA_ALLOW_INSECURE_LINK`.
  */
 export function readContainerConfig(env: NodeJS.ProcessEnv = process.env): ContainerRunnerConfig {
   const rawUrl = env['KRAMA_CONTROL_URL']?.trim();
@@ -112,6 +114,7 @@ export function readContainerConfig(env: NodeJS.ProcessEnv = process.env): Conta
     ...(backends?.length ? { backends } : {}),
     version: env['KRAMA_RUNNER_VERSION']?.trim() || '0.0.0',
     linkLostExitMs: int(env, 'KRAMA_LINK_LOST_EXIT_MS', 120_000, 1000, 86_400_000),
+    allowInsecureLink: env['KRAMA_ALLOW_INSECURE_LINK']?.trim() === '1',
     stopGraceMs: int(env, 'KRAMA_STOP_GRACE_MS', 10_000, 100, 120_000),
     token: () => secret,
   };

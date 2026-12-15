@@ -30,6 +30,11 @@
     "@kramahq/agent-runtime": "workspace:*",
     "@kramahq/runner-core": "workspace:*",
     "@kramahq/runner-link": "workspace:*",
-    "@kramahq/runner-protocol": "workspace:*"
+    "@kramahq/runner-protocol": "workspace:*",
+    "@kramahq/runner-ws": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1",
+    "ws": "^8.18.3"
   }
 }

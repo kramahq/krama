@@ -1,44 +1,30 @@
 import type { Connector } from '@kramahq/runner-link';
+import { webSocketConnector } from '@kramahq/runner-ws';
 
-/** What a connector needs to dial the control plane. The token goes in a header or the first message, never in the URL. */
+/** What a connector needs to dial the control plane. The token goes in a header, never in the URL. */
 export interface DialOptions {
   url: string;
   /** The join token. Treat it as a secret. */
   token: string;
   runnerId: string;
+  /** Allow `ws://` to a host that is not loopback (a sandbox reaching its host over the container network). */
+  allowInsecure?: boolean;
+  /** Told why an attempt failed (the message holds neither the token nor the address's credentials). */
+  onError?: (message: string) => void;
 }
 
-/** Builds the connector the runner link dials with. Injected, so the transport can change without changing the runner. */
+/** Builds the connector the runner link dials with. Injected, so tests and other transports can replace it. */
 export type ConnectorFactory = (options: DialOptions) => Connector;
 
-export class TransportUnavailableError extends Error {
-  override name = 'TransportUnavailableError';
-}
-
 /**
- * The default factory uses the WebSocket connector of `@kramahq/runner-link` when this build has one (M13.3a), called as
- * `webSocketConnector({ url, token, runnerId })`. It is looked up by name so that the runner builds and its tests run
- * before that transport lands; without it, starting the runner fails at once with a message that says what is missing.
+ * The default connector: the WebSocket connector of `@kramahq/runner-ws`, presenting the join token as the bearer
+ * credential of the upgrade request (`GET /api/v1/runners/connect`). Certificates are always checked.
  */
-const MISSING =
-  'This build of @kramahq/runner-link has no WebSocket connector yet (M13.3a). A hosted runner cannot dial a control plane on another host until it does.';
-
-/** Throws `TransportUnavailableError` when the default factory has nothing to dial with. */
-export async function assertDefaultTransport(): Promise<void> {
-  const link = (await import('@kramahq/runner-link')) as Record<string, unknown>;
-  if (typeof link['webSocketConnector'] !== 'function')
-    throw new TransportUnavailableError(MISSING);
-}
-
-export const defaultConnectorFactory: ConnectorFactory = (options) => {
-  let cached: Connector | undefined;
-  return async () => {
-    if (!cached) {
-      const link = (await import('@kramahq/runner-link')) as Record<string, unknown>;
-      const make = link['webSocketConnector'];
-      if (typeof make !== 'function') throw new TransportUnavailableError(MISSING);
-      cached = (make as (o: DialOptions) => Connector)(options);
-    }
-    return cached();
-  };
-};
+export const defaultConnectorFactory: ConnectorFactory = (o) =>
+  webSocketConnector({
+    url: o.url,
+    headers: { authorization: `Bearer ${o.token}` },
+    ...(o.allowInsecure ? { allowInsecure: true } : {}),
+    userAgent: 'krama-runner-container',
+    ...(o.onError ? { onError: (e) => o.onError!(e.message) } : {}),
+  });

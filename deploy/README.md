@@ -31,10 +31,13 @@ one-time join token, runs the agents of one run, and stops them on `SIGTERM`.
   and optionally `KRAMA_ORG_ID`, `KRAMA_RUN_ID`, `KRAMA_MAX_AGENTS`, `KRAMA_BACKENDS`, `KRAMA_LINK_LOST_EXIT_MS`.
   Hosted agents get their API keys from the control plane's secret broker; none is ever put in the image or its environment.
 
-> **Connecting needs the WebSocket transport (M13.3a).** The runner link has so far only an in-memory transport. Until the
-> WebSocket connector lands in `@kramahq/runner-link`, a runner container started on its own stops at once and says so;
-> the connector is injected into `startContainerRunner`, so nothing else changes when it arrives. The join token is
-> temporary: M13.3b replaces it with the runner's own identity.
+> **How it connects.** The runner dials `KRAMA_CONTROL_URL` (`GET /api/v1/runners/connect`) with the `@kramahq/runner-ws`
+> WebSocket connector, presenting its join token as the bearer credential. The server accepts that credential whenever a
+> provisioner is configured, and admits the runner as `hosted` for its one run. `ws://` to a host that is not loopback is
+> refused by the connector, so the Docker adapter sets `KRAMA_ALLOW_INSECURE_LINK=1` when the control URL is `ws://`
+> (the token then crosses the container network in clear: use `wss://` anywhere else). The token is temporary and works
+> once: if the link drops the runner exits after `KRAMA_LINK_LOST_EXIT_MS` and the sandbox ends. M13.3b replaces both the
+> token and this behaviour with the runner's own identity.
 
 ### Server (`ghcr.io/kramahq/server`)
 
@@ -82,7 +85,7 @@ docker run -d --name krama -p 4747:4747 -v krama-data:/data \
   -v /var/run/docker.sock:/var/run/docker.sock --group-add "$(stat -c %g /var/run/docker.sock)" \
   -e KRAMA_PROVISIONER=docker \
   -e KRAMA_RUNNER_IMAGE=ghcr.io/kramahq/runner:0.1.0 \
-  -e KRAMA_RUNNER_CONTROL_URL=ws://host.docker.internal:4747/runner-link \
+  -e KRAMA_RUNNER_CONTROL_URL=ws://host.docker.internal:4747/api/v1/runners/connect \
   -e KRAMA_HOSTED_PACKS='*' \
   --add-host host.docker.internal:host-gateway \
   ghcr.io/kramahq/server:0.1.0
@@ -92,7 +95,7 @@ Or the server from source, with the engine on the same machine:
 
 ```sh
 node apps/server/dist/main.js --provisioner docker --runner-image krama/runner:dev --hosted-packs '*' \
-  --runner-control-url ws://host.docker.internal:4747/runner-link
+  --runner-control-url ws://host.docker.internal:4747/api/v1/runners/connect
 ```
 
 | Setting (flag / environment)                                 | Meaning                                                                                                                                     |
@@ -100,7 +103,7 @@ node apps/server/dist/main.js --provisioner docker --runner-image krama/runner:d
 | `--provisioner` / `KRAMA_PROVISIONER`                        | `inprocess` (default) or `docker`.                                                                                                          |
 | `--runner-image` / `KRAMA_RUNNER_IMAGE`                      | The runner image. Pin a version or digest.                                                                                                  |
 | `--hosted-packs` / `KRAMA_HOSTED_PACKS`                      | `*`, or the ids of the packs whose runs are hosted. Default: none (placement per agent is M13.5).                                           |
-| `--runner-control-url` / `KRAMA_RUNNER_CONTROL_URL`          | Where a sandbox dials the control plane. Default: the public URL, or `host.docker.internal:<port>`, with `/runner-link`.                    |
+| `--runner-control-url` / `KRAMA_RUNNER_CONTROL_URL`          | Where a sandbox dials the control plane. Default: the public URL, or `host.docker.internal:<port>`, with `/api/v1/runners/connect`.         |
 | `--docker-host` / `KRAMA_DOCKER_HOST` (or `DOCKER_HOST`)     | `unix:///var/run/docker.sock`, `npipe:////./pipe/docker_engine`, `tcp://host:2375`, or Podman's `unix:///run/user/1000/podman/podman.sock`. |
 | `KRAMA_DOCKER_NETWORK`, `KRAMA_DOCKER_OWNER`                 | The sandbox network (default `krama-sandbox`) and the owner label that keeps two servers on one daemon apart.                               |
 | `KRAMA_DOCKER_RUNTIME`                                       | An OCI runtime with stronger isolation: `runsc` (gVisor) or `kata`.                                                                         |

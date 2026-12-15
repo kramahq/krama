@@ -1,8 +1,8 @@
 import { LinkServer, createMemoryPipe, type Transport } from '@kramahq/runner-link';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocketServer } from 'ws';
 import {
   RunnerConfigError,
-  TransportUnavailableError,
   defaultConnectorFactory,
   readContainerConfig,
   startContainerRunner,
@@ -54,12 +54,40 @@ describe('container configuration', () => {
   });
 });
 
-describe('the connector is injected', () => {
-  it('says what is missing when the build has no WebSocket connector yet', async () => {
-    const connect = defaultConnectorFactory({ url: 'wss://x', token: 't', runnerId: 'rnr_x' });
-    const link = (await import('@kramahq/runner-link')) as Record<string, unknown>;
-    if (typeof link['webSocketConnector'] === 'function') return; // M13.3a has landed
-    await expect(connect()).rejects.toThrow(TransportUnavailableError);
+describe('the default connector', () => {
+  it('refuses ws:// to another host unless allowed, and never takes a token in the URL', () => {
+    expect(() =>
+      defaultConnectorFactory({
+        url: 'ws://host.docker.internal:4747/x',
+        token: 't',
+        runnerId: 'rnr_x',
+      }),
+    ).toThrow(/Refusing ws:\/\//);
+    expect(() =>
+      defaultConnectorFactory({
+        url: 'ws://host.docker.internal:4747/x',
+        token: 't',
+        runnerId: 'rnr_x',
+        allowInsecure: true,
+      }),
+    ).not.toThrow();
+  });
+
+  it('sends the join token as the bearer credential of the upgrade', async () => {
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    const seen = new Promise<string | undefined>((res) =>
+      wss.on('connection', (_s, req) => res(req.headers.authorization)),
+    );
+    await new Promise((r) => wss.once('listening', r));
+    const { port } = wss.address() as { port: number };
+    const t = await defaultConnectorFactory({
+      url: `ws://127.0.0.1:${port}/api/v1/runners/connect`,
+      token: SECRET,
+      runnerId: 'rnr_x',
+    })();
+    expect(await seen).toBe(`Bearer ${SECRET}`);
+    t.close();
+    wss.close();
   });
 });
 

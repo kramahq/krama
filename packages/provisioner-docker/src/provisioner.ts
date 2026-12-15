@@ -32,7 +32,7 @@ export interface DockerProvisionerOptions {
   /** The runner image, e.g. `ghcr.io/kramahq/runner:0.1.0`. Pin a version or a digest. */
   image: string;
   /**
-   * Where the sandbox reaches the control plane's runner link, e.g. `ws://host.docker.internal:4747/runner-link`. It is
+   * Where the sandbox reaches the control plane's runner link, e.g. `ws://host.docker.internal:4747/api/v1/runners/connect`. It is
    * given to the runner as `KRAMA_CONTROL_URL`.
    */
   controlUrl: string;
@@ -165,6 +165,10 @@ export class DockerProvisioner implements RunnerProvisioner {
           KRAMA_RUNNER_ID: runnerId,
           KRAMA_ORG_ID: request.orgId,
           KRAMA_RUN_ID: request.runId,
+          // A plain ws:// address reaches the host over the container network; the connector refuses it unless told.
+          ...(this.o.controlUrl.startsWith('ws://') || this.o.controlUrl.startsWith('http://')
+            ? { KRAMA_ALLOW_INSECURE_LINK: '1' }
+            : {}),
           ...(request.backends?.length ? { KRAMA_BACKENDS: request.backends.join(',') } : {}),
         },
         labels,
