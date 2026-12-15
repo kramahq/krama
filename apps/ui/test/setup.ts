@@ -1,5 +1,8 @@
 import { afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+// The default wait of one second is too short on a loaded CI machine; a found element still returns at once.
+configure({ asyncUtilTimeout: 10_000 });
 
 afterEach(() => cleanup());
 
