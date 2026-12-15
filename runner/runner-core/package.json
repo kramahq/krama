@@ -1,0 +1,30 @@
+{
+  "name": "@kramahq/runner-core",
+  "version": "0.0.0",
+  "description": "The Krama runner core: runs agents for runs through the agent runtime, with loopback stand-ins, a spool and one publishing function (ADR-0035).",
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@kramahq/agent-runtime": "workspace:*",
+    "@kramahq/runner-protocol": "workspace:*"
+  }
+}

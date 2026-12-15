@@ -4,6 +4,7 @@
     { "path": "protocol/runner-protocol" },
     { "path": "protocol/runner-link" },
     { "path": "runner/agent-runtime" },
+    { "path": "runner/runner-core" },
     { "path": "packages/contract" },
     { "path": "packages/engine" },
     { "path": "packages/store" },

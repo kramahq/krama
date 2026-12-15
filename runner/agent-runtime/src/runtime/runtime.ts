@@ -142,6 +142,11 @@ export class ProcessAgentRuntime {
     this.doFetch = o.fetch ?? fetch;
   }
 
+  /** The directory every agent workspace lives under. */
+  get workspaceRoot(): string {
+    return this.workspaces.root;
+  }
+
   // ---- lifecycle -----------------------------------------------------------
 
   /** Kills wrappers left behind by a crashed previous run, then starts health checks and the reaper. */

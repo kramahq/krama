@@ -11,6 +11,11 @@ export class WorkspaceManager {
     mkdirSync(this.base, { recursive: true });
   }
 
+  /** The directory every workspace lives under. */
+  get root(): string {
+    return this.base;
+  }
+
   /** Rejects anything that could escape the base directory (separators, `..`, NUL, leading dots). */
   private name(part: string, what: string): string {
     if (!SAFE.test(part) || part.includes('..'))
