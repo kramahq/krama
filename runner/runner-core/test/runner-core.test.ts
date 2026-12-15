@@ -185,6 +185,31 @@ describe('runner core', () => {
     expect(core.stats()).toMatchObject({ delivered: 3, rejected: 0, spool: { queued: 0 } });
   });
 
+  it('answers an agent’s event only once the control plane has it, while the control plane is reachable', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const received: number[] = [];
+    const { core } = rig({
+      upstream: new InProcessUpstream({
+        endpoints: {
+          events: async (r) => {
+            await gate;
+            received.push(JSON.parse(new TextDecoder().decode(r.body)).data.n);
+            return json(202, {});
+          },
+        },
+      }),
+    });
+    const agent = await core.spawn({ runId: 'run_1', spec: spec(), endpoints: ['events', 'mcp'] });
+    let answered = false;
+    const call = debug(agent.url, '/debug/emit?n=9').then((r) => ((answered = true), r));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(answered).toBe(false);
+    release();
+    expect((await call).status).toBe(202);
+    expect(received).toEqual([9]);
+  });
+
   it('refuses an event when the spool is full, so the agent sees it', async () => {
     const { core, upstream } = rig({ spool: { maxEntries: 1 } });
     const agent = await core.spawn({ runId: 'run_1', spec: spec(), endpoints: ['events', 'mcp'] });
