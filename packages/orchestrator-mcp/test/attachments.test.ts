@@ -1,15 +1,3 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Run } from '@kramahq/contract';
 import { createEngine } from '@kramahq/engine';
 import { FakeAgentRuntime, authorReviewerPack, createFakePorts } from '@kramahq/engine/testing';
@@ -20,7 +8,6 @@ import {
   OrchestratorMcp,
   attachedFiles,
   attachedFilesBlock,
-  ensureInputs,
   kramaGuide,
   kramaToolNames,
   orchestratorContext,
@@ -39,16 +26,9 @@ import {
   type System,
 } from './runner-rig.js';
 
-const dirs: string[] = [];
-const tmp = () => {
-  const d = mkdtempSync(join(tmpdir(), 'krama-inputs-'));
-  dirs.push(d);
-  return d;
-};
 const live: System[] = [];
 afterEach(async () => {
   await Promise.allSettled(live.splice(0).map((s) => s.stop()));
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5 });
 });
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -95,101 +75,6 @@ describe('naming the attached files', () => {
     expect((await attachedFiles(p, run, 'reference')).every((f) => f.path === undefined)).toBe(
       true,
     );
-  });
-});
-
-describe('putting the files in the workspace (inputs/)', () => {
-  const setup = async (delivery: AttachmentSettings['delivery']) => {
-    const p = createFakePorts([pack()]);
-    const root = tmp();
-    const settings: AttachmentSettings = { delivery, workspaceDir: () => root };
-    const a = await upload(p, 'report.txt', 'quarterly');
-    const b = await upload(p, 'report.txt', 'second one');
-    const run = await runWith(p, [a.id, b.id]);
-    return { p, root, settings, run, a, b };
-  };
-
-  it('copies each file read-only, resolves name collisions, and writes the manifest', async () => {
-    const { p, root, settings, run, a, b } = await setup('workspace');
-    const files = await ensureInputs(p, settings, run);
-    expect(files.map((f) => f.path)).toEqual(['inputs/report.txt', 'inputs/report (2).txt']);
-    expect(readFileSync(join(root, 'inputs', 'report.txt'), 'utf8')).toBe('quarterly');
-    expect(readFileSync(join(root, 'inputs', 'report (2).txt'), 'utf8')).toBe('second one');
-    expect(() => writeFileSync(join(root, 'inputs', 'report.txt'), 'x')).toThrow();
-    expect(JSON.parse(readFileSync(join(root, 'inputs', 'manifest.json'), 'utf8'))).toEqual({
-      attachments: [
-        {
-          id: a.id,
-          name: 'report.txt',
-          mediaType: 'text/plain',
-          size: 9,
-          sha256: a.sha256,
-          path: 'inputs/report.txt',
-        },
-        {
-          id: b.id,
-          name: 'report (2).txt',
-          mediaType: 'text/plain',
-          size: 10,
-          sha256: b.sha256,
-          path: 'inputs/report (2).txt',
-        },
-      ],
-    });
-  });
-
-  it('is idempotent, rebuilds what is missing, and repairs an edited copy when asked to verify', async () => {
-    const { p, root, settings, run } = await setup('both');
-    await ensureInputs(p, settings, run);
-    const first = join(root, 'inputs', 'report.txt');
-    const stamp = statSync(first).mtimeMs;
-    const manifest = join(root, 'inputs', 'manifest.json');
-    const manifestStamp = statSync(manifest).mtimeMs;
-    await ensureInputs(p, settings, run);
-    expect(statSync(first).mtimeMs).toBe(stamp);
-    expect(statSync(manifest).mtimeMs).toBe(manifestStamp);
-
-    rmSync(first, { force: true });
-    rmSync(manifest, { force: true });
-    await ensureInputs(p, settings, run);
-    expect(readFileSync(first, 'utf8')).toBe('quarterly');
-    expect(existsSync(manifest)).toBe(true);
-
-    // Same size, different bytes: a cheap pass trusts it, a verifying pass (after a restart) puts it right.
-    chmodSync(first, 0o666);
-    writeFileSync(first, 'QUARTERLY');
-    await ensureInputs(p, settings, run);
-    expect(readFileSync(first, 'utf8')).toBe('QUARTERLY');
-    await ensureInputs(p, settings, run, { verify: true });
-    expect(readFileSync(first, 'utf8')).toBe('quarterly');
-  });
-
-  it('copies nothing when files are fetched by reference', async () => {
-    const { p, root, settings, run } = await setup('reference');
-    const files = await ensureInputs(p, settings, run);
-    expect(files).toHaveLength(2);
-    expect(readdirSync(root)).toEqual([]);
-  });
-
-  it('copies nothing for a run without attachments', async () => {
-    const p = createFakePorts([pack()]);
-    const root = tmp();
-    const run = await runWith(p, []);
-    await ensureInputs(p, { delivery: 'workspace', workspaceDir: () => root }, run);
-    expect(readdirSync(root)).toEqual([]);
-  });
-
-  it('falls back to reading the bytes when the store cannot place a file itself', async () => {
-    const { p, root, settings, run } = await setup('workspace');
-    const bare = {
-      artifacts: {
-        get: p.artifacts.get.bind(p.artifacts),
-        read: p.artifacts.read.bind(p.artifacts),
-      },
-    } as unknown as Parameters<typeof ensureInputs>[0];
-    await ensureInputs(bare, settings, run);
-    expect(readFileSync(join(root, 'inputs', 'report.txt'), 'utf8')).toBe('quarterly');
-    expect(() => writeFileSync(join(root, 'inputs', 'report.txt'), 'x')).toThrow();
   });
 });
 
@@ -457,7 +342,6 @@ describe('the file tools', () => {
 describe('the runner and attached files', () => {
   const start = async (
     delivery: AttachmentSettings['delivery'],
-    root = tmp(),
     shared?: Parameters<typeof system>[0],
   ) => {
     const s = await system(
@@ -469,11 +353,11 @@ describe('the runner and attached files', () => {
       undefined,
       {},
       {
-        attachments: { delivery, workspaceDir: () => root },
+        attachments: { delivery },
       },
     );
     live.push(s);
-    return { s, root };
+    return { s };
   };
   const withFiles = async (s: System) => {
     const a = await upload(s.p, 'brief.txt', 'the brief');
@@ -514,14 +398,12 @@ describe('the runner and attached files', () => {
     return state;
   };
 
-  it('puts the files in the workspace when the run starts and tells the orchestrator where they are', async () => {
-    const { s, root } = await start('workspace');
+  it('tells the orchestrator where the files will be (the runner places them when it starts the agent)', async () => {
+    const { s } = await start('workspace');
     const { run } = await withFiles(s);
     finish(s);
     await s.runner.start(run.id);
     await until(() => s.p.gateway.sent.length > 0);
-    expect(readFileSync(join(root, 'inputs', 'brief.txt'), 'utf8')).toBe('the brief');
-    expect(existsSync(join(root, 'inputs', 'manifest.json'))).toBe(true);
     const spec = orchestratorSpec(s);
     expect(spec.systemPrompt).toContain('### Attached files');
     expect(spec.systemPrompt).toContain('in the workspace at `inputs/brief.txt`');
@@ -530,41 +412,19 @@ describe('the runner and attached files', () => {
     expect(s.errors).toEqual([]);
   });
 
-  it('copies nothing in reference mode, and says the files are fetched', async () => {
-    const { s, root } = await start('reference');
+  it('does not name a workspace path in reference mode, and says the files are fetched', async () => {
+    const { s } = await start('reference');
     const { run } = await withFiles(s);
     finish(s);
     await s.runner.start(run.id);
     await until(() => s.p.gateway.sent.length > 0);
-    expect(readdirSync(root)).toEqual([]);
     const spec = orchestratorSpec(s);
     expect(spec.systemPrompt).toContain('not on disk: read it with `attachment_read`');
     expect(spec.systemPrompt).not.toContain('inputs/brief.txt');
   });
 
-  it('puts missing files back when the run is picked up again after a restart', async () => {
-    const first = await start('workspace');
-    const { run } = await withFiles(first.s);
-    const firstTurn = finish(first.s, true);
-    await first.s.runner.start(run.id);
-    await until(() => firstTurn.holding);
-    // The first process ends: its agents and its endpoint are gone, and only the stores survive.
-    await first.s.runner.shutdown();
-    await first.s.mcp.close();
-
-    // The workspace folder was lost (a new machine, a cleaned disk); the store still has the files.
-    rmSync(join(first.root, 'inputs'), { recursive: true, force: true });
-    const second = await start('workspace', first.root, first.s.p);
-    expect(await second.s.engine.runs.markInterrupted()).toEqual([run.id]);
-    const secondTurn = finish(second.s, true);
-    await second.s.runner.resume(run.id);
-    await until(() => secondTurn.holding);
-    expect(readFileSync(join(first.root, 'inputs', 'data.csv'), 'utf8')).toBe('x,y\n1,2\n');
-    expect(existsSync(join(first.root, 'inputs', 'manifest.json'))).toBe(true);
-  });
-
   it('gives a worker the file tools, a token that opens only them, and the files in its prompt', async () => {
-    const { s, root } = await start('workspace');
+    const { s } = await start('workspace');
     const { run, a } = await withFiles(s);
     let workerToken = '';
     s.p.gateway.queue('author', worker('Draft v1'));
@@ -604,7 +464,6 @@ describe('the runner and attached files', () => {
     } finally {
       await w.close();
     }
-    expect(existsSync(join(root, 'inputs', 'brief.txt'))).toBe(true);
   });
 
   it('does not touch the workers of a run without attachments', async () => {
@@ -828,7 +687,7 @@ describe('attachment_read', () => {
         undefined,
         {},
         {
-          attachments: { delivery: 'reference', workspaceDir: () => tmp() },
+          attachments: { delivery: 'reference' },
         },
       );
       live.push(s);

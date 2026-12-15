@@ -41,9 +41,12 @@ import {
   OrchestratorRunner,
   TokenRegistry,
   resolveGraphBackends,
+  attachedFiles,
   type AgentDirectory,
+  type AttachmentDelivery,
   type SubAgentsOptions,
 } from '@kramahq/orchestrator-mcp';
+import { endpointStandIn } from '@kramahq/runner-protocol';
 import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq/scheduler';
 import { openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
@@ -261,6 +264,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const listening: { mcp?: string; events?: string } = {};
   // Agents fetch an attached file by a one-use link on this server; through a runner that call goes via its stand-in.
   const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
+  // What the runners need from the engine's ports, which exist only after them.
+  const late: { ports?: Ports; delivery?: AttachmentDelivery } = {};
+  const attachedTo = async (runId: string) => {
+    const got = await late.ports?.store.runs.get(runId);
+    return got?.value.run;
+  };
   const runners = createAgentRunners({
     orgId: ORG_LOCAL,
     backends,
@@ -273,6 +282,31 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     },
     endpoints: () => ({ ...listening, artifacts: downloads.baseUrl }),
     ...(o.preferClientRunner ? { preferClientRunner: true } : {}),
+    // A runner fetches the files a run was given for itself, through its link, when it starts an agent in the workspace.
+    inputs: async (runId) => {
+      const run = await attachedTo(runId);
+      const delivery = late.delivery;
+      if (!run || !late.ports || (delivery !== 'workspace' && delivery !== 'both')) return [];
+      return (await attachedFiles(late.ports, run, delivery)).map((f) => ({
+        artifactId: f.id,
+        name: f.name,
+        mediaType: f.mediaType,
+        size: f.size,
+        sha256: f.sha256,
+      }));
+    },
+    runArtifact: async (runId, artifactId) => {
+      const run = await attachedTo(runId);
+      const ports = late.ports;
+      if (!run || !ports || !(run.input.attachments ?? []).includes(artifactId as never))
+        return undefined;
+      const a = await ports.artifacts.get(artifactId as never);
+      if (!a) return undefined;
+      return {
+        size: a.size,
+        read: async (range) => (await ports.artifacts.read(artifactId as never, range))?.bytes,
+      };
+    },
     events: (e) => db.events.forOrg(ORG_LOCAL).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
     secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),
@@ -504,6 +538,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     o.attachments?.delivery ??
     (typeof ports.artifacts.urlFor === 'function' ? 'reference' : 'workspace');
   const workspaceRoot = join(o.home, 'agents-data', 'workspaces');
+  late.ports = ports;
+  late.delivery = delivery;
   const AGENT = localPrincipal('agent', 'Run agent', ['viewer']);
 
   const byId = new Map(o.definitions.map((b) => [b.definition.id, b]));
@@ -521,17 +557,16 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ports,
     directory,
     tokens: new TokenRegistry(undefined, (t) => redactor.addValue(t, 'krama-token')),
-    attachments: {
-      delivery,
-      workspaceDir: (runId) => join(workspaceRoot, 'runs', runId, 'shared'),
-    },
+    attachments: { delivery },
+    // The agent may be on another machine, so the link names its own stand-in, which its runner resolves to a loopback
+    // address (PROTOCOL.md 8.5) and which reaches this server's API with the ticket. Without a public address there is none.
     downloadUrl: async (artifactId, ttlSeconds) => {
       if (!downloads.baseUrl) return undefined;
       const { ticket } = downloads.tickets.issue(AGENT, {
         scope: `artifact:${artifactId}`,
         ttlMs: ttlSeconds * 1000,
       });
-      return `${downloads.baseUrl}${API_BASE_PATH}/artifacts/${artifactId}/content?ticket=${ticket}`;
+      return `${endpointStandIn('artifacts')}${API_BASE_PATH}/artifacts/${artifactId}/content?ticket=${ticket}`;
     },
     ...(o.onError ? { onError: (e, tool) => o.onError!(e, `mcp:${tool}`) } : {}),
   });

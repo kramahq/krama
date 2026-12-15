@@ -1,6 +1,3 @@
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync, chmodSync } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import type { Run } from '@kramahq/contract';
 import { DomainError, safeFileName, uniqueFileNames, type Ports } from '@kramahq/engine';
 import { z } from 'zod';
@@ -10,13 +7,13 @@ import type { ToolCtx, ToolDef } from './tools.js';
 /**
  * Files a person attached to a run. The artifact store holds them and the run holds only their ids; what is put in a
  * workspace is a copy that can be rebuilt, never the record. Agents get them in the workspace, by reference, or both.
+ * The copy is not made here: the runner that holds the workspace fetches each file by reference when it starts an agent
+ * (`inputs` of a spawn, ADR-0035), so this module only settles the names and tells agents where the files will be.
  */
 export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
 
 export interface AttachmentSettings {
   delivery: AttachmentDelivery;
-  /** The run's shared workspace folder, where `inputs/` goes. Without it nothing is copied into a workspace. */
-  workspaceDir?: ((runId: string) => string) | undefined;
 }
 
 /** A link an agent can fetch an artifact from, valid for `ttlSeconds`; `undefined` when this server has no address to give. */
@@ -73,77 +70,6 @@ export async function attachedFiles(
     sha256: a.sha256,
     ...(copies(delivery) ? { path: `${INPUTS_DIR}/${names[i]!}` } : {}),
   }));
-}
-
-const intact = (path: string, size: number): boolean => {
-  try {
-    const s = statSync(path);
-    return s.isFile() && s.size === size;
-  } catch {
-    return false;
-  }
-};
-
-/** For a store that cannot place a file itself: read it in pieces and write it out, read-only. */
-async function copyByReading(ports: Pick<Ports, 'artifacts'>, f: AttachedFile, dest: string) {
-  const part = `${dest}.part`;
-  const fh = await open(part, 'w');
-  try {
-    const step = 4 * 1024 * 1024;
-    for (let at = 0; at < f.size; at += step) {
-      const piece = await ports.artifacts.read(f.id, { start: at, end: at + step - 1 });
-      if (!piece) throw new DomainError('not_found', `Content of ${f.id} is missing`);
-      await fh.write(piece.bytes);
-    }
-  } finally {
-    await fh.close();
-  }
-  chmodSync(part, 0o444);
-  try {
-    chmodSync(dest, 0o666);
-  } catch {
-    /* nothing there yet */
-  }
-  renameSync(part, dest);
-}
-
-/**
- * Makes `inputs/` in the run's workspace match its attachments, and returns them. It only does what is missing: a file
- * that is already there with the right size is left alone unless `verify` asks for every file to be checked against the
- * stored bytes (the first time a run is driven by this process). Repeating it is harmless, which is what recovery needs.
- * With delivery `reference`, nothing is copied.
- */
-export async function ensureInputs(
-  ports: Pick<Ports, 'artifacts'>,
-  settings: AttachmentSettings,
-  run: Run,
-  opts: { verify?: boolean } = {},
-): Promise<AttachedFile[]> {
-  const files = await attachedFiles(ports, run, settings.delivery);
-  if (files.length === 0 || !copies(settings.delivery) || !settings.workspaceDir) return files;
-  const root = settings.workspaceDir(run.id);
-  mkdirSync(join(root, INPUTS_DIR), { recursive: true });
-  for (const f of files) {
-    const dest = join(root, INPUTS_DIR, f.name);
-    if (!opts.verify && intact(dest, f.size)) continue;
-    if (ports.artifacts.materialize) await ports.artifacts.materialize(f.id, dest);
-    else await copyByReading(ports, f, dest);
-  }
-  const manifest = join(root, INPUTS_DIR, MANIFEST_FILE);
-  const text = `${JSON.stringify({ attachments: manifestOf(files) }, null, 2)}\n`;
-  let current: string | undefined;
-  try {
-    current = readFileSync(manifest, 'utf8');
-  } catch {
-    /* not written yet */
-  }
-  if (current !== text) {
-    mkdirSync(dirname(manifest), { recursive: true });
-    const tmp = `${manifest}.${process.pid}.tmp`;
-    writeFileSync(tmp, text);
-    renameSync(tmp, manifest);
-  }
-  return files;
 }
 
 /** What `inputs/manifest.json` and `attachments_list` give for each file. */

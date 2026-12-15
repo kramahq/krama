@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEMO_DEFINITIONS, DEMO_PACK, serve, type RunningServer } from '@kramahq/server';
@@ -82,10 +82,7 @@ describe('krama run --attach', () => {
     expect(sha(text!.bytes)).toBe(sha('meeting notes\nsecond line\n'));
     expect(png!.meta).toMatchObject({ name: 'pixel.png', mediaType: 'image/png' });
     expect(sha(png!.bytes)).toBe(sha(PNG));
-    // The run began: its files were put in its workspace before any agent could ask for them.
-    const inputs = join(server.krama.workspaceRoot, 'runs', run.id, 'shared', 'inputs');
-    await waitFor(() => existsSync(join(inputs, 'manifest.json')));
-    expect(readFileSync(join(inputs, 'notes.txt'), 'utf8')).toBe('meeting notes\nsecond line\n');
+    // The files reach a workspace when an agent starts there: its runner fetches them by reference (runner-core tests).
 
     const shown = await cli(['runs', 'show', run.id, ...conn], { env });
     expect(shown.code).toBe(0);
@@ -131,12 +128,3 @@ describe('krama run --attach', () => {
     expect(r.out).toContain('--attach <value> (repeatable)');
   });
 });
-
-async function waitFor(cond: () => boolean, ms = 5000): Promise<void> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error('timed out waiting');
-}

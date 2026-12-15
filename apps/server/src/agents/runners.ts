@@ -11,8 +11,11 @@ import {
   type OrgSecretStore,
   RunnerWorkspaceBrowser,
   forwardToHttp,
+  serveRunArtifacts,
   type RemoteAgentEvent,
+  type RunArtifact,
 } from '@kramahq/runner-hub';
+import type { SpawnInput } from '@kramahq/runner-protocol';
 import { memoryConnector } from '@kramahq/runner-link';
 import { LinkedRunner } from '@kramahq/runner-core';
 
@@ -63,6 +66,10 @@ export function createAgentRunners(o: {
     /** This server's own address, where an attached file is fetched by a one-use link. */
     artifacts?: string | undefined;
   };
+  /** The files a run was given, which its runner places in the shared workspace when it starts an agent there. */
+  inputs?: (runId: string) => Promise<readonly SpawnInput[]>;
+  /** An attachment of a run, which a runner fetches for itself by the stream binding (no ticket). */
+  runArtifact?: (runId: string, artifactId: string) => Promise<RunArtifact | undefined>;
   /** Where `agent.*` events are recorded. */
   events: (e: RemoteAgentEvent) => unknown;
   /**
@@ -87,7 +94,12 @@ export function createAgentRunners(o: {
     endpoints: {
       mcp: forwardToHttp(() => o.endpoints().mcp),
       events: forwardToHttp(() => o.endpoints().events),
-      artifacts: forwardToHttp(() => o.endpoints().artifacts),
+      artifacts: o.runArtifact
+        ? serveRunArtifacts({
+            open: o.runArtifact,
+            ticketed: forwardToHttp(() => o.endpoints().artifacts),
+          })
+        : forwardToHttp(() => o.endpoints().artifacts),
     },
     ...(o.onError ? { onError: o.onError } : {}),
   });
@@ -98,8 +110,13 @@ export function createAgentRunners(o: {
     orgId: o.orgId,
     endpoints: o.endpoints,
     // The in-process runner shares this machine, so its agents' workspace path is known; browsing goes through the port.
-    workspacePath: (runner, workspaceId) =>
-      runner.kind === 'inprocess' ? join(workspaceRoot, ...workspaceId.split('/')) : undefined,
+    workspacePath: (runner, runId, workspaceId) =>
+      runner.kind !== 'inprocess'
+        ? undefined
+        : workspaceId === 'shared'
+          ? join(workspaceRoot, 'runs', runId, 'shared')
+          : join(workspaceRoot, 'runs', runId, 'agents', workspaceId),
+    ...(o.inputs ? { inputs: o.inputs } : {}),
     ...(o.preferClientRunner ? { place: preferClient } : {}),
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
     backendAuth: (b) => o.backends.get(b)?.auth,
