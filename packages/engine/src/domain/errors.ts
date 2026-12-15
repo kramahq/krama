@@ -10,6 +10,7 @@ export type DomainErrorCode =
   | 'loop_cap_reached'
   | 'budget_exceeded'
   | 'backend_not_allowed'
+  | 'credential_not_allowed'
   | 'unknown_phase'
   | 'not_found'
   | 'roster_unsatisfied'
@@ -31,6 +32,7 @@ const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
   loop_cap_reached: 'conflict',
   budget_exceeded: 'budget_policy',
   backend_not_allowed: 'forbidden',
+  credential_not_allowed: 'forbidden',
   unknown_phase: 'not_found',
   not_found: 'not_found',
   roster_unsatisfied: 'roster_unsatisfied',
