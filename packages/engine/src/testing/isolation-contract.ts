@@ -1,4 +1,4 @@
-import type { MemoryRecord, OrgId, Run } from '@kramahq/contract';
+import type { MemoryRecord, OrgId, Pack, Run } from '@kramahq/contract';
 import {
   VersionConflictError,
   type ArtifactStore,
@@ -7,8 +7,10 @@ import {
   type EventLog,
   type MemoryStore,
   type OrgScoped,
+  type PackRepository,
   type Store,
   type TenantStore,
+  type Transcript,
 } from '../ports/index.js';
 import { sampleRun, sampleSchedule, type Harness } from './contracts.js';
 
@@ -270,7 +272,10 @@ export function auditLedgerIsolationContract(
   });
 }
 
-/** What every `AuditBlobs` root must guarantee: a body stored for one organisation is not there for another. */
+/**
+ * What every `AuditBlobs` root must guarantee: a body stored for one organisation is not there for another, and the same
+ * bytes stored by both are two bodies, one in each.
+ */
 export function auditBlobsIsolationContract(
   h: Harness,
   make: () => OrgScoped<AuditBlobs> | Promise<OrgScoped<AuditBlobs>>,
@@ -284,6 +289,109 @@ export function auditBlobsIsolationContract(
       expect(await root.forOrg(ORG_B).has(ref.sha256)).toBe(false);
       expect(await root.forOrg(ORG_B).get(ref.sha256)).toBeUndefined();
       expect(await root.forOrg(ORG_A).has(ref.sha256)).toBe(true);
+    });
+    it('keeps identical content in two organisations as two bodies, each addressed in its own organisation', async () => {
+      const root = await make();
+      const same = new TextEncoder().encode('the very same bytes');
+      const a = await root.forOrg(ORG_A).put(same, 'text/plain');
+      expect(await root.forOrg(ORG_B).has(a.sha256)).toBe(false);
+      const b = await root.forOrg(ORG_B).put(same, 'text/plain');
+      expect(b.sha256).toBe(a.sha256); // the address is the content's hash; where it is looked up is per organisation
+      expect(await root.forOrg(ORG_A).has(a.sha256)).toBe(true);
+      expect(await root.forOrg(ORG_B).has(a.sha256)).toBe(true);
+      expect(new TextDecoder().decode(await root.forOrg(ORG_B).get(a.sha256))).toBe(
+        'the very same bytes',
+      );
+    });
+  });
+}
+
+/**
+ * What every `Transcript` root must guarantee: what is recorded for a run lands in the audit ledger and blob store of its
+ * organisation only. `make` gives the roots the transcript writes to, so the suite can look at them.
+ */
+export function transcriptIsolationContract(
+  h: Harness,
+  make: () =>
+    | {
+        transcript: OrgScoped<Transcript>;
+        ledger: OrgScoped<AuditLedger>;
+        blobs: OrgScoped<AuditBlobs>;
+      }
+    | Promise<{
+        transcript: OrgScoped<Transcript>;
+        ledger: OrgScoped<AuditLedger>;
+        blobs: OrgScoped<AuditBlobs>;
+      }>,
+): void {
+  const { describe, it, expect } = h;
+  describe('Transcript isolation between organisations', () => {
+    it('records a run in its own organisation’s chain and blobs, and in no other’s', async () => {
+      const { transcript, ledger, blobs } = await make();
+      notAnOrg(h, transcript);
+      const a = transcript.forOrg(ORG_A);
+      const big = 'x'.repeat(40_000); // too large to stay inline: it goes to the blob store
+      await a.record({
+        runId: 'run_iso1',
+        actor: { type: 'user', id: 'u1' },
+        kind: 'message.user',
+        source: 'api',
+        sourceEventId: 'e1',
+        payload: { text: 'hello from A', big },
+      });
+      await a.closeRun('run_iso1');
+      const mine = await ledger.forOrg(ORG_A).read('run:run_iso1');
+      expect(mine.length).toBeGreaterThan(0);
+      expect(await ledger.forOrg(ORG_B).read('run:run_iso1')).toHaveLength(0);
+      expect(await ledger.forOrg(ORG_B).chains()).toEqual([]);
+      const blob = mine.find((r) => r.blob)?.blob;
+      expect(blob).toBeDefined();
+      expect(await blobs.forOrg(ORG_A).has(blob!.sha256)).toBe(true);
+      expect(await blobs.forOrg(ORG_B).has(blob!.sha256)).toBe(false);
+      // The same run id and sender id in another organisation is another run with a record of its own.
+      const b = transcript.forOrg(ORG_B);
+      await b.record({
+        runId: 'run_iso1',
+        actor: { type: 'user', id: 'u2' },
+        kind: 'message.user',
+        source: 'api',
+        sourceEventId: 'e1',
+        payload: { text: 'hello from B' },
+      });
+      expect(await ledger.forOrg(ORG_B).read('run:run_iso1')).toHaveLength(1);
+      expect(
+        JSON.stringify(await ledger.forOrg(ORG_B).read('run:run_iso1')).includes('hello from A'),
+      ).toBe(false);
+    });
+  });
+}
+
+/**
+ * What every `PackRepository` root must guarantee: a pack installed in one organisation is not found, listed or pinned in
+ * another. `install` puts a pack in one organisation; packs that ship with the build may be in every one of them, so the
+ * suite looks only at the one it installed.
+ */
+export function packRepositoryIsolationContract(
+  h: Harness,
+  make: () =>
+    | { root: OrgScoped<PackRepository>; install(orgId: OrgId, pack: Pack): void | Promise<void> }
+    | Promise<{
+        root: OrgScoped<PackRepository>;
+        install(orgId: OrgId, pack: Pack): void | Promise<void>;
+      }>,
+  pack: Pack,
+): void {
+  const { describe, it, expect } = h;
+  describe('PackRepository isolation between organisations', () => {
+    it('does not find or list another organisation’s pack, at any pinned version', async () => {
+      const { root, install } = await make();
+      notAnOrg(h, root);
+      await install(ORG_A, pack);
+      expect((await root.forOrg(ORG_A).get(pack.id))?.id).toBe(pack.id);
+      expect(await root.forOrg(ORG_B).get(pack.id)).toBeUndefined();
+      expect(await root.forOrg(ORG_B).get(pack.id, pack.source.sha)).toBeUndefined();
+      expect((await root.forOrg(ORG_B).list()).some((p) => p.id === pack.id)).toBe(false);
+      expect((await root.forOrg(ORG_A).list()).some((p) => p.id === pack.id)).toBe(true);
     });
   });
 }

@@ -5,6 +5,7 @@ import {
   InMemoryAuditLedger,
   InMemoryEventLog,
   InMemoryMemoryStore,
+  FakePackRepository,
   InMemoryOrgScoped,
   InMemoryStore,
   InMemoryTenantStore,
@@ -16,9 +17,13 @@ import {
   eventLogContract,
   eventLogIsolationContract,
   memoryStoreIsolationContract,
+  packRepositoryIsolationContract,
   storeContract,
   storeIsolationContract,
+  transcriptIsolationContract,
 } from '../src/testing/index.js';
+import { OrgTranscripts } from '../src/application/index.js';
+import type { Pack } from '@kramahq/contract';
 
 const h = { describe, it, expect } as never;
 
@@ -34,6 +39,24 @@ eventLogIsolationContract(h, () => new InMemoryOrgScoped(() => new InMemoryEvent
 artifactStoreIsolationContract(h, () => new InMemoryOrgScoped(() => new InMemoryArtifactStore()));
 auditLedgerIsolationContract(h, () => new InMemoryOrgScoped(() => new InMemoryAuditLedger()));
 auditBlobsIsolationContract(h, () => new InMemoryOrgScoped(() => new InMemoryAuditBlobs()));
+transcriptIsolationContract(h, () => {
+  const ledger = new InMemoryOrgScoped(() => new InMemoryAuditLedger());
+  const blobs = new InMemoryOrgScoped(() => new InMemoryAuditBlobs());
+  return { transcript: new OrgTranscripts({ ledger, blobs }), ledger, blobs };
+});
+packRepositoryIsolationContract(
+  h,
+  () => {
+    const root = new InMemoryOrgScoped(() => new FakePackRepository([]));
+    return { root, install: (org, pack) => root.forOrg(org).add(pack) };
+  },
+  {
+    id: 'isolated-pack',
+    name: 'Isolated',
+    version: '1.0.0',
+    source: { url: 'https://example.com/p.git', ref: 'main', sha: 'a'.repeat(40) },
+  } as unknown as Pack,
+);
 memoryStoreIsolationContract(h, () => new InMemoryOrgScoped(() => new InMemoryMemoryStore()), {
   id: 'mem_iso1',
   scope: { type: 'project', id: 'proj_1' },
