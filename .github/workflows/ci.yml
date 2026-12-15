@@ -48,3 +48,30 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm -F @kramahq/store test
+  # Slow tests (restarts, several servers, real sockets, migrations from old schemas) are kept out of the default run
+  # so development stays fast; they run here, with Postgres, whenever CI runs.
+  slow:
+    if: ${{ vars.CI_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: krama
+          POSTGRES_DB: krama
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      KRAMA_SLOW_TESTS: '1'
+      KRAMA_TEST_POSTGRES_URL: postgres://postgres:krama@localhost:5432/krama
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
