@@ -15,9 +15,14 @@ export interface ListenerOps {
 
 const run = (file: string, args: string[], timeout: number) =>
   new Promise<string>((resolve) => {
-    execFile(file, args, { timeout, windowsHide: true, maxBuffer: 1 << 20 }, (err, out) =>
-      resolve(err ? '' : String(out)),
+    const child = execFile(
+      file,
+      args,
+      { timeout, windowsHide: true, maxBuffer: 1 << 20 },
+      (err, out) => resolve(err ? '' : String(out)),
     );
+    // PowerShell waits on an open input stream before it runs its command; give it an end.
+    child.stdin?.end();
   });
 
 /** True for 127.0.0.0/8, ::1 and their IPv4-mapped forms. A wildcard bind is not loopback-only. */
@@ -81,7 +86,16 @@ async function windowsListeners(port: number): Promise<Listener[]> {
     'ConvertTo-Json -InputObject $r -Compress';
   const out = await run(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-InputFormat',
+      'None',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-Command',
+      script,
+    ],
     60_000,
   );
   let lines: { pid: number; commandLine: string }[];
