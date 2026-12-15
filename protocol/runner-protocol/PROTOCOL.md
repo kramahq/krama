@@ -24,6 +24,12 @@ The protocol makes six flows independent of where the agent runs:
 5. Artifact content an agent was given by reference (ADR-0034).
 6. Browsing an agent's workspace: tree, file, git status, diff.
 
+**Workspace ids.** A workspace has one id in every message: `shared` for the run's shared workspace
+(`runs/<run>/shared` on the runner), or the name of an agent's private directory, its instance id
+(`runs/<run>/agents/<id>`). It is the id `workspace.list` gives, the one `workspace.tree`, `workspace.read`,
+`workspace.gitStatus` and `workspace.diff` take, and the `workspaceId` of an agent in `agent.spawn`, `agent.restart`,
+`agent.list` and `agent.status`. It is never a path, and the runner's disk layout is its own.
+
 It is not a tunnel and not a remote shell. What it cannot express is as much a part of it as what it can (section 9).
 
 Out of scope here: the transport (a WebSocket over TLS, or an in-memory pipe for the in-process runner), how a runner
@@ -235,7 +241,7 @@ for hours find out whether its run is still wanted before it carries on.
 
 **A spawn** carries: organisation, run and agent instance id (chosen by the control plane); `bundle` (digest, kind,
 which agent inside it, and where it came from, for the consent prompt); the backend the control plane expects; role;
-workspace mode and key; an `overlay` (model, system prompt, allowed tools, and a JSON overlay for the wrapper
+workspace mode and key; the `inputs` (files the run was given, below); an `overlay` (model, system prompt, allowed tools, and a JSON overlay for the wrapper
 configuration); the `endpoints` the agent may call; its `peers`; `secrets` as variable name and **reference**; `env`
 limited to `KRAMA_*` names; whether the run is `unattended`; and the lease.
 
@@ -251,6 +257,20 @@ paths (`events`, `subAgents`, `mcp.krama`); its default is `*`, everything not d
 deny-list. An organisation's policy and a runner's local policy may each narrow it, and the narrowest wins
 (`narrowOverlayAllow`): the control plane checks its list before it sends a spawn, the runner checks its own on receipt
 and answers `policy_denied`.
+
+**Inputs.** A run may have attached files (ADR-0034). They are artifacts, named by reference: each `inputs` entry gives the
+artifact id, the file name the control plane settled (one path segment, never `manifest.json`), media type, size and
+sha256. For a `shared` workspace the runner, before it starts the agent, fetches each file through the `artifacts`
+endpoint (`GET /api/v1/artifacts/{id}/content`, no ticket: the stream's binding says which run is asking, and the
+control plane serves only the attachments of that run) and places it at `inputs/<name>` in the run's shared workspace.
+Rules: the bytes must match `size` and `sha256` or nothing is kept; a file already there with the right size is left
+alone (repeating a spawn is harmless, which recovery
+relies on); a file is written to a temporary name, made read-only and renamed into place; a name that is not one safe
+path segment on that machine is refused; the runner then writes `inputs/manifest.json` (`{ "attachments": [...] }`,
+each with `id`, `name`, `mediaType`, `size`, `sha256`, `path`). A spawn that has `inputs` must grant `artifacts`. This is the feature `spawn.inputs`: the control plane sends `inputs`
+only to a runner that offered it in `hello`, and otherwise refuses to start an agent for a run that has attached files.
+There is no separate message for them in this version, so a file attached after the agents started reaches the
+workspace with the next spawn.
 
 Spawn errors a control plane must expect: `consent_required` (the digest is not approved on that machine; retry after
 `consent.updated`), `policy_denied` (the machine's policy forbids the backend, folder or MCP server),
@@ -310,6 +330,12 @@ start that agent for that run and the spawn granted that endpoint (`authorizeEnd
 | `mcp`       | `GET` `POST` `DELETE` | `/mcp`                           |
 | `events`    | `POST`                | `/agent-events`                  |
 | `artifacts` | `GET`                 | `/api/v1/artifacts/{id}/content` |
+
+A tool result of the control plane may name this endpoint (and the others) as a stand-in reference, for example a
+download link `krama-standin://endpoint/artifacts/api/v1/artifacts/<id>/content?ticket=<ticket>`. The control plane does
+not know the loopback address of an agent's stand-in; the stand-in does. In every `mcp` response whose type is JSON or
+an event stream it replaces each reference to an endpoint its spawn granted with its own origin (`http://127.0.0.1:<port>`),
+so the agent gets a link that works on its own machine. A reference to an endpoint that was not granted stays as it is.
 
 The binding is the caller's identity. The control plane derives the scope of an MCP call or an event from it; an agent
 on a runner holds no token of the control plane, and `authorization` does not cross the link.
@@ -374,7 +400,8 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines no features.
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines one feature,
+  `spawn.inputs` (section 8.1); a control plane does not send `inputs` to a runner that has not turned it on.
 - **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
   highest version in both ranges. Features are the names both ends know.
 - **A breaking change is a new version**, and the control plane keeps the previous one for a window.

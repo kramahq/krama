@@ -95,6 +95,33 @@ export const secretBinding = z.object({
 
 const json: z.ZodType<unknown> = z.json();
 
+/** The folder of a run's shared workspace that attached files go in, and the index kept beside them. */
+export const INPUTS_DIR = 'inputs' as const;
+export const INPUTS_MANIFEST = 'manifest.json' as const;
+
+/**
+ * A file the run was given (ADR-0034), named by reference. The runner fetches the bytes through the `artifacts`
+ * endpoint of the same spawn and puts them at `inputs/<name>` in the run's shared workspace before it starts the agent.
+ * The name is one safe path segment the control plane settled; the runner checks it again.
+ */
+export const spawnInput = z.object({
+  /** The artifact to fetch (`GET /api/v1/artifacts/{artifactId}/content` on the `artifacts` endpoint). */
+  artifactId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  name: z
+    .string()
+    .min(1)
+    .max(255)
+    .refine(
+      (n) => !/[/\\\0]/.test(n) && n !== '.' && n !== '..' && n.toLowerCase() !== INPUTS_MANIFEST,
+      { message: 'a file name is one path segment and is not manifest.json' },
+    ),
+  mediaType: z.string().max(255).default('application/octet-stream'),
+  /** The size and checksum the runner checks the fetched bytes against. */
+  size: z.int().nonnegative(),
+  sha256: sha256Hex,
+});
+export type SpawnInput = z.infer<typeof spawnInput>;
+
 export const spawnParams = z.object({
   orgId,
   runId,
@@ -127,6 +154,11 @@ export const spawnParams = z.object({
     .max(256)
     .default([]),
   secrets: z.array(secretBinding).max(128).default([]),
+  /**
+   * Files the run was given, to place in the run's shared workspace under `inputs/` before the agent starts (only for
+   * `workspace.mode` `shared`). The runner fetches each through the `artifacts` endpoint, which the spawn must grant.
+   */
+  inputs: z.array(spawnInput).max(256).default([]),
   /** Plain, non-secret settings for the process. Names are limited to `SPAWN_ENV_NAME`. */
   env: z.record(z.string().regex(SPAWN_ENV_NAME), z.string().max(4096)).default({}),
   /** Nobody is at the machine: the runner starts it only if the digest was approved beforehand. */
@@ -155,7 +187,10 @@ export const runnerAgent = z.object({
     .optional(),
   /** Why it is unhealthy or stopped, for a person. */
   detail: z.string().max(2000).optional(),
-  /** The id of the workspace it works in (see `workspace.list`). */
+  /**
+   * The workspace it works in, in the form `workspace.list` gives: `shared` for the run's shared workspace, or the
+   * name of the agent's private directory (its instance id). Never a path.
+   */
   workspaceId: z.string().max(128).optional(),
 });
 export type RunnerAgent = z.infer<typeof runnerAgent>;
