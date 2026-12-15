@@ -99,12 +99,15 @@ describe('a run that sleeps', () => {
       const c = await connect(s.url, [...s.p.agents.spawned][0]!.env!.KRAMA_MCP_TOKEN!);
       await call(c, 'sleep_until', { after: '1h', note: 'n' });
       await c.close();
-      await new Promise<void>((resolve) =>
-        message.signal?.addEventListener('abort', () => {
+      // On a slow machine the grace time can pass before this line: an abort that already happened counts.
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
           aborted = true;
           resolve();
-        }),
-      );
+        };
+        if (message.signal?.aborted) done();
+        else message.signal?.addEventListener('abort', done);
+      });
     });
     await s.runner.start(runId);
     await until(() => aborted);
