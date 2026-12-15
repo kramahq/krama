@@ -1,0 +1,134 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "invalid-invariant-violation--server",
+  "title": "A frame that breaks a security invariant closes the connection",
+  "description": "A stream that names an address instead of an agent instance or a logical endpoint breaks an invariant of PROTOCOL.md section 9. The connection is closed with invariant_violation and the other end is told not to reconnect without a change.",
+  "runnerKind": "client",
+  "subjects": ["server"],
+  "wellFormed": false,
+  "application": {
+    "results": {
+      "agent.list": {
+        "agents": [
+          {
+            "agentInstanceId": "agt_dev2",
+            "runId": "run_01J9AIDLC",
+            "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+            "backend": "a2a-codex",
+            "role": "developer",
+            "status": "busy",
+            "startedAt": "2026-12-16T09:05:00Z",
+            "restarts": 0,
+            "workspaceId": "shared"
+          }
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": []
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": [],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "http.open",
+        "seq": 1,
+        "stream": 2,
+        "requestId": "evt_01JURL000001",
+        "replay": "idempotent",
+        "target": {
+          "kind": "endpoint",
+          "endpoint": "events"
+        },
+        "binding": {
+          "runId": "run_01J9AIDLC",
+          "agentInstanceId": "agt_dev2"
+        },
+        "method": "POST",
+        "path": "/agent-events",
+        "headers": [["content-type", "application/json"]],
+        "url": "http://127.0.0.1:5432/"
+      },
+      "invalid": true
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "close",
+        "code": "invariant_violation"
+      },
+      "with": {
+        "message": "$any",
+        "reconnect": "$absent"
+      }
+    },
+    {
+      "do": "closed"
+    }
+  ]
+}

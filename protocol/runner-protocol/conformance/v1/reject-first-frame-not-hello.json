@@ -1,0 +1,39 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "reject-first-frame-not-hello",
+  "title": "The first frame must be a hello",
+  "description": "A frame other than a valid hello at the start of a connection is answered with reject protocol_error.",
+  "runnerKind": "client",
+  "subjects": ["server"],
+  "wellFormed": false,
+  "config": {
+    "server": {
+      "identityRunnerId": "rnr_01JLAPTOP"
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "ping",
+        "nonce": "n1"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "reject",
+        "code": "protocol_error",
+        "message": "Refused."
+      },
+      "with": {
+        "message": "$any"
+      }
+    },
+    {
+      "do": "closed",
+      "by": "server"
+    }
+  ]
+}

@@ -1,0 +1,2111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "hello"
+        },
+        "protocol": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "max": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ]
+        },
+        "runner": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^rnr_[\\s\\S]{0,}$"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "inprocess",
+                "client",
+                "hosted"
+              ]
+            },
+            "version": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "version"
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "os": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "windows",
+                    "macos",
+                    "linux"
+                  ]
+                },
+                "arch": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "release": {
+                  "type": "string",
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "platform",
+                "arch"
+              ]
+            },
+            "backends": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*$"
+                  },
+                  "installed": {
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "signedIn": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "const": "unknown"
+                      }
+                    ]
+                  },
+                  "authModes": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "apiKey",
+                        "cloudCredential",
+                        "subscriptionLogin"
+                      ]
+                    }
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "id",
+                  "installed",
+                  "signedIn"
+                ]
+              }
+            },
+            "labels": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+              }
+            },
+            "capacity": {
+              "type": "object",
+              "properties": {
+                "maxAgents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "runningAgents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxRuns": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "maxAgents",
+                "runningAgents"
+              ]
+            },
+            "acceptsUnattended": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "os",
+            "backends",
+            "labels",
+            "capacity"
+          ]
+        },
+        "features": {
+          "default": [],
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9-]*)*$"
+          }
+        },
+        "resume": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^rns_[\\s\\S]{0,}$"
+            },
+            "lastReceivedSeq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "sessionId",
+            "lastReceivedSeq"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "protocol",
+        "runner",
+        "capabilities"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "ack"
+        },
+        "ack": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "t",
+        "ack"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "ping"
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "t",
+        "nonce"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "pong"
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "t",
+        "nonce"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "close"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "version_unsupported",
+            "unauthorized",
+            "revoked",
+            "runner_kind_not_allowed",
+            "replaced",
+            "going_away",
+            "heartbeat_timeout",
+            "protocol_error",
+            "invariant_violation",
+            "seq_gap",
+            "frame_too_large",
+            "flow_control_violation",
+            "unacked_overflow",
+            "busy",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "reconnect": {
+          "type": "object",
+          "properties": {
+            "afterMs": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      },
+      "required": [
+        "t",
+        "code"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "credit"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "stream": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "bytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "stream",
+        "bytes"
+      ]
+    },
+    {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "req"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "bundle.fetch"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "offset": {
+                  "default": 0,
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxBytes": {
+                  "default": 262144,
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 524288
+                }
+              },
+              "required": [
+                "digest"
+              ]
+            },
+            "deadlineMs": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "req"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "secret.request"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "runId": {
+                  "type": "string",
+                  "pattern": "^run_[\\s\\S]{0,}$"
+                },
+                "agentInstanceId": {
+                  "type": "string",
+                  "pattern": "^agt_[\\s\\S]{0,}$"
+                },
+                "refs": {
+                  "minItems": 1,
+                  "maxItems": 128,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                }
+              },
+              "required": [
+                "runId",
+                "agentInstanceId",
+                "refs"
+              ]
+            },
+            "deadlineMs": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "req"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "lease.renew"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "runIds": {
+                  "minItems": 1,
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^run_[\\s\\S]{0,}$"
+                  }
+                }
+              },
+              "required": [
+                "runIds"
+              ]
+            },
+            "deadlineMs": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "params"
+          ]
+        }
+      ]
+    },
+    {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "agent.spawn"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "object",
+                  "properties": {
+                    "agentInstanceId": {
+                      "type": "string",
+                      "pattern": "^agt_[\\s\\S]{0,}$"
+                    },
+                    "runId": {
+                      "type": "string",
+                      "pattern": "^run_[\\s\\S]{0,}$"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "backend": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "idle",
+                        "busy",
+                        "unhealthy",
+                        "stopped"
+                      ]
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "lastHealthAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "restarts": {
+                      "default": 0,
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "exit": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signal": {
+                          "type": "string",
+                          "maxLength": 32
+                        }
+                      }
+                    },
+                    "detail": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "workspaceId": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "agentInstanceId",
+                    "runId",
+                    "digest",
+                    "backend",
+                    "role",
+                    "status",
+                    "startedAt"
+                  ]
+                },
+                "alreadyRunning": {
+                  "default": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "agent"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "agent.stop"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "stopped": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "stopped"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "agent.restart"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "object",
+                  "properties": {
+                    "agentInstanceId": {
+                      "type": "string",
+                      "pattern": "^agt_[\\s\\S]{0,}$"
+                    },
+                    "runId": {
+                      "type": "string",
+                      "pattern": "^run_[\\s\\S]{0,}$"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "backend": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "idle",
+                        "busy",
+                        "unhealthy",
+                        "stopped"
+                      ]
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "lastHealthAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "restarts": {
+                      "default": 0,
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "exit": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signal": {
+                          "type": "string",
+                          "maxLength": 32
+                        }
+                      }
+                    },
+                    "detail": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "workspaceId": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "agentInstanceId",
+                    "runId",
+                    "digest",
+                    "backend",
+                    "role",
+                    "status",
+                    "startedAt"
+                  ]
+                }
+              },
+              "required": [
+                "agent"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "agent.list"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "agents": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "agentInstanceId": {
+                        "type": "string",
+                        "pattern": "^agt_[\\s\\S]{0,}$"
+                      },
+                      "runId": {
+                        "type": "string",
+                        "pattern": "^run_[\\s\\S]{0,}$"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$"
+                      },
+                      "backend": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "starting",
+                          "idle",
+                          "busy",
+                          "unhealthy",
+                          "stopped"
+                        ]
+                      },
+                      "startedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "lastHealthAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "restarts": {
+                        "default": 0,
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "exit": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "signal": {
+                            "type": "string",
+                            "maxLength": 32
+                          }
+                        }
+                      },
+                      "detail": {
+                        "type": "string",
+                        "maxLength": 2000
+                      },
+                      "workspaceId": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "agentInstanceId",
+                      "runId",
+                      "digest",
+                      "backend",
+                      "role",
+                      "status",
+                      "startedAt"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "agents"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "run.release"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "stopped": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^agt_[\\s\\S]{0,}$"
+                  }
+                }
+              },
+              "required": [
+                "stopped"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "workspace.list"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "workspaces": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "isolated",
+                          "shared"
+                        ]
+                      },
+                      "agents": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^agt_[\\s\\S]{0,}$"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "mode",
+                      "agents"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "workspaces"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "workspace.tree"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "file",
+                          "dir"
+                        ]
+                      },
+                      "size": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "path",
+                      "type"
+                    ]
+                  }
+                },
+                "truncated": {
+                  "default": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entries"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "workspace.read"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "data": {
+                  "type": "string",
+                  "format": "base64",
+                  "contentEncoding": "base64",
+                  "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                },
+                "eof": {
+                  "type": "boolean"
+                },
+                "mediaType": {
+                  "type": "string",
+                  "maxLength": 255
+                },
+                "modifiedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "sizeBytes",
+                "offset",
+                "data",
+                "eof"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "workspace.gitStatus"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "branch": {
+                  "type": "string"
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "added",
+                          "modified",
+                          "deleted",
+                          "renamed",
+                          "untracked"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "status"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "workspace.diff"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "base": {
+                  "type": "string"
+                },
+                "diff": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "default": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "diff"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "err"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "stream": {
+          "type": "number",
+          "const": 0
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "invalid_params",
+                "method_not_found",
+                "not_found",
+                "conflict",
+                "forbidden",
+                "policy_denied",
+                "consent_required",
+                "backend_unavailable",
+                "backend_signed_out",
+                "capacity_exhausted",
+                "bundle_unavailable",
+                "digest_mismatch",
+                "lease_lapsed",
+                "secret_values_forbidden",
+                "secret_not_found",
+                "too_large",
+                "timeout",
+                "unavailable",
+                "internal"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "retryable": {
+              "default": false,
+              "type": "boolean"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "actualSha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "stream",
+        "id",
+        "method",
+        "error"
+      ]
+    },
+    {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "evt"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "agent.status"
+            },
+            "data": {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "object",
+                  "properties": {
+                    "agentInstanceId": {
+                      "type": "string",
+                      "pattern": "^agt_[\\s\\S]{0,}$"
+                    },
+                    "runId": {
+                      "type": "string",
+                      "pattern": "^run_[\\s\\S]{0,}$"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "backend": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "idle",
+                        "busy",
+                        "unhealthy",
+                        "stopped"
+                      ]
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "lastHealthAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "restarts": {
+                      "default": 0,
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "exit": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signal": {
+                          "type": "string",
+                          "maxLength": 32
+                        }
+                      }
+                    },
+                    "detail": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "workspaceId": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "agentInstanceId",
+                    "runId",
+                    "digest",
+                    "backend",
+                    "role",
+                    "status",
+                    "startedAt"
+                  ]
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "agent",
+                "at"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "event",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "evt"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "runner.capabilities"
+            },
+            "data": {
+              "type": "object",
+              "properties": {
+                "capabilities": {
+                  "type": "object",
+                  "properties": {
+                    "os": {
+                      "type": "object",
+                      "properties": {
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "windows",
+                            "macos",
+                            "linux"
+                          ]
+                        },
+                        "arch": {
+                          "type": "string",
+                          "maxLength": 32
+                        },
+                        "release": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      },
+                      "required": [
+                        "platform",
+                        "arch"
+                      ]
+                    },
+                    "backends": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]*$"
+                          },
+                          "installed": {
+                            "type": "boolean"
+                          },
+                          "version": {
+                            "type": "string",
+                            "maxLength": 64
+                          },
+                          "signedIn": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "string",
+                                "const": "unknown"
+                              }
+                            ]
+                          },
+                          "authModes": {
+                            "default": [],
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "apiKey",
+                                "cloudCredential",
+                                "subscriptionLogin"
+                              ]
+                            }
+                          },
+                          "detail": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "installed",
+                          "signedIn"
+                        ]
+                      }
+                    },
+                    "labels": {
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+                      }
+                    },
+                    "capacity": {
+                      "type": "object",
+                      "properties": {
+                        "maxAgents": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "runningAgents": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "maxRuns": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "maxAgents",
+                        "runningAgents"
+                      ]
+                    },
+                    "acceptsUnattended": {
+                      "default": false,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "os",
+                    "backends",
+                    "labels",
+                    "capacity"
+                  ]
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "capabilities",
+                "at"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "event",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "evt"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "consent.updated"
+            },
+            "data": {
+              "type": "object",
+              "properties": {
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "approved",
+                    "denied"
+                  ]
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "digest",
+                "state",
+                "at"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "event",
+            "data"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "http.open"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "replay": {
+          "type": "string",
+          "enum": [
+            "never",
+            "idempotent"
+          ]
+        },
+        "headers": {
+          "default": [],
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "maxLength": 8192
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "noBody": {
+          "default": false,
+          "type": "boolean"
+        },
+        "stream": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "endpoint"
+            },
+            "endpoint": {
+              "type": "string",
+              "enum": [
+                "mcp",
+                "events",
+                "artifacts"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "endpoint"
+          ]
+        },
+        "binding": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "pattern": "^run_[\\s\\S]{0,}$"
+            },
+            "agentInstanceId": {
+              "type": "string",
+              "pattern": "^agt_[\\s\\S]{0,}$"
+            }
+          },
+          "required": [
+            "runId",
+            "agentInstanceId"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "GET",
+            "POST",
+            "DELETE"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "requestId",
+        "replay",
+        "stream",
+        "target",
+        "binding",
+        "method",
+        "path"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "http.head"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "stream": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 599
+        },
+        "headers": {
+          "default": [],
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "maxLength": 8192
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "stream",
+        "status"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "http.data"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "stream": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "stream",
+        "encoding",
+        "data"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "http.end"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "stream": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "stream"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "http.abort"
+        },
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "stream": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "not_allowed",
+            "agent_not_found",
+            "agent_not_running",
+            "binding_invalid",
+            "endpoint_unknown",
+            "duplicate_request",
+            "lease_lapsed",
+            "too_many_streams",
+            "upstream_unreachable",
+            "upstream_reset",
+            "timeout",
+            "canceled",
+            "stream_lost",
+            "too_large",
+            "flow_control_violation",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "dispatched": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "stream",
+        "code"
+      ]
+    }
+  ],
+  "$id": "https://schemas.krama.dev/runner-protocol/v1/to-server.schema.json",
+  "title": "Runner protocol v1: to-server",
+  "description": "Every frame a runner (of any kind) may send to the control plane."
+}

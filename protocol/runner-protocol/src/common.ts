@@ -12,8 +12,23 @@ import { id } from './primitives.js';
 /** The protocol version these schemas describe. A new number means a change an old peer cannot ignore. */
 export const RUNNER_PROTOCOL_VERSION = 1 as const;
 
+/**
+ * How many protocol versions a control plane speaks at once, the current one included: the current and the previous
+ * (ADR-0035, "Compatibility across versions"). A breaking change is a new version number; the control plane keeps the
+ * one before it for a window, and drops it by lowering `min` here in a later release. This is the one place the window
+ * is set; the tests, the schema export and `PROTOCOL.md` section 10 follow from it.
+ */
+export const RUNNER_PROTOCOL_VERSIONS_SPOKEN = 2;
+
+/** The range of versions a control plane speaks when the current one is `current` (see `RUNNER_PROTOCOL_VERSIONS_SPOKEN`). */
+export const supportedProtocolRange = (
+  current: number = RUNNER_PROTOCOL_VERSION,
+  spoken: number = RUNNER_PROTOCOL_VERSIONS_SPOKEN,
+): { min: number; max: number } => ({ min: Math.max(1, current - spoken + 1), max: current });
+
 /** What this build can speak. Both ends offer a range; the highest version in both ranges is used. */
-export const RUNNER_PROTOCOL_SUPPORTED = { min: 1, max: 1 } as const;
+export const RUNNER_PROTOCOL_SUPPORTED: { readonly min: number; readonly max: number } =
+  supportedProtocolRange();
 
 export const protocolRange = z
   .object({ min: z.int().positive(), max: z.int().positive() })

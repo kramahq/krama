@@ -8,3 +8,4 @@ export * from './invariants.js';
 export * from './overlay.js';
 /** Copies of a few shared API shapes, kept here so the protocol imports nothing internal. A server test checks they match. */
 export * as primitives from './primitives.js';
+export * from './schema.js';

@@ -16,19 +16,30 @@
     },
     "./fixtures/*": "./fixtures/*",
     "./PROTOCOL.md": "./PROTOCOL.md",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./schema/*": "./schema/*",
+    "./conformance/*": "./conformance/*",
+    "./README.md": "./README.md"
   },
   "files": [
     "dist",
     "fixtures",
-    "PROTOCOL.md"
+    "schema",
+    "conformance",
+    "PROTOCOL.md",
+    "README.md"
   ],
   "scripts": {
     "build": "tsc -b",
+    "generate": "tsc -b && node scripts/generate-schema.mjs",
+    "generate:check": "tsc -b && node scripts/generate-schema.mjs --check",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint ."
+    "lint": "eslint . && pnpm generate:check"
   },
   "dependencies": {
     "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0"
   }
 }

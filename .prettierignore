@@ -4,3 +4,4 @@ node_modules
 pnpm-lock.yaml
 src/migrations.generated.ts
 **/migrations.generated.ts
+protocol/runner-protocol/schema
