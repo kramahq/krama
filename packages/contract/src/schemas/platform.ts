@@ -76,6 +76,20 @@ export const createProject = z.object({
 
 // ---- Automation ------------------------------------------------------------
 
+/** What `POST /triggers/webhooks/{token}` answers. */
+export const webhookReceipt = z.object({
+  /** `started`, `duplicate` (this delivery or its run already existed), `skipped`, `ignored` or `failed`. */
+  outcome: z.enum(['started', 'duplicate', 'skipped', 'ignored', 'failed']),
+  runId: id('run').optional(),
+  /** Why nothing started: `overlap`, ... (with `skipped`). */
+  reason: z.string().optional(),
+  /** The schedule's status (with `ignored`). */
+  status: z.string().optional(),
+  /** Why the run could not be made (with `failed`). */
+  error: z.string().optional(),
+});
+export type WebhookReceipt = z.infer<typeof webhookReceipt>;
+
 export const schedule = z.object({
   id: id('sch'),
   name: z.string(),
@@ -101,6 +115,7 @@ export const schedule = z.object({
   input: z.record(z.string(), z.unknown()),
   policies: z.object({
     overlap: z.enum(['skip', 'queue', 'cancel_previous', 'allow']),
+    /** `catch_up`: fires once for everything missed while the server was down, not once per missed time. */
     missedFire: z.enum(['catch_up', 'drop']),
     maxConcurrent: z.number(),
     decisionTimeout: z
@@ -111,7 +126,8 @@ export const schedule = z.object({
     perRun: money,
     perPeriod: z.object({ amount: money, period: z.enum(['day', 'week', 'month']) }).optional(),
   }),
-  status: z.enum(['active', 'paused', 'error', 'budget_exhausted']),
+  /** `proposed`: created by an agent and waiting for a person to confirm it (a Decision); it does not fire. */
+  status: z.enum(['proposed', 'active', 'paused', 'error', 'budget_exhausted']),
   nextFireAt: iso.optional(),
   lastRun: z.object({ runId: id('run'), status: runStatus, at: iso }).optional(),
   owner: actorRef.optional(),
@@ -271,6 +287,8 @@ export const EVENT_TYPES = [
   'run.completed',
   'run.failed',
   'run.stopped',
+  'run.waiting',
+  'run.woken',
   'phase.started',
   'phase.completed',
   'phase.skipped',

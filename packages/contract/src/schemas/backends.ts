@@ -136,6 +136,7 @@ export const COMMON_CONFIG_SECTIONS = [
   'memory',
   'subAgents',
   'events',
+  'interactions',
 ] as const;
 
 export const backendCheckResult = z.object({

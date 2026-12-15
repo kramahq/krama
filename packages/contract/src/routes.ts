@@ -48,6 +48,7 @@ import {
   schedule,
   source,
   usageReport,
+  webhookReceipt,
 } from './schemas/platform.js';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -73,6 +74,15 @@ export interface RouteDef {
   ifMatch?: boolean;
   /** Streams `text/event-stream` instead of JSON. */
   stream?: boolean;
+  /** Longer text for the operation, beyond the summary. */
+  description?: string;
+  /** Request headers the operation reads, besides `Idempotency-Key` and `If-Match`. */
+  headers?: { name: string; description: string; required?: boolean }[];
+  /**
+   * Other answers the operation gives, besides the success status and the default problem. `schema` is the body (JSON);
+   * without one a problem is documented (`application/problem+json`).
+   */
+  alsoResponds?: { status: number; description: string; schema?: z.ZodType }[];
   /** Present in Cut 1 (UI-CUT-1). */
   cut1: boolean;
 }
@@ -831,7 +841,65 @@ const asyncOp: Opts = { status: 202, response: operation };
     'receiveWebhook',
     'Inbound webhook (signature-verified)',
     'public',
-    { body: generic, status: 202, ...later() },
+    {
+      body: generic,
+      response: webhookReceipt,
+      status: 202,
+      description: [
+        "Starts a run of a webhook schedule. `{token}` is the id of the schedule (`sch_...`); there is no bearer token, the caller proves it holds the schedule's secret by signing the request. The body is the raw bytes as signed, up to 256 KiB; JSON objects become the run's trigger data.",
+        '',
+        'Krama\'s scheme: send `x-krama-timestamp` (unix seconds) and `x-krama-signature: sha256=<hex of HMAC-SHA256(secret, timestamp + "." + rawBody)>`. A timestamp more than 5 minutes from the server clock is refused with 401.',
+        '',
+        'GitHub-style senders may sign the body alone with `x-hub-signature-256: sha256=<hex of HMAC-SHA256(secret, rawBody)>`. That carries no timestamp, so the delivery must be named with `x-github-delivery` or `x-krama-delivery`, or the call is refused with 400.',
+        '',
+        'A delivery is accepted once: it is identified by `x-krama-delivery`, else `x-github-delivery`, else the SHA-256 of timestamp and body, and remembered for 24 hours. A repeat answers 200 `{ "outcome": "duplicate" }` and starts nothing. A call that is accepted but starts no run (the schedule is paused, a run is still open, the run could not be created) answers 202 with that outcome and does not use the delivery up, so the sender may retry.',
+        '',
+        'A wrong or missing signature, an unknown id, a schedule that is not a webhook one, and a schedule whose secret is not set all answer the same 401.',
+      ].join('\n'),
+      headers: [
+        {
+          name: 'x-krama-timestamp',
+          description: 'Unix seconds when the sender signed. Required with `x-krama-signature`.',
+        },
+        {
+          name: 'x-krama-signature',
+          description: '`sha256=<hex>` of HMAC-SHA256(secret, timestamp + "." + rawBody).',
+        },
+        {
+          name: 'x-hub-signature-256',
+          description:
+            'GitHub-style `sha256=<hex>` of HMAC-SHA256(secret, rawBody). Used when `x-krama-signature` is absent; needs a delivery id.',
+        },
+        {
+          name: 'x-krama-delivery',
+          description: 'An id the sender chooses for this delivery, 1 to 128 printable characters.',
+        },
+        {
+          name: 'x-github-delivery',
+          description: "GitHub's delivery id; read when `x-krama-delivery` is absent.",
+        },
+      ],
+      alsoResponds: [
+        {
+          status: 200,
+          description:
+            'A delivery that was already accepted: `outcome` is `duplicate`, nothing was started.',
+          schema: webhookReceipt,
+        },
+        {
+          status: 400,
+          description:
+            'A GitHub-style signature with no delivery id, or a delivery id that is not 1 to 128 printable characters.',
+        },
+        {
+          status: 401,
+          description:
+            'The signature is missing or wrong, the schedule is unknown, or the timestamp is not within 5 minutes of the server clock.',
+        },
+        { status: 413, description: 'The body is larger than 256 KiB.' },
+      ],
+      ...later(),
+    },
   );
 }
 {

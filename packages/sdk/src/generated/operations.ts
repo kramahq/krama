@@ -1459,7 +1459,7 @@ export const OPERATIONS = {
     path: '/triggers/webhooks/{token}',
     tag: 'Schedules',
     perm: 'public',
-    kind: 'raw',
+    kind: 'json',
     status: 202,
     params: ['token'],
     idempotent: false,
@@ -1847,12 +1847,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -1960,12 +1962,14 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
           | 'stopped'
           | 'interrupted';
         statusReason?: string;
+        wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
           agentId?: string;
@@ -2062,12 +2066,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -2166,12 +2172,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -2265,12 +2273,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -2364,12 +2374,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -2463,12 +2475,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -2562,12 +2576,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -2661,12 +2677,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -5175,12 +5193,14 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
           | 'stopped'
           | 'interrupted';
         statusReason?: string;
+        wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
           agentId?: string;
@@ -6687,7 +6707,7 @@ export interface OperationTypes {
             period: 'day' | 'week' | 'month';
           };
         };
-        status: 'active' | 'paused' | 'error' | 'budget_exhausted';
+        status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
         nextFireAt?: string;
         lastRun?: {
           runId: string;
@@ -6696,6 +6716,7 @@ export interface OperationTypes {
             | 'running'
             | 'paused'
             | 'awaiting_decision'
+            | 'waiting'
             | 'blocked'
             | 'completed'
             | 'failed'
@@ -6753,7 +6774,7 @@ export interface OperationTypes {
           period: 'day' | 'week' | 'month';
         };
       };
-      status: 'active' | 'paused' | 'error' | 'budget_exhausted';
+      status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
       lastRun?: {
         runId: string;
@@ -6762,6 +6783,7 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
@@ -6816,7 +6838,7 @@ export interface OperationTypes {
           period: 'day' | 'week' | 'month';
         };
       };
-      status: 'active' | 'paused' | 'error' | 'budget_exhausted';
+      status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
       lastRun?: {
         runId: string;
@@ -6825,6 +6847,7 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
@@ -6879,7 +6902,7 @@ export interface OperationTypes {
           period: 'day' | 'week' | 'month';
         };
       };
-      status: 'active' | 'paused' | 'error' | 'budget_exhausted';
+      status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
       lastRun?: {
         runId: string;
@@ -6888,6 +6911,7 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
@@ -6944,7 +6968,7 @@ export interface OperationTypes {
           period: 'day' | 'week' | 'month';
         };
       };
-      status: 'active' | 'paused' | 'error' | 'budget_exhausted';
+      status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
       lastRun?: {
         runId: string;
@@ -6953,6 +6977,7 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
@@ -7007,7 +7032,7 @@ export interface OperationTypes {
           period: 'day' | 'week' | 'month';
         };
       };
-      status: 'active' | 'paused' | 'error' | 'budget_exhausted';
+      status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
       lastRun?: {
         runId: string;
@@ -7016,6 +7041,7 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
@@ -7056,12 +7082,14 @@ export interface OperationTypes {
         | 'running'
         | 'paused'
         | 'awaiting_decision'
+        | 'waiting'
         | 'blocked'
         | 'completed'
         | 'failed'
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
         agentId?: string;
@@ -7156,12 +7184,14 @@ export interface OperationTypes {
           | 'running'
           | 'paused'
           | 'awaiting_decision'
+          | 'waiting'
           | 'blocked'
           | 'completed'
           | 'failed'
           | 'stopped'
           | 'interrupted';
         statusReason?: string;
+        wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
           agentId?: string;
@@ -7253,7 +7283,13 @@ export interface OperationTypes {
     params: { token: string };
     query: undefined;
     body: { [key: string]: unknown };
-    response: Response;
+    response: {
+      outcome: 'started' | 'duplicate' | 'skipped' | 'ignored' | 'failed';
+      runId?: string;
+      reason?: string;
+      status?: string;
+      error?: string;
+    };
   };
   /** GET /sources: Git sources and trust */
   listSources: {
