@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "protocol/runner-protocol" },
+    { "path": "protocol/runner-link" },
     { "path": "packages/contract" },
     { "path": "packages/engine" },
     { "path": "packages/store" },
