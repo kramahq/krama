@@ -13,6 +13,8 @@ import type {
   Decision,
   EventEnvelope,
   MemoryRecord,
+  OrgId,
+  Organization,
   Pack,
   Project,
   Run,
@@ -199,6 +201,11 @@ export interface Job {
   /** The last failure, kept for the operator. Never a secret. */
   lastError?: string;
   createdAt: string;
+  /**
+   * The organisation whose queue the job is in. Set on a job taken through `jobsAcrossOrgs` (the timer loop), so its
+   * handler acts in that organisation; a queue of one organisation need not set it.
+   */
+  orgId?: OrgId;
 }
 
 /**
@@ -270,6 +277,10 @@ export interface FireTimes {
   validate(trigger: TimeTrigger): string | undefined;
 }
 
+/**
+ * The tenant data of **one organisation** (ADR-0036). A `Store` is only ever obtained from `TenantStore.forOrg`, and nothing
+ * it returns or changes belongs to another organisation.
+ */
 export interface Store {
   /** Timer rows (triggers). Optional until both store adapters implement it; the trigger service requires it. */
   jobs?: JobQueue;
@@ -289,6 +300,29 @@ export interface Store {
   ledger?: AuditLedger;
   /** Runs `fn` atomically; if it throws, nothing is applied. */
   transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
+}
+
+// ---- Organisations (ADR-0036) ------------------------------------------------
+
+/**
+ * A port that holds tenant data, seen from the top. It reads and writes nothing itself: it only hands out the view of one
+ * organisation, and that view sees that organisation's data and nothing else. `forOrg` throws for something that is not an
+ * organisation id, and an adapter that cannot hold an organisation's data throws rather than hand out another's.
+ */
+export interface OrgScoped<T> {
+  forOrg(orgId: OrgId): T;
+}
+
+/** The organisations this deployment holds. A local install holds one, `org_local`. */
+export interface OrganizationRepository {
+  get(id: string): Promise<Organization | undefined>;
+  /** Oldest first. */
+  list(): Promise<Organization[]>;
+}
+
+/** The root of storage: the organisations, and the store of each. It has no repositories of its own. */
+export interface TenantStore extends OrgScoped<Store> {
+  organizations: OrganizationRepository;
 }
 
 // ---- Events ----------------------------------------------------------------
@@ -818,8 +852,13 @@ export interface MemoryStore {
   search(query: MemoryQuery): Promise<Page<Versioned<MemoryRecord>>>;
 }
 
-/** Everything the application layer needs. Adapters implement the ports; `apps/server` wires them. */
+/**
+ * Everything the application layer needs, for **one organisation**: every port that holds tenant data is that
+ * organisation's view (see `TenantPorts` and `portsForOrg`). Adapters implement the ports; `apps/server` wires them.
+ */
 export interface Ports {
+  /** The organisation every tenant-data port here is scoped to. */
+  orgId: OrgId;
   store: Store;
   events: EventLog;
   artifacts: ArtifactStore;
@@ -843,4 +882,24 @@ export interface Ports {
   agents?: AgentRuntime;
   /** Fire times of time triggers. Required by the schedule service for cron, interval and once schedules. */
   fireTimes?: FireTimes;
+}
+
+/** The ports that hold tenant data. In `TenantPorts` each is a root that only hands out one organisation's view. */
+export type TenantDataPort =
+  'store' | 'events' | 'artifacts' | 'packs' | 'memory' | 'ledger' | 'auditBlobs' | 'transcript';
+
+/**
+ * The ports at the top of a deployment: every port that holds tenant data is a root (`OrgScoped`) with no data methods of
+ * its own; the rest (clock, ids, agents, gateway, ...) hold no tenant data and are shared. `portsForOrg` gives one
+ * organisation's `Ports`.
+ */
+export interface TenantPorts extends Omit<Ports, 'orgId' | TenantDataPort> {
+  store: TenantStore;
+  events: OrgScoped<EventLog>;
+  artifacts: OrgScoped<ArtifactStore>;
+  packs: OrgScoped<PackRepository>;
+  memory?: OrgScoped<MemoryStore>;
+  ledger?: OrgScoped<AuditLedger>;
+  auditBlobs?: OrgScoped<AuditBlobs>;
+  transcript?: OrgScoped<Transcript>;
 }

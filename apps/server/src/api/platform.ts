@@ -162,11 +162,11 @@ export function platformHandlers(prefs: Preferences): Handlers {
   return {
     getCapabilities: (req) => buildCapabilities(req.ctx),
     getHealth: (req) => buildHealth(req.ctx),
-    getMe: (req): Me => toMe(req.principal, prefs.get()),
+    getMe: (req): Me => toMe(req.principal, req.orgId, prefs.get()),
     patchPreferences: (req): Me => {
       if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body))
         throw new ApiProblem('validation_failed', 'Expected a JSON object');
-      return toMe(req.principal, prefs.patch(req.body as Record<string, unknown>));
+      return toMe(req.principal, req.orgId, prefs.patch(req.body as Record<string, unknown>));
     },
   };
 }

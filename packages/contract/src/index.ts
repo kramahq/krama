@@ -1,5 +1,6 @@
 export { API_VERSION } from './version.js';
 export * from './schemas/common.js';
+export * from './schemas/organization.js';
 export * from './schemas/work.js';
 export * from './schemas/catalog.js';
 export * from './schemas/platform.js';

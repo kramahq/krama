@@ -9,7 +9,15 @@ export {
   type PolicyFile,
   type ServerPolicy,
 } from './policy.js';
-export { TokenAuth, ROLES, satisfies, type Principal } from './auth.js';
+export {
+  LOCAL_PRINCIPAL,
+  TokenAuth,
+  ROLES,
+  localPrincipal,
+  orgFor,
+  satisfies,
+  type Principal,
+} from './auth.js';
 export { IdempotencyStore } from './idempotency.js';
 export type { ApiContext, ApiRequest, ApiReply, Handler, Handlers } from './context.js';
 export * from './helpers.js';

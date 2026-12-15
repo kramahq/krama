@@ -8,6 +8,7 @@ import { STREAMED } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import type { TicketStore } from './tickets.js';
 import { ledgerOf, transcriptChain } from './transcript.js';
+import { orgOf } from './context.js';
 
 /** Events held back for one reader while it catches up, and the page size of a replay. */
 const PAGE = 500;
@@ -108,7 +109,7 @@ export function eventStreams(o: EventStreamOptions): EventStreams {
 
   /** The feed for these topics, after checking who may read it: a transcript is unclipped, so it needs `operator`. */
   async function feedFor(req: ApiRequest, topics: string[]): Promise<Feed> {
-    const { ports } = req.ctx.krama;
+    const { ports } = orgOf(req);
     const m = topics.length === 1 ? TRANSCRIPT_TOPIC.exec(topics[0]!) : null;
     if (!m) {
       return {
@@ -117,7 +118,7 @@ export function eventStreams(o: EventStreamOptions): EventStreams {
       };
     }
     const runId = m[1]!;
-    if (!satisfies(req.principal, 'operator'))
+    if (!satisfies(req.principal, 'operator', req.orgId))
       throw new ApiProblem('forbidden', 'Reading a transcript needs the operator role');
     if (!(await ports.store.runs.get(runId))) throw notFound('Run', runId);
     const { ledger } = ledgerOf(ports);
@@ -243,7 +244,7 @@ export function eventStreams(o: EventStreamOptions): EventStreams {
     streamEvents: (req, s) => serve(req, s, parseTopics((req.query as { topics?: string }).topics)),
     streamRunEvents: async (req, s) => {
       const runId = req.params['id']!;
-      if (!(await req.ctx.krama.ports.store.runs.get(runId))) throw notFound('Run', runId);
+      if (!(await orgOf(req).ports.store.runs.get(runId))) throw notFound('Run', runId);
       return serve(req, s, [`run:${runId}`]);
     },
   };

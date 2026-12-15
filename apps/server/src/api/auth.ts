@@ -1,20 +1,29 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { Me } from '@kramahq/contract';
+import { ORG_LOCAL, type Me, type OrgId, type Principal } from '@kramahq/contract';
+import { DomainError, actingOrg, rolesIn } from '@kramahq/engine';
+import { ApiProblem } from './problems.js';
 
-/** The caller behind a request. Local mode has one principal; OIDC (later) maps real users onto the same shape. */
-export interface Principal {
-  id: string;
-  name: string;
-  roles: string[];
-  permissions: string[];
-}
+/**
+ * The caller behind a request: the contract's principal, which belongs to organisations with roles in each (ADR-0036).
+ * Local mode has one principal; OIDC (later) maps real users onto the same shape.
+ */
+export type { Principal };
 
+/** What the static local token stands for: an admin of the built-in organisation. */
 export const LOCAL_PRINCIPAL: Principal = {
   id: 'u_local',
   name: 'Local user',
-  roles: ['admin'],
+  memberships: [{ orgId: ORG_LOCAL, roles: ['admin'] }],
   permissions: ['*'],
 };
+
+/** A principal of the built-in organisation with these roles (tests and single-organisation setups). */
+export const localPrincipal = (
+  id: string,
+  name: string,
+  roles: string[],
+  permissions: string[] = [],
+): Principal => ({ id, name, memberships: [{ orgId: ORG_LOCAL, roles }], permissions });
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
@@ -37,11 +46,13 @@ export class TokenAuth {
   }
 }
 
-export const toMe = (p: Principal, preferences: Record<string, unknown>): Me => ({
+export const toMe = (p: Principal, orgId: OrgId, preferences: Record<string, unknown>): Me => ({
   id: p.id,
   name: p.name,
-  roles: p.roles,
+  orgId,
+  roles: rolesIn(p, orgId),
   permissions: p.permissions,
+  organizations: p.memberships,
   preferences,
 });
 
@@ -53,11 +64,12 @@ const rank = (role: string): number => {
 };
 
 /**
- * Whether a principal may call a route with the contract's `perm` text: `public` and `any` need no role, otherwise
- * any alternative (`requester(own)/operator`) is enough, and a higher role includes the lower ones. Ownership
- * (`(own)`) is a per-resource check the handler makes; here it counts as the bare role.
+ * Whether a principal may call a route with the contract's `perm` text in organisation `orgId`: `public` and `any` need
+ * no role, otherwise any alternative (`requester(own)/operator`) is enough, and a higher role includes the lower ones.
+ * Only the roles held in that organisation count. Ownership (`(own)`) is a per-resource check the handler makes; here it
+ * counts as the bare role.
  */
-export function satisfies(p: Principal, perm: string): boolean {
+export function satisfies(p: Principal, perm: string, orgId: OrgId): boolean {
   if (perm === 'public' || perm === 'any') return true;
   const need = perm
     .split('/')
@@ -69,10 +81,23 @@ export function satisfies(p: Principal, perm: string): boolean {
     })
     .filter((r) => r >= 0);
   if (!need.length) return false; // an unknown requirement is never silently granted
-  const has = Math.max(-1, ...p.roles.map(rank));
+  const has = Math.max(-1, ...rolesIn(p, orgId).map(rank));
   return has >= Math.min(...need);
 }
 
-/** The highest role a principal holds, for the record of who acted (not for deciding anything). */
-export const topRole = (p: Principal): string | undefined =>
-  [...p.roles].sort((a, b) => rank(b) - rank(a))[0];
+/** The highest role a principal holds in an organisation, for the record of who acted (not for deciding anything). */
+export const topRole = (p: Principal, orgId: OrgId): string | undefined =>
+  [...rolesIn(p, orgId)].sort((a, b) => rank(b) - rank(a))[0];
+
+/**
+ * The organisation a caller acts in: the first it belongs to (the static local token's is `org_local`). Choosing among
+ * several comes with sign-in. A caller that belongs to none is refused.
+ */
+export function orgFor(p: Principal): OrgId {
+  try {
+    return actingOrg(p);
+  } catch (e) {
+    if (e instanceof DomainError) throw new ApiProblem('forbidden', e.message);
+    throw e;
+  }
+}

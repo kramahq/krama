@@ -19,7 +19,7 @@ import {
   type Page as StorePage,
   type RunPatch,
 } from '@kramahq/engine';
-import type { ApiContext, ApiRequest, Handlers } from './context.js';
+import type { ApiRequest, Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { satisfies, topRole, type Principal } from './auth.js';
 import {
@@ -33,6 +33,9 @@ import {
   pickFieldsPage,
   type Paged,
 } from './helpers.js';
+import { orgOf } from './context.js';
+import type { Engine } from '@kramahq/engine';
+import type { OrgId } from '@kramahq/contract';
 
 const V1 = '/api/v1';
 
@@ -44,12 +47,11 @@ interface ListQuery {
   fields?: string;
 }
 
-export const actorOf = (p: Principal): ActorRef => ({
-  type: 'user',
-  id: p.id,
-  name: p.name,
-  ...(topRole(p) ? { role: topRole(p)! } : {}),
-});
+/** The person behind a request, as the record names them: with the highest role they hold in the organisation acted in. */
+export const actorOf = (p: Principal, orgId: OrgId): ActorRef => {
+  const role = topRole(p, orgId);
+  return { type: 'user', id: p.id, name: p.name, ...(role ? { role } : {}) };
+};
 
 /** A store page as an API page. The store pages by offset; clients only ever see the opaque cursor. */
 function fromStore<T, U>(page: StorePage<T>, map: (t: T) => U): Paged<U> {
@@ -117,15 +119,15 @@ export const presentArtifact = (a: Artifact): Artifact => ({
   },
 });
 
-async function loadRun(ctx: ApiContext, id: string) {
-  const cur = await ctx.krama.ports.store.runs.get(id);
+async function loadRun(org: Engine, id: string) {
+  const cur = await org.ports.store.runs.get(id);
   if (!cur) throw notFound('Run', id);
   return cur;
 }
 
 /** Whoever started a run, or an operator, may steer it (contract section 6.8, `requester(own)/operator`). */
-function assertMayControl(run: Run, p: Principal): void {
-  if (satisfies(p, 'operator') || run.createdBy.id === p.id) return;
+function assertMayControl(run: Run, p: Principal, orgId: OrgId): void {
+  if (satisfies(p, 'operator', orgId) || run.createdBy.id === p.id) return;
   throw new ApiProblem(
     'forbidden',
     'Only the person who started this run, or an operator, can change it',
@@ -199,7 +201,7 @@ const EVENT_BATCH = 500;
  * looked at, which makes a page cheap to continue even when the filters skip most events.
  */
 async function activityPage(
-  ctx: ApiContext,
+  org: Engine,
   runId: string,
   q: ListQuery & { agent?: string; phase?: string; type?: string },
   fixedTypes?: readonly ActivityItem['type'][],
@@ -217,7 +219,7 @@ async function activityPage(
   const items: ActivityItem[] = [];
   try {
     for (;;) {
-      const batch = await ctx.krama.ports.events.read({
+      const batch = await org.ports.events.read({
         topics: [`run:${runId}`],
         limit: EVENT_BATCH,
         ...(after ? { after } : {}),
@@ -249,8 +251,8 @@ const usageRows = (lists: readonly (readonly Usage[])[]): Usage[] => aggregateUs
  * counts only the reported part, and `null` stays `null`: nothing here is ever estimated. Cost is not reported per
  * tool, so `byTool` is empty.
  */
-export async function buildRunCost(ctx: ApiContext, run: Run): Promise<RunCost> {
-  const { store } = ctx.krama.ports;
+export async function buildRunCost(org: Engine, run: Run): Promise<RunCost> {
+  const { store } = org.ports;
   const [ledger, steps] = await Promise.all([
     store.usage.forRun(run.id),
     store.steps.listByRun(run.id),
@@ -332,15 +334,15 @@ export function workHandlers(o: WorkOptions): Handlers {
     createRun: async (req, reply) => {
       const { krama } = req.ctx;
       const body = req.body as CreateRun;
-      if (body.projectId && !(await krama.ports.store.projects.get(body.projectId)))
+      if (body.projectId && !(await orgOf(req).ports.store.projects.get(body.projectId)))
         throw new ApiProblem('validation_failed', 'The project does not exist', {
           errors: [{ field: 'projectId', message: `Project ${body.projectId} does not exist` }],
         });
-      const run = await krama.engine.runs.create(body, actorOf(req.principal), {
+      const run = await orgOf(req).runs.create(body, actorOf(req.principal, req.orgId), {
         ...(req.idempotencyKey ? { idempotencyKey: req.idempotencyKey } : {}),
       });
       // The orchestrator takes a while to start; the caller gets the run now and follows it over events.
-      if (o.autoStart && run.status === 'planning') void krama.startRun(run);
+      if (o.autoStart && run.status === 'planning') void krama.startRun(run, req.orgId);
       reply.header('location', `${V1}/runs/${run.id}`);
       return presentRun(run, true);
     },
@@ -359,7 +361,7 @@ export function workHandlers(o: WorkOptions): Handlers {
       parseExpand(q.expand, ['phases'] as const); // a list always carries phases: the runs table draws them
       const status = parseStatuses(q.status);
       const labels = csvParam(q.labels);
-      const page = await req.ctx.krama.ports.store.runs.list({
+      const page = await orgOf(req).ports.store.runs.list({
         ...paging(q),
         ...(status ? { status } : {}),
         ...(q.pack ? { packId: q.pack } : {}),
@@ -381,12 +383,11 @@ export function workHandlers(o: WorkOptions): Handlers {
     getRun: async (req) => {
       const q = req.query as { expand?: string };
       const expand = parseExpand(q.expand, ['phases'] as const);
-      const cur = await loadRun(req.ctx, req.params['id']!);
+      const cur = await loadRun(orgOf(req), req.params['id']!);
       return new Versioned(presentRun(cur.value.run, expand.has('phases')), cur.version);
     },
 
     patchRun: async (req) => {
-      const { krama } = req.ctx;
       const id = req.params['id']!;
       const body = req.body as RunPatch;
       const errors: { field: string; message: string }[] = [];
@@ -396,23 +397,28 @@ export function workHandlers(o: WorkOptions): Handlers {
         errors.push({ field: 'budget.max', message: 'The budget must be a positive number' });
       if (errors.length)
         throw new ApiProblem('validation_failed', 'The change is not valid', { errors });
-      const cur = await loadRun(req.ctx, id);
-      assertMayControl(cur.value.run, req.principal);
-      const out = await krama.engine.runs.update(id, body, actorOf(req.principal), req.ifMatch);
+      const cur = await loadRun(orgOf(req), id);
+      assertMayControl(cur.value.run, req.principal, req.orgId);
+      const out = await orgOf(req).runs.update(
+        id,
+        body,
+        actorOf(req.principal, req.orgId),
+        req.ifMatch,
+      );
       return new Versioned(presentRun(out.run, true), out.version);
     },
 
     pauseRun: async (req) => {
       const id = req.params['id']!;
-      assertMayControl((await loadRun(req.ctx, id)).value.run, req.principal);
-      return presentRun(await req.ctx.krama.engine.runs.pause(id, actorOf(req.principal)), true);
+      assertMayControl((await loadRun(orgOf(req), id)).value.run, req.principal, req.orgId);
+      return presentRun(await orgOf(req).runs.pause(id, actorOf(req.principal, req.orgId)), true);
     },
 
     resumeRun: async (req) => {
       const { krama } = req.ctx;
       const id = req.params['id']!;
-      const run = (await loadRun(req.ctx, id)).value.run;
-      assertMayControl(run, req.principal);
+      const run = (await loadRun(orgOf(req), id)).value.run;
+      assertMayControl(run, req.principal, req.orgId);
       if (!['paused', 'interrupted', 'blocked', 'waiting'].includes(run.status))
         throw new ApiProblem('conflict', `A run that is ${run.status} cannot be resumed`);
       // The runner moves the run back to `running` and picks the orchestrator's work up again.
@@ -421,21 +427,21 @@ export function workHandlers(o: WorkOptions): Handlers {
         id: req.principal.id,
         name: req.principal.name,
       });
-      return presentRun((await loadRun(req.ctx, id)).value.run, true);
+      return presentRun((await loadRun(orgOf(req), id)).value.run, true);
     },
 
     stopRun: async (req) => {
       const { krama } = req.ctx;
       const id = req.params['id']!;
-      assertMayControl((await loadRun(req.ctx, id)).value.run, req.principal);
+      assertMayControl((await loadRun(orgOf(req), id)).value.run, req.principal, req.orgId);
       const body = req.body as { reason?: string } | undefined;
-      const run = await krama.engine.runs.stop(id, actorOf(req.principal), body?.reason);
+      const run = await orgOf(req).runs.stop(id, actorOf(req.principal, req.orgId), body?.reason);
       await krama.runner.stop(id);
       return presentRun(run, true);
     },
 
     estimateRun: async (req) => {
-      const { ports } = req.ctx.krama;
+      const { ports } = orgOf(req);
       const body = req.body as CreateRun;
       const pack = await ports.packs.get(body.packId);
       if (!pack) throw notFound('Pack', body.packId);
@@ -464,11 +470,11 @@ export function workHandlers(o: WorkOptions): Handlers {
     },
 
     listPhases: async (req) => ({
-      items: (await loadRun(req.ctx, req.params['id']!)).value.run.phases ?? [],
+      items: (await loadRun(orgOf(req), req.params['id']!)).value.run.phases ?? [],
     }),
 
     getPhase: async (req) => {
-      const run = (await loadRun(req.ctx, req.params['id']!)).value.run;
+      const run = (await loadRun(orgOf(req), req.params['id']!)).value.run;
       const phase = run.phases?.find((p) => p.id === req.params['phaseId']);
       if (!phase) throw notFound('Phase', req.params['phaseId']);
       return phase;
@@ -477,18 +483,18 @@ export function workHandlers(o: WorkOptions): Handlers {
     listSteps: async (req) => {
       const q = req.query as ListQuery;
       const id = req.params['id']!;
-      await loadRun(req.ctx, id);
+      await loadRun(orgOf(req), id);
       return pickFieldsPage(
-        paginate(await req.ctx.krama.ports.store.steps.listByRun(id), q),
+        paginate(await orgOf(req).ports.store.steps.listByRun(id), q),
         q.fields,
       );
     },
 
     listActivity: async (req) => {
       const id = req.params['id']!;
-      await loadRun(req.ctx, id);
+      await loadRun(orgOf(req), id);
       return activityPage(
-        req.ctx,
+        orgOf(req),
         id,
         req.query as ListQuery & { agent?: string; phase?: string; type?: string },
       );
@@ -497,36 +503,36 @@ export function workHandlers(o: WorkOptions): Handlers {
     /** The conversation is the run's `message` activity: what the orchestrator and agents said. */
     listRunMessages: async (req) => {
       const id = req.params['id']!;
-      await loadRun(req.ctx, id);
-      return activityPage(req.ctx, id, req.query as ListQuery, ['message']);
+      await loadRun(orgOf(req), id);
+      return activityPage(orgOf(req), id, req.query as ListQuery, ['message']);
     },
 
     getRunCost: async (req) =>
-      buildRunCost(req.ctx, (await loadRun(req.ctx, req.params['id']!)).value.run),
+      buildRunCost(orgOf(req), (await loadRun(orgOf(req), req.params['id']!)).value.run),
   };
 
   const decisionHandlers: Handlers = {
     listDecisions: async (req) => listDecisions(req, undefined),
     listRunDecisions: async (req) => {
       const id = req.params['id']!;
-      await loadRun(req.ctx, id);
+      await loadRun(orgOf(req), id);
       return listDecisions(req, id);
     },
     getDecision: async (req) => {
-      const cur = await req.ctx.krama.ports.store.decisions.get(req.params['id']!);
+      const cur = await orgOf(req).ports.store.decisions.get(req.params['id']!);
       if (!cur) throw notFound('Decision', req.params['id']);
       return presentDecision(cur.value.decision);
     },
     resolveDecision: async (req) => {
       const body = req.body as { optionId: string; input?: string; scope?: 'once' | 'project' };
-      const d = await req.ctx.krama.engine.decisions.resolve(
+      const d = await orgOf(req).decisions.resolve(
         req.params['id']!,
         {
           optionId: body.optionId,
           ...(body.input !== undefined ? { input: body.input } : {}),
           ...(body.scope ? { scope: body.scope } : {}),
         },
-        actorOf(req.principal),
+        actorOf(req.principal, req.orgId),
       );
       return presentDecision(d);
     },
@@ -536,19 +542,19 @@ export function workHandlers(o: WorkOptions): Handlers {
     listProjects: async (req) => {
       const q = req.query as ListQuery;
       onlyDefaultOrder(q.sort, ['createdAt']);
-      const page = await req.ctx.krama.ports.store.projects.list(paging(q));
+      const page = await orgOf(req).ports.store.projects.list(paging(q));
       return pickFieldsPage(
         fromStore(page, (v) => presentProject(v.value)),
         q.fields,
       );
     },
     getProject: async (req) => {
-      const cur = await req.ctx.krama.ports.store.projects.get(req.params['id']!);
+      const cur = await orgOf(req).ports.store.projects.get(req.params['id']!);
       if (!cur) throw notFound('Project', req.params['id']);
       return new Versioned(presentProject(cur.value), cur.version);
     },
     createProject: async (req, reply) => {
-      const { ports } = req.ctx.krama;
+      const { ports } = orgOf(req);
       const body = req.body as {
         name: string;
         description?: string;
@@ -589,7 +595,7 @@ export function workHandlers(o: WorkOptions): Handlers {
         await tx.audit.append({
           id: ports.ids.next('aud'),
           at: project.createdAt,
-          actor: actorOf(req.principal),
+          actor: actorOf(req.principal, req.orgId),
           action: 'project.created',
           subject: { type: 'project', id },
         });
@@ -598,7 +604,7 @@ export function workHandlers(o: WorkOptions): Handlers {
       return presentProject(project);
     },
     patchProject: async (req) => {
-      const { ports } = req.ctx.krama;
+      const { ports } = orgOf(req);
       const id = req.params['id']!;
       const body = req.body as {
         name?: string;
@@ -648,7 +654,7 @@ export function workHandlers(o: WorkOptions): Handlers {
         await tx.audit.append({
           id: ports.ids.next('aud'),
           at: ports.clock.now().toISOString(),
-          actor: actorOf(req.principal),
+          actor: actorOf(req.principal, req.orgId),
           action: 'project.updated',
           subject: { type: 'project', id },
           detail: { changed: Object.keys(body) },
@@ -680,13 +686,13 @@ async function listDecisions(req: ApiRequest, runId: string | undefined) {
     });
   const kind = csvParam(q.kind) as Decision['kind'][] | undefined;
   const scope = runId ?? q.runId;
-  const page = await req.ctx.krama.ports.store.decisions.list({
+  const page = await orgOf(req).ports.store.decisions.list({
     ...paging(q),
     ...(status ? { status } : {}),
     ...(kind ? { kind } : {}),
     ...(scope ? { runId: scope } : {}),
   });
-  const now = req.ctx.krama.ports.clock.now().toISOString();
+  const now = orgOf(req).ports.clock.now().toISOString();
   const text = q.q?.toLowerCase();
   const keep = (d: Decision) =>
     (!q.assignee ||

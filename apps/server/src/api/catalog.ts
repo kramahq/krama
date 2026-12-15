@@ -11,6 +11,8 @@ import {
 } from './helpers.js';
 import { MAX_AGENTS } from './platform.js';
 import { ApiProblem, notFound } from './problems.js';
+import { orgOf } from './context.js';
+import type { Engine } from '@kramahq/engine';
 
 const V1 = '/api/v1';
 
@@ -70,7 +72,7 @@ export function catalogHandlers(): Handlers {
     listPacks: async (req) => {
       const q = req.query as ListQuery & { status?: string; tag?: string };
       const status = csvParam(q.status);
-      const packs = (await req.ctx.krama.ports.packs.list())
+      const packs = (await orgOf(req).ports.packs.list())
         .filter(
           (p) =>
             (!status || status.includes(p.status)) &&
@@ -80,14 +82,14 @@ export function catalogHandlers(): Handlers {
         .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
       return pickFieldsPage(paginate(packs.map(presentPack), q), q.fields);
     },
-    getPack: async (req) => presentPack(await requirePack(req.ctx, req.params['id']!)),
-    getPackManifest: async (req) => ({ ...(await requirePack(req.ctx, req.params['id']!)) }),
+    getPack: async (req) => presentPack(await requirePack(orgOf(req), req.params['id']!)),
+    getPackManifest: async (req) => ({ ...(await requirePack(orgOf(req), req.params['id']!)) }),
     getPackInputsSchema: async (req) =>
-      (await requirePack(req.ctx, req.params['id']!)).inputsSchema,
+      (await requirePack(orgOf(req), req.params['id']!)).inputsSchema,
     listPackRuns: async (req) => {
       const q = req.query as ListQuery;
-      const pack = await requirePack(req.ctx, req.params['id']!);
-      const page = await req.ctx.krama.ports.store.runs.list({
+      const pack = await requirePack(orgOf(req), req.params['id']!);
+      const page = await orgOf(req).ports.store.runs.list({
         limit: clampLimit(q.limit),
         ...(q.cursor ? { cursor: String(decodeCursor(q.cursor)) } : {}),
         packId: pack.id,
@@ -216,8 +218,8 @@ export function catalogHandlers(): Handlers {
   };
 }
 
-async function requirePack(ctx: ApiContext, id: string): Promise<Pack> {
-  const p = await ctx.krama.ports.packs.get(id);
+async function requirePack(org: Engine, id: string): Promise<Pack> {
+  const p = await org.ports.packs.get(id);
   if (!p) throw notFound('Pack', id);
   return p;
 }

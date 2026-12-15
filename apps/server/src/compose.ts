@@ -8,7 +8,14 @@ import {
   type RuntimeOptions,
 } from '@kramahq/agents';
 import { Git, Sources, type SourceEvent } from '@kramahq/git';
-import type { ActorRef, AgentDefinition, Pack, Run } from '@kramahq/contract';
+import {
+  ORG_LOCAL,
+  type ActorRef,
+  type AgentDefinition,
+  type OrgId,
+  type Pack,
+  type Run,
+} from '@kramahq/contract';
 import {
   AuditWriter,
   EnvSecretResolver,
@@ -19,13 +26,18 @@ import {
   UlidIdGenerator,
   DEFAULT_MAX_ATTACHMENTS,
   DEFAULT_MAX_ATTACHMENT_BYTES,
-  createEngine,
   createGatewayTap,
+  createTenantEngine,
+  jobsAcrossOrgs,
+  singleOrg,
+  singleOrgStore,
   type Clock,
   type Engine,
   type Policy,
   type Ports,
   type SecretResolver,
+  type TenantEngine,
+  type TenantPorts,
 } from '@kramahq/engine';
 import {
   AgentEventCollector,
@@ -41,6 +53,7 @@ import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq
 import { PgStore, openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
 import { TicketStore } from './api/tickets.js';
+import { localPrincipal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
@@ -109,6 +122,19 @@ export interface KramaOptions {
 }
 
 export interface Krama {
+  /**
+   * The root ports. Every tenant-data adapter here holds the built-in organisation only and refuses any other (its rows do
+   * not carry an organisation yet), so this server serves `org_local`.
+   */
+  tenant: TenantPorts;
+  /** The use cases of every organisation; `forOrg` is the way to one. */
+  engines: TenantEngine;
+  /** The engine of one organisation, with its ports (`engine.ports`). Throws for an organisation this server does not hold. */
+  forOrg(orgId: OrgId): Engine;
+  /**
+   * The built-in organisation's engine and ports. The parts that are not yet per organisation (the orchestrator runner,
+   * the MCP endpoint, the event collector, recovery and webhooks) act in it.
+   */
   engine: Engine;
   ports: Ports;
   /** Writes everything said and done in a run to the audit ledger, with secrets masked first. */
@@ -141,11 +167,11 @@ export interface Krama {
   /** The timer loop behind schedules, sleeping runs and decision deadlines. Already started; tests may call `tick()`. */
   ticker: Ticker | undefined;
   /**
-   * Hands a created run to the orchestrator and returns once it is started. It never rejects: a run that cannot start is
+   * Hands a created run of an organisation (default `org_local`) to the orchestrator and returns once it is started. It never rejects: a run that cannot start is
    * failed (still `planning`, which cannot be blocked) or blocked (already running, so a person can resume it), and the
    * reason is reported through `onError`.
    */
-  startRun(run: Run): Promise<void>;
+  startRun(run: Run, orgId?: OrgId): Promise<void>;
   /** Stops the timer, agents, the MCP endpoint and the database. Safe to call twice. */
   close(): Promise<void>;
 }
@@ -250,27 +276,31 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   });
   const maxPerRun = o.attachments?.maxPerRun ?? DEFAULT_MAX_ATTACHMENTS;
   const maxTotalBytes = o.attachments?.maxTotalBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
-  const ports: Ports = {
+  // Every adapter that holds tenant data holds the built-in organisation's only, until its rows carry an organisation
+  // (M13.0b); `singleOrg` hands it out for that organisation and refuses every other.
+  const tenant: TenantPorts = {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
-    store: auditDb ? new PgStore(db.db) : db.store,
-    events: db.events,
-    artifacts: new FsArtifactStore({
-      dir: join(o.home, 'artifacts'),
-      catalog: db.store.artifacts,
-      ids,
-      clock,
-      // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
-      materializeMode: o.attachments?.link ? 'link' : 'copy',
-    }),
-    packs: packManager,
+    store: singleOrgStore(auditDb ? new PgStore(db.db) : db.store),
+    events: singleOrg(db.events),
+    artifacts: singleOrg(
+      new FsArtifactStore({
+        dir: join(o.home, 'artifacts'),
+        catalog: db.store.artifacts,
+        ids,
+        clock,
+        // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
+        materializeMode: o.attachments?.link ? 'link' : 'copy',
+      }),
+    ),
+    packs: singleOrg(packManager),
     clock,
     ids,
     notifier: new NullNotifier(),
     secrets,
-    memory: db.memory,
-    ledger,
-    auditBlobs,
-    transcript,
+    memory: singleOrg(db.memory),
+    ledger: singleOrg(ledger),
+    auditBlobs: singleOrg(auditBlobs),
+    transcript: singleOrg(transcript),
     gateway: new A2AGateway({ tap: createGatewayTap(transcript) }),
     backends,
     agents: runtime,
@@ -326,7 +356,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // The runner exists only after the engine (it needs it), and a schedule can fire only once the ticker runs, after both.
   const link: { runner?: OrchestratorRunner } = {};
   const starting = new Set<Promise<void>>();
-  const startRun = (run: Run): Promise<void> => {
+  const startRun = (run: Run, orgId: OrgId = ORG_LOCAL): Promise<void> => {
     const attempt: Promise<void> = (async () => {
       try {
         await link.runner!.start(run.id);
@@ -334,29 +364,32 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         const reason = `Could not start the orchestrator: ${e instanceof Error ? e.message : 'unknown error'}`;
         o.onError?.(e, 'start-run');
         // A run still planning cannot be blocked (the state machine only allows that from running); it can only fail.
-        const cur = await ports.store.runs.get(run.id);
+        const org = engines.forOrg(orgId);
+        const cur = await org.ports.store.runs.get(run.id);
         await (
           cur?.value.run.status === 'planning'
-            ? engine.runs.fail(run.id, reason)
-            : engine.runs.block(run.id, reason)
+            ? org.runs.fail(run.id, reason)
+            : org.runs.block(run.id, reason)
         ).catch(() => undefined);
       }
     })().finally(() => starting.delete(attempt));
     starting.add(attempt);
     return attempt;
   };
-  const engine = createEngine(
-    ports,
+  const engines = createTenantEngine(
+    tenant,
     { ...o.policy, attachments: { maxPerRun, maxTotalBytes } },
     { startRun },
   );
+  const engine = engines.forOrg(ORG_LOCAL);
+  const ports = engine.ports;
   // Where an agent can fetch a file from: a presigned URL when the store has one, else this server, with a one-use ticket.
   const delivery =
     o.attachments?.delivery ??
     (typeof ports.artifacts.urlFor === 'function' ? 'reference' : 'workspace');
   const workspaceRoot = join(o.home, 'agents-data', 'workspaces');
   const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
-  const AGENT = { id: 'agent', name: 'Run agent', roles: ['viewer'], permissions: [] };
+  const AGENT = localPrincipal('agent', 'Run agent', ['viewer']);
 
   const byId = new Map(o.definitions.map((b) => [b.definition.id, b]));
   const directory: AgentDirectory = {
@@ -419,13 +452,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     onError: o.onError,
   }).catch((e: unknown) => o.onError?.(e, 'recover'));
   // Last, so a job that is already due starts against a complete server.
-  const jobs = ports.store.jobs;
-  const ticker = jobs
+  // The loop takes due jobs from every organisation's queue and runs each in the organisation it came from.
+  const ticker = ports.store.jobs
     ? createTicker({
-        jobs,
+        jobs: jobsAcrossOrgs(tenant.store),
         clock,
         // A `webhook.seen` row is a record that a delivery arrived; when it falls due the delivery is forgotten.
-        handlers: { ...engine.jobHandlers(), [WEBHOOK_SEEN_KIND]: async () => undefined },
+        handlers: { ...engines.jobHandlers(), [WEBHOOK_SEEN_KIND]: async () => undefined },
         intervalMs: o.tickMs ?? 1000,
         onError: (job, e) => o.onError?.(e, `job:${job.kind}`),
         onLoopError: (e) => o.onError?.(e, 'scheduler'),
@@ -435,6 +468,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
 
   let closed = false;
   return {
+    tenant,
+    engines,
+    forOrg: (orgId) => engines.forOrg(orgId),
     engine,
     ports,
     transcript,

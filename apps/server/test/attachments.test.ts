@@ -47,7 +47,12 @@ beforeAll(async () => {
     krama,
     config: config(),
     autoStartRuns: false,
-    principal: { id: 'u_v', name: 'V', roles: ['viewer'], permissions: [] },
+    principal: {
+      id: 'u_v',
+      name: 'V',
+      memberships: [{ orgId: 'org_local', roles: ['viewer'] }],
+      permissions: [],
+    },
   });
   await Promise.all([app.ready(), small.ready(), viewerApp.ready()]);
 }, 60_000);

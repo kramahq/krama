@@ -17,6 +17,7 @@ export function agentPoolHandlers(): Handlers {
         {
           type: 'agent_definition.preview',
           owner: req.principal.id,
+          orgId: req.orgId,
           message: 'Fetching and checking the agent',
         },
         async () => {
@@ -32,6 +33,7 @@ export function agentPoolHandlers(): Handlers {
         {
           type: 'agent_definition.update.preview',
           owner: req.principal.id,
+          orgId: req.orgId,
           message: 'Checking the agent update',
         },
         async () => {
@@ -48,19 +50,23 @@ export function agentPoolHandlers(): Handlers {
         },
       ),
     installAgentDefinition: (req) =>
-      req.ctx.krama.agentPool.install(req.body as Review, actorOf(req.principal)),
+      req.ctx.krama.agentPool.install(req.body as Review, actorOf(req.principal, req.orgId)),
     updateAgentDefinition: (req) =>
-      req.ctx.krama.agentPool.update(id(req), req.body as Review, actorOf(req.principal)),
+      req.ctx.krama.agentPool.update(
+        id(req),
+        req.body as Review,
+        actorOf(req.principal, req.orgId),
+      ),
     rollbackAgentDefinition: (req) =>
       req.ctx.krama.agentPool.rollback(
         id(req),
         (req.body as { sha: string }).sha,
-        actorOf(req.principal),
+        actorOf(req.principal, req.orgId),
         (req.body as { digest?: string }).digest,
       ),
     listAgentDefinitionVersions: (req) => ({ items: req.ctx.krama.agentPool.versions(id(req)) }),
     uninstallAgentDefinition: async (req, reply) => {
-      await req.ctx.krama.agentPool.uninstall(id(req), actorOf(req.principal));
+      await req.ctx.krama.agentPool.uninstall(id(req), actorOf(req.principal, req.orgId));
       reply.code(204);
       return undefined;
     },

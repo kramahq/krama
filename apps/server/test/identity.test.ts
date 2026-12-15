@@ -23,7 +23,12 @@ const as = async (name: string, roles: string[]) => {
     config,
     validateResponses: true,
     autoStartRuns: false,
-    principal: { id: `u_${name}`, name: `${name} person`, roles, permissions: [] },
+    principal: {
+      id: `u_${name}`,
+      name: `${name} person`,
+      memberships: [{ orgId: 'org_local', roles }],
+      permissions: [],
+    },
   });
   await apps[name]!.ready();
 };

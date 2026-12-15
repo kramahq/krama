@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import { API_BASE_PATH, type Artifact } from '@kramahq/contract';
+import { API_BASE_PATH, type Artifact, type OrgId } from '@kramahq/contract';
 import {
   ArtifactDigestMismatchError,
   ArtifactTooLargeError,
@@ -8,12 +8,13 @@ import {
 } from '@kramahq/engine';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Principal } from './auth.js';
-import { satisfies } from './auth.js';
+import { orgFor, satisfies } from './auth.js';
 import type { ApiContext, Handlers } from './context.js';
 import { paginate, pickFieldsPage } from './helpers.js';
 import { ApiProblem, notFound } from './problems.js';
 import { RawBody, negotiate } from './raw.js';
 import { actorOf, presentArtifact } from './work.js';
+import { orgOf } from './context.js';
 
 const STATUSES = ['draft', 'in_review', 'final', 'rejected', 'superseded'] as const;
 
@@ -49,7 +50,7 @@ export const isPassiveType = (mediaType: string): boolean =>
 export function artifactHandlers(): Handlers {
   return {
     listRunArtifacts: async (req) => {
-      const { ports } = req.ctx.krama;
+      const { ports } = orgOf(req);
       const runId = req.params['id']!;
       const q = req.query as ListQuery;
       if (!(await ports.store.runs.get(runId))) throw notFound('Run', runId);
@@ -67,13 +68,13 @@ export function artifactHandlers(): Handlers {
     },
 
     getArtifact: async (req) => {
-      const a = await req.ctx.krama.ports.artifacts.get(req.params['id']!);
+      const a = await orgOf(req).ports.artifacts.get(req.params['id']!);
       if (!a) throw notFound('Artifact', req.params['id']);
       return presentArtifact(a);
     },
 
     getArtifactContent: async (req) => {
-      const { artifacts } = req.ctx.krama.ports;
+      const { artifacts } = orgOf(req).ports;
       const id = req.params['id']!;
       const a = await artifacts.get(id);
       if (!a) throw notFound('Artifact', id);
@@ -95,7 +96,7 @@ export function artifactHandlers(): Handlers {
     },
 
     listArtifactVersions: async (req) => {
-      const { artifacts } = req.ctx.krama.ports;
+      const { artifacts } = orgOf(req).ports;
       const id = req.params['id']!;
       if (!(await artifacts.get(id))) throw notFound('Artifact', id);
       const q = req.query as ListQuery;
@@ -148,9 +149,11 @@ export async function registerUpload(
       url: `${API_BASE_PATH}/artifacts`,
       onRequest: async (req) => {
         const principal = o.authenticate(req);
-        if (!satisfies(principal, o.perm))
+        const orgId = orgFor(principal);
+        if (!satisfies(principal, o.perm, orgId))
           throw new ApiProblem('forbidden', `This needs the ${o.perm} role`);
-        (req as unknown as { principal: Principal }).principal = principal;
+        (req as unknown as { principal: Principal; orgId: OrgId }).principal = principal;
+        (req as unknown as { principal: Principal; orgId: OrgId }).orgId = orgId;
         // The media type is a label, so whatever the sender wrote (or nothing) is kept as one and the body is read as
         // plain bytes; Fastify would otherwise refuse a type it cannot parse.
         (req as unknown as { label: string }).label = mediaTypeOf(header(req, 'content-type'));
@@ -159,7 +162,7 @@ export async function registerUpload(
       handler: async (req, reply) => {
         const ctx = o.ctx();
         const { maxUploadBytes } = ctx.config.attachments;
-        const principal = (req as unknown as { principal: Principal }).principal;
+        const { principal, orgId } = req as unknown as { principal: Principal; orgId: OrgId };
 
         const type = (req.query as { type?: string }).type ?? 'input';
         if (!TYPE_PARAM.test(type))
@@ -203,11 +206,11 @@ export async function registerUpload(
         const name = safeFileName(original);
         let artifact: Artifact;
         try {
-          artifact = await ctx.krama.ports.artifacts.putStream({
+          artifact = await ctx.krama.forOrg(orgId).ports.artifacts.putStream({
             name,
             type,
             mediaType: (req as unknown as { label: string }).label,
-            producer: actorOf(principal),
+            producer: actorOf(principal, orgId),
             stream,
             maxBytes: maxUploadBytes,
             rejectEmpty: true,

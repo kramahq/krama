@@ -2,6 +2,7 @@ import type { ActorRef, AuditEntry, AuditRecord } from '@kramahq/contract';
 import type { Handlers } from './context.js';
 import { ApiProblem } from './problems.js';
 import { ledgerOf } from './transcript.js';
+import { orgOf } from './context.js';
 
 const DEFAULT_LIMIT = 50;
 
@@ -80,7 +81,7 @@ export function auditHandlers(): Handlers {
   return {
     listAudit: async (req) => {
       const q = req.query as Query;
-      const { ledger } = ledgerOf(req.ctx.krama.ports);
+      const { ledger } = ledgerOf(orgOf(req).ports);
       const limit = Math.min(Math.max(Math.trunc(q.limit ?? DEFAULT_LIMIT), 1), 200);
       const from = instant(q.from, 'from');
       const to = instant(q.to, 'to');

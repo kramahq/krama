@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { OrgId } from '@kramahq/contract';
+import type { Engine } from '@kramahq/engine';
 import type { Krama } from '../compose.js';
 import type { Principal } from './auth.js';
 import type { ServerConfig } from './config.js';
@@ -20,6 +22,8 @@ export interface ApiRequest<Q = unknown, B = unknown> {
   body: B;
   headers: Record<string, string | string[] | undefined>;
   principal: Principal;
+  /** The organisation the request acts in: one the principal belongs to. Its roles there are the ones that count. */
+  orgId: OrgId;
   /** Parsed `If-Match` version, on routes that declare `ifMatch`. */
   ifMatch: number | undefined;
   /** The `Idempotency-Key` header, when sent on a route that supports it. */
@@ -54,3 +58,7 @@ export const STREAMED = Symbol('streamed');
 /** A route with `stream: true`: returns a body (a replay page) or `STREAMED`. */
 export type StreamHandler = (req: ApiRequest, s: StreamContext) => Promise<unknown>;
 export type StreamHandlers = Record<string, StreamHandler>;
+
+/** The engine (and through `ports`, the data) of the organisation a request acts in. Handlers reach tenant data only so. */
+export const orgOf = (req: Pick<ApiRequest, 'ctx' | 'orgId'>): Engine =>
+  req.ctx.krama.forOrg(req.orgId);

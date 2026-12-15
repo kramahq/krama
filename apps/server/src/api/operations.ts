@@ -1,5 +1,5 @@
-import type { Operation } from '@kramahq/contract';
-import type { EventLog, IdGenerator } from '@kramahq/engine';
+import { ORG_LOCAL, type OrgId, type Operation } from '@kramahq/contract';
+import { rolesIn, type EventLog, type IdGenerator } from '@kramahq/engine';
 import type { Principal } from './auth.js';
 import type { Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
@@ -13,14 +13,17 @@ export interface OperationContext {
 
 export interface StartOperation {
   type: string;
-  /** The principal that asked for it; only they and an admin can read or cancel it. */
+  /** The principal that asked for it; only they and an admin of its organisation can read or cancel it. */
   owner: string;
+  /** The organisation it was asked for in. Default `org_local`. */
+  orgId?: OrgId;
   message?: string;
 }
 
 interface Record_ {
   op: Operation;
   owner: string;
+  orgId: OrgId;
   controller: AbortController;
 }
 
@@ -54,7 +57,7 @@ export class OperationRegistry {
       ...(o.message ? { message: o.message } : {}),
       links: { self: { href: `/api/v1/operations/${id}` } },
     };
-    const rec: Record_ = { op, owner: o.owner, controller };
+    const rec: Record_ = { op, owner: o.owner, orgId: o.orgId ?? ORG_LOCAL, controller };
     this.ops.set(id, rec);
     this.evict();
     void this.execute(rec, run);
@@ -132,7 +135,7 @@ export class OperationRegistry {
   }
 
   private canSee(rec: Record_, p: Principal): boolean {
-    return rec.owner === p.id || p.roles.includes('admin');
+    return rec.owner === p.id || rolesIn(p, rec.orgId).includes('admin');
   }
 
   private async publish(type: string, rec: Record_): Promise<void> {

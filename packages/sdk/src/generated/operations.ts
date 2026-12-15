@@ -1685,8 +1685,10 @@ export interface OperationTypes {
       id: string;
       name: string;
       email?: string;
+      orgId: string;
       roles: string[];
       permissions: string[];
+      organizations: { orgId: string; roles: string[] }[];
       preferences: { [key: string]: unknown };
     };
   };
@@ -1699,8 +1701,10 @@ export interface OperationTypes {
       id: string;
       name: string;
       email?: string;
+      orgId: string;
       roles: string[];
       permissions: string[];
+      organizations: { orgId: string; roles: string[] }[];
       preferences: { [key: string]: unknown };
     };
   };
