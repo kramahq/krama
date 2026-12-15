@@ -10,6 +10,7 @@ const adapters = [
   'work-items',
   'scheduler',
   'builder',
+  'gateway',
 ];
 const deepAdapters = ['orchestrator-mcp', 'memory', 'testing'];
 // Everything internal a package may not import, by zone (ADR-0037). protocol/ is allowed to every package.
@@ -17,12 +18,20 @@ const ALL_BUT_CONTRACT_ENGINE = '^(packages/(?!contract/|engine/)|apps/|runner/|
 const ALL_BUT_CONTRACT_SDK = '^(packages/(?!contract/|sdk/)|apps/|runner/|ee/|protocol/)';
 const ALL_BUT_CONTRACT_SDK_APPS =
   '^(packages/(?!contract/|sdk/)|apps/(?!ui/|cli/|mock/)|runner/|ee/|protocol/)';
-const forbid = (name, from, toList, comment) => ({
+// Owner decision (ADR-0037): apps/cli is the local distribution and bundles the server, so it is explicitly
+// allowed to import apps/server and the pack, git and runner/* packages, in addition to sdk and contract.
+// This is the single named exception; apps/ui and apps/mock stay sdk + contract only.
+// Forbidden for cli: every other package, every other app, ee/ and protocol/ (runner/ and apps/server are allowed).
+const ALL_BUT_CLI_ALLOWED =
+  '^(packages/(?!contract/|sdk/|pack/|git/)|apps/(?!cli/|server/)|ee/|protocol/)';
+// `pathNot` defaults to the `from` zone (intra-zone imports are fine). Pass an explicit one to narrow it, e.g. a
+// capture-group path so that each adapter package is its own island rather than the whole adapter set.
+const forbid = (name, from, toList, comment, pathNot = from) => ({
   name,
   comment,
   severity: 'error',
   from: { path: from },
-  to: { path: toList, pathNot: from },
+  to: { path: toList, pathNot },
 });
 
 /** @type {import('dependency-cruiser').IConfiguration} */
@@ -42,15 +51,18 @@ module.exports = {
     ),
     forbid(
       'adapters-isolated',
-      pkg(adapters),
+      `^packages/(${adapters.join('|')})/`,
+      // Includes the other adapters (and protocol/ is allowed, see ALL_BUT_CONTRACT_ENGINE).
       ALL_BUT_CONTRACT_ENGINE,
       'adapters import contract and engine only, never each other',
+      '^packages/$1/',
     ),
     forbid(
       'deep-adapters-isolated',
-      pkg(deepAdapters),
+      `^packages/(${deepAdapters.join('|')})/`,
       ALL_BUT_CONTRACT_ENGINE,
-      'orchestrator-mcp, memory and testing import contract and engine only',
+      'orchestrator-mcp, memory and testing import contract and engine only, never each other or an adapter',
+      '^packages/$1/',
     ),
     forbid(
       'sdk-imports-contract-only',
@@ -59,17 +71,24 @@ module.exports = {
       'sdk imports contract only',
     ),
     forbid(
-      'ui-cli-mock-use-sdk-and-contract',
-      '^apps/(ui|cli|mock)/',
+      'ui-mock-use-sdk-and-contract',
+      '^apps/(ui|mock)/',
       ALL_BUT_CONTRACT_SDK_APPS,
-      'ui, cli and mock import sdk and contract only',
+      'ui and mock import sdk and contract only',
+    ),
+    forbid(
+      'cli-distribution-exception',
+      '^apps/cli/',
+      ALL_BUT_CLI_ALLOWED,
+      'cli is the local distribution (ADR-0037, owner decision): it imports sdk, contract, apps/server and the pack, git and runner/* packages, nothing else',
     ),
     {
       name: 'no-cross-app-imports',
       severity: 'error',
-      from: { path: '^apps/([^/]+)/' },
+      // apps/cli is exempt here and governed by cli-distribution-exception (it may import apps/server, ADR-0037).
+      from: { path: '^apps/(?!cli/)([^/]+)/' },
       to: { path: '^apps/([^/]+)/', pathNot: '^apps/$1/' },
-      comment: 'apps never import each other',
+      comment: 'apps never import each other (apps/cli to apps/server is the named exception)',
     },
     forbid(
       'protocol-imports-nothing-internal',
@@ -98,16 +117,27 @@ module.exports = {
     {
       name: 'only-server-wires-runner-and-ee',
       severity: 'error',
-      from: { path: '^apps/', pathNot: '^apps/server/' },
+      // apps/cli is exempt for runner/* only (ADR-0037 owner decision); its ee/ imports are rejected by
+      // cli-distribution-exception.
+      from: { path: '^apps/', pathNot: '^apps/(server|cli)/' },
       to: { path: '^(runner|ee)/' },
-      comment: 'only apps/server may wire runner/* and ee/*',
+      comment: 'only apps/server (and apps/cli, runner/* only) may wire runner/* and ee/*',
     },
-    { name: 'no-circular', severity: 'error', from: {}, to: { circular: true } },
+    {
+      name: 'no-circular',
+      severity: 'error',
+      from: {},
+      // Runtime cycles only: a cycle that goes through an `import type` edge is erased at compile time.
+      to: { circular: true, viaOnly: { dependencyTypesNot: ['type-only'] } },
+      comment: 'no runtime import cycles',
+    },
   ],
   options: {
     tsConfig: { fileName: 'tsconfig.base.json' },
-    doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(^|/)dist/' },
+    // Workspace packages resolve through the pnpm symlink to <zone>/<pkg>/dist/. Resolve them (so every rule
+    // sees the edge) but never traverse into build output: dist is a terminal node, not a source.
+    doNotFollow: { path: ['node_modules', '(^|/)dist/'] },
+    tsPreCompilationDeps: true,
     enhancedResolveOptions: {
       exportsFields: ['exports'],
       conditionNames: ['import', 'types', 'default'],
