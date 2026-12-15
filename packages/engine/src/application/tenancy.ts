@@ -4,6 +4,7 @@ import { LOCAL_ORGANIZATION, requireOrgId } from '../domain/organization.js';
 import type {
   Job,
   JobQueue,
+  JobsAcrossOrgs,
   OrgScoped,
   OrganizationRepository,
   Ports,
@@ -97,27 +98,38 @@ export function singleOrgStore(store: Store, org: Organization = LOCAL_ORGANIZAT
 /**
  * The timer loop's view of every organisation's job queue. A claimed job carries the organisation it came from
  * (`job.orgId`), so its handler acts there; completing or failing it goes back to that organisation's queue. Nothing
- * here reads a queue without naming its organisation.
+ * here reads a queue without naming its organisation. A store that can claim across organisations itself
+ * (`TenantStore.allOrgJobs`) does so; otherwise each organisation's queue is asked in turn, starting with a different
+ * one each time so that none is always last.
  */
-export function jobsAcrossOrgs(
-  store: TenantStore,
-): Pick<JobQueue, 'claimDue' | 'complete' | 'fail'> {
-  const owner = new Map<string, OrgId>();
+export function jobsAcrossOrgs(store: TenantStore): JobsAcrossOrgs {
+  if (store.allOrgJobs) return store.allOrgJobs;
+  // Which organisation holds a claimed job, until it is completed or failed. An entry whose lease has lapsed is dropped:
+  // the job may have been claimed again elsewhere, and finishing a lapsed claim changes nothing.
+  const owner = new Map<string, { orgId: OrgId; leaseUntil: string }>();
+  let start = 0;
   const queueOf = (id: string): JobQueue | undefined => {
-    const org = owner.get(id);
-    if (!org) return undefined;
+    const held = owner.get(id);
+    if (!held) return undefined;
     owner.delete(id);
-    return store.forOrg(org).jobs;
+    return store.forOrg(held.orgId).jobs;
   };
   return {
     async claimDue(now, limit, leaseMs) {
+      const t = now.toISOString();
+      for (const [id, held] of owner) if (held.leaseUntil <= t) owner.delete(id);
       const out: Job[] = [];
-      for (const org of await store.organizations.list()) {
+      const orgs = await store.organizations.list();
+      const first = orgs.length ? start++ % orgs.length : 0;
+      for (const org of [...orgs.slice(first), ...orgs.slice(0, first)]) {
         if (out.length >= limit) break;
         const jobs = store.forOrg(org.id).jobs;
         if (!jobs) continue;
         for (const job of await jobs.claimDue(now, limit - out.length, leaseMs)) {
-          owner.set(job.id, org.id);
+          owner.set(job.id, {
+            orgId: org.id,
+            leaseUntil: job.leaseUntil ?? new Date(now.getTime() + leaseMs).toISOString(),
+          });
           out.push({ ...job, orgId: org.id });
         }
       }

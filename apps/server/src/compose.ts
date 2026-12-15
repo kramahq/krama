@@ -30,7 +30,6 @@ import {
   createTenantEngine,
   jobsAcrossOrgs,
   singleOrg,
-  singleOrgStore,
   type Clock,
   type Engine,
   type Policy,
@@ -50,7 +49,7 @@ import {
   type SubAgentsOptions,
 } from '@kramahq/orchestrator-mcp';
 import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq/scheduler';
-import { PgStore, openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
+import { openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
 import { TicketStore } from './api/tickets.js';
 import { localPrincipal } from './api/auth.js';
@@ -123,8 +122,9 @@ export interface KramaOptions {
 
 export interface Krama {
   /**
-   * The root ports. Every tenant-data adapter here holds the built-in organisation only and refuses any other (its rows do
-   * not carry an organisation yet), so this server serves `org_local`.
+   * The root ports. The database adapters (store, events, memory, audit ledger) hold every organisation, each row under
+   * row-level security; the adapters outside the database (artifacts, audit blobs, packs, transcript) still hold the
+   * built-in organisation only and refuse any other, so this server serves `org_local` until they do too (M13.0d).
    */
   tenant: TenantPorts;
   /** The use cases of every organisation; `forOrg` is the way to one. */
@@ -202,7 +202,10 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       return v;
     },
   };
-  const ledger = (auditDb ?? db).ledger;
+  // The audit ledger keeps each organisation's chains apart; what the server itself records (its control chain, the
+  // transcript) is the built-in organisation's until those writers act per organisation (M13.0d).
+  const ledgers = (auditDb ?? db).ledger;
+  const ledger = ledgers.forOrg(ORG_LOCAL);
   const auditBlobs = new FsAuditBlobs(join(o.home, 'audit-blobs'));
   const transcript = new TranscriptRecorder({
     writer: new AuditWriter(ledger, auditBlobs),
@@ -211,7 +214,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   });
   const runtime = new ProcessAgentRuntime({
     catalog: backends,
-    events: db.events,
+    events: db.events.forOrg(ORG_LOCAL),
     ids,
     clock,
     secrets,
@@ -276,16 +279,18 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   });
   const maxPerRun = o.attachments?.maxPerRun ?? DEFAULT_MAX_ATTACHMENTS;
   const maxTotalBytes = o.attachments?.maxTotalBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
-  // Every adapter that holds tenant data holds the built-in organisation's only, until its rows carry an organisation
-  // (M13.0b); `singleOrg` hands it out for that organisation and refuses every other.
+  // The database adapters (store, events, memory, audit ledger) keep every row with its organisation, under row-level
+  // security, and hand out any organisation's view. The adapters outside the database (artifact and audit-blob files,
+  // packs, the transcript) still hold the built-in organisation's data only (M13.0d); `singleOrg` hands them out for
+  // that organisation and refuses every other.
   const tenant: TenantPorts = {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
-    store: singleOrgStore(auditDb ? new PgStore(db.db) : db.store),
-    events: singleOrg(db.events),
+    store: auditDb ? db.store.withoutLedger() : db.store,
+    events: db.events,
     artifacts: singleOrg(
       new FsArtifactStore({
         dir: join(o.home, 'artifacts'),
-        catalog: db.store.artifacts,
+        catalog: db.store.forOrg(ORG_LOCAL).artifacts,
         ids,
         clock,
         // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
@@ -297,8 +302,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ids,
     notifier: new NullNotifier(),
     secrets,
-    memory: singleOrg(db.memory),
-    ledger: singleOrg(ledger),
+    memory: db.memory,
+    ledger: ledgers,
     auditBlobs: singleOrg(auditBlobs),
     transcript: singleOrg(transcript),
     gateway: new A2AGateway({ tap: createGatewayTap(transcript) }),

@@ -9,6 +9,7 @@ import {
   sampleRun,
   storeContract,
 } from '@kramahq/engine/testing';
+import { ORG_LOCAL } from '@kramahq/contract';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { openPglite, openPostgres, type OpenedStore } from '../src/index.js';
 
@@ -36,7 +37,9 @@ afterEach(async () => {
 });
 
 describe('PGlite (in-memory)', () => {
-  storeContract({ describe, it, expect } as never, async () => (await track(openPglite())).store);
+  storeContract({ describe, it, expect } as never, async () =>
+    (await track(openPglite())).store.forOrg(ORG_LOCAL),
+  );
 });
 
 // Same suite against hosted Postgres. Set KRAMA_TEST_POSTGRES_URL (CI provides a service container).
@@ -49,7 +52,7 @@ describe.skipIf(!pgUrl)('Postgres', () => {
         'truncate runs, decisions, steps, projects, artifacts, audit, usage_entries, memory_records, schedules, jobs restart identity',
       ),
     );
-    return o.store;
+    return o.store.forOrg(ORG_LOCAL);
   });
 });
 
@@ -57,8 +60,9 @@ describe('PGlite event log', () => {
   eventLogContract(
     { describe, it, expect } as never,
     async (o) =>
-      (await track(openPglite(undefined, { retainCount: o?.retain ?? 100_000, retainMs: 0 })))
-        .events,
+      (
+        await track(openPglite(undefined, { retainCount: o?.retain ?? 100_000, retainMs: 0 }))
+      ).events.forOrg(ORG_LOCAL),
     { supportsRetention: true },
   );
 });
@@ -73,7 +77,7 @@ describe.skipIf(!pgUrl)('Postgres event log', () => {
       await opened.db.execute(
         (await import('drizzle-orm')).sql.raw('truncate events restart identity'),
       );
-      return opened.events;
+      return opened.events.forOrg(ORG_LOCAL);
     },
     { supportsRetention: true },
   );
@@ -84,16 +88,22 @@ describe('persistence', () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama store with spaces-'));
     try {
       const a = await openPglite(dir);
-      expect(a.applied).toEqual(['0000_init', '0001_events', '0002_audit_ledger', '0003_triggers']);
-      await a.store.runs.put(sampleRun('run_1'));
-      await a.store.audit.append({
+      expect(a.applied).toEqual([
+        '0000_init',
+        '0001_events',
+        '0002_audit_ledger',
+        '0003_triggers',
+        '0004_organizations',
+      ]);
+      await a.store.local().runs.put(sampleRun('run_1'));
+      await a.store.local().audit.append({
         id: 'aud_1',
         at: '2026-10-03T00:00:00.000Z',
         actor: { type: 'user', id: 'u1' },
         action: 'x',
         subject: { type: 'run', id: 'run_1' },
       });
-      await a.events.append({
+      await a.events.forOrg(ORG_LOCAL).append({
         type: 'run.created',
         subject: { type: 'run', id: 'run_1' },
         runId: 'run_1' as never,
@@ -104,10 +114,10 @@ describe('persistence', () => {
 
       const b = await openPglite(dir);
       expect(b.applied).toEqual([]); // migrations are idempotent
-      expect((await b.store.runs.get('run_1'))?.value.run.title).toBe('Run run_1');
-      expect((await b.store.audit.list()).items).toHaveLength(1);
+      expect((await b.store.local().runs.get('run_1'))?.value.run.title).toBe('Run run_1');
+      expect((await b.store.local().audit.list()).items).toHaveLength(1);
       // Events survive a restart with their cursor, actor and data; new events continue the sequence.
-      expect(await b.events.read()).toEqual([
+      expect(await b.events.forOrg(ORG_LOCAL).read()).toEqual([
         expect.objectContaining({
           id: '000000001',
           type: 'run.created',
@@ -118,7 +128,7 @@ describe('persistence', () => {
       ]);
       expect(
         (
-          await b.events.append({
+          await b.events.forOrg(ORG_LOCAL).append({
             type: 'run.updated',
             subject: { type: 'run', id: 'run_1' },
             data: {},
@@ -148,7 +158,7 @@ describe('persistence', () => {
 
 describe('concurrency', () => {
   it('lets exactly one of many concurrent writers win an optimistic update', async () => {
-    const { store } = await track(openPglite());
+    const store = (await track(openPglite())).store.local();
     const v1 = await store.runs.put(sampleRun('run_1'));
     const attempts = await Promise.allSettled(
       Array.from({ length: 12 }, (_, i) =>
@@ -165,7 +175,7 @@ describe('concurrency', () => {
   });
 
   it('serialises concurrent transactions without losing updates', async () => {
-    const { store } = await track(openPglite());
+    const store = (await track(openPglite())).store.local();
     await store.runs.put(sampleRun('run_1', { pendingDecisions: 0 }));
     const bump = () =>
       store.transaction(async (tx) => {
@@ -179,7 +189,7 @@ describe('concurrency', () => {
   });
 
   it('reports the current version in a conflict', async () => {
-    const { store } = await track(openPglite());
+    const store = (await track(openPglite())).store.local();
     const v1 = await store.runs.put(sampleRun('run_1'));
     await store.runs.put(v1.value, v1.version);
     await expect(store.runs.put(v1.value, v1.version)).rejects.toMatchObject({
@@ -195,7 +205,7 @@ describe('concurrency', () => {
 
 describe('engine on the real store', () => {
   it('runs a full plan → gate → resolve → complete on PGlite', async () => {
-    const { store } = await track(openPglite());
+    const store = (await track(openPglite())).store.local();
     const p = { ...createFakePorts([authorReviewerPack()]), store };
     const engine = createEngine(p);
     const me = { type: 'user' as const, id: 'u1', name: 'U1' };
@@ -236,16 +246,17 @@ describe('memory placeholder', () => {
         links: {},
         ...over,
       }) as never;
-    await o.memory.put(rec('mem_1', {}));
-    await o.memory.put(
+    const memory = o.memory.forOrg(ORG_LOCAL);
+    await memory.put(rec('mem_1', {}));
+    await memory.put(
       rec('mem_2', { status: 'proposed', tags: ['deploy'], content: 'Deploys need two approvers' }),
     );
-    await o.memory.put(rec('mem_3', { scope: { type: 'org', id: 'org_1' } }));
-    expect(
-      (await o.memory.search({ scope: { type: 'project', id: 'proj_1' } })).items,
-    ).toHaveLength(2);
-    expect((await o.memory.search({ status: ['proposed'] })).items).toHaveLength(1);
-    expect((await o.memory.search({ tag: 'deploy' })).items[0]?.value.id).toBe('mem_2');
-    expect((await o.memory.search({ q: 'two approvers' })).items).toHaveLength(1);
+    await memory.put(rec('mem_3', { scope: { type: 'org', id: 'org_1' } }));
+    expect((await memory.search({ scope: { type: 'project', id: 'proj_1' } })).items).toHaveLength(
+      2,
+    );
+    expect((await memory.search({ status: ['proposed'] })).items).toHaveLength(1);
+    expect((await memory.search({ tag: 'deploy' })).items[0]?.value.id).toBe('mem_2');
+    expect((await memory.search({ q: 'two approvers' })).items).toHaveLength(1);
   });
 });

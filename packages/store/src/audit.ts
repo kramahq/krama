@@ -1,4 +1,4 @@
-import type { AuditDraft, AuditRecord } from '@kramahq/contract';
+import type { AuditDraft, AuditRecord, OrgId } from '@kramahq/contract';
 import { AUDIT_GENESIS } from '@kramahq/contract';
 import {
   ChainVerifier,
@@ -11,10 +11,12 @@ import {
   type AuditReadOptions,
   type AuditVerifyOptions,
   type IdGenerator,
+  type OrgScoped,
 } from '@kramahq/engine';
 import { and, asc, desc, eq, gt, gte, like, lt, lte, or } from 'drizzle-orm';
 import type { Db } from './db.js';
 import { auditHeads, auditRecords } from './schema.js';
+import { OrgDb, type RlsAccess } from './scope.js';
 
 export interface PgAuditLedgerOptions {
   ids?: IdGenerator;
@@ -22,6 +24,33 @@ export interface PgAuditLedgerOptions {
 }
 
 const PAGE = 500;
+
+type Listener = { orgId: OrgId; fn: (r: AuditRecord) => void; chains?: string[] };
+
+/**
+ * The audit ledgers of every organisation on one database (ADR-0036): each organisation has its own chains, heads and
+ * subscribers. `forOrg` hands out one organisation's ledger.
+ */
+export class PgAuditLedgers implements OrgScoped<PgAuditLedger> {
+  private readonly ids: IdGenerator;
+  private readonly now: () => Date;
+  private readonly listeners = new Set<Listener>();
+  constructor(
+    private readonly db: Db,
+    private readonly access: RlsAccess,
+    o: PgAuditLedgerOptions = {},
+  ) {
+    this.ids = o.ids ?? new UlidIdGenerator();
+    this.now = o.now ?? (() => new Date());
+  }
+  forOrg(orgId: OrgId): PgAuditLedger {
+    return new PgAuditLedger(new OrgDb(this.db, orgId, this.access), {
+      ids: this.ids,
+      now: this.now,
+      listeners: this.listeners,
+    });
+  }
+}
 
 /**
  * `AuditLedger` on the database. A write is one transaction: lock the chain's head row, check for a record with the same
@@ -32,16 +61,19 @@ const PAGE = 500;
 export class PgAuditLedger implements AuditLedger {
   private readonly ids: IdGenerator;
   private readonly now: () => Date;
-  private listeners = new Set<{ fn: (r: AuditRecord) => void; chains?: string[] }>();
+  private readonly listeners: Set<Listener>;
+  private readonly orgId: OrgId;
   /** Set on a ledger bound to a store transaction: what to tell subscribers once, and only if, it commits. */
   private deferred: (() => void)[] | undefined;
 
   constructor(
-    private readonly db: Db,
-    o: PgAuditLedgerOptions = {},
+    private readonly s: OrgDb,
+    o: PgAuditLedgerOptions & { listeners?: Set<Listener> } = {},
   ) {
     this.ids = o.ids ?? new UlidIdGenerator();
     this.now = o.now ?? (() => new Date());
+    this.listeners = o.listeners ?? new Set();
+    this.orgId = s.orgId;
   }
 
   /**
@@ -49,9 +81,12 @@ export class PgAuditLedger implements AuditLedger {
    * savepoint), and subscribers are told when the outermost transaction commits, never before and never after a rollback.
    * `pending` collects the notifications; the transaction's owner runs them after the commit.
    */
-  bind(db: Db, pending: (() => void)[]): PgAuditLedger {
-    const bound = new PgAuditLedger(db, { ids: this.ids, now: this.now });
-    bound.listeners = this.listeners;
+  bind(scope: OrgDb, pending: (() => void)[]): PgAuditLedger {
+    const bound = new PgAuditLedger(scope, {
+      ids: this.ids,
+      now: this.now,
+      listeners: this.listeners,
+    });
     bound.deferred = pending;
     return bound;
   }
@@ -62,16 +97,17 @@ export class PgAuditLedger implements AuditLedger {
   }
 
   async append(draft: AuditDraft): Promise<{ record: AuditRecord; duplicate: boolean }> {
-    const out = await this.db.transaction(async (tx) => {
+    const org = this.orgId;
+    const out = await this.s.transaction(async (tx) => {
       // Make sure the head row exists, then take its lock: this is what puts writers to one chain in a line.
       await tx
         .insert(auditHeads)
-        .values({ chain: draft.chain, seq: 0, hash: AUDIT_GENESIS })
+        .values({ orgId: org, chain: draft.chain, seq: 0, hash: AUDIT_GENESIS })
         .onConflictDoNothing();
       const [head] = await tx
         .select()
         .from(auditHeads)
-        .where(eq(auditHeads.chain, draft.chain))
+        .where(and(eq(auditHeads.orgId, org), eq(auditHeads.chain, draft.chain)))
         .for('update');
 
       if (draft.sourceEventId !== undefined) {
@@ -80,6 +116,7 @@ export class PgAuditLedger implements AuditLedger {
           .from(auditRecords)
           .where(
             and(
+              eq(auditRecords.orgId, org),
               eq(auditRecords.chain, draft.chain),
               eq(auditRecords.sourceEventId, draft.sourceEventId),
             ),
@@ -95,6 +132,7 @@ export class PgAuditLedger implements AuditLedger {
         current,
       );
       await tx.insert(auditRecords).values({
+        orgId: org,
         chain: record.chain,
         seq: record.seq,
         id: record.id,
@@ -108,13 +146,14 @@ export class PgAuditLedger implements AuditLedger {
       await tx
         .update(auditHeads)
         .set({ seq: record.seq, hash: record.hash })
-        .where(eq(auditHeads.chain, record.chain));
+        .where(and(eq(auditHeads.orgId, org), eq(auditHeads.chain, record.chain)));
       return { record, duplicate: false };
     });
     if (!out.duplicate) {
       const notify = () => {
         for (const l of this.listeners)
-          if (!l.chains || l.chains.includes(out.record.chain)) l.fn(structuredClone(out.record));
+          if (l.orgId === org && (!l.chains || l.chains.includes(out.record.chain)))
+            l.fn(structuredClone(out.record));
       };
       if (this.deferred) this.deferred.push(notify);
       else notify();
@@ -123,46 +162,52 @@ export class PgAuditLedger implements AuditLedger {
   }
 
   async read(chain: string, o: AuditReadOptions = {}): Promise<AuditRecord[]> {
-    const rows = await this.db
-      .select({ record: auditRecords.record })
-      .from(auditRecords)
-      .where(
-        and(
-          eq(auditRecords.chain, chain),
-          o.afterSeq !== undefined ? gt(auditRecords.seq, o.afterSeq) : undefined,
-          o.beforeSeq !== undefined ? lt(auditRecords.seq, o.beforeSeq) : undefined,
-          o.actor !== undefined ? eq(auditRecords.actorId, o.actor) : undefined,
-          o.kind !== undefined
-            ? or(
-                eq(auditRecords.kind, o.kind),
-                like(auditRecords.kind, `${o.kind.replace(/[\\%_]/g, '\\$&')}.%`),
-              )
-            : undefined,
-          o.from !== undefined ? gte(auditRecords.at, o.from) : undefined,
-          o.to !== undefined ? lte(auditRecords.at, o.to) : undefined,
-        ),
-      )
-      .orderBy(o.order === 'desc' ? desc(auditRecords.seq) : asc(auditRecords.seq))
-      .limit(o.limit ?? 1000);
+    const rows = await this.s.run((db) =>
+      db
+        .select({ record: auditRecords.record })
+        .from(auditRecords)
+        .where(
+          and(
+            eq(auditRecords.orgId, this.orgId),
+            eq(auditRecords.chain, chain),
+            o.afterSeq !== undefined ? gt(auditRecords.seq, o.afterSeq) : undefined,
+            o.beforeSeq !== undefined ? lt(auditRecords.seq, o.beforeSeq) : undefined,
+            o.actor !== undefined ? eq(auditRecords.actorId, o.actor) : undefined,
+            o.kind !== undefined
+              ? or(
+                  eq(auditRecords.kind, o.kind),
+                  like(auditRecords.kind, `${o.kind.replace(/[\\%_]/g, '\\$&')}.%`),
+                )
+              : undefined,
+            o.from !== undefined ? gte(auditRecords.at, o.from) : undefined,
+            o.to !== undefined ? lte(auditRecords.at, o.to) : undefined,
+          ),
+        )
+        .orderBy(o.order === 'desc' ? desc(auditRecords.seq) : asc(auditRecords.seq))
+        .limit(o.limit ?? 1000),
+    );
     return rows.map((r) => JSON.parse(r.record) as AuditRecord);
   }
 
   async head(chain: string): Promise<AuditHead | undefined> {
-    const [h] = await this.db.select().from(auditHeads).where(eq(auditHeads.chain, chain));
+    const [h] = await this.s.run((db) => db.select().from(auditHeads).where(this.headOf(chain)));
     return h && h.seq > 0 ? { seq: h.seq, hash: h.hash } : undefined;
   }
 
   async chains(prefix?: string): Promise<string[]> {
-    const rows = await this.db
-      .select({ chain: auditHeads.chain })
-      .from(auditHeads)
-      .where(
-        and(
-          gt(auditHeads.seq, 0),
-          prefix ? like(auditHeads.chain, `${prefix.replace(/[\\%_]/g, '\\$&')}%`) : undefined,
-        ),
-      )
-      .orderBy(asc(auditHeads.chain));
+    const rows = await this.s.run((db) =>
+      db
+        .select({ chain: auditHeads.chain })
+        .from(auditHeads)
+        .where(
+          and(
+            eq(auditHeads.orgId, this.orgId),
+            gt(auditHeads.seq, 0),
+            prefix ? like(auditHeads.chain, `${prefix.replace(/[\\%_]/g, '\\$&')}%`) : undefined,
+          ),
+        )
+        .orderBy(asc(auditHeads.chain)),
+    );
     return rows.map((r) => r.chain);
   }
 
@@ -171,12 +216,21 @@ export class PgAuditLedger implements AuditLedger {
     let after = 0;
     for (;;) {
       // Read by position without trusting it: a gap shows up as `seq_gap`, not as a short page.
-      const rows = await this.db
-        .select({ record: auditRecords.record })
-        .from(auditRecords)
-        .where(and(eq(auditRecords.chain, chain), gt(auditRecords.seq, after)))
-        .orderBy(asc(auditRecords.seq))
-        .limit(PAGE);
+      const from = after;
+      const rows = await this.s.run((db) =>
+        db
+          .select({ record: auditRecords.record })
+          .from(auditRecords)
+          .where(
+            and(
+              eq(auditRecords.orgId, this.orgId),
+              eq(auditRecords.chain, chain),
+              gt(auditRecords.seq, from),
+            ),
+          )
+          .orderBy(asc(auditRecords.seq))
+          .limit(PAGE),
+      );
       for (const row of rows) {
         const r = JSON.parse(row.record) as AuditRecord;
         v.push(r);
@@ -190,15 +244,21 @@ export class PgAuditLedger implements AuditLedger {
       }
       if (rows.length < PAGE) break;
     }
-    const [stored] = await this.db.select().from(auditHeads).where(eq(auditHeads.chain, chain));
+    const [stored] = await this.s.run((db) =>
+      db.select().from(auditHeads).where(this.headOf(chain)),
+    );
     return v.finish({
       ...(o.expectedHead ? { expectedHead: o.expectedHead } : {}),
       storedHead: stored && stored.seq > 0 ? { seq: stored.seq, hash: stored.hash } : undefined,
     });
   }
 
+  private headOf(chain: string) {
+    return and(eq(auditHeads.orgId, this.orgId), eq(auditHeads.chain, chain));
+  }
+
   subscribe(fn: (r: AuditRecord) => void, chains?: string[]): () => void {
-    const l = { fn, ...(chains ? { chains } : {}) };
+    const l: Listener = { orgId: this.orgId, fn, ...(chains ? { chains } : {}) };
     this.listeners.add(l);
     return () => void this.listeners.delete(l);
   }

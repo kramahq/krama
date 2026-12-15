@@ -5,27 +5,64 @@ import pg from 'pg';
 import type { Db } from './db.js';
 import { schema } from './db.js';
 import { migrate } from './migrate.js';
-import { PgMemory } from './repos.js';
-import { PgAuditLedger } from './audit.js';
-import { PgEventLog, type PgEventLogOptions } from './events.js';
-import { PgStore } from './store.js';
+import { PgAuditLedgers } from './audit.js';
+import { PgEventLogs, type PgEventLogOptions } from './events.js';
+import { prepareRls, type RlsAccess } from './scope.js';
+import { PgMemories, PgTenantStore } from './store.js';
 
+/**
+ * A database opened for Krama. Every port that holds tenant data is a root that hands out one organisation's view
+ * (`forOrg`); nothing here reads tenant data without naming an organisation (ADR-0036).
+ */
 export interface OpenedStore {
-  store: PgStore;
-  /** Persisted event log on the same database. */
-  events: PgEventLog;
-  memory: PgMemory;
-  /** The hash-chained audit record (ADR-0013) on the same database. */
-  ledger: PgAuditLedger;
+  store: PgTenantStore;
+  /** Persisted event logs on the same database. */
+  events: PgEventLogs;
+  memory: PgMemories;
+  /** The hash-chained audit record (ADR-0013) on the same database, per organisation. */
+  ledger: PgAuditLedgers;
+  /**
+   * The raw connection, as the user it connected as. Tenant tables are under row-level security, so for a plain role this
+   * sees no tenant rows at all; a superuser sees everything (it bypasses row-level security). For migrations and tests.
+   */
   db: Db;
+  /** How the connection is kept under row-level security (the plain role it drops to, if it has to). */
+  rls: RlsAccess;
   /** Migrations applied by this call (empty when already up to date). */
   applied: string[];
   close(): Promise<void>;
 }
 
 /**
+ * Runs the migrations on a database and builds the stores on it. `openPglite` and `openPostgres` call this; it is
+ * exported for tests that prepare a database before Krama opens it.
+ */
+export async function openOn(
+  db: Db,
+  close: () => Promise<void>,
+  log: PgEventLogOptions = {},
+): Promise<OpenedStore> {
+  const applied = await migrate(db);
+  const rls = await prepareRls(db);
+  const ledger = new PgAuditLedgers(db, rls);
+  return {
+    store: new PgTenantStore(db, rls, ledger),
+    events: new PgEventLogs(db, rls, log),
+    memory: new PgMemories(db, rls),
+    ledger,
+    db,
+    rls,
+    applied,
+    close,
+  };
+}
+
+/**
  * Local, embedded Postgres (WASM, no native modules). `dataDir` omitted = in-memory.
  * One process owns a data directory at a time.
+ *
+ * PGlite connects as its built-in superuser, which row-level security never applies to, so every tenant transaction
+ * drops to the plain role `krama_app` (created on first open) before it sets its organisation.
  */
 export async function openPglite(
   dataDir?: string,
@@ -34,35 +71,24 @@ export async function openPglite(
   const client = new PGlite(dataDir);
   await client.waitReady;
   const db = drizzlePglite(client, { schema }) as unknown as Db;
-  const applied = await migrate(db);
-  const ledger = new PgAuditLedger(db);
-  return {
-    store: new PgStore(db, ledger),
-    events: new PgEventLog(db, log),
-    memory: new PgMemory(db),
-    ledger,
-    db,
-    applied,
-    close: () => client.close(),
-  };
+  return openOn(db, () => client.close(), log);
 }
 
-/** Hosted Postgres. */
+/**
+ * Hosted Postgres.
+ *
+ * Row-level security is the backstop for organisation isolation, and Postgres never applies it to a superuser or a role
+ * with `BYPASSRLS`. Operators should connect as a plain role that owns the Krama tables (it creates them through the
+ * migrations, so it needs `CREATE` on the schema): `FORCE ROW LEVEL SECURITY` holds the owner to the policies. If the
+ * connection is a superuser or has `BYPASSRLS` instead, Krama creates the plain role `krama_app` (this needs a superuser
+ * or `CREATEROLE`), grants it the table privileges and switches to it inside every tenant transaction; that works, but a
+ * stray query outside those transactions is then not held back by the policies.
+ */
 export async function openPostgres(
   connectionString: string,
   log: PgEventLogOptions = {},
 ): Promise<OpenedStore> {
   const pool = new pg.Pool({ connectionString });
   const db = drizzlePg(pool, { schema }) as unknown as Db;
-  const applied = await migrate(db);
-  const ledger = new PgAuditLedger(db);
-  return {
-    store: new PgStore(db, ledger),
-    events: new PgEventLog(db, log),
-    memory: new PgMemory(db),
-    ledger,
-    db,
-    applied,
-    close: () => pool.end(),
-  };
+  return openOn(db, () => pool.end(), log);
 }
