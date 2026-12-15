@@ -17,6 +17,10 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createKrama } from '../src/index.js';
 import { ORG_STORES, migrateLocalStorage, orgStorePath } from '../src/storage.js';
 
+/** Starting a server on an older home takes seconds: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 const hasGit = (() => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -137,45 +141,49 @@ describe('moving a local install’s files into org_local’s place', () => {
     expect((await migrateLocalStorage(home)).repaired).toBe(0);
   });
 
-  it('a server started on an older home finds its artifacts and transcript where they were', async () => {
-    const home = tmp();
-    const start = () =>
-      createKrama({ home, packs: [], definitions: [], backends: BackendRegistry.withBuiltins() });
-    let krama = await start();
-    const art = await krama.forOrg(ORG_LOCAL).ports.artifacts.put({
-      runId: 'run_old',
-      name: 'old.txt',
-      type: 'file',
-      mediaType: 'text/plain',
-      producer: { type: 'user', id: 'u_local' },
-      bytes: new TextEncoder().encode('from the old layout'),
-    });
-    await krama.transcripts.forOrg(ORG_LOCAL).record({
-      runId: 'run_old',
-      actor: { type: 'user', id: 'u_local' },
-      kind: 'message.user',
-      source: 'api',
-      sourceEventId: 'm1',
-      payload: { text: 'z'.repeat(40_000) },
-    });
-    await krama.close();
-    // Put the files back where a server before organisations kept them.
-    for (const s of ['artifacts', 'audit-blobs', 'packs'] as const)
-      if (existsSync(orgStorePath(home, ORG_LOCAL, s)))
-        renameSync(orgStorePath(home, ORG_LOCAL, s), join(home, s));
-    rmSync(join(home, 'orgs'), { recursive: true, force: true });
-
-    krama = await start();
-    try {
-      const content = await krama.forOrg(ORG_LOCAL).ports.artifacts.read(art.id);
-      expect(new TextDecoder().decode(content!.bytes)).toBe('from the old layout');
-      const records = await krama.forOrg(ORG_LOCAL).ports.ledger!.read('run:run_old');
-      const blob = records.find((r) => r.blob)!.blob!;
-      expect(await krama.forOrg(ORG_LOCAL).ports.auditBlobs!.has(blob.sha256)).toBe(true);
-      expect(existsSync(join(home, 'artifacts'))).toBe(false);
-      expect(existsSync(join(home, 'audit-blobs'))).toBe(false);
-    } finally {
+  slowIt(
+    'a server started on an older home finds its artifacts and transcript where they were',
+    async () => {
+      const home = tmp();
+      const start = () =>
+        createKrama({ home, packs: [], definitions: [], backends: BackendRegistry.withBuiltins() });
+      let krama = await start();
+      const art = await krama.forOrg(ORG_LOCAL).ports.artifacts.put({
+        runId: 'run_old',
+        name: 'old.txt',
+        type: 'file',
+        mediaType: 'text/plain',
+        producer: { type: 'user', id: 'u_local' },
+        bytes: new TextEncoder().encode('from the old layout'),
+      });
+      await krama.transcripts.forOrg(ORG_LOCAL).record({
+        runId: 'run_old',
+        actor: { type: 'user', id: 'u_local' },
+        kind: 'message.user',
+        source: 'api',
+        sourceEventId: 'm1',
+        payload: { text: 'z'.repeat(40_000) },
+      });
       await krama.close();
-    }
-  }, 60_000);
+      // Put the files back where a server before organisations kept them.
+      for (const s of ['artifacts', 'audit-blobs', 'packs'] as const)
+        if (existsSync(orgStorePath(home, ORG_LOCAL, s)))
+          renameSync(orgStorePath(home, ORG_LOCAL, s), join(home, s));
+      rmSync(join(home, 'orgs'), { recursive: true, force: true });
+
+      krama = await start();
+      try {
+        const content = await krama.forOrg(ORG_LOCAL).ports.artifacts.read(art.id);
+        expect(new TextDecoder().decode(content!.bytes)).toBe('from the old layout');
+        const records = await krama.forOrg(ORG_LOCAL).ports.ledger!.read('run:run_old');
+        const blob = records.find((r) => r.blob)!.blob!;
+        expect(await krama.forOrg(ORG_LOCAL).ports.auditBlobs!.has(blob.sha256)).toBe(true);
+        expect(existsSync(join(home, 'artifacts'))).toBe(false);
+        expect(existsSync(join(home, 'audit-blobs'))).toBe(false);
+      } finally {
+        await krama.close();
+      }
+    },
+    60_000,
+  );
 });

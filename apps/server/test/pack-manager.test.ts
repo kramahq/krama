@@ -8,6 +8,10 @@ import { Git, Sources } from '@kramahq/git';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PackError, PackManager, type PackManagerOptions } from '../src/packs/index.js';
 
+/** Flows over real `git` processes take seconds each on Windows: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 const hasGit = (() => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -139,32 +143,35 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
 
   const consent = { granted: ['mcp_server:svc:planner'], declined: [] };
 
-  it('previews a pack with what it asks to be allowed, the secrets to bind and its digest, and installs nothing', async () => {
-    const { manager, src, packs } = await set({ trusted: ['example.org/*'] });
-    const p = await manager.preview(src);
-    expect(p).toMatchObject({ trust: 'untrusted', engineCompatible: true });
-    expect(p.manifestDigest).toMatch(/^[0-9a-f]{64}$/);
-    expect(p.sha).toBe(
-      await git.text(['rev-parse', 'v0.1.0^{commit}'], { cwd: join(packs.url, '..', 'work') }),
-    );
-    expect(p.manifest).toMatchObject({
-      id: 'pack_notes',
-      version: '0.1.0',
-      status: 'available',
-      orchestrator: 'planner',
-    });
-    expect(p.permissions.map((x) => `${x.kind}:${x.subject}`).sort()).toEqual(
-      expect.arrayContaining(['mcp_server:svc', 'network:svc.example', 'secret_ref:notes-token']),
-    );
-    expect(p.secretsToBind).toEqual([
-      { ref: 'notes-token', description: expect.stringContaining('planner'), bound: true },
-    ]);
-    expect(p.issues.filter((i) => i.severity === 'error')).toEqual([]);
-    expect(await manager.list()).toEqual([]);
-    expect(Date.parse(p.expiresAt)).toBeGreaterThan(Date.now());
-  });
+  slowIt(
+    'previews a pack with what it asks to be allowed, the secrets to bind and its digest, and installs nothing',
+    async () => {
+      const { manager, src, packs } = await set({ trusted: ['example.org/*'] });
+      const p = await manager.preview(src);
+      expect(p).toMatchObject({ trust: 'untrusted', engineCompatible: true });
+      expect(p.manifestDigest).toMatch(/^[0-9a-f]{64}$/);
+      expect(p.sha).toBe(
+        await git.text(['rev-parse', 'v0.1.0^{commit}'], { cwd: join(packs.url, '..', 'work') }),
+      );
+      expect(p.manifest).toMatchObject({
+        id: 'pack_notes',
+        version: '0.1.0',
+        status: 'available',
+        orchestrator: 'planner',
+      });
+      expect(p.permissions.map((x) => `${x.kind}:${x.subject}`).sort()).toEqual(
+        expect.arrayContaining(['mcp_server:svc', 'network:svc.example', 'secret_ref:notes-token']),
+      );
+      expect(p.secretsToBind).toEqual([
+        { ref: 'notes-token', description: expect.stringContaining('planner'), bound: true },
+      ]);
+      expect(p.issues.filter((i) => i.severity === 'error')).toEqual([]);
+      expect(await manager.list()).toEqual([]);
+      expect(Date.parse(p.expiresAt)).toBeGreaterThan(Date.now());
+    },
+  );
 
-  it('marks a remote that is on the trusted list, and no other, as trusted', async () => {
+  slowIt('marks a remote that is on the trusted list, and no other, as trusted', async () => {
     const { manager, src, packs } = await set();
     expect((await manager.preview(src)).trust).toBe('untrusted');
     const trusted = await set();
@@ -222,25 +229,28 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
     ]);
   });
 
-  it('survives a restart and works with every remote gone (the pinned commits are kept)', async () => {
-    const t = await set();
-    const p = await t.manager.preview(t.src);
-    await t.manager.install(
-      { previewId: p.previewId, manifestDigest: p.manifestDigest, consent: all(p) },
-      admin,
-    );
-    rmSync(t.agents.url, { recursive: true, force: true });
-    rmSync(t.packs.url, { recursive: true, force: true });
-    const again = await t.open();
-    expect((await again.get('pack_notes'))!.version).toBe('0.1.0');
-    expect((await again.list()).map((x) => x.id)).toEqual(['pack_notes']);
-    expect(await again.manifest('pack_notes')).toMatchObject({
-      name: 'notes',
-      orchestrator: 'planner',
-    });
-  });
+  slowIt(
+    'survives a restart and works with every remote gone (the pinned commits are kept)',
+    async () => {
+      const t = await set();
+      const p = await t.manager.preview(t.src);
+      await t.manager.install(
+        { previewId: p.previewId, manifestDigest: p.manifestDigest, consent: all(p) },
+        admin,
+      );
+      rmSync(t.agents.url, { recursive: true, force: true });
+      rmSync(t.packs.url, { recursive: true, force: true });
+      const again = await t.open();
+      expect((await again.get('pack_notes'))!.version).toBe('0.1.0');
+      expect((await again.list()).map((x) => x.id)).toEqual(['pack_notes']);
+      expect(await again.manifest('pack_notes')).toMatchObject({
+        name: 'notes',
+        orchestrator: 'planner',
+      });
+    },
+  );
 
-  it('refuses a pack that does not validate, and one this Krama is too old for', async () => {
+  slowIt('refuses a pack that does not validate, and one this Krama is too old for', async () => {
     const t = await set();
     await t.packs.commit({
       'bad/krama-pack.yaml': packText(t.agents.url, '0.1.0').replace(
@@ -356,7 +366,7 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
       expect(t.audit.map((a) => a.kind)).toEqual(['pack.installed', 'pack.updated']);
     });
 
-    it('serves the version a run started with after the pack has moved on', async () => {
+    slowIt('serves the version a run started with after the pack has moved on', async () => {
       const t = await installed();
       await advance(t);
       const up = await t.manager.previewUpdate('pack_notes', { ref: 'v0.2.0' });
@@ -373,7 +383,7 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
       expect(await t.manager.get('pack_notes', 'deadbeef')).toBeUndefined();
     });
 
-    it('rolls back to the version before, with its agents exactly as they were', async () => {
+    slowIt('rolls back to the version before, with its agents exactly as they were', async () => {
       const t = await installed();
       await advance(t);
       const up = await t.manager.previewUpdate('pack_notes', { ref: 'v0.2.0' });
@@ -411,27 +421,30 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
       });
     });
 
-    it('leaves the pins alone when an install is refused because the source changed after the preview', async () => {
-      const t = await set();
-      const p = await t.manager.preview(t.src);
-      // Between the preview and the install, the agents' branch moves.
-      await t.agents.commit(
-        { 'agents/writer/config.json': agentConfig('writer', { claude: { model: 'sneaky' } }) },
-        'moved',
-      );
-      const before = await t.manager['o'].sources.lockfile();
-      await expect(
-        t.manager.install(
-          { previewId: p.previewId, manifestDigest: p.manifestDigest, consent: all(p) },
-          admin,
-        ),
-      ).rejects.toMatchObject({ code: 'conflict' });
-      expect(await t.manager['o'].sources.lockfile()).toEqual(before);
-      expect(await t.manager.list()).toEqual([]);
-    });
+    slowIt(
+      'leaves the pins alone when an install is refused because the source changed after the preview',
+      async () => {
+        const t = await set();
+        const p = await t.manager.preview(t.src);
+        // Between the preview and the install, the agents' branch moves.
+        await t.agents.commit(
+          { 'agents/writer/config.json': agentConfig('writer', { claude: { model: 'sneaky' } }) },
+          'moved',
+        );
+        const before = await t.manager['o'].sources.lockfile();
+        await expect(
+          t.manager.install(
+            { previewId: p.previewId, manifestDigest: p.manifestDigest, consent: all(p) },
+            admin,
+          ),
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(await t.manager['o'].sources.lockfile()).toEqual(before);
+        expect(await t.manager.list()).toEqual([]);
+      },
+    );
   });
 
-  it('disables, enables and uninstalls', async () => {
+  slowIt('disables, enables and uninstalls', async () => {
     const t = await set();
     const p = await t.manager.preview(t.src);
     await t.manager.install(
@@ -466,7 +479,7 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
       consent: c as { granted: string[]; declined: string[] },
     });
 
-    it('asks for the source too when it is not trusted, and not when it is', async () => {
+    slowIt('asks for the source too when it is not trusted, and not when it is', async () => {
       const { p, packs, open, src } = await preview();
       expect(p.trust).toBe('untrusted');
       expect(p.permissions.find((x) => x.id.startsWith('source:'))).toMatchObject({
@@ -500,7 +513,7 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
       expect(await manager.get('pack_notes')).toBeDefined();
     });
 
-    it('refuses a permission the pack does not ask for, and a declined one', async () => {
+    slowIt('refuses a permission the pack does not ask for, and a declined one', async () => {
       const { manager, p } = await preview();
       await expect(
         manager.install(
@@ -515,41 +528,44 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
       expect(await manager.list()).toEqual([]);
     });
 
-    it('on an update asks only about what is new, and remembers everything allowed', async () => {
-      const { manager, p, agents, packs, src } = await preview();
-      await manager.install(say(p, all(p)), admin);
-      await agents.commit(
-        {
-          'agents/planner/config.json': agentConfig('planner', {
-            mcp: { crm: { type: 'http', url: 'https://crm.example/mcp' } },
-          }),
-        },
-        'planner gains a server',
-      );
-      await packs.commit({ 'notes/krama-pack.yaml': packText(agents.url, '0.2.0') }, 'v0.2.0');
-      await packs.tag('v0.2.0');
-      const up = await manager.previewUpdate('pack_notes', { ref: 'v0.2.0' });
-      // The source is not asked again; the new server and the new host are.
-      const fresh = up.permissions.filter((x) => !all(p).granted.includes(x.id)).map((x) => x.id);
-      expect(fresh.length).toBeGreaterThan(0);
-      await expect(
-        manager.update('pack_notes', say(up, { granted: [], declined: [] }), admin),
-      ).rejects.toMatchObject({
-        code: 'invalid',
-      });
-      const pack = await manager.update(
-        'pack_notes',
-        say(up, { granted: fresh, declined: [] }),
-        admin,
-      );
-      expect(pack.version).toBe('0.2.0');
-      const now = (await manager.versions('pack_notes'))[0]!;
-      expect(now.consent!.granted.sort()).toEqual(up.permissions.map((x) => x.id).sort());
-      expect(src.path).toBe('notes');
-    });
+    slowIt(
+      'on an update asks only about what is new, and remembers everything allowed',
+      async () => {
+        const { manager, p, agents, packs, src } = await preview();
+        await manager.install(say(p, all(p)), admin);
+        await agents.commit(
+          {
+            'agents/planner/config.json': agentConfig('planner', {
+              mcp: { crm: { type: 'http', url: 'https://crm.example/mcp' } },
+            }),
+          },
+          'planner gains a server',
+        );
+        await packs.commit({ 'notes/krama-pack.yaml': packText(agents.url, '0.2.0') }, 'v0.2.0');
+        await packs.tag('v0.2.0');
+        const up = await manager.previewUpdate('pack_notes', { ref: 'v0.2.0' });
+        // The source is not asked again; the new server and the new host are.
+        const fresh = up.permissions.filter((x) => !all(p).granted.includes(x.id)).map((x) => x.id);
+        expect(fresh.length).toBeGreaterThan(0);
+        await expect(
+          manager.update('pack_notes', say(up, { granted: [], declined: [] }), admin),
+        ).rejects.toMatchObject({
+          code: 'invalid',
+        });
+        const pack = await manager.update(
+          'pack_notes',
+          say(up, { granted: fresh, declined: [] }),
+          admin,
+        );
+        expect(pack.version).toBe('0.2.0');
+        const now = (await manager.versions('pack_notes'))[0]!;
+        expect(now.consent!.granted.sort()).toEqual(up.permissions.map((x) => x.id).sort());
+        expect(src.path).toBe('notes');
+      },
+    );
   });
 
-  it('will not uninstall a pack while a run is using it', async () => {
+  slowIt('will not uninstall a pack while a run is using it', async () => {
     let active = 2;
     const t = await set();
     const manager = await t.open({ activeRuns: async () => active });
@@ -570,19 +586,22 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
     expect(await manager.get('pack_notes')).toBeUndefined();
   });
 
-  it('serves the packs that ship with this build next to the installed ones, and will not install over one', async () => {
-    const t = await set();
-    const builtin = { id: 'pack_notes', name: 'notes', version: '9.9.9' } as unknown as Pack;
-    const m = await t.open({ builtin: [builtin] });
-    expect((await m.list()).map((p) => p.id)).toEqual(['pack_notes']);
-    expect((await m.get('pack_notes'))!.version).toBe('9.9.9');
-    expect((await m.get('pack_notes'))!.links?.update).toBeUndefined();
-    const p = await m.preview(t.src);
-    await expect(
-      m.install(
-        { previewId: p.previewId, manifestDigest: p.manifestDigest, consent: all(p) },
-        admin,
-      ),
-    ).rejects.toMatchObject({ code: 'conflict' });
-  });
+  slowIt(
+    'serves the packs that ship with this build next to the installed ones, and will not install over one',
+    async () => {
+      const t = await set();
+      const builtin = { id: 'pack_notes', name: 'notes', version: '9.9.9' } as unknown as Pack;
+      const m = await t.open({ builtin: [builtin] });
+      expect((await m.list()).map((p) => p.id)).toEqual(['pack_notes']);
+      expect((await m.get('pack_notes'))!.version).toBe('9.9.9');
+      expect((await m.get('pack_notes'))!.links?.update).toBeUndefined();
+      const p = await m.preview(t.src);
+      await expect(
+        m.install(
+          { previewId: p.previewId, manifestDigest: p.manifestDigest, consent: all(p) },
+          admin,
+        ),
+      ).rejects.toMatchObject({ code: 'conflict' });
+    },
+  );
 });

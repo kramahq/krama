@@ -57,6 +57,10 @@ const set = async (over: Partial<AgentPoolOptions> = {}) => {
   return { pool, options, sources, remoteRepo, first, request, preview, home, audit };
 };
 
+/** Flows over real `git` processes take seconds each on Windows: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 describe.skipIf(!hasGit)('standalone Git agents', { timeout: 120_000 }, () => {
   it('previews the backend, tools, secret references and declared peers without installing or pinning', async () => {
     const s = await set();
@@ -90,25 +94,30 @@ describe.skipIf(!hasGit)('standalone Git agents', { timeout: 120_000 }, () => {
     expect(JSON.stringify(p)).not.toContain('bound-value');
   });
 
-  it('installs once at the reviewed commit, resolves file paths and returns copies of catalogue data', async () => {
-    const s = await set();
-    const p = await s.preview();
-    const def = agentDefinition.parse(await s.pool.install(all(p), admin));
-    expect(s.pool.list()).toEqual([def]);
-    const config = s.pool.config(def)!.json;
-    expect(config.claude).toMatchObject({ model: 'claude-sonnet-5-5' });
-    const instruction = (config.memory as { instructions: string }).instructions;
-    expect(isAbsolute(instruction)).toBe(true);
-    expect(await readFile(instruction, 'utf8')).toBe('Review carefully.');
-    expect(await readFile(join(s.home, 'pool', 'registry.json'), 'utf8')).not.toContain(
-      'bound-value',
-    );
-    s.pool.list()[0]!.name = 'changed';
-    expect(s.pool.get(def.id)!.name).toBe('reviewer');
-    const duplicate = await s.preview();
-    await expect(s.pool.install(all(duplicate), admin)).rejects.toMatchObject({ code: 'conflict' });
-    expect(s.audit).toEqual([{ kind: 'agent_definition.installed', actor: 'u_admin' }]);
-  });
+  slowIt(
+    'installs once at the reviewed commit, resolves file paths and returns copies of catalogue data',
+    async () => {
+      const s = await set();
+      const p = await s.preview();
+      const def = agentDefinition.parse(await s.pool.install(all(p), admin));
+      expect(s.pool.list()).toEqual([def]);
+      const config = s.pool.config(def)!.json;
+      expect(config.claude).toMatchObject({ model: 'claude-sonnet-5-5' });
+      const instruction = (config.memory as { instructions: string }).instructions;
+      expect(isAbsolute(instruction)).toBe(true);
+      expect(await readFile(instruction, 'utf8')).toBe('Review carefully.');
+      expect(await readFile(join(s.home, 'pool', 'registry.json'), 'utf8')).not.toContain(
+        'bound-value',
+      );
+      s.pool.list()[0]!.name = 'changed';
+      expect(s.pool.get(def.id)!.name).toBe('reviewer');
+      const duplicate = await s.preview();
+      await expect(s.pool.install(all(duplicate), admin)).rejects.toMatchObject({
+        code: 'conflict',
+      });
+      expect(s.audit).toEqual([{ kind: 'agent_definition.installed', actor: 'u_admin' }]);
+    },
+  );
 
   it('refuses incomplete or declined consent, mismatched digests and expired previews without consuming them', async () => {
     let now = 0;
@@ -136,68 +145,74 @@ describe.skipIf(!hasGit)('standalone Git agents', { timeout: 120_000 }, () => {
     expect((await s.pool.install(all(fresh), admin)).id).toBe(s.request.id);
   });
 
-  it('refuses a source that moved after preview, leaving installed definitions and existing pins alone', async () => {
-    const s = await set();
-    await s.sources.resolve(s.request.source);
-    const snapshot = await s.sources.snapshot();
-    const p = await s.preview();
-    await s.remoteRepo.commit({ 'reviewer/instructions.md': 'New instructions.' });
-    await expect(s.pool.install(all(p), admin)).rejects.toMatchObject({ code: 'conflict' });
-    expect(s.pool.list()).toEqual([]);
-    expect(await s.sources.snapshot()).toEqual(snapshot);
-  });
+  slowIt(
+    'refuses a source that moved after preview, leaving installed definitions and existing pins alone',
+    async () => {
+      const s = await set();
+      await s.sources.resolve(s.request.source);
+      const snapshot = await s.sources.snapshot();
+      const p = await s.preview();
+      await s.remoteRepo.commit({ 'reviewer/instructions.md': 'New instructions.' });
+      await expect(s.pool.install(all(p), admin)).rejects.toMatchObject({ code: 'conflict' });
+      expect(s.pool.list()).toEqual([]);
+      expect(await s.sources.snapshot()).toEqual(snapshot);
+    },
+  );
 
-  it('updates with a permission diff, rejects stale update previews, and rolls back offline without moving a pack pin', async () => {
-    const s = await set();
-    await s.sources.resolve(s.request.source); // A pack may already pin this same ref.
-    const packPin = await s.sources.pinned([s.request.source]);
-    const p = await s.preview();
-    await s.pool.install(all(p), admin);
-    await s.remoteRepo.commit({
-      'reviewer/config.json': agentConfig('reviewer', {
-        claude: { model: 'next' },
-        mcp: { svc: { type: 'http', url: 'https://new.example/mcp' } },
-      }),
-    });
-    await s.remoteRepo.tag('v2');
-    const update = await s.pool.previewUpdate(s.request.id, { ref: 'v2' });
-    expect(update.diff!.changed).not.toEqual([]);
-    expect(update.diff!.permissionChanges).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: 'mcp_server', subject: 'svc' })]),
-    );
-    await expect(
-      s.pool.update(s.request.id, { ...all(update), consent: empty }, admin),
-    ).rejects.toMatchObject({ code: 'invalid' });
-    expect((await s.pool.update(s.request.id, all(update), admin)).backend.model).toBe('next');
-    await expect(s.pool.update(s.request.id, all(update), admin)).rejects.toMatchObject({
-      code: 'conflict',
-    });
-    expect(await s.sources.pinned([s.request.source])).toEqual(packPin);
-    rmSync(s.remoteRepo.url, { recursive: true });
-    const reopened = await AgentPool.open(s.options);
-    expect(reopened.get(s.request.id)!.backend.model).toBe('next');
-    expect(reopened.versions(s.request.id)[0]!.current).toBe(true);
-    expect((await reopened.rollback(s.request.id, s.first, admin)).backend.model).toBe(
-      'claude-sonnet-5-5',
-    );
-    expect(reopened.versions(s.request.id).map((v) => v.action)).toEqual([
-      'rollback',
-      'update',
-      'install',
-    ]);
-    expect(await s.sources.pinned([s.request.source])).toEqual(packPin);
-    expect(s.audit.map((a) => a.kind)).toEqual([
-      'agent_definition.installed',
-      'agent_definition.updated',
-      'agent_definition.rolled_back',
-    ]);
-    const again = await AgentPool.open(s.options);
-    expect(again.get(s.request.id)!.source.sha).toBe(s.first);
-    await again.uninstall(s.request.id, admin);
-    expect((await AgentPool.open(s.options)).list()).toEqual([]);
-  });
+  slowIt(
+    'updates with a permission diff, rejects stale update previews, and rolls back offline without moving a pack pin',
+    async () => {
+      const s = await set();
+      await s.sources.resolve(s.request.source); // A pack may already pin this same ref.
+      const packPin = await s.sources.pinned([s.request.source]);
+      const p = await s.preview();
+      await s.pool.install(all(p), admin);
+      await s.remoteRepo.commit({
+        'reviewer/config.json': agentConfig('reviewer', {
+          claude: { model: 'next' },
+          mcp: { svc: { type: 'http', url: 'https://new.example/mcp' } },
+        }),
+      });
+      await s.remoteRepo.tag('v2');
+      const update = await s.pool.previewUpdate(s.request.id, { ref: 'v2' });
+      expect(update.diff!.changed).not.toEqual([]);
+      expect(update.diff!.permissionChanges).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: 'mcp_server', subject: 'svc' })]),
+      );
+      await expect(
+        s.pool.update(s.request.id, { ...all(update), consent: empty }, admin),
+      ).rejects.toMatchObject({ code: 'invalid' });
+      expect((await s.pool.update(s.request.id, all(update), admin)).backend.model).toBe('next');
+      await expect(s.pool.update(s.request.id, all(update), admin)).rejects.toMatchObject({
+        code: 'conflict',
+      });
+      expect(await s.sources.pinned([s.request.source])).toEqual(packPin);
+      rmSync(s.remoteRepo.url, { recursive: true });
+      const reopened = await AgentPool.open(s.options);
+      expect(reopened.get(s.request.id)!.backend.model).toBe('next');
+      expect(reopened.versions(s.request.id)[0]!.current).toBe(true);
+      expect((await reopened.rollback(s.request.id, s.first, admin)).backend.model).toBe(
+        'claude-sonnet-5-5',
+      );
+      expect(reopened.versions(s.request.id).map((v) => v.action)).toEqual([
+        'rollback',
+        'update',
+        'install',
+      ]);
+      expect(await s.sources.pinned([s.request.source])).toEqual(packPin);
+      expect(s.audit.map((a) => a.kind)).toEqual([
+        'agent_definition.installed',
+        'agent_definition.updated',
+        'agent_definition.rolled_back',
+      ]);
+      const again = await AgentPool.open(s.options);
+      expect(again.get(s.request.id)!.source.sha).toBe(s.first);
+      await again.uninstall(s.request.id, admin);
+      expect((await AgentPool.open(s.options)).list()).toEqual([]);
+    },
+  );
 
-  it('blocks changing or removing an agent while a run may use it', async () => {
+  slowIt('blocks changing or removing an agent while a run may use it', async () => {
     const s = await set({ inUse: async () => true });
     await s.pool.install(all(await s.preview()), admin);
     await s.remoteRepo.commit({ 'reviewer/instructions.md': 'Next' });
@@ -211,23 +226,26 @@ describe.skipIf(!hasGit)('standalone Git agents', { timeout: 120_000 }, () => {
     await expect(s.pool.uninstall(s.request.id, admin)).rejects.toMatchObject({ code: 'conflict' });
   });
 
-  it('does not overwrite a built-in definition, and serializes competing installs', async () => {
-    const s = await set();
-    const p = await s.preview();
-    const builtInPool = await AgentPool.open({
-      ...s.options,
-      dir: join(s.home, 'other'),
-      builtin: [p.definition!],
-    });
-    const bp = await builtInPool.preview(s.request);
-    await expect(builtInPool.install(all(bp), admin)).rejects.toMatchObject({ code: 'conflict' });
-    const outcomes = await Promise.allSettled([
-      s.pool.install(all(p), admin),
-      s.pool.install(all(p), admin),
-    ]);
-    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
-    expect((await AgentPool.open(s.options)).list()).toHaveLength(1);
-  });
+  slowIt(
+    'does not overwrite a built-in definition, and serializes competing installs',
+    async () => {
+      const s = await set();
+      const p = await s.preview();
+      const builtInPool = await AgentPool.open({
+        ...s.options,
+        dir: join(s.home, 'other'),
+        builtin: [p.definition!],
+      });
+      const bp = await builtInPool.preview(s.request);
+      await expect(builtInPool.install(all(bp), admin)).rejects.toMatchObject({ code: 'conflict' });
+      const outcomes = await Promise.allSettled([
+        s.pool.install(all(p), admin),
+        s.pool.install(all(p), admin),
+      ]);
+      expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+      expect((await AgentPool.open(s.options)).list()).toHaveLength(1);
+    },
+  );
 
   it('checks backend policy, JSON and variables, accepts config.json paths, and rejects traversal', async () => {
     const s = await set({ allowedBackends: ['a2a-codex'] });
@@ -269,36 +287,39 @@ describe.skipIf(!hasGit)('standalone Git agents', { timeout: 120_000 }, () => {
     expect(s.pool.list()).toEqual([]);
     expect((await AgentPool.open(s.options)).list()).toEqual([]);
   });
-  it('reviews new secret bindings and can restore the exact earlier consent at the same commit', async () => {
-    const s = await set({ trusted: ['*'] });
-    const first = await s.preview();
-    expect(first.trust).toBe('trusted');
-    expect(first.permissions.some((p) => p.requestedBy === 'source')).toBe(false);
-    await s.pool.install(all(first), admin);
-    const update = await s.pool.previewUpdate(s.request.id, {
-      secrets: { SVC_TOKEN: 'new-reference' },
-    });
-    expect(update.sha).toBe(first.sha);
-    expect(update.diff!.permissionChanges).toEqual(
-      expect.arrayContaining([expect.objectContaining({ subject: 'new-reference' })]),
-    );
-    await s.pool.update(s.request.id, all(update), admin);
-    expect(s.pool.get(s.request.id)!.backend.secrets).toEqual({ SVC_TOKEN: 'new-reference' });
-    await s.pool.rollback(s.request.id, s.first, admin, first.manifestDigest);
-    const reopened = await AgentPool.open(s.options);
-    expect(reopened.get(s.request.id)!.backend.secrets).toEqual(s.request.secrets);
-    expect((await reopened.previewUpdate(s.request.id)).secretsToBind.map((s) => s.ref)).toEqual([
-      'svc-token',
-    ]);
-    const def = reopened.get(s.request.id)!;
-    const changedModel = { ...def, backend: { ...def.backend, model: 'override' } };
-    expect(reopened.config(changedModel)!.json.claude).toMatchObject({ model: 'override' });
-    expect(reopened.config(def)!.json.claude).toMatchObject({ model: 'claude-sonnet-5-5' });
-    expect(reopened.config(def)!.json.subAgents).toEqual({ enabled: false, agents: [] });
-    expect(() =>
-      reopened.config({ ...def, backend: { ...def.backend, wrapper: 'a2a-codex' } }),
-    ).toThrow('backend');
-  });
+  slowIt(
+    'reviews new secret bindings and can restore the exact earlier consent at the same commit',
+    async () => {
+      const s = await set({ trusted: ['*'] });
+      const first = await s.preview();
+      expect(first.trust).toBe('trusted');
+      expect(first.permissions.some((p) => p.requestedBy === 'source')).toBe(false);
+      await s.pool.install(all(first), admin);
+      const update = await s.pool.previewUpdate(s.request.id, {
+        secrets: { SVC_TOKEN: 'new-reference' },
+      });
+      expect(update.sha).toBe(first.sha);
+      expect(update.diff!.permissionChanges).toEqual(
+        expect.arrayContaining([expect.objectContaining({ subject: 'new-reference' })]),
+      );
+      await s.pool.update(s.request.id, all(update), admin);
+      expect(s.pool.get(s.request.id)!.backend.secrets).toEqual({ SVC_TOKEN: 'new-reference' });
+      await s.pool.rollback(s.request.id, s.first, admin, first.manifestDigest);
+      const reopened = await AgentPool.open(s.options);
+      expect(reopened.get(s.request.id)!.backend.secrets).toEqual(s.request.secrets);
+      expect((await reopened.previewUpdate(s.request.id)).secretsToBind.map((s) => s.ref)).toEqual([
+        'svc-token',
+      ]);
+      const def = reopened.get(s.request.id)!;
+      const changedModel = { ...def, backend: { ...def.backend, model: 'override' } };
+      expect(reopened.config(changedModel)!.json.claude).toMatchObject({ model: 'override' });
+      expect(reopened.config(def)!.json.claude).toMatchObject({ model: 'claude-sonnet-5-5' });
+      expect(reopened.config(def)!.json.subAgents).toEqual({ enabled: false, agents: [] });
+      expect(() =>
+        reopened.config({ ...def, backend: { ...def.backend, wrapper: 'a2a-codex' } }),
+      ).toThrow('backend');
+    },
+  );
 });
 
 afterAll(cleanup);

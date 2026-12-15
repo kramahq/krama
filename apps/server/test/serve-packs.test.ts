@@ -63,6 +63,10 @@ const get = (s: RunningServer, path: string) =>
 // Each test starts a whole server; with every package's tests running at once that can take longer than the default.
 vi.setConfig({ testTimeout: 60_000 });
 
+/** Real clocks, timers and a server that exits by itself take seconds: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
+const slow = process.env.KRAMA_SLOW_TESTS === '1';
+const slowIt = it.skipIf(!slow);
+
 describe('packs at start-up', () => {
   it('loads the pack directories named with --pack, and lists them like any other pack', async () => {
     const a = packDir(packText('notes'));
@@ -118,50 +122,61 @@ describe('packs at start-up', () => {
     expect(loadConfig({ argv: ['--home', scratch, '--token', TOKEN], env: {} }).packs).toEqual([]);
   });
 
-  it('runs on what the caller passes in too, and exports the demo pack for other packages', async () => {
-    const { s } = await start([], { packs: [DEMO_PACK] });
-    const ids = ((await get(s, '/packs')).json() as { items: { id: string }[] }).items.map(
-      (p) => p.id,
-    );
-    expect(ids).toEqual([DEMO_PACK.id]);
-  });
+  slowIt(
+    'runs on what the caller passes in too, and exports the demo pack for other packages',
+    async () => {
+      const { s } = await start([], { packs: [DEMO_PACK] });
+      const ids = ((await get(s, '/packs')).json() as { items: { id: string }[] }).items.map(
+        (p) => p.id,
+      );
+      expect(ids).toEqual([DEMO_PACK.id]);
+    },
+  );
 });
 
 describe('serve with the timer loop running', () => {
-  it('starts a run from a schedule by the real clock and timer', async () => {
-    const started: string[] = [];
-    const fast = await start([], { packs: [DEMO_PACK], tickMs: 40 });
-    vi.spyOn(fast.s.krama.runner, 'start').mockImplementation(async (id) => void started.push(id));
-    const created = await fast.s.app.inject({
-      method: 'POST',
-      url: `${V1}/schedules`,
-      headers: { authorization: `Bearer ${TOKEN}` },
-      payload: {
-        name: 'Quick',
-        pack: { id: DEMO_PACK.id, pin: 'latest' },
-        trigger: { type: 'interval', everySeconds: 0.2 },
-        input: { text: 'go' },
-        policies: { overlap: 'skip', missedFire: 'catch_up', maxConcurrent: 1 },
-        budget: { perRun: { amount: 1, currency: 'USD' } },
-      },
-    });
-    expect(created.statusCode).toBe(201);
-    const id = (created.json() as Schedule).id;
-    const deadline = Date.now() + 15_000;
-    let runs: Run[] = [];
-    while (Date.now() < deadline && runs.length === 0) {
-      await new Promise((r) => setTimeout(r, 50));
-      runs = ((await get(fast.s, `/schedules/${id}/runs`)).json() as { items: Run[] }).items;
-    }
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!.trigger).toEqual({ type: 'schedule', scheduleId: id });
-    expect(started).toContain(runs[0]!.id);
-  }, 30_000);
+  slowIt(
+    'starts a run from a schedule by the real clock and timer',
+    async () => {
+      const started: string[] = [];
+      const fast = await start([], { packs: [DEMO_PACK], tickMs: 40 });
+      vi.spyOn(fast.s.krama.runner, 'start').mockImplementation(
+        async (id) => void started.push(id),
+      );
+      const created = await fast.s.app.inject({
+        method: 'POST',
+        url: `${V1}/schedules`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+        payload: {
+          name: 'Quick',
+          pack: { id: DEMO_PACK.id, pin: 'latest' },
+          trigger: { type: 'interval', everySeconds: 0.2 },
+          input: { text: 'go' },
+          policies: { overlap: 'skip', missedFire: 'catch_up', maxConcurrent: 1 },
+          budget: { perRun: { amount: 1, currency: 'USD' } },
+        },
+      });
+      expect(created.statusCode).toBe(201);
+      const id = (created.json() as Schedule).id;
+      const deadline = Date.now() + 15_000;
+      let runs: Run[] = [];
+      while (Date.now() < deadline && runs.length === 0) {
+        await new Promise((r) => setTimeout(r, 50));
+        runs = ((await get(fast.s, `/schedules/${id}/runs`)).json() as { items: Run[] }).items;
+      }
+      expect(runs).toHaveLength(1);
+      expect(runs[0]!.trigger).toEqual({ type: 'schedule', scheduleId: id });
+      expect(started).toContain(runs[0]!.id);
+    },
+    30_000,
+  );
 
-  it('closes cleanly: a process with the loop running, a pack and a schedule exits by itself', async () => {
-    const dist = fileURLToPath(new URL('../dist/index.js', import.meta.url));
-    const home = mkdtempSync(join(scratch, 'child-'));
-    const script = `
+  slowIt(
+    'closes cleanly: a process with the loop running, a pack and a schedule exits by itself',
+    async () => {
+      const dist = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+      const home = mkdtempSync(join(scratch, 'child-'));
+      const script = `
       import { serve, DEMO_PACK, DEMO_DEFINITIONS } from ${JSON.stringify('file:///' + dist.replace(/\\/g, '/'))};
       const s = await serve({
         argv: ['--home', ${JSON.stringify(home)}, '--token', ${JSON.stringify(TOKEN)}, '--port', '0'],
@@ -180,10 +195,12 @@ describe('serve with the timer loop running', () => {
       await s.close(); // safe twice
       console.log('closed');
     `;
-    // No process.exit in the script: if a timer or socket is left open, this does not finish.
-    const out = await run(process.execPath, ['--input-type=module', '-e', script], {
-      timeout: 60_000,
-    });
-    expect(out.stdout.trim()).toBe('closed');
-  }, 90_000);
+      // No process.exit in the script: if a timer or socket is left open, this does not finish.
+      const out = await run(process.execPath, ['--input-type=module', '-e', script], {
+        timeout: 60_000,
+      });
+      expect(out.stdout.trim()).toBe('closed');
+    },
+    90_000,
+  );
 });
