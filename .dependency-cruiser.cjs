@@ -11,6 +11,8 @@ const adapters = [
   'scheduler',
   'builder',
   'gateway',
+  // The runner hub imports contract and engine, plus protocol/* (allowed to every package): no other package.
+  'runner-hub',
 ];
 const deepAdapters = ['orchestrator-mcp', 'memory', 'testing'];
 // Everything internal a package may not import, by zone (ADR-0037). protocol/ is allowed to every package.

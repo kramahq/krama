@@ -1,0 +1,32 @@
+{
+  "name": "@kramahq/runner-hub",
+  "version": "0.0.0",
+  "description": "The control plane's end of the runner link: the registry of connected runners and the agent runtime that starts agents on them (ADR-0035).",
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@kramahq/contract": "workspace:*",
+    "@kramahq/engine": "workspace:*",
+    "@kramahq/runner-link": "workspace:*",
+    "@kramahq/runner-protocol": "workspace:*"
+  }
+}
