@@ -1,4 +1,5 @@
 import type { DelegationMode } from '@kramahq/contract';
+import { ATTACHMENT_TOOL_NAMES } from './attachments.js';
 
 /**
  * The one guide every agent Krama starts receives: how to work with Krama and which of Krama's tools it has. It is the only
@@ -7,7 +8,7 @@ import type { DelegationMode } from '@kramahq/contract';
  */
 
 /** Bump when the guide changes in a way an agent should notice. It appears in the header. */
-export const GUIDE_VERSION = '1';
+export const GUIDE_VERSION = '2';
 
 /** What the guide needs to know about one agent. Nothing run-specific (no ids, no times) so the text stays cacheable. */
 export interface GuideContext {
@@ -23,6 +24,8 @@ export interface GuideContext {
   sharedWorkspace: boolean;
   /** This agent's permission prompts go to its caller or a person. */
   asksPeople: boolean;
+  /** The run has files a person attached. */
+  attachments?: boolean;
 }
 
 export interface GuideSection {
@@ -71,9 +74,15 @@ function listed(c: { tools: readonly string[] }): readonly { name: string; descr
 }
 
 /** The Krama tools an agent is given when it gets Krama's MCP server, by delegation mode. */
-export const kramaToolNames = (delegation: DelegationMode): string[] =>
+export const kramaToolNames = (
+  delegation: DelegationMode,
+  o: { attachments?: boolean } = {},
+): string[] =>
   TOOLS.map((t) => t.name).filter(
-    (n) => !(delegation === 'native' && KRAMA_MODE_ONLY_TOOLS.has(n)),
+    (n) =>
+      !(delegation === 'native' && KRAMA_MODE_ONLY_TOOLS.has(n)) &&
+      // The file tools are only worth the words in a run that has files.
+      (o.attachments || !ATTACHMENT_TOOL_NAMES.includes(n)),
   );
 
 const RUNNING_STEPS: Record<DelegationMode, string> = {
@@ -115,6 +124,12 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     title: 'Workspace',
     body: 'Files are shared with your teammates in this run. Write results to files and give their paths instead of pasting them. Do not touch `.a2a` or other agents’ private folders. Leave nothing secret in files.',
     when: (c) => c.sharedWorkspace,
+  },
+  {
+    id: 'attachments',
+    title: 'Attached files',
+    body: 'The person attached files. Copies on disk are under `inputs/` (listed in `inputs/manifest.json`): read-only, so never edit or delete them, and write your outputs elsewhere. If a file is not on disk, read it with `attachment_read` (`attachments_list` names them); `attachment_url` is only for large or binary files.',
+    when: (c) => c.attachments === true,
   },
   {
     id: 'handing-back',
@@ -240,8 +255,9 @@ export function guideAsSkill(ctx: GuideContext): {
 export const orchestratorContext = (
   delegation: DelegationMode,
   mode?: 'autopilot' | 'review',
+  attachments = false,
 ): GuideContext => {
-  const tools = kramaToolNames(delegation);
+  const tools = kramaToolNames(delegation, { attachments });
   return {
     role: 'orchestrator',
     delegation,
@@ -252,5 +268,6 @@ export const orchestratorContext = (
     ...(mode ? { mode } : {}),
     sharedWorkspace: true,
     asksPeople: true,
+    ...(attachments ? { attachments } : {}),
   };
 };

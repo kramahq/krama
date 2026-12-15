@@ -40,6 +40,7 @@ export async function system(
   agentFiles?: (pack: Pack, agentId: string) => { config: Record<string, unknown> } | undefined,
   definitionConfig?: AgentDirectory['definitionConfig'],
   runnerOptions: Partial<RunnerOptions> = {},
+  mcpOptions: Partial<ConstructorParameters<typeof OrchestratorMcp>[0]> = {},
 ): Promise<System> {
   const base = shared ?? createFakePorts(packs);
   const p: FakePorts = shared ? { ...base, agents: new FakeAgentRuntime() } : base;
@@ -58,7 +59,13 @@ export async function system(
     ...(definitionConfig ? { definitionConfig } : {}),
   };
   const errors: unknown[] = [];
-  const mcp = new OrchestratorMcp({ engine, ports: p, directory, onError: (e) => errors.push(e) });
+  const mcp = new OrchestratorMcp({
+    engine,
+    ports: p,
+    directory,
+    onError: (e) => errors.push(e),
+    ...mcpOptions,
+  });
   const url = await mcp.listen();
   const collector = withCollector
     ? new AgentEventCollector({ engine, ports: p, onError: (e) => errors.push(e) })

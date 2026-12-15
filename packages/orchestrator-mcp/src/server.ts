@@ -3,6 +3,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Run } from '@kramahq/contract';
 import type { AgentRef, Engine, Ports, ResolvedRole, SpawnSpec } from '@kramahq/engine';
+import {
+  ATTACHMENT_TOOL_NAMES,
+  ToolContent,
+  type AttachmentSettings,
+  type DownloadUrl,
+} from './attachments.js';
 import { toToolError } from './errors.js';
 import {
   KRAMA_MODE_ONLY_TOOLS,
@@ -12,13 +18,17 @@ import {
   type ToolCtx,
 } from './tools.js';
 import { ensureInstance, ensureWorker, stopInstance, type Instance } from './workers.js';
-import { TokenRegistry, type Scope } from './tokens.js';
+import { TokenRegistry, mcpEntryFor, type Scope } from './tokens.js';
 
 export interface OrchestratorMcpOptions {
   engine: Engine;
   ports: Ports;
   directory: AgentDirectory;
   tokens?: TokenRegistry;
+  /** How a run's attached files reach agents, and where its workspace is. Default: copied into the workspace, which is unknown, so not copied. */
+  attachments?: AttachmentSettings;
+  /** Makes a one-use download link for an artifact on this deployment's API. Without it `attachment_url` needs a store that can presign. */
+  downloadUrl?: DownloadUrl;
   /** Log sink for unexpected failures (never receives tokens). */
   onError?: (e: unknown, tool: string) => void;
 }
@@ -32,6 +42,9 @@ const MAX_BODY = 1024 * 1024;
  */
 export class OrchestratorMcp {
   readonly tokens: TokenRegistry;
+  readonly attachments: AttachmentSettings;
+  /** Where agents reach this endpoint, once it listens (add `/mcp`). */
+  baseUrl: string | undefined;
   private readonly state: SharedState = {
     inflight: new Map(),
     agents: new Map(),
@@ -42,6 +55,25 @@ export class OrchestratorMcp {
 
   constructor(private readonly o: OrchestratorMcpOptions) {
     this.tokens = o.tokens ?? new TokenRegistry();
+    this.attachments = o.attachments ?? { delivery: 'workspace' };
+  }
+
+  /**
+   * What a worker agent of a run with attached files needs to reach Krama's file tools: an MCP entry with a token that
+   * opens only those tools. Nothing for a run without attachments, or before the endpoint has an address.
+   */
+  workerAccess(
+    run: Run,
+    backend: string,
+  ): { mcp: Record<string, unknown>; env: Record<string, string> } | undefined {
+    if (!this.baseUrl || (run.input.attachments ?? []).length === 0) return undefined;
+    const token = this.tokens.issue(
+      run.id,
+      undefined,
+      run.orchestrator.delegation ?? 'krama',
+      'worker',
+    );
+    return mcpEntryFor(this.baseUrl, token, undefined, backend);
   }
 
   /** An MCP server whose tools act as `scope`'s run. Exposed for in-process use and tests. */
@@ -53,6 +85,9 @@ export class OrchestratorMcp {
       ports: this.o.ports,
       directory: this.o.directory,
       state: this.state,
+      attachments: this.attachments,
+      downloadUrl: this.o.downloadUrl,
+      workerAccess: (r, b) => this.workerAccess(r, b),
     };
     // The SDK types handlers per input shape; our tools are heterogeneous, so register through a loose signature.
     const register = server.registerTool.bind(server) as unknown as (
@@ -62,12 +97,16 @@ export class OrchestratorMcp {
     ) => void;
     for (const t of TOOLS) {
       if (scope.delegation === 'native' && KRAMA_MODE_ONLY_TOOLS.has(t.name)) continue;
+      if (scope.role === 'worker' && !ATTACHMENT_TOOL_NAMES.includes(t.name)) continue;
       register(
         t.name,
         { title: t.title, description: t.description, inputSchema: t.input },
         async (args: unknown) => {
           const transcript = this.o.ports.transcript;
-          const actor = { type: 'orchestrator' as const, id: 'orchestrator' };
+          const actor = {
+            type: 'orchestrator' as const,
+            id: scope.role === 'worker' ? 'worker' : 'orchestrator',
+          };
           const started = Date.now();
           // The call is on record before it runs, and its outcome before the orchestrator hears of it.
           await transcript?.record({
@@ -84,8 +123,16 @@ export class OrchestratorMcp {
               actor,
               kind: 'tool.result',
               source: 'mcp',
-              payload: { tool: t.name, ok: true, result, durationMs: Date.now() - started },
+              // Image bytes stay out of the record: it keeps what the result says about them.
+              payload: {
+                tool: t.name,
+                ok: true,
+                result: result instanceof ToolContent ? result.summary : result,
+                durationMs: Date.now() - started,
+              },
             });
+            if (result instanceof ToolContent)
+              return { content: result.content, structuredContent: result.summary };
             return {
               content: [{ type: 'text' as const, text: JSON.stringify(result) }],
               structuredContent: result as Record<string, unknown>,
@@ -115,7 +162,13 @@ export class OrchestratorMcp {
   /** Starts (or finds) the worker for a role and records it against the run, so `releaseRun` stops it with the run. */
   ensureWorker(run: Run, resolved: ResolvedRole): Promise<AgentRef> {
     return ensureWorker(
-      { ports: this.o.ports, directory: this.o.directory, state: this.state },
+      {
+        ports: this.o.ports,
+        directory: this.o.directory,
+        state: this.state,
+        workerAccess: (r, b) => this.workerAccess(r, b),
+        attachments: this.attachments,
+      },
       run,
       resolved,
     );
@@ -162,7 +215,8 @@ export class OrchestratorMcp {
     this.http = createServer((req, res) => void this.handle(req, res));
     await new Promise<void>((resolve) => this.http!.listen(port, host, resolve));
     const addr = this.http.address() as { port: number };
-    return `http://${host}:${addr.port}`;
+    this.baseUrl = `http://${host}:${addr.port}`;
+    return this.baseUrl;
   }
 
   async close(): Promise<void> {

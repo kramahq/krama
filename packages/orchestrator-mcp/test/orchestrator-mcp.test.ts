@@ -95,6 +95,9 @@ describe('an MCP client drives a whole run', () => {
     const r = await make();
     const names = (await r.client.listTools()).tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      'attachment_read',
+      'attachment_url',
+      'attachments_list',
       'delegate_to_agent',
       'get_artifact',
       'get_budget',
@@ -159,7 +162,7 @@ describe('an MCP client drives a whole run', () => {
     expect(d1.artifacts).toHaveLength(1);
     expect(r.p.agents.spawned[0]).toMatchObject({
       workspace: { mode: 'shared', key: r.runId },
-      systemPrompt: expect.stringMatching(/^You write\.\n\n# Krama guide v1\n/),
+      systemPrompt: expect.stringMatching(/^You write\.\n\n# Krama guide v2\n/),
     });
 
     const advanced = (

@@ -38,7 +38,7 @@ describe('the Krama guide', () => {
       expect(g.startsWith(`# Krama guide v${GUIDE_VERSION}\n`)).toBe(true);
       expect(g.split(GUIDE_HEADER)).toHaveLength(2);
     }
-    expect(GUIDE_VERSION).toBe('1');
+    expect(GUIDE_VERSION).toBe('2');
   });
 
   it('tells every agent what Krama is and who enforces the limits', () => {
@@ -215,6 +215,7 @@ describe('the Krama guide', () => {
       worker({ callees: [{ id: 'a', role: 'x' }], tools: ['get_run'] }),
       orch('krama'),
       orch('native'),
+      worker({ attachments: true }),
     ];
     for (const s of GUIDE_SECTIONS)
       expect(
