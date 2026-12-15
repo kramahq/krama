@@ -1,11 +1,6 @@
 import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot } from '@kramahq/artifacts-fs';
-import {
-  BackendRegistry,
-  ProcessAgentRuntime,
-  validateOptions,
-  type RuntimeOptions,
-} from '@kramahq/agent-runtime';
+import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
 import { A2AGateway } from '@kramahq/gateway';
 import { Git, OrgSources, type Sources, type SourceEvent } from '@kramahq/git';
 import {
@@ -56,7 +51,8 @@ import { TicketStore } from './api/tickets.js';
 import { localPrincipal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
-import { EngineAgentRuntime, runtimeEvents } from './agents/runtime-adapter.js';
+import { createAgentRunners, type AgentRunners } from './agents/runners.js';
+import type { RemoteAgentRuntime } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
 import { migrateLocalStorage, orgStorePath } from './storage.js';
@@ -160,8 +156,13 @@ export interface Krama {
   /** Where agents Krama does not call itself report their activity and usage (`POST /agent-events`). */
   collector: AgentEventCollector;
   runner: OrchestratorRunner;
-  /** The agents this server started, through the agent runtime (in this process). */
-  runtime: EngineAgentRuntime;
+  /**
+   * The agents this server started. Every one goes through a runner by the runner protocol (ADR-0035): in a local
+   * install the in-process runner, over the in-memory link.
+   */
+  runtime: RemoteAgentRuntime;
+  /** The runner hub and this server's in-process runner. */
+  runners: AgentRunners;
   /** The built-in organisation's packs: those shipped with this build, those named at start-up and those installed from git. */
   packs: PackManager;
   /** The packs of one organisation: the shipped ones (shared, read-only) and those it installed from git. */
@@ -247,17 +248,23 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.onError ? { onError: (e, where) => o.onError!(e, where) } : {}),
   });
   const transcript = transcripts.forOrg(ORG_LOCAL);
-  const runtime = new EngineAgentRuntime(
-    new ProcessAgentRuntime({
-      catalog: backends,
-      events: runtimeEvents(db.events.forOrg(ORG_LOCAL)),
+  // The control plane's endpoints agents call through their stand-ins; known once they listen (below).
+  const listening: { mcp?: string; events?: string } = {};
+  const runners = createAgentRunners({
+    orgId: ORG_LOCAL,
+    backends,
+    runtime: {
       ids,
       clock,
       secrets,
       dataDir: join(o.home, 'agents-data'),
       ...(o.resolveCommand ? { resolveCommand: o.resolveCommand } : {}),
-    }),
-  );
+    },
+    endpoints: () => listening,
+    events: (e) => db.events.forOrg(ORG_LOCAL).append(e),
+    ...(o.onError ? { onError: o.onError } : {}),
+  });
+  const runtime = runners.runtime;
   /** Records what the server itself did (an install, an update) on an organisation's control chain. */
   const controlFor =
     (orgId: OrgId) =>
@@ -435,9 +442,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ledger: ledgers,
     auditBlobs,
     transcript: transcripts,
-    // The orchestrator, the MCP endpoint and the collector act in the built-in organisation until the runner hub
-    // (M13.2d) makes them per organisation, so what the gateway sees of a run is recorded there.
-    gateway: new A2AGateway({ tap: createGatewayTap(() => transcripts.forOrg(ORG_LOCAL)) }),
+    // The orchestrator, the MCP endpoint and the collector act in the built-in organisation until runs are placed per
+    // organisation, so what the gateway sees of a run is recorded there.
+    gateway: new A2AGateway({
+      tap: createGatewayTap(() => transcripts.forOrg(ORG_LOCAL)),
+      transportFor: runners.transportFor,
+    }),
     backends,
     agents: runtime,
     // Time triggers are worked out by the scheduler package; the engine owns no calendar maths.
@@ -511,6 +521,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.onError ? { onError: (e, tool) => o.onError!(e, `mcp:${tool}`) } : {}),
   });
   const mcpBaseUrl = await mcp.listen();
+  listening.mcp = mcpBaseUrl;
   const collector = new AgentEventCollector({
     engine,
     ports,
@@ -518,6 +529,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.onError ? { onError: (e) => o.onError!(e, 'collector') } : {}),
   });
   await collector.listen();
+  listening.events = collector.url;
   const runner = new OrchestratorRunner({
     engine,
     ports,
@@ -530,7 +542,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   });
   link.runner = runner;
   ports.executor = runner; // the runner is told whenever a decision settles
-  await runtime.start();
+  await runners.start();
   // Runs the last process was driving have nobody driving them now: mark them, settle their orphaned steps and (in `auto`)
   // restart their orchestrators; runs asleep are watched, so their wake-up (and the note in it) reaches an orchestrator. This
   // must come before the ticker: a wake-up job that is already due would otherwise run against a run nobody is watching.
@@ -571,6 +583,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     collector,
     runner,
     runtime,
+    runners,
     ticker,
     startRun,
     packs: packManager,
@@ -602,7 +615,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       await runner.shutdown();
       await mcp.close();
       await collector.close();
-      await runtime.shutdown();
+      await runners.close();
       await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
       await db.close();
       await auditDb?.close();
