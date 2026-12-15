@@ -63,6 +63,7 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     recovery: config.recovery,
     attachments: config.attachments,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
+    ...(config.devRunnerConnect ? { preferClientRunner: true } : {}),
     ...(config.identityKey ? { identityKey: config.identityKey } : {}),
   });
   let app: FastifyInstance | undefined;

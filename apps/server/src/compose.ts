@@ -119,6 +119,11 @@ export interface KramaOptions {
   /** The address agents use to reach this server's API, when it is not the one it listens on. */
   publicUrl?: string;
   /**
+   * Development (until placement is decided per agent, M13.5a): start agents on a connected runner of a user's machine
+   * (kind `client`) in preference to the in-process runner. When none is connected the in-process runner is used.
+   */
+  preferClientRunner?: boolean;
+  /**
    * The key that encrypts identity secrets in the database (`KRAMA_IDENTITY_KEY`). Absent: `<home>/identity.key`, made on
    * first start. Replicas sharing a database must share it.
    */
@@ -267,6 +272,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       ...(o.resolveCommand ? { resolveCommand: o.resolveCommand } : {}),
     },
     endpoints: () => ({ ...listening, artifacts: downloads.baseUrl }),
+    ...(o.preferClientRunner ? { preferClientRunner: true } : {}),
     events: (e) => db.events.forOrg(ORG_LOCAL).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
     secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),

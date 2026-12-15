@@ -35,6 +35,7 @@ import { agentPoolHandlers } from './agent-pool.js';
 import { transcriptHandlers } from './transcript.js';
 import { catalogHandlers } from './catalog.js';
 import { ApiProblem, toProblem, validationProblem } from './problems.js';
+import { registerRunnerConnect, type RunnerConnectLimits } from './runner-connect.js';
 import { identityHandlers, registerSignIn } from './identity.js';
 import { IdentityService } from '../identity/service.js';
 import { syncIdentityFile } from '../identity/storage.js';
@@ -66,6 +67,8 @@ export interface ApiOptions {
    * file's connections written into it at start.
    */
   identity?: IdentityService;
+  /** Limits of the development runner endpoint (`--dev-runner-connect`); tests make them small. */
+  runnerConnect?: Partial<RunnerConnectLimits>;
 }
 
 /** The sign-in steps a browser follows; they answer with redirects and are registered on their own. */
@@ -295,6 +298,19 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const upload = ROUTES.find((r) => r.operationId === 'uploadArtifact')!;
   await registerUpload(app, { ctx: () => ctx, authorize, perm: upload.perm });
   registerSignIn(app, identity);
+  // Development only until runners have identities (ADR-0038): without the flag the route does not exist.
+  if (config.devRunnerConnect)
+    await registerRunnerConnect(app, {
+      hub: krama.runners.hub,
+      ...(o.runnerConnect ? { limits: o.runnerConnect } : {}),
+      // The bearer token alone, never a sign-in cookie, and an admin of the organisation it acts in.
+      authorize: async (req) => {
+        const principal = auth.authenticate(req.headers.authorization);
+        if (!principal) throw unauthenticated();
+        const { orgId } = await authorize(req, 'admin', principal);
+        return { orgId };
+      },
+    });
 
   // Agents are handed download links built from the address the server really listens on, unless told otherwise.
   app.addHook('onListen', async () => {

@@ -33,3 +33,9 @@ export {
 } from './context.js';
 export { WEBHOOK_BODY_LIMIT, WEBHOOK_SEEN_MS, WEBHOOK_TOLERANCE_MS } from './triggers.js';
 export { accessLines, hasUi, resolveUnder, UI_CSP, type AccessInput } from './ui.js';
+export {
+  DEFAULT_RUNNER_CONNECT_LIMITS,
+  RUNNER_CONNECT_PATH,
+  RUNNER_ID_HEADER,
+  type RunnerConnectLimits,
+} from './runner-connect.js';
