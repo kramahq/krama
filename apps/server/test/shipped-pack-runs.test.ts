@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { BackendRegistry, validateOptions } from '@kramahq/agents';
+import { BackendRegistry, validateOptions } from '@kramahq/agent-runtime';
 import type { Pack } from '@kramahq/contract';
 import { createEngine } from '@kramahq/engine';
 import { createFakePorts, type FakePorts } from '@kramahq/engine/testing';

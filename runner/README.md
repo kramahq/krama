@@ -8,7 +8,9 @@ The runner side of Krama (ADR-0037). It will hold:
 - the launcher, and
 - the install scripts.
 
-Nothing lives here yet. Task M13.2c moves `packages/agents` and later tasks add the rest.
+Today it holds:
+
+- `agent-runtime` (`@kramahq/agent-runtime`): starts and supervises wrapper agents on one machine (process manager, ports, ledger and orphan reaping, process-tree stop, workspaces, config builder, backend descriptors, doctor checks). It has its own types; `apps/server` adapts it to the engine's `AgentRuntime` port.
 
 ## Dependency rule
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BackendRegistry } from '@kramahq/agents';
+import { BackendRegistry } from '@kramahq/agent-runtime';
 import { API_BASE_PATH, type Artifact, type Run } from '@kramahq/contract';
 import { createClient } from '@kramahq/sdk';
 import type { FastifyInstance } from 'fastify';

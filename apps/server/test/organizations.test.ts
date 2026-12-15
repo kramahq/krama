@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BackendRegistry } from '@kramahq/agents';
+import { BackendRegistry } from '@kramahq/agent-runtime';
 import { API_BASE_PATH, ORG_LOCAL, me, type Principal } from '@kramahq/contract';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

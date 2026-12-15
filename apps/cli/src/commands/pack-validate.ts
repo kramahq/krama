@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { BackendRegistry, validateOptions } from '@kramahq/agents';
+import { BackendRegistry, validateOptions } from '@kramahq/agent-runtime';
 import { Git, Sources } from '@kramahq/git';
 import { loadPackDir, PACK_FILE, type PackLoadEnv } from '@kramahq/pack';
 

@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { BackendRegistry, validateOptions } from '@kramahq/agents';
+import { BackendRegistry, validateOptions } from '@kramahq/agent-runtime';
 import { Git, Sources } from '@kramahq/git';
 import { loadPackDir, type PackLoadEnv } from '@kramahq/pack';
 import { createKrama } from '../src/index.js';

@@ -3,11 +3,12 @@
   "references": [
     { "path": "protocol/runner-protocol" },
     { "path": "protocol/runner-link" },
+    { "path": "runner/agent-runtime" },
     { "path": "packages/contract" },
     { "path": "packages/engine" },
     { "path": "packages/store" },
     { "path": "packages/artifacts-fs" },
-    { "path": "packages/agents" },
+    { "path": "packages/gateway" },
     { "path": "packages/orchestrator-mcp" },
     { "path": "packages/pack" },
     { "path": "packages/skills" },

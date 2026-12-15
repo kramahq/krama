@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
-import { BackendRegistry, validateOptions } from '@kramahq/agents';
+import { BackendRegistry, validateOptions } from '@kramahq/agent-runtime';
 import { agentPreview, agentDefinition, type AgentPreview } from '@kramahq/contract';
 import { Sources } from '@kramahq/git';
 import { afterAll, describe, expect, it } from 'vitest';
