@@ -2,6 +2,7 @@
 export * from './errors.js';
 export * from './upstream.js';
 export * from './publish.js';
+export * from './secrets.js';
 export * from './spool.js';
 export * from './policy.js';
 export * from './stand-in-refs.js';

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { relative, sep } from 'node:path';
-import type { RuntimeDefinition, RuntimeSpawnSpec } from '@kramahq/agent-runtime';
+import type { RuntimeDefinition, RuntimeSpawnSpec, SecretSource } from '@kramahq/agent-runtime';
 import {
   ControlFailure,
   LinkClosedError,
@@ -21,7 +21,9 @@ import {
   type SpawnParams,
 } from '@kramahq/runner-protocol';
 import { RunnerError } from './errors.js';
+import { publishAsIs } from './publish.js';
 import { RunnerCore, type RunnerAgent, type RunnerCoreOptions } from './runner-core.js';
+import { BrokeredSecrets, SecretMask, maskingPublish } from './secrets.js';
 import {
   UpstreamUnavailableError,
   type AgentStatusEvent,
@@ -135,6 +137,8 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
 
 interface Placed {
   digest: string;
+  /** The references its spawn named, asked of the broker again when it restarts (hosted runners). */
+  secretRefs: string[];
   restarts: number;
   /** The port it last listened on, asked for again when the same instance is started afresh. */
   port?: number;
@@ -154,11 +158,31 @@ export class LinkedRunner {
   private readonly upstream: LinkUpstream;
   private readonly placed = new Map<string, Placed>();
   private readonly overlayAllow: string[];
+  private readonly brokered = new BrokeredSecrets();
+  private readonly hosted: boolean;
+  /** Every secret value this runner has held. They are masked in whatever leaves it. */
+  readonly mask = new SecretMask();
 
   constructor(o: LinkedRunnerOptions) {
     this.overlayAllow = narrowOverlayAllow(o.overlayAllow ?? OVERLAY_ALLOW_ALL);
+    this.hosted = o.runner.kind === 'hosted';
     this.upstream = new LinkUpstream((e) => this.describeEvent(e));
-    this.core = new RunnerCore({ ...o, upstream: this.upstream });
+    // A hosted runner gets values from the control plane's broker, for one spawn at a time; any other runner resolves
+    // the references itself, where it runs, and is never sent a value.
+    const local = o.runtime.secrets;
+    const secrets: SecretSource = {
+      resolve: async (ref) => {
+        const v = this.hosted ? this.brokered.get(ref) : await local.resolve(ref);
+        this.mask.add(v);
+        return v;
+      },
+    };
+    this.core = new RunnerCore({
+      ...o,
+      runtime: { ...o.runtime, secrets },
+      publish: maskingPublish(this.mask, o.publish ?? publishAsIs),
+      upstream: this.upstream,
+    });
     this.link = new RunnerLink({
       connect: o.connect,
       runner: o.runner,
@@ -203,7 +227,17 @@ export class LinkedRunner {
         case 'agent.restart': {
           const { agentInstanceId } = params as { agentInstanceId: string };
           const p = this.placed.get(agentInstanceId);
-          const agent = await this.core.restart(agentInstanceId);
+          const release = await this.holdSecrets(
+            p?.secretRefs ?? [],
+            this.core.list().find((a) => a.id === agentInstanceId)?.runId,
+            agentInstanceId,
+          );
+          let agent;
+          try {
+            agent = await this.core.restart(agentInstanceId);
+          } finally {
+            release();
+          }
           if (p) p.restarts++;
           return { agent: this.toProtocol(agent) };
         }
@@ -292,18 +326,45 @@ export class LinkedRunner {
       ...(Object.keys(overrides).length ? { overrides } : {}),
       ...(Object.keys(p.env).length ? { env: p.env } : {}),
     };
-    const agent = await this.core.spawn({
-      runId: p.runId,
-      spec,
-      endpoints: p.endpoints,
-      peers: p.peers.map((x) => x.agentInstanceId),
-    });
+    const secretRefs = [...new Set(Object.values(secrets))];
+    const release = await this.holdSecrets(secretRefs, p.runId, p.agentInstanceId);
+    let agent;
+    try {
+      agent = await this.core.spawn({
+        runId: p.runId,
+        spec,
+        endpoints: p.endpoints,
+        peers: p.peers.map((x) => x.agentInstanceId),
+      });
+    } finally {
+      release();
+    }
     this.placed.set(p.agentInstanceId, {
       digest: p.bundle.digest,
+      secretRefs,
       restarts: existing?.restarts ?? 0,
       ...(agent.port ? { port: agent.port } : {}),
     });
     return { agent: this.toProtocol(agent), alreadyRunning: false };
+  }
+
+  /**
+   * A hosted runner asks the control plane for the values this one agent's spawn named (`secret.request`), holds them
+   * while the process starts, and forgets them. Any other runner holds nothing: it resolves references locally.
+   */
+  private async holdSecrets(
+    refs: string[],
+    runId: string | undefined,
+    agentInstanceId: string,
+  ): Promise<() => void> {
+    if (!this.hosted || !refs.length || !runId) return () => undefined;
+    const r = await this.link.request('secret.request', {
+      runId: runId as never,
+      agentInstanceId: agentInstanceId as never,
+      refs,
+    });
+    for (const s of r.secrets) this.mask.add(s.secretValue);
+    return this.brokered.hold(Object.fromEntries(r.secrets.map((s) => [s.ref, s.secretValue])));
   }
 
   /** Reads a bundle by digest, in ranges, and checks the digest of the whole before using any of it. */
