@@ -147,6 +147,20 @@ describe('calls from agents: the hub serves only the agents it started on that r
       connected: true,
     });
   });
+
+  it('closes a revoked runner at once, without a way back, and leaves the others', async () => {
+    const { hub } = await setup();
+    const a = await runner(hub, 'rnr_a2');
+    expect(hub.revoke('rnr_a2')).toBe(true);
+    // The runner is told it was revoked: it stops trying, and the hub no longer lists it.
+    for (let i = 0; i < 50 && a.state !== 'stopped'; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    expect(a.state).toBe('stopped');
+    expect(hub.runner('rnr_a2')).toBeUndefined();
+    expect(() => hub.sessionOf('rnr_a2')).toThrow(/not connected/);
+    expect(hub.runner('rnr_b')?.connected).toBe(true);
+    expect(hub.revoke('rnr_a2')).toBe(false); // nothing left to end: not an error
+  });
 });
 
 describe('a SpawnSpec as the protocol spawn', () => {
