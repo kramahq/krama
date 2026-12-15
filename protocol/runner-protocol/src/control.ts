@@ -240,7 +240,11 @@ export const SERVER_METHODS = {
   },
   'workspace.read': {
     params: workspaceTarget.extend({ path: workspacePath.min(1), ...rangeParams }),
-    result: byteRangeResult.extend({ mediaType: z.string().max(255).optional() }),
+    result: byteRangeResult.extend({
+      mediaType: z.string().max(255).optional(),
+      /** When the file last changed. The control plane builds a validator (`ETag`) from it and the size. */
+      modifiedAt: iso.optional(),
+    }),
   },
   'workspace.gitStatus': {
     params: workspaceTarget,

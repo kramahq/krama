@@ -11,6 +11,7 @@ const EXTRA_CODES = {
   not_implemented: 501,
   bad_request: 400,
   payload_too_large: 413,
+  unavailable: 503,
   precondition_required: 428,
   internal: 500,
 } as const;
@@ -32,6 +33,7 @@ const TITLES: Record<string, string> = {
   not_implemented: 'Not implemented',
   bad_request: 'Bad request',
   payload_too_large: 'Payload too large',
+  unavailable: 'Temporarily unavailable',
   internal: 'Internal error',
 };
 

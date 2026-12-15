@@ -178,7 +178,11 @@ export interface Krama {
   backends: BackendRegistry;
   /** The agent definitions this server was started with (from its packs and local files). */
   definitions: readonly DefinitionBundle[];
-  /** Where agent workspaces live: `runs/<runId>/shared` and `runs/<runId>/agents/<agentId>` under it. */
+  /**
+   * Where the in-process runner keeps agent workspaces: `runs/<runId>/shared` and `runs/<runId>/agents/<agentId>` under
+   * it. The server does not browse them (that is `ports.workspaces`, answered by the runner); it writes attachments
+   * into a run's shared directory here and tests look at it.
+   */
   workspaceRoot: string;
   /** What the server settled on for attachments, after defaults and what the artifact store can do. */
   attachments: {
@@ -250,6 +254,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const transcript = transcripts.forOrg(ORG_LOCAL);
   // The control plane's endpoints agents call through their stand-ins; known once they listen (below).
   const listening: { mcp?: string; events?: string } = {};
+  // Agents fetch an attached file by a one-use link on this server; through a runner that call goes via its stand-in.
+  const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
   const runners = createAgentRunners({
     orgId: ORG_LOCAL,
     backends,
@@ -260,7 +266,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       dataDir: join(o.home, 'agents-data'),
       ...(o.resolveCommand ? { resolveCommand: o.resolveCommand } : {}),
     },
-    endpoints: () => listening,
+    endpoints: () => ({ ...listening, artifacts: downloads.baseUrl }),
     events: (e) => db.events.forOrg(ORG_LOCAL).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
     secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),
@@ -453,6 +459,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     }),
     backends,
     agents: runtime,
+    workspaces: runners.workspaces,
     // Time triggers are worked out by the scheduler package; the engine owns no calendar maths.
     fireTimes: { next: nextFireAt, validate: validateTrigger },
   };
@@ -491,7 +498,6 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     o.attachments?.delivery ??
     (typeof ports.artifacts.urlFor === 'function' ? 'reference' : 'workspace');
   const workspaceRoot = join(o.home, 'agents-data', 'workspaces');
-  const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
   const AGENT = localPrincipal('agent', 'Run agent', ['viewer']);
 
   const byId = new Map(o.definitions.map((b) => [b.definition.id, b]));

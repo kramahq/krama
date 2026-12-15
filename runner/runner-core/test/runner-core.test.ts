@@ -167,6 +167,59 @@ describe('runner core', () => {
     expect(JSON.parse(new TextDecoder().decode(call.body))).toMatchObject({ method: 'tools/call' });
   });
 
+  it("reads an artifact by reference through the agent's stand-in, as a read that may be repeated, and only if granted", async () => {
+    const bytes = new TextEncoder().encode('artifact bytes');
+    const seen: EndpointRequest[] = [];
+    const { core } = rig({
+      upstream: new InProcessUpstream({
+        endpoints: {
+          artifacts: async (r) => {
+            seen.push(r);
+            return {
+              status: 200,
+              headers: [['content-type', 'text/plain']],
+              body: (async function* () {
+                yield bytes;
+              })(),
+            };
+          },
+        },
+      }),
+    });
+    const granted = await core.spawn({
+      runId: 'run_1',
+      spec: spec({ overrides: {} }),
+      endpoints: ['artifacts'],
+    });
+    const url = `${granted.standIn}/api/v1/artifacts/art_1/content?ticket=tk_once`;
+    const res = await fetch(url);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('artifact bytes');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      endpoint: 'artifacts',
+      method: 'GET',
+      path: '/api/v1/artifacts/art_1/content?ticket=tk_once',
+      replay: 'idempotent',
+      binding: { runId: 'run_1', agentInstanceId: granted.id },
+    });
+    // Anything else of the control plane's API, and anything but a read, is not served.
+    expect((await fetch(`${granted.standIn}/api/v1/runs`)).status).toBe(404);
+    expect((await fetch(url, { method: 'POST', body: '{}' })).status).toBeGreaterThanOrEqual(400);
+    expect(seen).toHaveLength(1);
+
+    // An agent started without the endpoint has no way to it.
+    const other = await core.spawn({
+      runId: 'run_1',
+      spec: spec({ instanceId: 'agt_other' }),
+      endpoints: ['events', 'mcp'],
+    });
+    expect((await fetch(`${other.standIn}/api/v1/artifacts/art_1/content?ticket=t`)).status).toBe(
+      404,
+    );
+    expect(seen).toHaveLength(1);
+  });
+
   it('keeps events in the spool while the control plane is away and sends them in order when it is back', async () => {
     const { core, upstream, received } = rig();
     const agent = await core.spawn({ runId: 'run_1', spec: spec(), endpoints: ['events', 'mcp'] });

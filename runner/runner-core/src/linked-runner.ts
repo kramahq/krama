@@ -22,6 +22,8 @@ import {
 } from '@kramahq/runner-protocol';
 import { RunnerError } from './errors.js';
 import { publishAsIs } from './publish.js';
+import { LeaseKeeper } from './leases.js';
+import { WorkspaceFiles } from './workspaces.js';
 import { RunnerCore, type RunnerAgent, type RunnerCoreOptions } from './runner-core.js';
 import { BrokeredSecrets, SecretMask, maskingPublish } from './secrets.js';
 import {
@@ -133,6 +135,8 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
   overlayAllow?: readonly string[];
   /** Waits between attempts to connect. */
   backoff?: RunnerLinkOptions['backoff'];
+  /** A run's lease was renewed, lapsed or released by the control plane. */
+  onLease?: (e: { runId: string; state: 'renewed' | 'lapsed' | 'released' }) => void;
 }
 
 interface Placed {
@@ -162,6 +166,8 @@ export class LinkedRunner {
   private readonly hosted: boolean;
   /** Every secret value this runner has held. They are masked in whatever leaves it. */
   readonly mask = new SecretMask();
+  private readonly leases: LeaseKeeper;
+  private readonly files: WorkspaceFiles;
 
   constructor(o: LinkedRunnerOptions) {
     this.overlayAllow = narrowOverlayAllow(o.overlayAllow ?? OVERLAY_ALLOW_ALL);
@@ -183,6 +189,26 @@ export class LinkedRunner {
       publish: maskingPublish(this.mask, o.publish ?? publishAsIs),
       upstream: this.upstream,
     });
+    this.files = new WorkspaceFiles({
+      root: this.core.runtime.workspaceRoot,
+      agentsOf: (runId) =>
+        this.core
+          .list({})
+          .filter((a) => a.runId === runId)
+          .map((a) => ({ id: a.id, workspacePath: a.workspace?.path })),
+    });
+    this.leases = new LeaseKeeper({
+      ...(o.clock ? { clock: o.clock } : {}),
+      renew: async (runIds, deadlineMs) =>
+        (await this.link.request('lease.renew', { runIds: runIds as never }, { deadlineMs }))
+          .leases,
+      release: async (runId) => {
+        for (const id of await this.core.releaseRun(runId)) this.placed.delete(id);
+      },
+      hasAgents: (runId) => this.core.list().some((a) => a.runId === runId),
+      ...(o.onLease ? { onChange: o.onLease } : {}),
+      ...(o.onError ? { onError: o.onError } : {}),
+    });
     this.link = new RunnerLink({
       connect: o.connect,
       runner: o.runner,
@@ -195,6 +221,10 @@ export class LinkedRunner {
       },
     });
     this.upstream.attach(this.link);
+    // After a drop, or a long sleep, the control plane is asked at once whether the runs are still this runner's.
+    this.link.on('state', (st) => {
+      if (st === 'connected') void this.leases.renewNow();
+    });
   }
 
   /** Reaps agents a previous runner left behind, then connects. Resolves with the first session. */
@@ -205,6 +235,7 @@ export class LinkedRunner {
   }
 
   async shutdown(): Promise<void> {
+    this.leases.close();
     await this.core.shutdown();
     this.link.close();
   }
@@ -261,13 +292,39 @@ export class LinkedRunner {
           const { runId } = params as { runId: string };
           const stopped = await this.core.releaseRun(runId);
           for (const id of stopped) this.placed.delete(id);
+          this.leases.forget(runId);
           return { stopped };
         }
+        case 'workspace.list': {
+          const { runId } = params as { runId: string };
+          return { workspaces: await this.files.list(runId) };
+        }
+        case 'workspace.tree': {
+          const p = params as { runId: string; workspaceId: string; path: string };
+          return await this.files.tree(p.runId, p.workspaceId, p.path);
+        }
+        case 'workspace.read': {
+          const p = params as {
+            runId: string;
+            workspaceId: string;
+            path: string;
+            offset: number;
+            maxBytes: number;
+          };
+          return await this.files.read(p.runId, p.workspaceId, p.path, p.offset, p.maxBytes);
+        }
+        case 'workspace.gitStatus': {
+          const p = params as { runId: string; workspaceId: string };
+          return await this.files.gitStatus(p.runId, p.workspaceId);
+        }
+        case 'workspace.diff': {
+          const p = params as { runId: string; workspaceId: string; base?: string };
+          return await this.files.diff(p.runId, p.workspaceId, p.base);
+        }
         default:
-          // Workspace browsing is answered by the runner in M13.2e; until then the control plane reads local disk.
           throw new ControlFailure({
-            code: 'unavailable',
-            message: `${method} is not served by this runner yet`,
+            code: 'method_not_found',
+            message: `${method} is not served by this runner`,
             retryable: false,
           });
       }
@@ -292,6 +349,7 @@ export class LinkedRunner {
     if (existing && running) {
       if (existing.digest !== p.bundle.digest)
         throw new RunnerError('conflict', `Agent ${p.agentInstanceId} is running another bundle.`);
+      this.leases.grant(p.runId, p.lease.ttlMs);
       return { agent: this.toProtocol(running), alreadyRunning: true };
     }
 
@@ -345,6 +403,7 @@ export class LinkedRunner {
       restarts: existing?.restarts ?? 0,
       ...(agent.port ? { port: agent.port } : {}),
     });
+    this.leases.grant(p.runId, p.lease.ttlMs);
     return { agent: this.toProtocol(agent), alreadyRunning: false };
   }
 
@@ -400,6 +459,11 @@ export class LinkedRunner {
    */
   private async forwardToAgent(stream: IncomingStream & { open: AgentStreamOpen }): Promise<void> {
     const open = stream.open;
+    // A run whose lease ran out is fenced: nothing new reaches its agents until the control plane says it is still ours.
+    if (this.leases.lapsed(open.runId)) {
+      stream.abort('lease_lapsed', { dispatched: false });
+      return;
+    }
     const target = this.core.agentTarget(open.runId, open.target.agentInstanceId);
     if (!target.allowed || !target.url) {
       stream.abort(target.allowed ? 'agent_not_running' : target.code, { dispatched: false });

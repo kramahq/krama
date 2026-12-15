@@ -1,272 +1,161 @@
-import { execFile } from 'node:child_process';
-import { createReadStream } from 'node:fs';
-import { readdir, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, resolve, sep } from 'node:path';
-import type { ApiContext, ApiRequest, Handlers } from './context.js';
+import { Readable } from 'node:stream';
+import { WorkspaceError, type Engine, type WorkspaceBrowser } from '@kramahq/engine';
+import { parseGitStatus } from '@kramahq/runner-core';
+import { orgOf, type ApiRequest, type Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { RawBody, mediaTypeOfPath, negotiate } from './raw.js';
-import { orgOf } from './context.js';
-import type { Engine } from '@kramahq/engine';
+
+// Kept for the tests that read it from here.
+export { parseGitStatus };
 
 /** The same rule the runtime applies to the names it puts in a workspace path. */
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-const MAX_TREE_ENTRIES = 5000;
-const MAX_DIFF_BYTES = 4 * 1024 * 1024;
-const GIT_TIMEOUT_MS = 10_000;
-
-interface Workspace {
-  id: string;
-  mode: 'isolated' | 'shared';
-  path: string;
-  agents: string[];
-}
-
-const isDir = async (p: string): Promise<boolean> => {
-  try {
-    return (await stat(p)).isDirectory();
-  } catch {
-    return false;
-  }
-};
+/** What one read of a file asks of the runner; the protocol allows 512 KiB. */
+const CHUNK = 256 * 1024;
 
 async function requireRun(org: Engine, runId: string): Promise<void> {
   if (!SAFE.test(runId) || !(await org.ports.store.runs.get(runId))) throw notFound('Run', runId);
 }
 
-/** The workspaces of a run on disk: the shared one, and one private directory per agent that had its own. */
-async function workspacesOf(ctx: ApiContext, runId: string): Promise<Workspace[]> {
-  const base = join(ctx.krama.workspaceRoot, 'runs', runId);
-  const agents = ctx.krama.runtime.list({ runId });
-  const out: Workspace[] = [];
-
-  const shared = join(base, 'shared');
-  if (await isDir(shared))
-    out.push({
-      id: 'shared',
-      mode: 'shared',
-      path: shared,
-      agents: agents.filter((a) => a.workspace?.path === shared).map((a) => a.id),
-    });
-
-  let names: string[] = [];
-  try {
-    names = (await readdir(join(base, 'agents'), { withFileTypes: true }))
-      .filter((e) => e.isDirectory() && SAFE.test(e.name))
-      .map((e) => e.name)
-      .sort();
-  } catch {
-    // no private workspaces
-  }
-  for (const name of names)
-    out.push({ id: name, mode: 'isolated', path: join(base, 'agents', name), agents: [name] });
-  return out;
+/** The port that looks into workspaces: answered by the runner that holds them, never by this server's disk. */
+function browserOf(req: ApiRequest): WorkspaceBrowser {
+  const browser = orgOf(req).ports.workspaces;
+  if (!browser) throw new ApiProblem('not_implemented', 'This server cannot browse workspaces');
+  return browser;
 }
 
-async function workspaceDir(req: ApiRequest, runId: string, wid: string): Promise<string> {
-  await requireRun(orgOf(req), runId);
-  const ws = (await workspacesOf(req.ctx, runId)).find((w) => w.id === wid);
-  if (!ws) throw notFound('Workspace', wid);
-  return ws.path;
-}
-
-/**
- * Resolves a request path inside a workspace. The path is untrusted (the query string, and the files an agent left
- * behind): it must stay relative, and the real location, after following links, must still be inside the workspace.
- */
-async function inside(root: string, rel: string): Promise<string> {
-  if (rel.includes('\0') || isAbsolute(rel) || /^[A-Za-z]:/.test(rel) || rel.startsWith('\\'))
-    throw new ApiProblem('validation_failed', 'The path must be relative to the workspace', {
-      errors: [{ field: 'path', message: 'Use a path relative to the workspace root' }],
-    });
-  const realRoot = await realpath(root);
-  let real: string;
-  try {
-    real = await realpath(resolve(realRoot, rel));
-  } catch {
-    throw notFound('Path', rel);
-  }
-  if (real !== realRoot && !real.startsWith(realRoot + sep))
-    throw new ApiProblem('forbidden', 'The path leaves the workspace');
-  return real;
-}
-
-const posix = (p: string) => p.split(sep).join('/');
-
-async function tree(root: string, rel: string) {
-  const realRoot = await realpath(root);
-  const dir = await inside(root, rel);
-  if (!(await isDir(dir)))
-    throw new ApiProblem('validation_failed', 'The path is not a directory', {
-      errors: [{ field: 'path', message: 'Not a directory' }],
-    });
-  const prefix = dir === realRoot ? '' : `${posix(dir.slice(realRoot.length + 1))}/`;
-  const entries = await readdir(dir, { withFileTypes: true });
-  const items: { name: string; path: string; type: 'file' | 'dir'; size?: number }[] = [];
-  for (const e of entries) {
-    if (e.name === '.git') continue; // repository internals are not what a person browses
-    if (items.length >= MAX_TREE_ENTRIES) break;
-    try {
-      // A link is shown only when it resolves to something inside the workspace.
-      const target = await inside(root, `${prefix}${e.name}`);
-      const s = await stat(target);
-      items.push(
-        s.isDirectory()
-          ? { name: e.name, path: `${prefix}${e.name}`, type: 'dir' }
-          : { name: e.name, path: `${prefix}${e.name}`, type: 'file', size: s.size },
+/** A workspace failure as the problem the API has always answered with. */
+function problem(e: unknown, field = 'path'): never {
+  if (!(e instanceof WorkspaceError)) throw e;
+  switch (e.code) {
+    case 'not_found':
+      throw notFound('Path', field);
+    case 'forbidden':
+      throw new ApiProblem('forbidden', e.message);
+    case 'too_large':
+      throw new ApiProblem('payload_too_large', e.message);
+    case 'invalid':
+      throw new ApiProblem('validation_failed', e.message, {
+        errors: [{ field, message: e.message }],
+      });
+    default:
+      throw new ApiProblem(
+        'unavailable',
+        'The machine that holds this workspace cannot be reached right now',
+        { headers: { 'retry-after': '5' } },
       );
-    } catch {
-      // vanished, or leads out of the workspace
-    }
   }
-  return items.sort((a, b) =>
-    a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1,
-  );
 }
 
-// ---- git -------------------------------------------------------------------
-
-type GitResult = { ok: true; stdout: string } | { ok: false; tooLarge: boolean };
-
-/**
- * Runs git in a workspace. The directory belongs to an agent, so nothing from its repository configuration may run:
- * no filesystem monitor, no external diff or text conversion, no pager, and no prompts.
- */
-function git(dir: string, args: string[]): Promise<GitResult> {
-  return new Promise((done) => {
-    execFile(
-      'git',
-      ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', ...args],
-      {
-        cwd: dir,
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: MAX_DIFF_BYTES,
-        windowsHide: true,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' },
-      },
-      (err, stdout) => {
-        if (!err) return done({ ok: true, stdout });
-        const code = (err as NodeJS.ErrnoException).code;
-        done({ ok: false, tooLarge: code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
-      },
-    );
-  });
-}
-
-/** Only a workspace that is itself a repository counts: a parent directory's repository says nothing about it. */
-const isRepo = (dir: string): Promise<boolean> =>
-  stat(join(dir, '.git')).then(
-    () => true,
-    () => false,
-  );
-
-type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked';
-
-export function parseGitStatus(out: string): {
-  branch?: string;
-  files: { path: string; status: FileStatus }[];
-} {
-  const parts = out.split('\0');
-  let branch: string | undefined;
-  const files: { path: string; status: FileStatus }[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i]!;
-    if (p === '') continue;
-    if (p.startsWith('## ')) {
-      const text = p.slice(3);
-      if (text.startsWith('No commits yet on ')) branch = text.slice('No commits yet on '.length);
-      else if (!text.startsWith('HEAD (no branch)')) branch = text.split(/\.\.\.| /)[0];
-      continue;
-    }
-    const xy = p.slice(0, 2);
-    const path = p.slice(3);
-    const kind = (c: string) => xy.includes(c);
-    const status: FileStatus =
-      xy === '??'
-        ? 'untracked'
-        : kind('R') || kind('C')
-          ? 'renamed'
-          : kind('D')
-            ? 'deleted'
-            : kind('A')
-              ? 'added'
-              : 'modified';
-    if (status === 'renamed') i++; // the original name follows as its own entry
-    files.push({ path, status });
+/** Runs a call on the port for a workspace that exists: the run, then the workspace by its id. */
+async function inWorkspace<T>(
+  req: ApiRequest,
+  call: (b: WorkspaceBrowser, runId: string, wid: string) => Promise<T>,
+  field = 'path',
+): Promise<T> {
+  const runId = req.params['id']!;
+  const wid = req.params['wid']!;
+  await requireRun(orgOf(req), runId);
+  const browser = browserOf(req);
+  try {
+    const known = await browser.list(runId);
+    if (!known.some((w) => w.id === wid)) throw notFound('Workspace', wid);
+    return await call(browser, runId, wid);
+  } catch (e) {
+    if (e instanceof ApiProblem) throw e;
+    return problem(e, field);
   }
-  return { ...(branch ? { branch } : {}), files };
 }
-
-const REF = /^[A-Za-z0-9._/~^@{}-]{1,200}$/;
 
 export function workspaceHandlers(): Handlers {
   return {
     listWorkspaces: async (req) => {
       const id = req.params['id']!;
       await requireRun(orgOf(req), id);
-      return { items: await workspacesOf(req.ctx, id) };
+      try {
+        const items = await browserOf(req).list(id);
+        // The location is the runner's own name for it, relative to where it keeps workspaces: never a path on its disk.
+        return {
+          items: items.map((w) => ({
+            id: w.id,
+            mode: w.mode,
+            path: w.mode === 'shared' ? `runs/${id}/shared` : `runs/${id}/agents/${w.id}`,
+            agents: w.agents,
+          })),
+        };
+      } catch (e) {
+        if (e instanceof ApiProblem) throw e;
+        return problem(e);
+      }
     },
 
     getWorkspaceTree: async (req) => {
-      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
       const { path } = req.query as { path?: string };
-      return { items: await tree(dir, path ?? '') };
+      const r = await inWorkspace(req, (b, run, wid) => b.tree(run, wid, path ?? ''));
+      return { items: r.entries };
     },
 
     getWorkspaceFile: async (req) => {
-      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
       const { path } = req.query as { path: string };
-      const real = await inside(dir, path);
-      const s = await stat(real);
-      if (!s.isFile())
-        throw new ApiProblem('validation_failed', 'The path is not a file', {
-          errors: [{ field: 'path', message: 'Not a file' }],
+      return await inWorkspace(req, async (b, run, wid) => {
+        const first = await b.read(run, wid, path, { offset: 0, maxBytes: CHUNK });
+        const size = first.size;
+        const mediaType = mediaTypeOfPath(path);
+        const modified = first.modifiedAt ? Math.floor(Date.parse(first.modifiedAt)) : 0;
+        const neg = negotiate(req, size, { etag: `"${size}-${modified}"`, mediaType });
+        if (neg.kind === 'not_modified' || neg.kind === 'unsatisfiable') return neg.response;
+        const start = neg.range ? neg.range.start : 0;
+        const end = neg.range ? neg.range.end : size - 1;
+        return new RawBody(Readable.from(chunks(b, run, wid, path, first, start, end)), {
+          status: neg.kind === 'partial' ? 206 : 200,
+          mediaType,
+          headers: neg.headers,
         });
-      const mediaType = mediaTypeOfPath(path);
-      const neg = negotiate(req, s.size, {
-        etag: `"${s.size}-${Math.floor(s.mtimeMs)}"`,
-        mediaType,
-      });
-      if (neg.kind === 'not_modified' || neg.kind === 'unsatisfiable') return neg.response;
-      const stream = createReadStream(
-        real,
-        neg.range ? { start: neg.range.start, end: neg.range.end } : {},
-      );
-      return new RawBody(stream, {
-        status: neg.kind === 'partial' ? 206 : 200,
-        mediaType,
-        headers: neg.headers,
       });
     },
 
-    getWorkspaceGitStatus: async (req) => {
-      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
-      if (!(await isRepo(dir))) return { files: [] };
-      const res = await git(dir, ['status', '--porcelain=v1', '-z', '--branch']);
-      return res.ok ? parseGitStatus(res.stdout) : { files: [] };
-    },
+    getWorkspaceGitStatus: async (req) => inWorkspace(req, (b, run, wid) => b.gitStatus(run, wid)),
 
     getWorkspaceDiff: async (req) => {
-      const dir = await workspaceDir(req, req.params['id']!, req.params['wid']!);
       const { base } = req.query as { base?: string };
       if (base !== undefined && (!REF.test(base) || base.startsWith('-')))
         throw new ApiProblem('validation_failed', 'The base is not a valid reference', {
           errors: [{ field: 'base', message: 'Use a branch, tag or commit' }],
         });
-      const against = base ?? 'HEAD';
-      if (!(await isRepo(dir))) return { base: against, diff: '' };
-      const res = await git(dir, [
-        'diff',
-        '--no-color',
-        '--no-ext-diff',
-        '--no-textconv',
-        against,
-        '--',
-      ]);
-      if (res.ok) return { base: against, diff: res.stdout };
-      if (res.tooLarge)
-        throw new ApiProblem('payload_too_large', 'The diff is too large to return');
-      // No such base, or no commits yet: there is nothing to compare against.
-      return { base: against, diff: '' };
+      const r = await inWorkspace(req, (b, run, wid) => b.diff(run, wid, base), 'base');
+      if (r.truncated) throw new ApiProblem('payload_too_large', 'The diff is too large to return');
+      return { base: r.base, diff: r.diff };
     },
   };
+}
+
+const REF = /^[A-Za-z0-9._/~^@{}-]{1,200}$/;
+
+/** The bytes `start..end` (inclusive) of a file, read from the runner a piece at a time, reusing the first piece. */
+async function* chunks(
+  b: WorkspaceBrowser,
+  runId: string,
+  wid: string,
+  path: string,
+  first: { offset: number; bytes: Uint8Array },
+  start: number,
+  end: number,
+): AsyncGenerator<Uint8Array> {
+  let pos = start;
+  while (pos <= end) {
+    let piece: { offset: number; bytes: Uint8Array } | undefined =
+      pos >= first.offset && pos < first.offset + first.bytes.length ? first : undefined;
+    if (!piece) {
+      const r = await b.read(runId, wid, path, {
+        offset: pos,
+        maxBytes: Math.min(CHUNK, end - pos + 1),
+      });
+      if (r.bytes.length === 0) return; // the file shrank
+      piece = r;
+    }
+    const from = pos - piece.offset;
+    const out = piece.bytes.subarray(from, Math.min(piece.bytes.length, from + (end - pos + 1)));
+    yield out;
+    pos += out.length;
+  }
 }

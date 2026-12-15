@@ -6,3 +6,4 @@ export * from './replay.js';
 export * from './spawn-mapping.js';
 export * from './remote-runtime.js';
 export * from './endpoints.js';
+export * from './workspaces.js';

@@ -9,3 +9,5 @@ export * from './stand-in-refs.js';
 export * from './stand-in.js';
 export * from './runner-core.js';
 export * from './linked-runner.js';
+export * from './leases.js';
+export * from './workspaces.js';
