@@ -21,6 +21,13 @@ import {
   type RunnerKind,
   type ServerMethod,
 } from '@kramahq/runner-protocol';
+import {
+  decideLease,
+  RunnerRegistry,
+  type RunnerClock,
+  type RunnerGracePolicy,
+  type RunnerStatus,
+} from '@kramahq/engine';
 import { SecretBroker, type OrgSecretStore } from './broker.js';
 import { RunReplayGuard } from './replay.js';
 
@@ -97,7 +104,19 @@ export interface RunnerHubOptions {
   broker?: SecretBroker;
   /** Shorthand for a broker over an organisation's store, with no masking or record. */
   secrets?: OrgSecretStore;
-  /** How long a run's lease lasts without a renewal. Default 10 minutes. */
+  /**
+   * Which runners are connected, away or reset, and how long the engine waits for one (the grace policy). The engine reads
+   * it; the hub reports every change of a runner's connection to it. Default: a registry with the default grace period.
+   */
+  registry?: RunnerRegistry;
+  /** The clock the default registry measures grace periods by (tests move it by hand). */
+  clock?: RunnerClock;
+  /** The grace policy of an organisation, for the default registry: how long its runs wait for an absent runner. */
+  gracePolicy?: (orgId: string) => Partial<RunnerGracePolicy> | undefined;
+  /**
+   * Fixes how long a run's lease lasts without a renewal. Without it a lease lasts as long as the runner's grace period
+   * (see `leaseTtlFor`); a runner the registry has not seen yet gets 10 minutes.
+   */
   leaseTtlMs?: number;
   /**
    * Decides whether a runner may connect, given how many other runners of its organisation are connected (the in-process
@@ -110,6 +129,9 @@ export interface RunnerHubOptions {
   ) => string | undefined | Promise<string | undefined>;
   onError?: (e: unknown, where: string) => void;
 }
+
+/** What the hub says of a runner's lease on a run (`lease.renew`). */
+export type LeaseView = 'held' | 'lapsed' | 'released';
 
 export interface HubEvents {
   /** A runner connected: a new session, a resumed one, or a new one after a reset. */
@@ -162,17 +184,34 @@ export class RunnerHub {
   private readonly listeners = new Map<keyof HubEvents, Set<(v: never) => void>>();
   private readonly endpoints: Partial<Record<LogicalEndpoint, HubEndpointHandler>>;
   private readonly broker: SecretBroker | undefined;
+  /** Runs the engine decided are over or move elsewhere: the next `lease.renew` for them says `released`. */
+  private readonly released = new Set<string>();
+  /** The registry of runner states the engine reads. */
+  readonly registry: RunnerRegistry;
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
     this.endpoints = { ...(o.endpoints ?? {}) };
+    this.registry =
+      o.registry ??
+      new RunnerRegistry({
+        ...(o.clock ? { clock: o.clock } : {}),
+        ...(o.gracePolicy ? { policy: o.gracePolicy } : {}),
+        session: (id) => this.sessionState(id),
+        lease: (runnerId, runId) => this.leaseOf(runnerId, runId),
+        ...(o.onError ? { onError: o.onError } : {}),
+      });
     this.server = new LinkServer({
+      // A session is kept for as long as the engine waits for the runner, so a runner back within the grace period resumes
+      // where it stopped instead of starting over.
+      sessionTtlMs: Math.max(5 * 60_000, this.registry.policy('').graceMs),
       ...(o.link ?? {}),
       features: [...new Set([SPAWN_INPUTS_FEATURE, ...(o.link?.features ?? [])])],
       replayGuards: (runnerId) => this.guardsOf(runnerId),
       handlers: {
         request: (session, req) => this.serveRequest(session, req.method, req.params),
         event: (session, evt) => {
+          this.registry.touch(session.runnerId);
           if (evt.event === 'agent.status')
             this.emit('agent.status', { runnerId: session.runnerId, ...evt.data });
           else if (evt.event === 'runner.capabilities') {
@@ -184,6 +223,15 @@ export class RunnerHub {
       },
     });
     this.server.on('session', ({ session, status }) => {
+      // A runner that comes back without its old session lost what was in flight on it; one that resumes did not.
+      const known = this.registry.get(session.runnerId);
+      this.registry.report({
+        runnerId: session.runnerId,
+        orgId: session.identity.orgId,
+        signal: status === 'resumed' || !known ? 'link_up' : 'session_reset',
+        kind: session.identity.kind,
+        unattended: session.hello.capabilities.acceptsUnattended,
+      });
       this.infos.set(session.runnerId, {
         runnerId: session.runnerId,
         orgId: session.identity.orgId,
@@ -193,6 +241,16 @@ export class RunnerHub {
         sessionId: session.id,
       });
       this.emit('session', { runnerId: session.runnerId, status });
+    });
+    this.server.on('down', ({ session }) => {
+      if (this.server.session(session.runnerId) !== session) return;
+      this.registry.report({
+        runnerId: session.runnerId,
+        orgId: session.identity.orgId,
+        signal: 'link_down',
+        kind: session.identity.kind,
+        unattended: session.hello.capabilities.acceptsUnattended,
+      });
     });
     this.server.on('ended', ({ session }) => {
       const info = this.infos.get(session.runnerId);
@@ -322,6 +380,8 @@ export class RunnerHub {
    * when the agents' own records are swept.
    */
   place(runId: string, placement: RunPlacement): void {
+    // A run placed (again) belongs to its runner: an earlier release was for the placement before.
+    if (this.placements.get(runId)?.runnerId !== placement.runnerId) this.released.delete(runId);
     this.placements.delete(runId);
     this.placements.set(runId, placement);
     if (this.placements.size > PLACEMENT_LIMIT)
@@ -444,17 +504,13 @@ export class RunnerHub {
       }
       case 'lease.renew': {
         const p = params as { runIds: string[] };
-        const held = new Set(
-          [...this.bindings.values()]
-            .filter((b) => b.runnerId === session.runnerId)
-            .map((b) => b.runId),
-        );
         return {
-          leases: p.runIds.map((runId) =>
-            held.has(runId)
-              ? { runId, state: 'held', ttlMs: this.leaseTtlMs }
-              : { runId, state: 'released' },
-          ),
+          leases: p.runIds.map((runId) => {
+            const a = this.answerLease(session.runnerId, session.identity.orgId, runId);
+            return a.state === 'held'
+              ? { runId, state: 'held' as const, ttlMs: a.ttlMs }
+              : { runId, state: 'released' as const };
+          }),
         };
       }
       default:
@@ -464,6 +520,57 @@ export class RunnerHub {
 
   get leaseTtlMs(): number {
     return this.o.leaseTtlMs ?? 10 * 60_000;
+  }
+
+  /**
+   * How long a runner's lease on a run lasts without a renewal: as long as the grace period the engine waits for that runner,
+   * so the runner stops accepting new calls for the run just when the engine gives up waiting. A runner the registry does not
+   * know yet gets the default.
+   */
+  leaseTtlFor(runnerId: string): number {
+    return this.o.leaseTtlMs ?? this.registry.get(runnerId)?.graceMs ?? this.leaseTtlMs;
+  }
+
+  /**
+   * The answer to a runner asking whether it still holds a run. Ownership is the hub's own record of where the run was
+   * placed; the run is `released` only when it was placed elsewhere or the engine said it is over or moves (`releaseRun`),
+   * never because the runner was quiet.
+   */
+  answerLease(runnerId: string, orgId: string, runId: string): ReturnType<typeof decideLease> {
+    return decideLease({
+      runId,
+      runnerId,
+      orgId,
+      placement: this.placements.get(runId),
+      released: this.released.has(runId),
+      graceMs: this.leaseTtlFor(runnerId),
+    });
+  }
+
+  /**
+   * The engine decided this run is over, or that its remaining work moves to another runner: the runner that asks next is told
+   * to release it and stops its agents.
+   */
+  releaseRun(runId: string): void {
+    this.released.add(runId);
+    if (this.released.size > PLACEMENT_LIMIT)
+      this.released.delete(this.released.values().next().value!);
+  }
+
+  /** What an admin sees of a runner's lease on a run. */
+  leaseOf(runnerId: string, runId: string): LeaseView | undefined {
+    const p = this.placements.get(runId);
+    if (!p) return undefined;
+    if (p.runnerId !== runnerId || this.released.has(runId)) return 'released';
+    const s = this.registry.get(runnerId);
+    return s?.state === 'disconnected' && this.registry.now() - s.since >= s.graceMs
+      ? 'lapsed'
+      : 'held';
+  }
+
+  private sessionState(runnerId: string): RunnerStatus['session'] {
+    const s = this.server.session(runnerId);
+    return !s || s.ended ? 'ended' : s.connected ? 'active' : 'resumable';
   }
 
   /** An agent's call through its stand-in: checked against the hub's own record, then handed to the endpoint. */
