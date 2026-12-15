@@ -475,6 +475,8 @@ export class OrchestratorRunner implements RunExecutor {
     }
     d.turn = new AbortController();
     const onStop = () => d.turn?.abort();
+    // Stopped while the agent was being started: the listener below would never fire.
+    if (d.abort.signal.aborted) d.turn.abort();
     d.abort.signal.addEventListener('abort', onStop, { once: true });
     let state = 'failed' as TurnState;
     let last = '';

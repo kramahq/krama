@@ -419,14 +419,24 @@ export async function specFor(
   children: Children,
   extra: SpecExtras = {},
 ): Promise<SpawnSpec> {
-  const { definition, baseConfig } = managed(env, pack, plan, id);
+  const managedAgent = managed(env, pack, plan, id);
+  const { baseConfig } = managedAgent;
+  // Secrets that external sub-agents' `${VAR}` tokens need: the caller's wrapper resolves them at its own start-up. They
+  // are bound by reference in the definition, so the runner resolves them and no value travels in the spawn (ADR-0035);
+  // one that has no value is left out, as before.
+  const childSecrets: Record<string, string> = {};
+  for (const [name, ref] of Object.entries(children.secrets))
+    if ((await env.ports.secrets.resolve(ref)) !== undefined) childSecrets[name] = ref;
+  const definition = Object.keys(childSecrets).length
+    ? {
+        ...managedAgent.definition,
+        backend: {
+          ...managedAgent.definition.backend,
+          secrets: { ...(managedAgent.definition.backend.secrets ?? {}), ...childSecrets },
+        },
+      }
+    : managedAgent.definition;
   const ext = env.directory.extras?.(definition, run.id);
-  // Secrets that external sub-agents' `${VAR}` tokens need: the caller's wrapper resolves them at its own start-up.
-  const childEnv: Record<string, string> = {};
-  for (const [name, ref] of Object.entries(children.secrets)) {
-    const v = await env.ports.secrets.resolve(ref);
-    if (v !== undefined) childEnv[name] = v;
-  }
   // Only an agent given Krama's MCP server has Krama tools; a worker normally has none.
   const delegation = extra.delegation ?? run.orchestrator.delegation ?? 'krama';
   const isOrchestrator = id === plan.orchestrator;
@@ -521,7 +531,6 @@ export async function specFor(
   const callerEnv: Record<string, string> = overrides.subAgents ? { [PARENT_AGENT_ENV]: id } : {};
   const spawnEnv = {
     ...(ext?.env ?? {}),
-    ...childEnv,
     ...callerEnv,
     ...(gov?.env ?? {}),
     ...(worker?.env ?? {}),
