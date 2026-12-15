@@ -22,6 +22,7 @@ try {
     home: s.config.home,
     token: s.config.token,
     uiServed: s.uiServed,
+    uiOff: s.config.uiDir === undefined,
     isTTY: process.stdout.isTTY === true,
     printLink: s.config.printLink,
   }))

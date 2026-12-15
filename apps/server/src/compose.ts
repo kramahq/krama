@@ -17,6 +17,8 @@ import {
   SystemClock,
   TranscriptRecorder,
   UlidIdGenerator,
+  DEFAULT_MAX_ATTACHMENTS,
+  DEFAULT_MAX_ATTACHMENT_BYTES,
   createEngine,
   createGatewayTap,
   type Clock,
@@ -37,6 +39,8 @@ import {
 } from '@kramahq/orchestrator-mcp';
 import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq/scheduler';
 import { PgStore, openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
+import { API_BASE_PATH } from '@kramahq/contract';
+import { TicketStore } from './api/tickets.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
@@ -90,6 +94,17 @@ export interface KramaOptions {
   recovery?: RecoveryMode;
   /** The platform's clock. Default: the system clock. Tests inject one to move time without waiting. */
   clock?: Clock;
+  /** Files attached to runs: the limits, how agents get them, and whether workspace copies are hard links. */
+  attachments?: {
+    maxPerRun?: number;
+    maxTotalBytes?: number;
+    delivery?: 'workspace' | 'reference' | 'both';
+    link?: boolean;
+    /** Largest single file, reported to clients (the upload route enforces the server's own setting). */
+    maxUploadBytes?: number;
+  };
+  /** The address agents use to reach this server's API, when it is not the one it listens on. */
+  publicUrl?: string;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -114,6 +129,15 @@ export interface Krama {
   definitions: readonly DefinitionBundle[];
   /** Where agent workspaces live: `runs/<runId>/shared` and `runs/<runId>/agents/<agentId>` under it. */
   workspaceRoot: string;
+  /** What the server settled on for attachments, after defaults and what the artifact store can do. */
+  attachments: {
+    delivery: 'workspace' | 'reference' | 'both';
+    maxPerRun: number;
+    maxTotalBytes: number;
+    maxUploadBytes: number;
+  };
+  /** Links for fetching an attached file: the one-use tickets, and the address they are built on once it is known. */
+  downloads: { tickets: TicketStore; baseUrl: string | undefined };
   /** The timer loop behind schedules, sleeping runs and decision deadlines. Already started; tests may call `tick()`. */
   ticker: Ticker | undefined;
   /**
@@ -224,6 +248,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         })
       ).items.length,
   });
+  const maxPerRun = o.attachments?.maxPerRun ?? DEFAULT_MAX_ATTACHMENTS;
+  const maxTotalBytes = o.attachments?.maxTotalBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
   const ports: Ports = {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
     store: auditDb ? new PgStore(db.db) : db.store,
@@ -233,6 +259,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       catalog: db.store.artifacts,
       ids,
       clock,
+      // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
+      materializeMode: o.attachments?.link ? 'link' : 'copy',
     }),
     packs: packManager,
     clock,
@@ -317,7 +345,18 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     starting.add(attempt);
     return attempt;
   };
-  const engine = createEngine(ports, o.policy ?? {}, { startRun });
+  const engine = createEngine(
+    ports,
+    { ...o.policy, attachments: { maxPerRun, maxTotalBytes } },
+    { startRun },
+  );
+  // Where an agent can fetch a file from: a presigned URL when the store has one, else this server, with a one-use ticket.
+  const delivery =
+    o.attachments?.delivery ??
+    (typeof ports.artifacts.urlFor === 'function' ? 'reference' : 'workspace');
+  const workspaceRoot = join(o.home, 'agents-data', 'workspaces');
+  const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
+  const AGENT = { id: 'agent', name: 'Run agent', roles: ['viewer'], permissions: [] };
 
   const byId = new Map(o.definitions.map((b) => [b.definition.id, b]));
   const directory: AgentDirectory = {
@@ -334,6 +373,18 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ports,
     directory,
     tokens: new TokenRegistry(undefined, (t) => redactor.addValue(t, 'krama-token')),
+    attachments: {
+      delivery,
+      workspaceDir: (runId) => join(workspaceRoot, 'runs', runId, 'shared'),
+    },
+    downloadUrl: async (artifactId, ttlSeconds) => {
+      if (!downloads.baseUrl) return undefined;
+      const { ticket } = downloads.tickets.issue(AGENT, {
+        scope: `artifact:${artifactId}`,
+        ttlMs: ttlSeconds * 1000,
+      });
+      return `${downloads.baseUrl}${API_BASE_PATH}/artifacts/${artifactId}/content?ticket=${ticket}`;
+    },
     ...(o.onError ? { onError: (e, tool) => o.onError!(e, `mcp:${tool}`) } : {}),
   });
   const mcpBaseUrl = await mcp.listen();
@@ -403,7 +454,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         systemPrompt: byId.get(definition.id)?.systemPrompt ?? '',
       }));
     },
-    workspaceRoot: join(o.home, 'agents-data', 'workspaces'),
+    workspaceRoot,
+    attachments: {
+      delivery,
+      maxPerRun,
+      maxTotalBytes,
+      maxUploadBytes: o.attachments?.maxUploadBytes ?? 100 * 1000 * 1000,
+    },
+    downloads,
     async close() {
       if (closed) return;
       closed = true;

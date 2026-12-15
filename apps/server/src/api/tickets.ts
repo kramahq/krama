@@ -8,18 +8,28 @@ const MAX_OUTSTANDING = 1000;
 interface Entry {
   principal: Principal;
   expiresAt: number;
+  /** What the ticket is good for; none means an event stream. A ticket is refused anywhere else. */
+  scope: string | undefined;
+}
+
+export interface IssueOptions {
+  /** Limits the ticket to one thing, such as `artifact:art_…`; `consume` must name the same scope. */
+  scope?: string;
+  /** How long it lives, in milliseconds. Default: the store's. */
+  ttlMs?: number;
 }
 
 /**
- * Single-use, short-lived tickets for event streams. A browser `EventSource` cannot send an `Authorization` header, so
- * a caller with the bearer token asks for a ticket and opens the stream with `?ticket=`. A ticket works once and only
- * on a stream route, and only its hash is kept.
+ * Single-use, short-lived tickets. A browser `EventSource` cannot send an `Authorization` header, so a caller with the
+ * bearer token asks for a ticket and opens the stream with `?ticket=`. Krama also hands an agent a ticket scoped to one
+ * artifact, as the link it downloads an attached file from. A ticket works once and only for what it was issued for,
+ * and only its hash is kept.
  */
 export class TicketStore {
   private readonly entries = new Map<string, Entry>();
 
   constructor(
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = () => Date.now(),
     private readonly ttlMs: number = TICKET_TTL_MS,
   ) {}
 
@@ -27,26 +37,29 @@ export class TicketStore {
     return createHash('sha256').update(ticket).digest('hex');
   }
 
-  issue(principal: Principal): { ticket: string; expiresAt: string } {
+  issue(principal: Principal, o: IssueOptions = {}): { ticket: string; expiresAt: string } {
     this.sweep();
     while (this.entries.size >= MAX_OUTSTANDING) {
       const oldest = this.entries.keys().next().value as string;
       this.entries.delete(oldest);
     }
     const ticket = `tk_${randomBytes(24).toString('base64url')}`;
-    const expiresAt = this.now() + this.ttlMs;
-    this.entries.set(TicketStore.key(ticket), { principal, expiresAt });
+    const expiresAt = this.now() + (o.ttlMs ?? this.ttlMs);
+    this.entries.set(TicketStore.key(ticket), { principal, expiresAt, scope: o.scope });
     return { ticket, expiresAt: new Date(expiresAt).toISOString() };
   }
 
-  /** The principal the ticket was issued to. The ticket is spent whether or not it was still valid. */
-  consume(ticket: string | undefined): Principal | undefined {
+  /**
+   * The principal the ticket was issued to. The ticket is spent whether or not it was still valid or the right kind, so
+   * a ticket for one thing cannot be tried on another and kept.
+   */
+  consume(ticket: string | undefined, scope?: string): Principal | undefined {
     if (!ticket) return undefined;
     const k = TicketStore.key(ticket);
     const e = this.entries.get(k);
     if (!e) return undefined;
     this.entries.delete(k);
-    return e.expiresAt > this.now() ? e.principal : undefined;
+    return e.expiresAt > this.now() && e.scope === scope ? e.principal : undefined;
   }
 
   get size(): number {

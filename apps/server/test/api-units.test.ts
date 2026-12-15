@@ -50,6 +50,41 @@ describe('loadConfig', () => {
     expect(existsSync(join(home, 'token'))).toBe(false);
   });
 
+  it('reads the attachment settings: 100 MB and 500 MB by default, flag over variable, bad values refused', () => {
+    const argv = ['--home', tmp(), '--token', TOKEN];
+    expect(loadConfig({ argv, env: {} }).attachments).toEqual({
+      maxUploadBytes: 100_000_000,
+      maxPerRun: 20,
+      maxTotalBytes: 500_000_000,
+      link: false,
+    });
+    const set = loadConfig({
+      argv: [...argv, '--max-upload-mb', '5', '--attachments', 'both'],
+      env: {
+        KRAMA_MAX_UPLOAD_MB: '9',
+        KRAMA_MAX_ATTACHMENTS_MB: '50',
+        KRAMA_ATTACHMENTS: 'reference',
+        KRAMA_ATTACHMENTS_LINK: '1',
+        KRAMA_PUBLIC_URL: 'https://krama.example.com/',
+      },
+    });
+    expect(set.attachments).toEqual({
+      maxUploadBytes: 5_000_000,
+      maxPerRun: 20,
+      maxTotalBytes: 50_000_000,
+      delivery: 'both',
+      link: true,
+    });
+    expect(set.publicUrl).toBe('https://krama.example.com');
+    expect(() => loadConfig({ argv: [...argv, '--attachments', 'copy'], env: {} })).toThrow(
+      /workspace, reference or both/,
+    );
+    expect(() => loadConfig({ argv, env: { KRAMA_MAX_UPLOAD_MB: '0' } })).toThrow(/upload limit/);
+    expect(() => loadConfig({ argv, env: { KRAMA_PUBLIC_URL: 'krama.example.com' } })).toThrow(
+      /http/,
+    );
+  });
+
   it('uses the embedded database unless a Postgres URL is given, and refuses anything else', () => {
     const argv = ['--home', tmp(), '--token', TOKEN];
     expect(loadConfig({ argv, env: {} }).databaseUrl).toBeUndefined();

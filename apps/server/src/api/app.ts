@@ -10,7 +10,6 @@ import type { ApiContext, ApiReply, Handler, Handlers, StreamHandlers } from './
 import { STREAMED } from './context.js';
 import { eventStreams } from './events.js';
 import { OperationRegistry, operationHandlers } from './operations.js';
-import { TicketStore } from './tickets.js';
 import { etagOf, notModified, parseIfMatch, Versioned } from './helpers.js';
 import { IDEMPOTENCY_HEADER, IdempotencyStore } from './idempotency.js';
 import { Preferences, platformHandlers } from './platform.js';
@@ -20,7 +19,7 @@ import { scheduleHandlers } from './schedules.js';
 import { registerWebhook } from './triggers.js';
 import { workHandlers } from './work.js';
 import { workspaceHandlers } from './workspaces.js';
-import { artifactHandlers } from './artifacts.js';
+import { artifactHandlers, registerUpload } from './artifacts.js';
 import { auditHandlers } from './audit.js';
 import { packHandlers } from './packs.js';
 import { agentPoolHandlers } from './agent-pool.js';
@@ -77,7 +76,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const { krama, config } = o;
   const operations = new OperationRegistry(krama.ports.events, krama.ports.ids);
   const ctx: ApiContext = { krama, config, version: o.version ?? packageVersion(), operations };
-  const tickets = new TicketStore();
+  const tickets = krama.downloads.tickets;
   const events = eventStreams({
     tickets,
     ...(o.heartbeatMs ? { heartbeatMs: o.heartbeatMs } : {}),
@@ -133,6 +132,8 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
       'if-match',
       'if-none-match',
       'last-event-id',
+      'x-krama-filename',
+      'x-krama-sha256',
     ],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
@@ -162,8 +163,8 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     return principal;
   };
 
-  const ticketPrincipal = (ticket: string): Principal => {
-    const principal = tickets.consume(ticket);
+  const ticketPrincipal = (ticket: string, scope?: string): Principal => {
+    const principal = tickets.consume(ticket, scope);
     if (!principal)
       throw new ApiProblem('unauthenticated', 'The ticket is invalid, expired or already used', {
         headers: { 'www-authenticate': 'Bearer' },
@@ -171,9 +172,22 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     return principal;
   };
 
-  // The webhook route reads its body raw, to check the signature over exactly the bytes sent, so it is registered on its own below.
-  for (const r of ROUTES) if (r.operationId !== 'receiveWebhook') registerRoute(app, r);
+  // The webhook route reads its body raw, to check the signature over exactly the bytes sent, and an upload streams its
+  // body to the artifact store; both are registered on their own below.
+  for (const r of ROUTES)
+    if (r.operationId !== 'receiveWebhook' && !r.rawBody) registerRoute(app, r);
   await registerWebhook(app, () => ctx);
+  const upload = ROUTES.find((r) => r.operationId === 'uploadArtifact')!;
+  await registerUpload(app, { ctx: () => ctx, authenticate, perm: upload.perm });
+
+  // Agents are handed download links built from the address the server really listens on, unless told otherwise.
+  app.addHook('onListen', async () => {
+    const a = app.server.address();
+    if (!krama.downloads.baseUrl && a && typeof a === 'object') {
+      const host = a.family === 'IPv6' ? `[${a.address}]` : a.address;
+      krama.downloads.baseUrl = `http://${host === '0.0.0.0' || host === '[::]' ? '127.0.0.1' : host}:${a.port}`;
+    }
+  });
 
   function registerRoute(a: FastifyInstance, r: RouteDef) {
     const url = `${API_BASE_PATH}${r.path.replace(/\{(\w+)\}/g, ':$1')}`;
@@ -189,7 +203,17 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
           r.stream && !req.headers.authorization
             ? (req.query as { ticket?: string }).ticket
             : undefined;
-        const principal = ticket !== undefined ? ticketPrincipal(ticket) : authenticate(req);
+        // A file link handed to an agent carries a ticket for that one artifact, which no other route accepts.
+        const fileTicket =
+          r.operationId === 'getArtifactContent' && !req.headers.authorization
+            ? (req.query as { ticket?: string }).ticket
+            : undefined;
+        const principal =
+          ticket !== undefined
+            ? ticketPrincipal(ticket)
+            : fileTicket !== undefined
+              ? ticketPrincipal(fileTicket, `artifact:${(req.params as { id: string }).id}`)
+              : authenticate(req);
         if (!satisfies(principal, r.perm))
           throw new ApiProblem('forbidden', `This needs the ${r.perm} role`);
         (req as unknown as { principal: Principal }).principal = principal;

@@ -61,6 +61,8 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     definitions: input.krama?.definitions ?? [],
     policy: config.policy.engine,
     recovery: config.recovery,
+    attachments: config.attachments,
+    ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
   });
   let app: FastifyInstance | undefined;
   try {

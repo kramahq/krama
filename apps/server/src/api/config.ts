@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { DEFAULT_MAX_ATTACHMENTS } from '@kramahq/engine';
 import {
   policyFile,
   policyFromEnv,
@@ -52,7 +53,36 @@ export interface ServerConfig {
   uiDir?: string;
   /** `--print-link`: show the sign-in link at start-up even when the output is not a terminal. */
   printLink: boolean;
+  /** Files people attach to runs. */
+  attachments: AttachmentsConfig;
+  /**
+   * The address agents use to reach this server, when it is not the one it listens on (`--public-url`,
+   * `KRAMA_PUBLIC_URL`): download links handed to agents on other machines are built from it.
+   */
+  publicUrl?: string;
 }
+
+export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
+
+export interface AttachmentsConfig {
+  /** Largest single upload in bytes (`--max-upload-mb`, `KRAMA_MAX_UPLOAD_MB`; default 100). */
+  maxUploadBytes: number;
+  /** Most files on one run. */
+  maxPerRun: number;
+  /** Most bytes on one run in all (`--max-attachments-mb`, `KRAMA_MAX_ATTACHMENTS_MB`; default 500). */
+  maxTotalBytes: number;
+  /**
+   * How agents get a run's files (`--attachments`, `KRAMA_ATTACHMENTS`). Absent: decided when the server is composed,
+   * from what the artifact store can do (`workspace` unless it can presign URLs).
+   */
+  delivery?: AttachmentDelivery;
+  /** Hard-link files into workspaces instead of copying them (`--attachments-link`, `KRAMA_ATTACHMENTS_LINK=1`). */
+  link: boolean;
+}
+
+const MB = 1000 * 1000;
+export const DEFAULT_MAX_UPLOAD_MB = 100;
+export const DEFAULT_MAX_ATTACHMENTS_MB = 500;
 
 export const DEFAULT_PORT = 4747;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -84,7 +114,21 @@ const OPTIONS = {
   'ui-dir': { type: 'string' },
   'no-ui': { type: 'boolean' },
   'print-link': { type: 'boolean' },
+  'max-upload-mb': { type: 'string' },
+  'max-attachments-mb': { type: 'string' },
+  attachments: { type: 'string' },
+  'attachments-link': { type: 'boolean' },
+  'public-url': { type: 'string' },
 } as const;
+
+/** A positive number of megabytes from a flag or variable, as bytes. */
+function megabytes(raw: string | undefined, fallback: number, what: string): number {
+  if (raw === undefined || raw.trim() === '') return fallback * MB;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0)
+    throw new ConfigError(`Invalid ${what}: "${raw}" is not a positive number of megabytes`);
+  return Math.floor(n * MB);
+}
 
 /**
  * Builds the server configuration. Precedence per setting: built-in default, then `policy.json`, then `KRAMA_*`
@@ -194,10 +238,35 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
   const uiPath = (args['ui-dir'] ?? env['KRAMA_UI_DIR'] ?? input.defaultUiDir)?.trim();
   const uiDir = !uiOff && uiPath ? resolve(uiPath) : undefined;
 
+  const rawDelivery = (args.attachments ?? env['KRAMA_ATTACHMENTS'])?.trim().toLowerCase();
+  if (rawDelivery && !['workspace', 'reference', 'both'].includes(rawDelivery))
+    throw new ConfigError(
+      `Invalid attachments mode "${rawDelivery}": use workspace, reference or both`,
+    );
+  const publicUrl = (args['public-url'] ?? env['KRAMA_PUBLIC_URL'])?.trim().replace(/\/+$/, '');
+  if (publicUrl && !/^https?:\/\//.test(publicUrl))
+    throw new ConfigError('The public URL must start with http:// or https://');
+
   return {
     home,
     host,
     packs,
+    attachments: {
+      maxUploadBytes: megabytes(
+        args['max-upload-mb'] ?? env['KRAMA_MAX_UPLOAD_MB'],
+        DEFAULT_MAX_UPLOAD_MB,
+        'upload limit',
+      ),
+      maxPerRun: DEFAULT_MAX_ATTACHMENTS,
+      maxTotalBytes: megabytes(
+        args['max-attachments-mb'] ?? env['KRAMA_MAX_ATTACHMENTS_MB'],
+        DEFAULT_MAX_ATTACHMENTS_MB,
+        'attachments limit',
+      ),
+      ...(rawDelivery ? { delivery: rawDelivery as AttachmentDelivery } : {}),
+      link: args['attachments-link'] === true || env['KRAMA_ATTACHMENTS_LINK']?.trim() === '1',
+    },
+    ...(publicUrl ? { publicUrl } : {}),
     ...(uiDir ? { uiDir } : {}),
     printLink: args['print-link'] === true,
     port,
