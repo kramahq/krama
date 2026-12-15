@@ -308,7 +308,7 @@ wait (`going_away`, `heartbeat_timeout`, `busy`, `replaced`). Without it, it mus
 ## 9. Security invariants
 
 These hold in version 1 and must hold in every later version. Each is enforced in `invariants.ts` and has fixtures
-under `fixtures/runner/invalid` that must keep failing.
+under `fixtures/invalid` that must keep failing.
 
 1. **No generic execution.** The method catalogue is closed and has no method that takes a program, arguments, a
    shell line or a script. Beyond the schemas, `checkFrame` refuses any frame to a runner in which such a key appears

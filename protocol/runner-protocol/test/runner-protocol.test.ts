@@ -1,10 +1,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { runnerProtocol as rp } from '../src/index.js';
+import * as rp from '../src/index.js';
 
 const dir = (name: string): string =>
-  fileURLToPath(new URL(`../fixtures/runner/${name}/`, import.meta.url));
+  fileURLToPath(new URL(`../fixtures/${name}/`, import.meta.url));
 const load = <T>(name: string): [string, T][] =>
   readdirSync(dir(name))
     .filter((f) => f.endsWith('.json'))

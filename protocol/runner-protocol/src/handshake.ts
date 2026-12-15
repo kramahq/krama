@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { iso } from '../schemas/common.js';
+import { iso } from './primitives.js';
 import {
   RUNNER_PROTOCOL_SUPPORTED,
   closeCode,

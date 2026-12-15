@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { id } from '../schemas/common.js';
+import { id } from './primitives.js';
 
 /**
  * Shared pieces of the runner protocol: identifiers, digests, limits and the stable code lists. See `PROTOCOL.md` in

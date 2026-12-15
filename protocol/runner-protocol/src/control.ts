@@ -1,8 +1,6 @@
 import { z } from 'zod';
 
-import { iso } from '../schemas/common.js';
-import { agent } from '../schemas/catalog.js';
-import { gitStatus, treeEntry } from '../schemas/work.js';
+import { agentStatus, gitStatus, iso, treeEntry } from './primitives.js';
 import {
   agentInstanceId,
   bundleDigest,
@@ -146,7 +144,7 @@ export const runnerAgent = z.object({
   digest: bundleDigest,
   backend: z.string(),
   role: z.string(),
-  status: agent.shape.status,
+  status: agentStatus,
   startedAt: iso,
   lastHealthAt: iso.optional(),
   /** Times the runner restarted it after a crash. */

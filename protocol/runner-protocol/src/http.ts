@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { API_BASE_PATH } from '../schemas/common.js';
+import { API_BASE_PATH } from './primitives.js';
 import {
   agentInstanceId,
   humanMessage,
