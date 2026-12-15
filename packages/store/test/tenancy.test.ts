@@ -283,7 +283,7 @@ describe('migration to organisations', () => {
     const o = await openOn(db, () => client.close());
     open.push(o);
 
-    expect(o.applied).toEqual(['0004_organizations', '0005_identity', '0006_quotas']);
+    expect(o.applied).toEqual(['0004_organizations', '0005_identity', '0006_quotas', '0007_runner_identity']);
     const local = o.store.forOrg(ORG_LOCAL);
     expect(await local.runs.get('run_old')).toMatchObject({
       version: 3,

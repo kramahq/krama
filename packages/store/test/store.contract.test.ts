@@ -100,6 +100,7 @@ describe('persistence', () => {
         '0004_organizations',
         '0005_identity',
         '0006_quotas',
+        '0007_runner_identity',
       ]);
       await a.store.local().runs.put(sampleRun('run_1'));
       await a.store.local().audit.append({
