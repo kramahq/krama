@@ -1,8 +1,11 @@
 import { parseArgs } from 'node:util';
 import { PACK_FILE } from '@kramahq/pack';
+import type { RunningServer, serve } from '@kramahq/server';
 import { findPacks, formatReports, validatePacks } from './commands/pack-validate.js';
+import { isRemoteCommand, remoteCommand, remoteSummaries } from './commands/remote.js';
+import { serveCommand } from './commands/serve.js';
 
-const USAGE = `krama pack validate [dir] [--online] [--allowed-backends a,b] [--json]
+const PACK_USAGE = `krama pack validate [dir] [--online] [--allowed-backends a,b] [--json]
 
 Checks the pack in <dir> (default: the current directory), or each pack in its folders, against the
 backends Krama knows: the graph, each agent's config, files, secrets and variables. Exits 0 when every
@@ -12,17 +15,63 @@ pack is valid, 1 when one is not, 2 when it could not run.
   --json     print the report as JSON
 `;
 
+const SUMMARIES: [string, string][] = [
+  ['serve', 'Start the Krama server in this terminal'],
+  ...remoteSummaries(),
+  ['pack validate', 'Check a pack before you install it'],
+];
+
+const HELP = `krama: run teams of AI agents under one control plane
+
+Usage: krama <command> [flags]
+
+Commands:
+${SUMMARIES.map(([n, s]) => `  ${n.padEnd(14)}${s}`).join('\n')}
+
+Example: krama pack validate ./my-pack
+Run "krama <command> --help" for a command's flags.
+Exit codes: 0 ok, 1 failed, 2 usage error, 3 (run --watch) a run needs a decision.
+`;
+
+/** Everything outside the process that a command touches, so tests can swap it. All optional except the output. */
 export interface Io {
   out(text: string): void;
   err(text: string): void;
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+  /** Reads a text file; undefined when it is not there. Used for the token file. */
+  readFile?: (path: string) => string | undefined;
+  /** Waits between polls of `run --watch`. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Starts the server for `krama serve`. */
+  serve?: (input: Parameters<typeof serve>[0]) => Promise<RunningServer>;
+  /** Resolves when `krama serve` should stop (default: Ctrl-C or SIGTERM). */
+  untilStopped?: () => Promise<void>;
 }
 
 /** Runs the command line and returns the exit code. */
 export async function run(argv: string[], io: Io): Promise<number> {
-  const [cmd, sub, ...rest] = argv;
-  if (cmd !== 'pack' || sub !== 'validate') {
-    io.err(USAGE);
-    return cmd === undefined || cmd === '--help' || cmd === '-h' ? 0 : 2;
+  const [cmd, ...rest] = argv;
+  if (cmd === undefined || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    io.out(HELP);
+    return 0;
+  }
+  if (cmd === 'serve') return serveCommand(rest, io);
+  if (isRemoteCommand(cmd)) return remoteCommand(cmd, rest, io);
+  if (cmd === 'pack') return packCommand(rest, io);
+  io.err(`Unknown command "${cmd}"\n\n${HELP}`);
+  return 2;
+}
+
+async function packCommand(argv: string[], io: Io): Promise<number> {
+  const [sub, ...rest] = argv;
+  if (sub === '--help' || sub === '-h') {
+    io.out(PACK_USAGE);
+    return 0;
+  }
+  if (sub !== 'validate') {
+    io.err(PACK_USAGE);
+    return 2;
   }
   let args;
   try {
@@ -37,11 +86,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
       },
     });
   } catch (e) {
-    io.err(`${e instanceof Error ? e.message : String(e)}\n\n${USAGE}`);
+    io.err(`${e instanceof Error ? e.message : String(e)}\n\n${PACK_USAGE}`);
     return 2;
   }
   if (args.values.help) {
-    io.out(USAGE);
+    io.out(PACK_USAGE);
     return 0;
   }
   const dir = args.positionals[0] ?? '.';
