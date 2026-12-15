@@ -110,4 +110,50 @@ describe('sign-in', () => {
     expect(screen.getByText(/did not accept the saved token/)).toBeTruthy();
     await waitFor(() => expect(localStorage.getItem('krama.token')).toBeNull());
   });
+
+  describe('with an identity provider', () => {
+    const answer = (body: object) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })),
+      );
+    afterEach(async () => {
+      vi.unstubAllGlobals();
+      (await import('@/api/auth')).adoptSession({ authenticated: false });
+    });
+
+    it('offers sign-in with the organisation when the server has a provider', async () => {
+      answer({ authenticated: false, signInAvailable: true });
+      renderApp('/runs', { token: null });
+      expect(
+        await screen.findByRole('heading', { name: 'Sign in with your organisation' }),
+      ).toBeTruthy();
+      expect(screen.getByLabelText('Work email')).toBeTruthy();
+      const { signInUrl } = await import('@/api/session');
+      expect(signInUrl('ana@example.com', '/runs')).toBe(
+        '/api/v1/auth/sign-in?email=ana%40example.com&returnTo=%2Fruns',
+      );
+    });
+
+    it('says why the provider sign-in failed', async () => {
+      answer({ authenticated: false, signInAvailable: true });
+      window.history.replaceState(null, '', '/?signInError=domain_not_allowed');
+      renderApp('/runs', { token: null });
+      expect((await screen.findByRole('alert')).textContent).toMatch(/does not let that address/);
+    });
+
+    it('shows the app to a browser with a session, without any token', async () => {
+      answer({ authenticated: true, method: 'session', csrfToken: 'c1', signInAvailable: true });
+      renderApp('/runs', { token: null });
+      expect(await screen.findByRole('heading', { name: 'Runs' })).toBeTruthy();
+      expect(localStorage.getItem('krama.token')).toBeNull();
+    });
+
+    it('offers only the token where there is no provider', async () => {
+      answer({ authenticated: false, signInAvailable: false });
+      renderApp('/runs', { token: null });
+      expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: 'Sign in with your organisation' })).toBeNull();
+    });
+  });
 });

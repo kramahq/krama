@@ -43,9 +43,9 @@ export function GitReview({
   const request = useRef<AbortController | undefined>(undefined);
   const refresh = useRefreshLibrary();
   const me = useMe();
-  const canInstall = me.data?.roles.some((r) => r === 'admin' || r === 'owner') ?? false;
+  const canInstall = me.data?.roles.some((r) => r === 'admin') ?? false;
   const canPreview =
-    me.data?.roles.some((r) => ['admin', 'owner', 'operator', 'author'].includes(r)) ?? false;
+    me.data?.roles.some((r) => ['admin', 'operator', 'author'].includes(r)) ?? false;
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (!result) return;

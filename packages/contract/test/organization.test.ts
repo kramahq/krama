@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   ORG_LOCAL,
+  ORG_ROLES,
+  highestRole,
+  roleIncludes,
+  roleRank,
   commandContext,
   isOrgId,
   me,
@@ -9,6 +13,21 @@ import {
   organization,
   principal,
 } from '../src/index.js';
+
+describe('the role ladder', () => {
+  it('ranks the six roles, each including the ones before it', () => {
+    expect(ORG_ROLES).toEqual(['viewer', 'requester', 'approver', 'author', 'operator', 'admin']);
+    expect(roleRank('viewer')).toBe(0);
+    expect(roleRank('admin')).toBe(5);
+    expect(roleRank('owner')).toBe(-1);
+    expect(roleIncludes('author', 'approver')).toBe(true);
+    expect(roleIncludes('approver', 'author')).toBe(false);
+    expect(roleIncludes('admin', 'nope')).toBe(false);
+    expect(roleIncludes('nope', 'viewer')).toBe(false);
+    expect(highestRole(['viewer', 'operator', 'requester'])).toBe('operator');
+    expect(highestRole(['nope'])).toBeUndefined();
+  });
+});
 
 describe('organisations', () => {
   it('takes org_ ids, prefixed ULIDs and the built-in org_local', () => {
@@ -39,7 +58,17 @@ describe('organisations', () => {
       permissions: [],
     });
     expect(p.memberships.map((m) => m.orgId)).toEqual([ORG_LOCAL, 'org_01JB']);
-    expect(orgRole.options).toEqual(['admin', 'operator', 'approver', 'viewer']);
+    expect(orgRole.options).toEqual([
+      'viewer',
+      'requester',
+      'approver',
+      'author',
+      'operator',
+      'admin',
+    ]);
+    expect(
+      principal.safeParse({ ...p, memberships: [{ orgId: ORG_LOCAL, roles: ['owner'] }] }).success,
+    ).toBe(false);
     expect(principal.safeParse({ ...p, memberships: [{ orgId: 'x', roles: [] }] }).success).toBe(
       false,
     );

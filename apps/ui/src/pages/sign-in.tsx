@@ -2,6 +2,7 @@ import { ApiError } from '@kramahq/sdk';
 import { useState, type FormEvent } from 'react';
 import { trySignIn } from '@/api/auth';
 import { api } from '@/api/client';
+import { signInUrl } from '@/api/session';
 import { Button, Card } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
 
@@ -15,8 +16,74 @@ function reason(e: unknown): string {
   return e instanceof Error ? e.message : 'Could not sign in.';
 }
 
-/** Shown instead of the app when there is no token, or the server refused the one we had. */
-export function SignInPage({ refused }: { refused: boolean }) {
+/** What the server's `?signInError=` code means, for the person. */
+const SIGN_IN_ERRORS: Record<string, string> = {
+  no_connection: 'No organisation here signs in people with that address.',
+  ambiguous_connection:
+    'More than one organisation takes that address. Use your organisation’s own sign-in link.',
+  domain_not_allowed: 'Your organisation does not let that address sign in here.',
+  email_unverified: 'Your identity provider has not verified that address.',
+  email_missing: 'Your identity provider did not share an email address.',
+  not_a_member: 'You are not a member of this organisation yet. Ask an administrator.',
+  expired: 'The sign-in took too long or was started elsewhere. Try again.',
+  provider_unreachable: 'Your identity provider cannot be reached. Try again later.',
+  provider_error: 'Your identity provider did not sign you in.',
+  invalid_response: 'The answer from your identity provider could not be trusted. Try again.',
+};
+
+function providerError(): string | undefined {
+  const code = new URLSearchParams(window.location.search).get('signInError');
+  return code ? (SIGN_IN_ERRORS[code] ?? 'Could not sign in.') : undefined;
+}
+
+/** Signing in with the organisation's identity provider: the browser goes there and comes back with a session cookie. */
+function ProviderSignIn() {
+  const [email, setEmail] = useState('');
+  const failed = providerError();
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const value = email.trim();
+    if (!value) return;
+    const here = window.location.pathname === '/' ? '/' : window.location.pathname;
+    window.location.assign(signInUrl(value, here));
+  }
+  return (
+    <Card className="p-6">
+      <h2 className="m-0 font-serif text-xl font-normal">Sign in with your organisation</h2>
+      {failed && (
+        <p role="alert" className="mt-2 mb-0 text-sm text-bad">
+          {failed}
+        </p>
+      )}
+      <form onSubmit={submit} className="mt-4 flex flex-col gap-4" noValidate>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium">Work email</span>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            className="h-9 rounded-lg border border-line2 bg-raised px-2.5 text-sm"
+          />
+        </label>
+        <Button type="submit" variant="primary" size="lg" disabled={!email.trim()}>
+          Continue
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
+/** Shown instead of the app when there is no token or session, or the server refused the one we had. */
+export function SignInPage({
+  refused,
+  expired = false,
+  signInAvailable = false,
+}: {
+  refused: boolean;
+  expired?: boolean;
+  signInAvailable?: boolean;
+}) {
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -55,12 +122,18 @@ export function SignInPage({ refused }: { refused: boolean }) {
           </span>
           <span className="font-serif text-2xl">Krama</span>
         </div>
+        {signInAvailable && <ProviderSignIn />}
         <Card className="p-6">
           <h1 className="m-0 font-serif text-[28px] leading-tight font-normal">Sign in</h1>
           <p className="mt-2 mb-0 text-ink2">
             Krama needs the access token of this server. <code>krama serve</code> prints a sign-in
             link, and the token is in the <code>token</code> file in the Krama home folder.
           </p>
+          {expired && !error && (
+            <p role="status" className="mt-3 mb-0 text-sm text-ink2">
+              Your session ended, so you were signed out.
+            </p>
+          )}
           {refused && !error && (
             <p role="status" className="mt-3 mb-0 text-sm text-ink2">
               The server did not accept the saved token, so you were signed out.

@@ -5,6 +5,7 @@ import type { Krama } from '../compose.js';
 import type { Principal } from './auth.js';
 import type { ServerConfig } from './config.js';
 import type { OperationRegistry } from './operations.js';
+import type { IdentityService } from '../identity/service.js';
 
 /** What every handler can reach. Handlers go through the engine and its ports, never around them. */
 export interface ApiContext {
@@ -14,6 +15,8 @@ export interface ApiContext {
   version: string;
   /** Starts long-running work and answers `GET /operations/{id}`. */
   operations: OperationRegistry;
+  /** Sign-in with identity providers, sessions and provider connections. */
+  identity: IdentityService;
 }
 
 export interface ApiRequest<Q = unknown, B = unknown> {

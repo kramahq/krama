@@ -1,0 +1,278 @@
+import {
+  API_BASE_PATH,
+  CSRF_HEADER,
+  createIdentityConnection as createConnectionBody,
+  isConnectionId,
+  signInQuery,
+  type AuthSession,
+  type IdentityConnection,
+  type OrgId,
+  type SignOutResult,
+  type UpdateIdentityConnection,
+} from '@kramahq/contract';
+import type { IdGenerator, StoredConnection } from '@kramahq/engine';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import {
+  checkPrivateJwk,
+  publicJwkOf,
+  SignInError,
+  type IdentityService,
+} from '../identity/service.js';
+import type { TokenAuth } from './auth.js';
+import type { Handlers } from './context.js';
+import { ApiProblem, notFound, validationProblem } from './problems.js';
+
+/** The API shape of a connection: no credential, only whether one is held (and the public key to register). */
+export function toApiConnection(c: StoredConnection): IdentityConnection {
+  return {
+    id: c.id,
+    orgId: c.orgId,
+    name: c.name,
+    issuer: c.issuer,
+    clientId: c.clientId,
+    clientAuth: c.clientAuth,
+    credentialSet: c.clientAuth === 'client_secret_basic' ? !!c.clientSecret : !!c.privateKeyJwk,
+    ...(c.clientAuth === 'private_key_jwt' && c.privateKeyJwk
+      ? { publicJwk: publicJwkOf(c.privateKeyJwk) }
+      : {}),
+    scopes: c.scopes,
+    allowedDomains: c.allowedDomains,
+    ...(c.defaultRole ? { defaultRole: c.defaultRole } : {}),
+    ...(c.roleMapping ? { roleMapping: c.roleMapping } : {}),
+    enabled: c.enabled,
+    source: c.source,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+  };
+}
+
+/** Where the browser goes when a sign-in step fails: the app, told why in a code and nothing more. */
+const failed = (code: string) => `/?signInError=${encodeURIComponent(code)}`;
+
+const noStore = (reply: FastifyReply) =>
+  reply.header('cache-control', 'no-store').header('pragma', 'no-cache');
+
+/**
+ * The browser steps of signing in, which answer with redirects rather than JSON: start (by email domain or at an
+ * organisation's own address) and the provider's answer at the one redirect URI.
+ */
+export function registerSignIn(app: FastifyInstance, identity: IdentityService): void {
+  const start = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    org: string | undefined,
+  ): Promise<FastifyReply> => {
+    const parsed = signInQuery.safeParse({ ...(req.query as object), ...(org ? { org } : {}) });
+    if (!parsed.success) throw validationProblem('query', parsed.error);
+    const q = parsed.data;
+    if (!q.email && !q.org)
+      throw new ApiProblem('validation_failed', 'Give an email address or an organisation', {
+        errors: [{ field: 'email', message: 'An email address or an organisation is required' }],
+      });
+    noStore(reply);
+    try {
+      const { location, attemptCookie } = await identity.startSignIn(q);
+      return reply
+        .header('set-cookie', identity.attemptCookie(attemptCookie))
+        .redirect(location, 303);
+    } catch (e) {
+      if (e instanceof SignInError) return reply.redirect(failed(e.code), 303);
+      throw e;
+    }
+  };
+
+  app.get(`${API_BASE_PATH}/auth/sign-in`, (req, reply) => start(req, reply, undefined));
+  app.get<{ Params: { orgId: string } }>(`${API_BASE_PATH}/orgs/:orgId/sign-in`, (req, reply) =>
+    start(req, reply, req.params.orgId),
+  );
+
+  app.get(`${API_BASE_PATH}/auth/callback`, async (req, reply) => {
+    noStore(reply);
+    const raw = req.raw.url ?? '';
+    const search = raw.includes('?') ? raw.slice(raw.indexOf('?')) : '';
+    // The attempt cookie is spent whatever the outcome.
+    const cookies = [identity.clearCookie(identity.cookies.attempt)];
+    try {
+      const done = await identity.completeSignIn(
+        search,
+        identity.attemptCookieOf(req.headers.cookie),
+      );
+      cookies.push(
+        identity.sessionCookie(done.sessionCookie, done.session.expiresAt - done.session.createdAt),
+      );
+      return reply.header('set-cookie', cookies).redirect(done.returnTo, 303);
+    } catch (e) {
+      if (e instanceof SignInError)
+        return reply.header('set-cookie', cookies).redirect(failed(e.code), 303);
+      throw e;
+    }
+  });
+}
+
+const connectionIdParam = (id: string | undefined) => {
+  if (!isConnectionId(id)) throw notFound('Identity connection', id);
+  return id;
+};
+
+/** Handlers for the JSON identity routes: the session, signing out, and an organisation's provider connections. */
+export function identityHandlers(o: {
+  identity: IdentityService;
+  tokenAuth: TokenAuth;
+  ids: IdGenerator;
+  now?: () => Date;
+}): Handlers {
+  const { identity } = o;
+  const now = () => (o.now ?? (() => new Date()))().toISOString();
+
+  const credentialFor = async (
+    method: StoredConnection['clientAuth'],
+    secret: string | undefined,
+    jwk: Record<string, unknown> | undefined,
+    held?: StoredConnection,
+  ): Promise<Pick<StoredConnection, 'clientSecret' | 'privateKeyJwk'>> => {
+    if (method === 'client_secret_basic') {
+      const s = secret ?? (held?.clientAuth === method ? held.clientSecret : undefined);
+      if (!s)
+        throw new ApiProblem('validation_failed', 'client_secret_basic needs a clientSecret', {
+          errors: [{ field: 'clientSecret', message: 'Required for client_secret_basic' }],
+        });
+      return { clientSecret: s };
+    }
+    const k = jwk ?? (held?.clientAuth === method ? held.privateKeyJwk : undefined);
+    if (!k)
+      throw new ApiProblem('validation_failed', 'private_key_jwt needs a privateKeyJwk', {
+        errors: [{ field: 'privateKeyJwk', message: 'Required for private_key_jwt' }],
+      });
+    try {
+      await checkPrivateJwk(k);
+    } catch (e) {
+      throw new ApiProblem('validation_failed', (e as Error).message, {
+        errors: [{ field: 'privateKeyJwk', message: (e as Error).message }],
+      });
+    }
+    return { privateKeyJwk: k };
+  };
+
+  const editable = async (orgId: OrgId, id: string | undefined) => {
+    const c = await identity.directory.connections(orgId).get(connectionIdParam(id));
+    if (!c) throw notFound('Identity connection', id);
+    if (c.source === 'config')
+      throw new ApiProblem(
+        'conflict',
+        'This connection comes from the identity file of the server; change it there',
+      );
+    return c;
+  };
+
+  return {
+    getSession: async (req): Promise<AuthSession> => {
+      const signInAvailable = await identity.available();
+      const authz = req.headers['authorization'];
+      if (typeof authz === 'string') {
+        return o.tokenAuth.authenticate(authz)
+          ? { authenticated: true, method: 'token', signInAvailable }
+          : { authenticated: false, signInAvailable };
+      }
+      const found = identity.sessionFor(req.headers['cookie'] as string | undefined);
+      if (found && (await identity.principalOf(found.session)))
+        return {
+          authenticated: true,
+          method: 'session',
+          csrfToken: found.session.csrfToken,
+          expiresAt: new Date(found.session.expiresAt).toISOString(),
+          signInAvailable,
+        };
+      return { authenticated: false, signInAvailable };
+    },
+
+    signOut: async (req, reply): Promise<SignOutResult> => {
+      const found = identity.sessionFor(req.headers['cookie'] as string | undefined);
+      reply.header('set-cookie', identity.clearCookie(identity.cookies.session));
+      reply.header('cache-control', 'no-store');
+      if (!found) return {};
+      if (!identity.csrfMatches(found.session, req.headers[CSRF_HEADER]))
+        throw new ApiProblem('forbidden', `Signing out needs the ${CSRF_HEADER} header`);
+      const redirectTo = await identity.signOut(found.cookie);
+      return redirectTo ? { redirectTo } : {};
+    },
+
+    listIdentityConnections: async (req) => ({
+      items: (await identity.directory.connections(req.orgId).list()).map(toApiConnection),
+    }),
+
+    getIdentityConnection: async (req) => {
+      const c = await identity.directory
+        .connections(req.orgId)
+        .get(connectionIdParam(req.params['id']));
+      if (!c) throw notFound('Identity connection', req.params['id']);
+      return toApiConnection(c);
+    },
+
+    createIdentityConnection: async (req) => {
+      const b = req.body as z.output<typeof createConnectionBody>;
+      const at = now();
+      const c: StoredConnection = {
+        id: o.ids.next('idp'),
+        orgId: req.orgId,
+        name: b.name,
+        issuer: b.issuer,
+        clientId: b.clientId,
+        clientAuth: b.clientAuth,
+        ...(await credentialFor(b.clientAuth, b.clientSecret, b.privateKeyJwk)),
+        scopes: b.scopes,
+        allowedDomains: b.allowedDomains,
+        ...(b.defaultRole ? { defaultRole: b.defaultRole } : {}),
+        ...(b.roleMapping ? { roleMapping: b.roleMapping } : {}),
+        enabled: b.enabled,
+        source: 'api',
+        createdAt: at,
+        updatedAt: at,
+      };
+      await identity.directory.connections(req.orgId).put(c);
+      return toApiConnection(c);
+    },
+
+    updateIdentityConnection: async (req) => {
+      const held = await editable(req.orgId, req.params['id']);
+      const b = req.body as UpdateIdentityConnection;
+      const clientAuth = b.clientAuth ?? held.clientAuth;
+      const next: StoredConnection = {
+        ...held,
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.issuer !== undefined ? { issuer: b.issuer } : {}),
+        ...(b.clientId !== undefined ? { clientId: b.clientId } : {}),
+        ...(b.scopes !== undefined ? { scopes: b.scopes } : {}),
+        ...(b.allowedDomains !== undefined ? { allowedDomains: b.allowedDomains } : {}),
+        ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
+        clientAuth,
+        updatedAt: now(),
+      };
+      delete next.clientSecret;
+      delete next.privateKeyJwk;
+      Object.assign(
+        next,
+        await credentialFor(
+          clientAuth,
+          b.clientSecret,
+          b.privateKeyJwk as Record<string, unknown> | undefined,
+          held,
+        ),
+      );
+      if (b.defaultRole === null) delete next.defaultRole;
+      else if (b.defaultRole) next.defaultRole = b.defaultRole;
+      if (b.roleMapping === null) delete next.roleMapping;
+      else if (b.roleMapping) next.roleMapping = b.roleMapping;
+      await identity.directory.connections(req.orgId).put(next);
+      identity.forget(next.id);
+      return toApiConnection(next);
+    },
+
+    deleteIdentityConnection: async (req) => {
+      const held = await editable(req.orgId, req.params['id']);
+      await identity.directory.connections(req.orgId).delete(held.id);
+      identity.forget(held.id);
+      return undefined;
+    },
+  };
+}

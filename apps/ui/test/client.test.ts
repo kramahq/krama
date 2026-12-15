@@ -27,4 +27,29 @@ describe('the API client', () => {
     await api.me();
     expect(sentAuth()).toBeNull();
   });
+
+  it('with a sign-in session, sends no token but the CSRF token on changes and the chosen organisation', async () => {
+    const { api } = await import('@/api/client');
+    const { adoptSession, chooseOrg } = await import('@/api/auth');
+    const sent = () => new Headers(fetchSpy.mock.calls.at(-1)![1]?.headers);
+    adoptSession({
+      authenticated: true,
+      method: 'session',
+      csrfToken: 'c1',
+      signInAvailable: true,
+    });
+    chooseOrg('org_acme');
+    await api.me();
+    expect(sent().get('authorization')).toBeNull();
+    expect(sent().get('x-krama-csrf')).toBeNull();
+    expect(sent().get('x-krama-org')).toBe('org_acme');
+    await api.runs.pause('run_1');
+    expect(sent().get('x-krama-csrf')).toBe('c1');
+    // The static token stands for one organisation, so the choice is not sent with it.
+    localStorage.setItem('krama.token', 'tok');
+    await api.me();
+    expect(sent().get('authorization')).toBe('Bearer tok');
+    expect(sent().get('x-krama-org')).toBeNull();
+    adoptSession({ authenticated: false });
+  });
 });

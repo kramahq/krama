@@ -286,10 +286,21 @@ describe('conformance against the contract route table', () => {
     }
   });
 
-  it('leaves only the platform status routes public', () => {
+  it('leaves only the platform status routes and the sign-in steps public', () => {
     const open = ROUTES.filter((r) => r.perm === 'public').map((r) => r.operationId);
-    expect(open).toEqual(expect.arrayContaining(['getCapabilities', 'getHealth']));
-    expect(open.length).toBeLessThanOrEqual(3);
+    expect(open.sort()).toEqual(
+      [
+        'getCapabilities',
+        'getHealth',
+        'receiveWebhook',
+        // Signing in (ADR-0038): a caller has no credential yet, or is giving one up.
+        'signIn',
+        'signInToOrganization',
+        'completeSignIn',
+        'getSession',
+        'signOut',
+      ].sort(),
+    );
   });
 });
 

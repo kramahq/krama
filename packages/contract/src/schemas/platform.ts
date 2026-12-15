@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { actorRef, id, iso, jsonSchema, links, money, problem, spend } from './common.js';
 import { memoryScopeType, viewerId, trust } from './catalog.js';
 import { runStatus } from './work.js';
-import { orgId, orgMembership } from './organization.js';
+import { orgId, orgMembership, orgRole } from './organization.js';
 
 // ---- Memory ----------------------------------------------------------------
 
@@ -213,7 +213,7 @@ export const me = z.object({
   email: z.string().optional(),
   /** The organisation this caller acts in; `roles` are the roles held there. */
   orgId,
-  roles: z.array(z.string()),
+  roles: z.array(orgRole),
   permissions: z.array(z.string()),
   /** Every organisation the caller belongs to, with the roles held in each. */
   organizations: z.array(orgMembership),
@@ -268,7 +268,12 @@ export const capabilities = z.object({
       .optional(),
     eventReplay: z.boolean(),
     multiProject: z.boolean(),
-    auth: z.object({ mode: z.enum(['token', 'oidc']), roles: z.array(z.string()) }),
+    auth: z.object({
+      mode: z.enum(['token', 'oidc']),
+      roles: z.array(z.string()),
+      /** Whether people can sign in with an identity provider here (`GET /auth/sign-in`), besides the token. */
+      signIn: z.boolean().optional(),
+    }),
   }),
   workItemSources: z.array(
     z.object({

@@ -5,6 +5,7 @@ import * as work from './schemas/work.js';
 import * as catalog from './schemas/catalog.js';
 import * as platform from './schemas/platform.js';
 import * as backends from './schemas/backends.js';
+import * as identity from './schemas/identity.js';
 import { ROUTES, type RouteDef } from './routes.js';
 
 type Json = Record<string, unknown>;
@@ -44,6 +45,8 @@ const NAMED: Record<string, z.ZodType> = {
   Capabilities: platform.capabilities,
   EventEnvelope: platform.eventEnvelope,
   Me: platform.me,
+  IdentityConnection: identity.identityConnection,
+  AuthSession: identity.authSession,
 };
 
 const pathParams = (path: string): string[] => [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
@@ -163,6 +166,11 @@ export function buildOpenApi(version = '0.0.0'): OpenApiDocument {
               }
             : {}),
         },
+      };
+    } else if (r.redirect) {
+      responses[status] = {
+        description: r.redirect.description,
+        headers: { Location: { required: true, schema: { type: 'string' } } },
       };
     } else if (r.status === 204) {
       responses[status] = { description: 'No content' };

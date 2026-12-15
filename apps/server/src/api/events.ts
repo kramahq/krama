@@ -250,7 +250,12 @@ export function eventStreams(o: EventStreamOptions): EventStreams {
   };
 
   const handlers: Handlers = {
-    createEventTicket: (req) => o.tickets.issue(req.principal),
+    // A ticket acts in the organisation it was asked for in: a stream cannot send the header that chooses one.
+    createEventTicket: (req) =>
+      o.tickets.issue({
+        ...req.principal,
+        memberships: req.principal.memberships.filter((m) => m.orgId === req.orgId),
+      }),
   };
 
   return {

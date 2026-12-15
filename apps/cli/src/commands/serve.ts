@@ -20,6 +20,8 @@ unchanged, so the server's own flags all work:
   --ui-dir <dir>        serve the web app from this folder (or KRAMA_UI_DIR; default: apps/ui/dist of a checkout, if built)
   --no-ui               do not serve the web app (or KRAMA_UI=0)
   --print-link          print the sign-in link, with the token, even when the output is not a terminal
+  --public-url <url>    the address people and agents reach this server at (needed for sign-in with a provider)
+  --identity <file>     identity providers people sign in with (default <home>/identity.json, if present)
   --allowed-backends a,b  --cors <origin>  --external-hosts a,b  --delegation-mode <m>  --delegation-proxy <url>
 `;
 
@@ -61,6 +63,13 @@ export async function serveCommand(argv: string[], io: Io): Promise<number> {
   // Only the host is shown: the connection string holds a password.
   if (server.config.databaseUrl)
     io.out(`Database: Postgres at ${new URL(server.config.databaseUrl).host}\n`);
+  // Names only: the identity file's credentials come from the environment and are never printed.
+  if (server.config.identity?.connections.length)
+    io.out(
+      `Sign-in: ${server.config.identity.connections.map((c) => `${c.name} (${c.orgId})`).join(', ')}` +
+        (server.config.publicUrl ? '' : ' - set --public-url to enable it') +
+        '\n',
+    );
   if (server.config.tokenGenerated)
     io.out(`A new access token was written to ${server.config.home}/token\n`);
   io.out('Press Ctrl-C to stop.\n');

@@ -160,7 +160,11 @@ export class Preferences {
 
 export function platformHandlers(prefs: Preferences): Handlers {
   return {
-    getCapabilities: (req) => buildCapabilities(req.ctx),
+    getCapabilities: async (req) => {
+      const caps = buildCapabilities(req.ctx);
+      caps.features.auth.signIn = await req.ctx.identity.available();
+      return caps;
+    },
     getHealth: (req) => buildHealth(req.ctx),
     getMe: (req): Me => toMe(req.principal, req.orgId, prefs.get()),
     patchPreferences: (req): Me => {

@@ -1,11 +1,20 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { ORG_LOCAL, type Me, type OrgId, type Principal } from '@kramahq/contract';
+import {
+  ORG_LOCAL,
+  ORG_ROLES,
+  roleRank,
+  type Me,
+  type OrgId,
+  type OrgRole,
+  type Principal,
+} from '@kramahq/contract';
 import { DomainError, actingOrg, rolesIn } from '@kramahq/engine';
 import { ApiProblem } from './problems.js';
 
 /**
  * The caller behind a request: the contract's principal, which belongs to organisations with roles in each (ADR-0036).
- * Local mode has one principal; OIDC (later) maps real users onto the same shape.
+ * The static token stands for one local principal; people who sign in with an identity provider (ADR-0038) are the same
+ * shape.
  */
 export type { Principal };
 
@@ -21,7 +30,7 @@ export const LOCAL_PRINCIPAL: Principal = {
 export const localPrincipal = (
   id: string,
   name: string,
-  roles: string[],
+  roles: OrgRole[],
   permissions: string[] = [],
 ): Principal => ({ id, name, memberships: [{ orgId: ORG_LOCAL, roles }], permissions });
 
@@ -49,6 +58,7 @@ export class TokenAuth {
 export const toMe = (p: Principal, orgId: OrgId, preferences: Record<string, unknown>): Me => ({
   id: p.id,
   name: p.name,
+  ...(p.email ? { email: p.email } : {}),
   orgId,
   roles: rolesIn(p, orgId),
   permissions: p.permissions,
@@ -56,12 +66,9 @@ export const toMe = (p: Principal, orgId: OrgId, preferences: Record<string, unk
   preferences,
 });
 
-/** The contract's roles, lowest first; each one includes everything below it (section 6.8). */
-export const ROLES = ['viewer', 'requester', 'approver', 'author', 'operator', 'admin'] as const;
-const rank = (role: string): number => {
-  const r = role === 'owner' ? 'admin' : role;
-  return (ROLES as readonly string[]).indexOf(r);
-};
+/** The contract's roles, lowest first; each one includes everything below it (section 6.8). One definition: the contract's. */
+export const ROLES = ORG_ROLES;
+const rank = (role: string): number => roleRank(role === 'owner' ? 'admin' : role);
 
 /**
  * Whether a principal may call a route with the contract's `perm` text in organisation `orgId`: `public` and `any` need
@@ -90,12 +97,14 @@ export const topRole = (p: Principal, orgId: OrgId): string | undefined =>
   [...rolesIn(p, orgId)].sort((a, b) => rank(b) - rank(a))[0];
 
 /**
- * The organisation a caller acts in: the first it belongs to (the static local token's is `org_local`). Choosing among
- * several comes with sign-in. A caller that belongs to none is refused.
+ * The organisation a caller acts in: the one it asked for (the `X-Krama-Org` header) when it belongs to it, else the first
+ * it belongs to (the static local token's is `org_local`). A caller that belongs to none, or asks for one it does not
+ * belong to, is refused.
  */
-export function orgFor(p: Principal): OrgId {
+export function orgFor(p: Principal, wanted?: string | string[] | undefined): OrgId {
+  const asked = typeof wanted === 'string' && wanted.trim() ? wanted.trim() : undefined;
   try {
-    return actingOrg(p);
+    return actingOrg(p, asked as OrgId | undefined);
   } catch (e) {
     if (e instanceof DomainError) throw new ApiProblem('forbidden', e.message);
     throw e;
