@@ -164,6 +164,7 @@ describe('loadConfig', () => {
       engine: { defaultDelegation: 'native' },
       delegation: { mode: 'native', proxy: 'off' },
       externalHosts: [],
+      platformAdmins: [],
     });
   });
 

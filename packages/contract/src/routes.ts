@@ -31,6 +31,7 @@ import {
   packPreviewRequest,
   skill,
 } from './schemas/catalog.js';
+import { orgUsage, setQuotas } from './schemas/quotas.js';
 import {
   authSession,
   createIdentityConnection,
@@ -1080,6 +1081,24 @@ const asyncOp: Opts = { status: 202, response: operation };
   d('GET', '/usage', 'getUsage', 'Spend and usage report, multi-unit', 'operator', {
     query: z.object({ groupBy: str, from: str, to: str }),
     response: usageReport,
+  });
+  d(
+    'GET',
+    '/orgs/{orgId}/usage',
+    'getOrgUsage',
+    "An organisation's usage against its limits",
+    'any',
+    {
+      response: orgUsage,
+      description:
+        "Open to an administrator of the organisation and to a platform administrator. Counters are kept as work happens, so this never scans runs or files. `limits` is what applies; `overrides` is what was set for this organisation; the rest follows the deployment's defaults.",
+    },
+  );
+  d('PUT', '/orgs/{orgId}/quotas', 'setOrgQuotas', "Set an organisation's limits", 'any', {
+    body: setQuotas,
+    response: orgUsage,
+    description:
+      'Platform administrators only. Replaces what was set for the organisation: a quota left out follows the default, `null` is no limit. Raising the concurrent-runs limit starts queued runs at once.',
   });
   d('GET', '/audit', 'listAudit', 'Audit log', 'admin', {
     query: q({ actor: str, action: str, from: str, to: str }),

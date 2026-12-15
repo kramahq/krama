@@ -14,6 +14,7 @@ export * from './domain/signals.js';
 export * from './domain/audit-chain.js';
 export * from './domain/redactor.js';
 export * from './domain/organization.js';
+export * from './domain/quotas.js';
 export * from './domain/identity.js';
 export * from './domain/credential-placement.js';
 export * from './ports/index.js';

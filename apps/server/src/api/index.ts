@@ -3,6 +3,7 @@ export { ApiProblem, notFound } from './problems.js';
 export { loadConfig, ConfigError, DEFAULT_PORT, type ServerConfig } from './config.js';
 export {
   policyFile,
+  policyFromEnv,
   readPolicyFile,
   resolvePolicy,
   PolicyError,
@@ -18,6 +19,7 @@ export {
   satisfies,
   type Principal,
 } from './auth.js';
+export { isPlatformAdmin } from './quotas.js';
 export { IdempotencyStore } from './idempotency.js';
 export type { ApiContext, ApiRequest, ApiReply, Handler, Handlers } from './context.js';
 export * from './helpers.js';

@@ -80,6 +80,8 @@ export function resetApi(): void {
       rollbackAgentDefinition: vi.fn(),
       uninstallAgentDefinition: vi.fn(),
       getOperation: vi.fn(),
+      getOrgUsage: vi.fn(),
+      setOrgQuotas: vi.fn(),
       listSchedules: vi.fn().mockResolvedValue(page([schedule()])),
       getSchedule: vi
         .fn()

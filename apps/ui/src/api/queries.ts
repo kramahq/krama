@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CreateRun, ResolveDecision } from '@kramahq/contract';
+import type { CreateRun, ResolveDecision, SetQuotas } from '@kramahq/contract';
+import type { OrgUsage } from '@/lib/quotas';
 import type { DecisionQuery, RunQuery } from '@kramahq/sdk';
 import { api } from './client';
 
@@ -125,6 +126,29 @@ export function useCreateRun() {
   return useMutation({
     mutationFn: (body: CreateRun) => api.runs.create(body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['runs'] }),
+  });
+}
+
+// ---- Usage and limits ------------------------------------------------------------
+
+/** An organisation's usage against its limits. Run events refresh it, so it follows the work. */
+export const useOrgUsage = (orgId: string | undefined) =>
+  useQuery({
+    queryKey: ['usage', orgId] as const,
+    queryFn: () => api.api.getOrgUsage({ params: { orgId: orgId! } }),
+    enabled: !!orgId,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+export function useSetQuotas(orgId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SetQuotas) => api.api.setOrgQuotas({ params: { orgId }, body }),
+    onSuccess: (usage: OrgUsage) => {
+      qc.setQueryData(['usage', orgId], usage);
+      void qc.invalidateQueries({ queryKey: ['runs'] });
+    },
   });
 }
 

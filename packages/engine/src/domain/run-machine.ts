@@ -15,12 +15,15 @@ export type RunTrigger =
   | 'interrupt'
   | 'recover'
   | 'sleep'
-  | 'wake';
+  | 'wake'
+  | 'dequeue';
 
 type Table = Record<RunStatus, Partial<Record<RunTrigger, RunStatus>>>;
 
 /** Run state machine (contract section 15). */
 const TABLE: Table = {
+  // Waiting for a free slot (ADR-0036); `dequeue` is the engine starting it when one opens.
+  queued: { dequeue: 'planning', fail: 'failed', stop: 'stopped' },
   planning: {
     plan_ok: 'running',
     pause: 'paused',

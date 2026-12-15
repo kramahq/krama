@@ -21,7 +21,7 @@ const VIEWERS: ViewerId[] = viewerId.options.filter(
   (v) => v !== 'slides' && v !== 'html-sandboxed',
 );
 
-/** Defaults for `capabilities.limits`. They are reported, not yet enforced (M12 hardening). */
+/** Hints for `capabilities.limits`. What is enforced per organisation is in `GET /orgs/{orgId}/usage` (ADR-0036). */
 export const MAX_RUNS_CONCURRENT = 8;
 export const MAX_AGENTS = 16;
 

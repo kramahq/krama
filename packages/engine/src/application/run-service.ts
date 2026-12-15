@@ -7,6 +7,7 @@ import { applyPlan, implicitPhase, validatePlan, type PlanPhase } from '../domai
 import { assertBackendAllowed, requiredGatesAfter } from '../domain/invariants.js';
 import { transitionPhase } from '../domain/phase-machine.js';
 import { isTerminalRun, transitionRun, type RunTrigger } from '../domain/run-machine.js';
+import { SLOT_STATUSES, freeSlots } from '../domain/quotas.js';
 import { VersionConflictError, type Job, type RunRecord, type Store } from '../ports/index.js';
 import {
   DEFAULT_MAX_ATTACHMENTS,
@@ -26,6 +27,7 @@ import {
   type Ctx,
 } from './context.js';
 import { finishRun, gateDecision, reopenForLoop, downstream, startReadyPhases } from './run-ops.js';
+import type { QuotaService } from './quota-service.js';
 
 /** The fields of a run a person can change (`PATCH /runs/{id}`). */
 export interface RunPatch {
@@ -55,8 +57,19 @@ export interface CreateRunOptions {
 }
 const DEFAULT_DELEGATION = 'native' as const;
 
+/** Most queued runs started in one step; a longer queue is worked through in several. */
+const PROMOTE_BATCH = 100;
+
 export class RunService {
-  constructor(private readonly c: Ctx) {}
+  /** The queue being worked through, so promotions never overlap. */
+  private promoting: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly c: Ctx,
+    private readonly quotas: QuotaService,
+    /** Starts the orchestrator of a run that left the queue; the engine only moves it out of `queued`. */
+    private readonly startRun?: (run: Run) => Promise<void>,
+  ) {}
 
   /** Creates a run in `planning`. Idempotent per key. */
   async create(cmd: CreateRun, actor: ActorRef, opts: CreateRunOptions = {}): Promise<Run> {
@@ -104,6 +117,9 @@ export class RunService {
         const prior = await tx.runs.findByIdempotencyKey(opts.idempotencyKey);
         if (prior) return { run: prior.value.run, fresh: false };
       }
+      // The organisation's limits decide, in this transaction, whether the run starts, waits for a slot or is refused.
+      const admission = await this.quotas.admitNewRun(tx);
+      const queued = admission.action === 'queue' ? admission : undefined;
       const now = nowIso(c);
       const run: Run = {
         id: c.p.ids.next('run'),
@@ -117,7 +133,8 @@ export class RunService {
         pack: { id: pack.id, version: pack.version, sha: pack.source.sha },
         ...(cmd.projectId ? { projectId: cmd.projectId } : {}),
         ...(cmd.workItem ? { workItem: cmd.workItem } : {}),
-        status: 'planning',
+        status: queued ? 'queued' : 'planning',
+        ...(queued ? { statusReason: queued.message } : {}),
         mode: cmd.mode ?? 'review',
         orchestrator: orch,
         budget: {
@@ -152,7 +169,14 @@ export class RunService {
         loops: {},
         ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
       });
-      await audit(c, tx, actor, 'run.created', { type: 'run', id: run.id });
+      await audit(
+        c,
+        tx,
+        actor,
+        'run.created',
+        { type: 'run', id: run.id },
+        queued ? { queued: true, limit: queued.limit, position: queued.position } : undefined,
+      );
       return { run, fresh: true };
     });
     // After the commit: the event log may use its own connection, and a rolled-back run must not announce itself.
@@ -196,6 +220,8 @@ export class RunService {
         ],
         actor,
       );
+      // A run that waits is told so; a slot may also have opened since it was counted.
+      if (created.run.status === 'queued') this.kickQueue();
     }
     return created.run;
   }
@@ -222,6 +248,76 @@ export class RunService {
     if (total > maxTotal)
       fail(`The attachments add up to ${total} bytes; a run takes at most ${maxTotal}`);
     return found;
+  }
+
+  /**
+   * Starts the queued runs that now have a slot, oldest first, and hands each to the orchestrator. Called when a run ends,
+   * when the limits change and when the server starts; safe to call at any time and from several places at once.
+   */
+  promoteQueued(): Promise<Run[]> {
+    const next = this.promoting.catch(() => undefined).then(() => this.promoteNow());
+    this.promoting = next;
+    return next;
+  }
+
+  /** Starts promotion without waiting for it; `settled()` waits for what was started. */
+  kickQueue(): void {
+    void this.promoteQueued().catch(() => undefined);
+  }
+
+  /** Resolves when the promotion in progress, if any, is done. */
+  async settled(): Promise<void> {
+    await this.promoting.catch(() => undefined);
+  }
+
+  private async promoteNow(): Promise<Run[]> {
+    const { c } = this;
+    const all: Run[] = [];
+    for (;;) {
+      const batch = await c.p.store.transaction(async (tx) => {
+        if ((await tx.runs.count(['queued'])) === 0) return [];
+        await tx.counters.lock();
+        const { limits } = await this.quotas.limits(tx);
+        const room = freeSlots(limits, await tx.runs.count(SLOT_STATUSES));
+        if (room <= 0) return [];
+        const { items } = await tx.runs.list({
+          status: ['queued'],
+          oldestFirst: true,
+          limit: Math.min(room, PROMOTE_BATCH),
+        });
+        const out: Run[] = [];
+        for (const item of items) {
+          const rec: RunRecord = structuredClone(item.value);
+          rec.run.status = transitionRun(rec.run.status, 'dequeue');
+          delete rec.run.statusReason;
+          rec.run.updatedAt = nowIso(c);
+          await tx.runs.put(rec, item.version);
+          await audit(c, tx, SYSTEM, 'run.dequeued', { type: 'run', id: rec.run.id });
+          out.push(rec.run);
+        }
+        return out;
+      });
+      if (batch.length === 0) break;
+      await publish(
+        c,
+        batch.map((r) => runEvent(r, 'run.updated', { dequeued: true })),
+        SYSTEM,
+      );
+      for (const run of batch) {
+        if (!this.startRun) continue;
+        try {
+          await this.startRun(run);
+        } catch (e) {
+          const why = e instanceof Error ? e.message : 'unknown error';
+          await this.fail(run.id, `Could not start the orchestrator: ${why}`, SYSTEM).catch(
+            () => undefined,
+          );
+        }
+      }
+      all.push(...batch);
+      if (batch.length < PROMOTE_BATCH) break;
+    }
+    return all;
   }
 
   /** `planning → running`; starts the phases that have no dependencies. */

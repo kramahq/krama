@@ -143,6 +143,7 @@ describe('live events', () => {
     invalidateFor(qc, env('run.updated', {}));
     expect(spy.mock.calls.map((c) => (c[0] as { queryKey: unknown[] }).queryKey[0])).toEqual([
       'runs',
+      'usage',
       'run',
       'schedules',
       'decisions',

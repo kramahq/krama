@@ -79,5 +79,7 @@ export const PROBLEM_CODES = {
   engine_incompatible: 409,
   consent_incomplete: 403,
   gone: 410,
+  /** The organisation is at a hard limit (runs per day, storage, runners, sandbox time). The detail names which. */
+  quota_exceeded: 403,
 } as const;
 export type ProblemCode = keyof typeof PROBLEM_CODES;

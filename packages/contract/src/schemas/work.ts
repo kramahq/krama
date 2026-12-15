@@ -10,6 +10,8 @@ export const finding = z.object({
 export type Finding = z.infer<typeof finding>;
 
 export const runStatus = z.enum([
+  /** Waiting for a free slot: the organisation is at its limit of open runs (ADR-0036). Starts on its own. */
+  'queued',
   'planning',
   'running',
   'paused',

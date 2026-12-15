@@ -8,7 +8,9 @@ import type {
   MemoryRecord,
   Pack,
   Project,
+  QuotaOverrides,
   Run,
+  RunStatus,
   Schedule,
   Step,
   AuditEntry,
@@ -17,6 +19,7 @@ import type {
 } from '@kramahq/contract';
 import { ORG_LOCAL } from '@kramahq/contract';
 import type { DecisionRecord } from '../domain/decision.js';
+import { COUNTER } from '../domain/quotas.js';
 import { LOCAL_ORGANIZATION, requireOrgId } from '../domain/organization.js';
 import { portsForOrg } from '../application/tenancy.js';
 import { InMemoryAuditBlobs, InMemoryAuditLedger } from './audit-fakes.js';
@@ -58,6 +61,8 @@ import {
   type MemoryStore,
   type Notifier,
   type OrgScoped,
+  type QuotaRepository,
+  type UsageCounters,
   type OrganizationRepository,
   type Page,
   type PackRepository,
@@ -185,7 +190,10 @@ class MemRuns implements RunRepository {
             ? -1
             : b.value.run.id.localeCompare(a.value.run.id),
       );
-    return paginate(rows, q);
+    return paginate(q.oldestFirst ? rows.reverse() : rows, q);
+  }
+  async count(statuses: readonly RunStatus[]) {
+    return this.map.all().filter((v) => statuses.includes(v.value.run.status)).length;
   }
 }
 
@@ -241,6 +249,8 @@ class MemSteps implements StepRepository {
 
 class MemCatalog implements ArtifactCatalog {
   private m = new Map<string, Artifact>();
+  /** Told the change in stored bytes whenever an artifact is added or replaced (the storage counter). */
+  onSize: (delta: number) => void = () => undefined;
   snapshot() {
     return new Map(this.m);
   }
@@ -248,6 +258,7 @@ class MemCatalog implements ArtifactCatalog {
     this.m = new Map(s);
   }
   async put(a: Artifact) {
+    this.onSize(a.size - (this.m.get(a.id)?.size ?? 0));
     this.m.set(a.id, structuredClone(a));
   }
   async get(id: string) {
@@ -448,6 +459,33 @@ class MemJobs implements JobQueue {
   }
 }
 
+class MemQuotas implements QuotaRepository {
+  value: { overrides: QuotaOverrides; updatedAt: string; updatedBy?: string } | undefined;
+  async get() {
+    return this.value ? structuredClone(this.value) : undefined;
+  }
+  async put(overrides: QuotaOverrides, at: string, by?: string) {
+    this.value = {
+      overrides: structuredClone(overrides),
+      updatedAt: at,
+      ...(by ? { updatedBy: by } : {}),
+    };
+  }
+}
+
+class MemCounters implements UsageCounters {
+  values = new Map<string, number>();
+  async get(key: string) {
+    return this.values.get(key) ?? 0;
+  }
+  async add(key: string, delta: number) {
+    const next = Math.max(0, (this.values.get(key) ?? 0) + delta);
+    this.values.set(key, next);
+    return next;
+  }
+  async lock() {}
+}
+
 /** In-memory Store. `transaction` snapshots every collection and restores them if the callback throws. */
 export class InMemoryStore implements Store {
   readonly runs = new MemRuns();
@@ -458,12 +496,15 @@ export class InMemoryStore implements Store {
   readonly audit = new MemAudit();
   readonly usage = new MemUsage();
   readonly schedules = new MemSchedules();
+  readonly quotas = new MemQuotas();
+  readonly counters = new MemCounters();
   readonly jobs: MemJobs;
   private depth = 0;
 
   constructor(clock: Clock = new FakeClock(), nextJobId?: () => `job_${string}`) {
     let n = 0;
     this.jobs = new MemJobs(clock, nextJobId ?? (() => `job_${String(++n).padStart(6, '0')}`));
+    this.artifacts.onSize = (delta) => void this.counters.add(COUNTER.storage, delta);
   }
 
   async transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T> {
@@ -478,6 +519,8 @@ export class InMemoryStore implements Store {
       u: this.usage.entries.length,
       sc: this.schedules.map.snapshot(),
       j: this.jobs.snapshot(),
+      q: structuredClone(this.quotas.value),
+      k: new Map(this.counters.values),
     };
     this.depth++;
     try {
@@ -492,6 +535,8 @@ export class InMemoryStore implements Store {
       this.usage.entries.length = snap.u;
       this.schedules.map.restore(snap.sc);
       this.jobs.restore(snap.j);
+      this.quotas.value = snap.q;
+      this.counters.values = snap.k;
       throw e;
     } finally {
       this.depth--;

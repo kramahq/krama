@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { delegationMode, type DelegationMode } from '@kramahq/contract';
+import { delegationMode, quotaOverrides, type DelegationMode } from '@kramahq/contract';
 import type { Policy } from '@kramahq/engine';
 import { z } from 'zod';
 
@@ -27,6 +27,13 @@ export const policyFile = z
     defaultMaxLoops: z.number().int().min(0).optional(),
     defaultBudgetUsd: z.number().positive().optional(),
     raiseFactor: z.number().gt(1).optional(),
+    /**
+     * The limits every organisation has unless it has its own (ADR-0036); the built-in organisation of a local install is
+     * unlimited whatever this says. Absent: no limits.
+     */
+    quotas: quotaOverrides.strict().optional(),
+    /** People (their id or email) who may set organisations' limits. The local token always may. */
+    platformAdmins: z.array(z.string().min(1)).optional(),
   })
   .strict();
 export type PolicyFile = z.infer<typeof policyFile>;
@@ -36,6 +43,8 @@ export interface ServerPolicy {
   engine: Policy;
   delegation: { mode: DelegationMode; proxy: 'on' | 'off' };
   externalHosts: readonly string[];
+  /** Who may set organisations' limits, besides the local token: ids or email addresses. */
+  platformAdmins: readonly string[];
 }
 
 export class PolicyError extends Error {
@@ -76,6 +85,15 @@ const csv = (v: string | undefined): string[] | undefined =>
         .map((s) => s.trim())
         .filter(Boolean);
 
+/** The environment variables that set a default limit. */
+const QUOTA_ENV = [
+  ['KRAMA_QUOTA_CONCURRENT_RUNS', 'concurrentRuns'],
+  ['KRAMA_QUOTA_RUNS_PER_DAY', 'runsPerDay'],
+  ['KRAMA_QUOTA_SANDBOX_MINUTES_PER_MONTH', 'sandboxMinutesPerMonth'],
+  ['KRAMA_QUOTA_STORAGE_BYTES', 'storageBytes'],
+  ['KRAMA_QUOTA_RUNNERS', 'runners'],
+] as const;
+
 /** Policy overrides from the environment (`KRAMA_*`). Invalid values are errors. */
 export function policyFromEnv(env: NodeJS.ProcessEnv): PolicyFile {
   const out: Record<string, unknown> = {};
@@ -91,6 +109,14 @@ export function policyFromEnv(env: NodeJS.ProcessEnv): PolicyFile {
     out['defaultBudgetUsd'] = Number(env['KRAMA_DEFAULT_BUDGET_USD']);
   if (env['KRAMA_DEFAULT_MAX_LOOPS'])
     out['defaultMaxLoops'] = Number(env['KRAMA_DEFAULT_MAX_LOOPS']);
+  const admins = csv(env['KRAMA_PLATFORM_ADMINS']);
+  if (admins) out['platformAdmins'] = admins;
+  const quotas: Record<string, number> = {};
+  for (const [name, key] of QUOTA_ENV) {
+    const v = env[name]?.trim();
+    if (v) quotas[key] = Number(v);
+  }
+  if (Object.keys(quotas).length) out['quotas'] = quotas;
   const r = policyFile.safeParse(out);
   if (!r.success)
     throw new PolicyError(
@@ -111,7 +137,9 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
     if (!l) continue;
     const { delegation: d, ...rest } = l;
     for (const [k, v] of Object.entries(rest))
-      if (v !== undefined) (m as Record<string, unknown>)[k] = v;
+      if (v !== undefined)
+        // Limits are set quota by quota, so a layer that sets one leaves the others as an earlier layer had them.
+        (m as Record<string, unknown>)[k] = k === 'quotas' ? { ...m.quotas, ...(v as object) } : v;
     if (d?.mode) delegation.mode = d.mode;
     if (d?.proxy) delegation.proxy = d.proxy;
   }
@@ -121,11 +149,13 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
     ...(m.defaultMaxLoops !== undefined ? { defaultMaxLoops: m.defaultMaxLoops } : {}),
     ...(m.defaultBudgetUsd !== undefined ? { defaultBudgetUsd: m.defaultBudgetUsd } : {}),
     ...(m.raiseFactor !== undefined ? { raiseFactor: m.raiseFactor } : {}),
+    ...(m.quotas && Object.keys(m.quotas).length ? { quotas: { defaults: m.quotas } } : {}),
     defaultDelegation: delegation.mode ?? 'native',
   };
   return {
     engine,
     delegation: { mode: engine.defaultDelegation!, proxy: delegation.proxy ?? 'off' },
     externalHosts: m.externalHosts ?? [],
+    platformAdmins: m.platformAdmins ?? [],
   };
 }

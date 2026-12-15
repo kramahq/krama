@@ -26,6 +26,7 @@ import { RawBody } from './raw.js';
 import { hasUi, serveUi } from './ui.js';
 import { scheduleHandlers } from './schedules.js';
 import { registerWebhook } from './triggers.js';
+import { quotaHandlers } from './quotas.js';
 import { workHandlers } from './work.js';
 import { workspaceHandlers } from './workspaces.js';
 import { artifactHandlers, registerUpload } from './artifacts.js';
@@ -160,6 +161,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...packHandlers(),
     ...agentPoolHandlers(),
     ...identityHandlers({ identity, tokenAuth: auth, ids: krama.ports.ids }),
+    ...quotaHandlers(),
     ...(o.handlers ?? {}),
   };
   const streams: StreamHandlers = events.streams;

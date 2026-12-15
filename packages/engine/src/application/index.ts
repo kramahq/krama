@@ -2,6 +2,7 @@ import { BudgetService } from './budget-service.js';
 import type { Ctx, Policy } from './context.js';
 import { DecisionService } from './decision-service.js';
 import { IngestService } from './ingest-service.js';
+import { QuotaService } from './quota-service.js';
 import { RunService } from './run-service.js';
 import { ScheduleService } from './schedule-service.js';
 import { StepService, type DeliveryPolicy } from './step-service.js';
@@ -12,6 +13,7 @@ import { portsForOrg } from './tenancy.js';
 
 export * from './context.js';
 export * from './tenancy.js';
+export { QuotaService, STORAGE_COVERS, quotaError } from './quota-service.js';
 export { RunService, type RunPatch, type CreateRunOptions } from './run-service.js';
 export {
   ScheduleService,
@@ -42,6 +44,8 @@ export interface Engine {
   /** That organisation's ports. */
   ports: Ports;
   runs: RunService;
+  /** The organisation's limits and what it uses (ADR-0036). */
+  quotas: QuotaService;
   decisions: DecisionService;
   budget: BudgetService;
   steps: StepService;
@@ -69,12 +73,19 @@ export function createEngine(
   const ctx: Ctx = { p: ports, policy };
   const budget = new BudgetService(ctx);
   const decisions = new DecisionService(ctx);
-  const runs = new RunService(ctx);
+  const quotas = new QuotaService(ctx);
+  const runs = new RunService(ctx, quotas, options.startRun);
+  // A run that ends, or a raised limit, may let queued runs start.
+  ctx.afterRunEnded = () => runs.kickQueue();
+  quotas.onChange = async () => {
+    await runs.promoteQueued();
+  };
   const schedules = new ScheduleService(ctx, runs, options.startRun);
   return {
     orgId: ports.orgId,
     ports,
     runs,
+    quotas,
     decisions,
     budget,
     steps: new StepService(ctx, budget, decisions, options.delivery),

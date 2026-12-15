@@ -108,6 +108,7 @@ function ProjectSwitcher() {
 
 function Nav({ onNavigate }: { onNavigate?: () => void }) {
   const caps = useCapabilities();
+  const me = useMe();
   const pending = useDecisions({ status: ['pending'], limit: 1 });
   const count = pending.data?.total ?? pending.data?.items.length ?? 0;
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -117,7 +118,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
       className="flex flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 scroll-thin"
     >
       {NAV.map((g) => {
-        const items = visibleItems(g, caps.data);
+        const items = visibleItems(g, caps.data, me.data?.roles);
         if (items.length === 0) return null;
         return (
           <div key={g.label} className="flex flex-col gap-0.5">

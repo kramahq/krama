@@ -588,6 +588,77 @@ export function storeContract(h: Harness, make: () => Store | Promise<Store>): v
       });
     });
 
+    describe('quotas', () => {
+      it('counts runs by status and lists the oldest first, for the queue', async () => {
+        const s = await make();
+        await s.runs.put(
+          sampleRun('run_q1', { status: 'queued', createdAt: '2026-10-03T00:00:01.000Z' }),
+        );
+        await s.runs.put(
+          sampleRun('run_q2', { status: 'queued', createdAt: '2026-10-03T00:00:02.000Z' }),
+        );
+        await s.runs.put(sampleRun('run_r1', { status: 'running' }));
+        expect(await s.runs.count(['queued'])).toBe(2);
+        expect(await s.runs.count(['queued', 'running'])).toBe(3);
+        expect(await s.runs.count([])).toBe(0);
+        const oldest = await s.runs.list({ status: ['queued'], oldestFirst: true, limit: 1 });
+        expect(oldest.items.map((i) => i.value.run.id)).toEqual(['run_q1']);
+      });
+
+      it('keeps the limits set for the organisation, replacing them as a whole', async () => {
+        const s = await make();
+        expect(await s.quotas.get()).toBeUndefined();
+        await s.quotas.put({ concurrentRuns: 5, runners: null }, at, 'u_admin');
+        expect(await s.quotas.get()).toEqual({
+          overrides: { concurrentRuns: 5, runners: null },
+          updatedAt: at,
+          updatedBy: 'u_admin',
+        });
+        await s.quotas.put({ storageBytes: 10 }, at);
+        expect((await s.quotas.get())?.overrides).toEqual({ storageBytes: 10 });
+      });
+
+      it('adds to counters without going below zero, and rolls them back with a failed transaction', async () => {
+        const s = await make();
+        expect(await s.counters.get('runs.day:x')).toBe(0);
+        expect(await s.counters.add('runs.day:x', 2)).toBe(2);
+        expect(await s.counters.add('runs.day:x', -5)).toBe(0);
+        await s.counters.add('runs.day:x', 3);
+        await rejects(
+          h,
+          s.transaction(async (tx) => {
+            await tx.counters.lock();
+            await tx.counters.add('runs.day:x', 10);
+            throw new Error('boom');
+          }),
+          'boom',
+        );
+        expect(await s.counters.get('runs.day:x')).toBe(3);
+      });
+
+      it('keeps the storage total as artifacts are added and replaced', async () => {
+        const s = await make();
+        const art = (id: string, size: number) => ({
+          id,
+          runId: 'run_1',
+          name: 'a',
+          type: 't',
+          mediaType: 'm',
+          size,
+          sha256: 'x',
+          version: 1,
+          status: 'draft',
+          createdAt: at,
+          producer: actor,
+          links: {},
+        });
+        await s.artifacts.put(art('art_s1', 100) as never);
+        await s.artifacts.put(art('art_s2', 50) as never);
+        await s.artifacts.put(art('art_s1', 30) as never);
+        expect(await s.counters.get('storage.bytes')).toBe(80);
+      });
+    });
+
     describe('transactions', () => {
       it('commits on success and rolls back everything on failure', async () => {
         const s = await make();

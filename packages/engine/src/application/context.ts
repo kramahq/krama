@@ -4,6 +4,7 @@ import type {
   DelegationMode,
   EventEnvelope,
   Phase,
+  QuotaOverrides,
   Run,
 } from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
@@ -33,6 +34,11 @@ export interface Policy {
   maxWakes?: number;
   /** Limits on the files attached to one run. Defaults: `DEFAULT_MAX_ATTACHMENTS` files, `DEFAULT_MAX_ATTACHMENT_BYTES` in all. */
   attachments?: { maxPerRun?: number; maxTotalBytes?: number };
+  /**
+   * Limits per organisation (ADR-0036). `defaults` apply to every organisation except the built-in one of a local install,
+   * quota by quota, unless the organisation has its own; absent means no limit.
+   */
+  quotas?: { defaults?: QuotaOverrides };
 }
 
 /** Most files one run may carry. */
@@ -45,6 +51,8 @@ export const SYSTEM: ActorRef = { type: 'system', id: 'engine', name: 'Engine' }
 export interface Ctx {
   p: Ports;
   policy: Policy;
+  /** Called after events that end a run are published: a slot may have opened for a queued run. Does not wait. */
+  afterRunEnded?: () => void;
 }
 
 export const nowIso = (c: Ctx): string => c.p.clock.now().toISOString();
@@ -84,6 +92,13 @@ export async function publish(
     if (e.type === 'decision.requested' || e.type === 'budget.exceeded')
       await c.p.notifier.notify(env);
   }
+  // A run that ended frees its slot: tell whoever starts the runs waiting for one (after the events are on the log).
+  if (
+    events.some(
+      (e) => e.type === 'run.completed' || e.type === 'run.failed' || e.type === 'run.stopped',
+    )
+  )
+    c.afterRunEnded?.();
   return out;
 }
 
