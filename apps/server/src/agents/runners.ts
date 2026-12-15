@@ -29,8 +29,14 @@ export interface AgentRunners {
   runtime: RemoteAgentRuntime;
   /** The workspaces of runs, read from the runner that holds them. */
   workspaces: RunnerWorkspaceBrowser;
-  /** This server's own runner, connected to the hub over the in-memory transport. */
+  /** This server's own runner, connected to the hub over the in-memory transport. It is the built-in organisation's. */
   inProcess: LinkedRunner;
+  /**
+   * Another in-process runner, for another organisation, so that organisation can run agents on this machine (a
+   * single-machine deployment with several organisations, and tests). A hosted organisation connects a runner of its own.
+   * Returns it started; `close()` stops it with the rest.
+   */
+  attachInProcess(orgId: string): Promise<LinkedRunner>;
   /** The gateway's way to an agent behind a runner. */
   transportFor: (agent: AgentRef) => ReturnType<RemoteAgentRuntime['transportFor']>;
   /** Reaps agents a crashed previous server left behind, then connects the in-process runner. */
@@ -124,28 +130,38 @@ export function createAgentRunners(o: {
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const workspaces = new RunnerWorkspaceBrowser({ hub, orgId: o.orgId });
-  const identity = { orgId: o.orgId, runnerId: IN_PROCESS_RUNNER_ID, kind: 'inprocess' as const };
-  const inProcess = new LinkedRunner({
-    runtime: { ...o.runtime, catalog: o.backends },
-    connect: memoryConnector((t) => hub.accept(t, identity)),
-    runner: { id: IN_PROCESS_RUNNER_ID, kind: 'inprocess', version: '0.0.0', name: 'in-process' },
-    capabilities: {
-      os: { platform: os(), arch: arch(), release: release().slice(0, 128) },
-      backends: o.backends
-        .list()
-        .map((b) => ({ id: b.id, installed: true, signedIn: 'unknown' as const })),
-      labels: ['local'],
-      capacity: { maxAgents: 1000, runningAgents: 0 },
-      acceptsUnattended: true,
-    },
-    backoff: { initialMs: 10, maxMs: 1000 },
-    ...(o.onError ? { onError: o.onError } : {}),
-  });
+  const makeRunner = (orgId: string, runnerId: `rnr_${string}`): LinkedRunner =>
+    new LinkedRunner({
+      runtime: { ...o.runtime, catalog: o.backends },
+      connect: memoryConnector((t) =>
+        hub.accept(t, { orgId, runnerId, kind: 'inprocess' as const }),
+      ),
+      runner: { id: runnerId, kind: 'inprocess', version: '0.0.0', name: 'in-process' },
+      capabilities: {
+        os: { platform: os(), arch: arch(), release: release().slice(0, 128) },
+        backends: o.backends
+          .list()
+          .map((b) => ({ id: b.id, installed: true, signedIn: 'unknown' as const })),
+        labels: ['local'],
+        capacity: { maxAgents: 1000, runningAgents: 0 },
+        acceptsUnattended: true,
+      },
+      backoff: { initialMs: 10, maxMs: 1000 },
+      ...(o.onError ? { onError: o.onError } : {}),
+    });
+  const inProcess = makeRunner(o.orgId, IN_PROCESS_RUNNER_ID);
+  const attached: LinkedRunner[] = [];
   return {
     hub,
     runtime,
     workspaces,
     inProcess,
+    async attachInProcess(orgId) {
+      const runner = makeRunner(orgId, `${IN_PROCESS_RUNNER_ID}_${orgId}`);
+      attached.push(runner);
+      await runner.start();
+      return runner;
+    },
     transportFor: (agent) => runtime.transportFor(agent),
     async start() {
       await inProcess.start();
@@ -153,6 +169,7 @@ export function createAgentRunners(o: {
     async close() {
       await runtime.shutdown();
       await inProcess.shutdown();
+      for (const r of attached) await r.shutdown();
       hub.close();
     },
   };

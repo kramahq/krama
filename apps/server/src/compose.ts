@@ -21,6 +21,7 @@ import {
   UlidIdGenerator,
   DEFAULT_MAX_ATTACHMENTS,
   DEFAULT_MAX_ATTACHMENT_BYTES,
+  DomainError,
   createGatewayTap,
   createTenantEngine,
   jobsAcrossOrgs,
@@ -36,6 +37,7 @@ import {
 } from '@kramahq/engine';
 import {
   AgentEventCollector,
+  type OrgContext,
   EventTokens,
   OrchestratorMcp,
   OrchestratorRunner,
@@ -51,7 +53,7 @@ import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq
 import { openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
 import { TicketStore } from './api/tickets.js';
-import { localPrincipal } from './api/auth.js';
+import { localPrincipal, type Principal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
@@ -119,6 +121,12 @@ export interface KramaOptions {
     /** Largest single file, reported to clients (the upload route enforces the server's own setting). */
     maxUploadBytes?: number;
   };
+  /**
+   * Organisations other than the built-in one whose agents also run on this machine, by an in-process runner each (a
+   * single-machine deployment with several organisations, and tests). Default: none, so another organisation's agents
+   * run on the runners it connects. Each is attached before runs are recovered.
+   */
+  inProcessOrgs?: OrgId[];
   /** The address agents use to reach this server's API, when it is not the one it listens on. */
   publicUrl?: string;
   /**
@@ -149,14 +157,15 @@ export interface Krama {
   /** The engine of one organisation, with its ports (`engine.ports`). Throws `org_unavailable` for an organisation this server does not know. */
   forOrg(orgId: OrgId): Engine;
   /**
-   * The built-in organisation's engine and ports. The parts that are not yet per organisation (the orchestrator runner,
-   * the MCP endpoint, the event collector, recovery and webhooks) act in it.
+   * The built-in organisation's engine and ports: what a local install, which has only that organisation, uses. The
+   * orchestrator, the MCP endpoint, the event collector, recovery and webhooks each act in the organisation of the run
+   * they are working for (`forOrg`), not in this one.
    */
   engine: Engine;
   ports: Ports;
   /** People, provider connections, sessions and sign-in attempts, in the database (ADR-0038). */
   identity: IdentityStorage;
-  /** The built-in organisation's recorder, which writes everything said and done in a run to the audit ledger, with secrets masked first. */
+  /** The built-in organisation's recorder (`transcripts.forOrg(orgId)` is any other's), which writes everything said and done in a run to the audit ledger, with secrets masked first. */
   transcript: TranscriptRecorder;
   /** The recorder of every organisation (`transcripts.forOrg(orgId)`), each writing to its own organisation's ledger and blobs. */
   transcripts: OrgTranscripts;
@@ -265,10 +274,15 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // Agents fetch an attached file by a one-use link on this server; through a runner that call goes via its stand-in.
   const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
   // What the runners need from the engine's ports, which exist only after them.
-  const late: { ports?: Ports; delivery?: AttachmentDelivery } = {};
+  const late: { forOrg?: (orgId: OrgId) => Ports; delivery?: AttachmentDelivery } = {};
+  // A runner names a run and nothing else, so the run says which organisation it is in: the one whose store holds it.
   const attachedTo = async (runId: string) => {
-    const got = await late.ports?.store.runs.get(runId);
-    return got?.value.run;
+    for (const orgId of orgs.list()) {
+      const ports = late.forOrg?.(orgId);
+      const got = await ports?.store.runs.get(runId);
+      if (got) return { run: got.value.run, ports: ports! };
+    }
+    return undefined;
   };
   const runners = createAgentRunners({
     orgId: ORG_LOCAL,
@@ -284,10 +298,10 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.preferClientRunner ? { preferClientRunner: true } : {}),
     // A runner fetches the files a run was given for itself, through its link, when it starts an agent in the workspace.
     inputs: async (runId) => {
-      const run = await attachedTo(runId);
+      const found = await attachedTo(runId);
       const delivery = late.delivery;
-      if (!run || !late.ports || (delivery !== 'workspace' && delivery !== 'both')) return [];
-      return (await attachedFiles(late.ports, run, delivery)).map((f) => ({
+      if (!found || (delivery !== 'workspace' && delivery !== 'both')) return [];
+      return (await attachedFiles(found.ports, found.run, delivery)).map((f) => ({
         artifactId: f.id,
         name: f.name,
         mediaType: f.mediaType,
@@ -296,10 +310,10 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       }));
     },
     runArtifact: async (runId, artifactId) => {
-      const run = await attachedTo(runId);
-      const ports = late.ports;
-      if (!run || !ports || !(run.input.attachments ?? []).includes(artifactId as never))
+      const found = await attachedTo(runId);
+      if (!found || !(found.run.input.attachments ?? []).includes(artifactId as never))
         return undefined;
+      const { ports } = found;
       const a = await ports.artifacts.get(artifactId as never);
       if (!a) return undefined;
       return {
@@ -307,7 +321,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         read: async (range) => (await ports.artifacts.read(artifactId as never, range))?.bytes,
       };
     },
-    events: (e) => db.events.forOrg(ORG_LOCAL).append(e),
+    // Each agent's events are recorded in the log of the organisation it works for.
+    events: ({ orgId, ...e }) => db.events.forOrg(orgId as OrgId).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
     secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),
     maskSecret: (value, ref) => redactor.addValue(value, `secret:${ref}`),
@@ -374,6 +389,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // (`o.packs`) and definitions that ship with it (`o.definitions`) are the same for every organisation and read-only;
   // what an organisation installs is its own.
   const homes = new Map<OrgId, Promise<OrgHome>>();
+  const opened = new Map<OrgId, OrgHome>();
   const homeOf = (orgId: OrgId): Promise<OrgHome> => {
     let home = homes.get(orgId);
     if (!home) {
@@ -415,7 +431,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           audit,
           inUse: (definition) => definitionInUse(orgId, definition),
         });
-        return { sources, packs, agentPool };
+        const made = { sources, packs, agentPool };
+        opened.set(orgId, made);
+        return made;
       })();
       home.catch(() => homes.delete(orgId)); // an organisation whose open failed is tried again next time
       homes.set(orgId, home);
@@ -491,10 +509,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ledger: ledgers,
     auditBlobs,
     transcript: transcripts,
-    // The orchestrator, the MCP endpoint and the collector act in the built-in organisation until runs are placed per
-    // organisation, so what the gateway sees of a run is recorded there.
+    // What the gateway sees of a run is recorded in the transcript of the organisation the call was made for.
     gateway: new A2AGateway({
-      tap: createGatewayTap(() => transcripts.forOrg(ORG_LOCAL)),
+      tap: createGatewayTap((_runId, orgId) =>
+        orgId && known(orgId as OrgId) ? transcripts.forOrg(orgId as OrgId) : undefined,
+      ),
       transportFor: runners.transportFor,
     }),
     backends,
@@ -509,7 +528,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const startRun = (run: Run, orgId: OrgId = ORG_LOCAL): Promise<void> => {
     const attempt: Promise<void> = (async () => {
       try {
-        await link.runner!.start(run.id);
+        await link.runner!.start(run.id, orgId);
       } catch (e) {
         const reason = `Could not start the orchestrator: ${e instanceof Error ? e.message : 'unknown error'}`;
         o.onError?.(e, 'start-run');
@@ -538,31 +557,58 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     o.attachments?.delivery ??
     (typeof ports.artifacts.urlFor === 'function' ? 'reference' : 'workspace');
   const workspaceRoot = join(o.home, 'agents-data', 'workspaces');
-  late.ports = ports;
+  late.forOrg = (orgId) => engines.forOrg(orgId).ports;
   late.delivery = delivery;
-  const AGENT = localPrincipal('agent', 'Run agent', ['viewer']);
+  /** The principal a file link stands for: a viewer in the organisation of the run it was made for. */
+  const agentOf = (orgId: OrgId): Principal => ({
+    ...localPrincipal('agent', 'Run agent', ['viewer']),
+    memberships: [{ orgId, roles: ['viewer'] }],
+  });
 
   const byId = new Map(o.definitions.map((b) => [b.definition.id, b]));
-  const directory: AgentDirectory = {
-    definitions: () => agentPool.list(),
-    systemPrompt: (id) => byId.get(id)?.systemPrompt ?? '',
-    definitionConfig: (definition) => agentPool.config(definition),
-    backendUsable: (b) => backends.get(b) !== undefined,
-    agentFiles: (pack, agentId) => packManager.agentFiles(pack, agentId),
+  // What the orchestrator reads of an organisation: its agent definitions and its packs' files. The organisation's home is
+  // opened before the runner first acts for it (`prepare` below), and by the time a run exists its packs were read.
+  const directories = new Map<OrgId, AgentDirectory>();
+  const directoryFor = (orgId: OrgId): AgentDirectory => {
+    let directory = directories.get(orgId);
+    if (!directory) {
+      const home = opened.get(orgId);
+      if (!home) throw new DomainError('org_unavailable', `Organisation ${orgId} is not open`);
+      directory = {
+        definitions: () => home.agentPool.list(),
+        systemPrompt: (id) => byId.get(id)?.systemPrompt ?? '',
+        definitionConfig: (definition) => home.agentPool.config(definition),
+        backendUsable: (b) => backends.get(b) !== undefined,
+        agentFiles: (pack, agentId) => home.packs.agentFiles(pack, agentId),
+      };
+      directories.set(orgId, directory);
+    }
+    return directory;
+  };
+  const orgContext = (orgId: OrgId): OrgContext => {
+    const org = engines.forOrg(orgId);
+    return { orgId, engine: org, ports: org.ports, directory: directoryFor(orgId) };
+  };
+  const prepare = async (orgId: OrgId): Promise<void> => {
+    await homeOf(orgId);
   };
   // A graph pack's real orchestrator and backends are known before its run is accepted, so policy covers them (#35).
-  ports.graphs = { resolve: (pack) => resolveGraphBackends({ ports, directory }, pack) };
+  ports.graphs = {
+    resolve: (pack, orgId = ORG_LOCAL) => {
+      const org = orgContext(orgId);
+      return resolveGraphBackends({ ports: org.ports, directory: org.directory }, pack);
+    },
+  };
   const mcp = new OrchestratorMcp({
-    engine,
-    ports,
-    directory,
+    forOrg: orgContext,
     tokens: new TokenRegistry(undefined, (t) => redactor.addValue(t, 'krama-token')),
     attachments: { delivery },
     // The agent may be on another machine, so the link names its own stand-in, which its runner resolves to a loopback
-    // address (PROTOCOL.md 8.5) and which reaches this server's API with the ticket. Without a public address there is none.
-    downloadUrl: async (artifactId, ttlSeconds) => {
+    // address (PROTOCOL.md 8.5) and which reaches this server's API with the ticket of the run's organisation. Without a
+    // public address there is none.
+    downloadUrl: async (artifactId, ttlSeconds, orgId) => {
       if (!downloads.baseUrl) return undefined;
-      const { ticket } = downloads.tickets.issue(AGENT, {
+      const { ticket } = downloads.tickets.issue(agentOf(orgId), {
         scope: `artifact:${artifactId}`,
         ttlMs: ttlSeconds * 1000,
       });
@@ -573,19 +619,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const mcpBaseUrl = await mcp.listen();
   listening.mcp = mcpBaseUrl;
   const collector = new AgentEventCollector({
-    engine,
-    ports,
+    forOrg: orgContext,
     tokens: new EventTokens(undefined, (t) => redactor.addValue(t, 'krama-token')),
     ...(o.onError ? { onError: (e) => o.onError!(e, 'collector') } : {}),
   });
   await collector.listen();
   listening.events = collector.url;
   const runner = new OrchestratorRunner({
-    engine,
-    ports,
+    forOrg: orgContext,
+    prepare,
     mcp,
     mcpBaseUrl,
-    directory,
     collector,
     ...(o.subAgents ? { subAgents: o.subAgents } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
@@ -593,16 +637,26 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   link.runner = runner;
   ports.executor = runner; // the runner is told whenever a decision settles
   await runners.start();
+  for (const orgId of o.inProcessOrgs ?? []) await runners.attachInProcess(orgId);
   // Runs the last process was driving have nobody driving them now: mark them, settle their orphaned steps and (in `auto`)
   // restart their orchestrators; runs asleep are watched, so their wake-up (and the note in it) reaches an orchestrator. This
   // must come before the ticker: a wake-up job that is already due would otherwise run against a run nobody is watching.
-  await recoverRuns({
-    engine,
-    ports,
-    runner,
-    mode: o.recovery ?? 'auto',
-    onError: o.onError,
-  }).catch((e: unknown) => o.onError?.(e, 'recover'));
+  // Every organisation this server holds: a run interrupted in one is recovered in that one.
+  for (const orgId of orgs.list()) {
+    await prepare(orgId)
+      .then(() => {
+        const org = orgContext(orgId);
+        return recoverRuns({
+          orgId,
+          engine: org.engine,
+          ports: org.ports,
+          runner,
+          mode: o.recovery ?? 'auto',
+          onError: o.onError,
+        });
+      })
+      .catch((e: unknown) => o.onError?.(e, 'recover'));
+  }
   // Last, so a job that is already due starts against a complete server.
   // The loop takes due jobs from every organisation's queue and runs each in the organisation it came from.
   const ticker = ports.store.jobs

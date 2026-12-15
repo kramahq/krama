@@ -7,7 +7,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { BackendRegistry } from '@kramahq/agent-runtime';
-import type { DelegationMode, EventEnvelope, Run, Usage } from '@kramahq/contract';
+import {
+  ORG_LOCAL,
+  type DelegationMode,
+  type EventEnvelope,
+  type OrgId,
+  type Run,
+  type Usage,
+} from '@kramahq/contract';
 import { aggregateUsage } from '@kramahq/engine';
 import type { FastifyInstance } from 'fastify';
 import { buildApi } from '../api/app.js';
@@ -36,8 +43,10 @@ export interface DemoOptions {
     /** How long to wait for a runner to connect. Default 5 minutes. */
     waitMs?: number;
   };
+  /** The organisation the run is made in. Default: the built-in one. Another is added, and given a runner on this machine. */
+  orgId?: OrgId;
   /** Called when the run has settled and before the server closes, with the live server (tests read the transcript here). */
-  inspect?: (k: Krama, runId: string) => Promise<void>;
+  inspect?: (k: Krama, runId: string, orgId: OrgId) => Promise<void>;
 }
 
 export interface DemoResult {
@@ -102,6 +111,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
   const backends = BackendRegistry.withBuiltins();
   backends.register(DEMO_BACKEND, 'user');
   const errors: string[] = [];
+  const orgId = o.orgId ?? ORG_LOCAL;
   const k = await createKrama({
     home,
     packs: [DEMO_PACK],
@@ -114,8 +124,12 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
       defaultOrchestrator: { definitionId: 'orchestrator/default', backend: 'a2a-demo' },
       defaultDelegation: o.mode,
     },
+    ...(orgId !== ORG_LOCAL ? { inProcessOrgs: [orgId] } : {}),
     onError: (e, where) => errors.push(`${where}: ${(e as Error).message ?? String(e)}`),
   });
+  if (orgId !== ORG_LOCAL)
+    await k.orgs.add({ id: orgId, name: orgId, createdAt: new Date().toISOString() });
+  const org = k.forOrg(orgId);
   const timeline: string[] = [];
   const t0 = Date.now();
   const log = (line: string) => {
@@ -130,7 +144,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
     out(`Krama walking skeleton (${o.mode} delegation)\n`);
     if (o.remote) api = await startRemote(k, home, o.remote, out);
     const actor = { type: 'user' as const, id: 'demo', name: 'Demo user' };
-    const run = await k.engine.runs.create(
+    const run = await org.runs.create(
       {
         packId: DEMO_PACK.id,
         input: { text: 'Write the release notes for 1.2' },
@@ -141,12 +155,12 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
     log(`run created: "${run.title}" with ${run.orchestrator.backend} as orchestrator`);
 
     let gate: Promise<void> | undefined;
-    const unsubscribe = k.ports.events.subscribe((e) => {
+    const unsubscribe = org.ports.events.subscribe((e) => {
       const line = describe(e);
       if (line) log(line);
       if (e.type === 'decision.requested' && e.runId === run.id)
         gate = (async () => {
-          const dec = (await k.ports.store.decisions.get(e.subject.id))!.value.decision;
+          const dec = (await org.ports.store.decisions.get(e.subject.id))!.value.decision;
           let option = 'approve';
           if (o.approve === 'prompt') {
             const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -154,18 +168,18 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
             rl.close();
             if (/^n/i.test(a.trim())) option = 'reject';
           }
-          await k.engine.decisions.resolve(dec.id, { optionId: option }, actor);
+          await org.decisions.resolve(dec.id, { optionId: option }, actor);
         })();
     });
 
-    await k.runner.start(run.id);
+    await k.runner.start(run.id, orgId);
     const deadline = Date.now() + (o.timeoutMs ?? 90_000);
     let status: Run['status'] = run.status;
     for (;;) {
-      status = (await k.ports.store.runs.get(run.id))!.value.run.status;
+      status = (await org.ports.store.runs.get(run.id))!.value.run.status;
       if (['completed', 'failed', 'stopped'].includes(status)) break;
       if (status === 'blocked' || status === 'interrupted') {
-        const why = (await k.ports.store.runs.get(run.id))!.value.run.statusReason;
+        const why = (await org.ports.store.runs.get(run.id))!.value.run.statusReason;
         throw new Error(
           `The run is ${status}${why ? `: ${why}` : ''}${errors.length ? ` (${errors.join('; ')})` : ''}`,
         );
@@ -178,9 +192,9 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
     await k.runner.idle(run.id);
     unsubscribe();
 
-    const final = (await k.ports.store.runs.get(run.id))!.value.run;
+    const final = (await org.ports.store.runs.get(run.id))!.value.run;
     // Usage by who reported it: the orchestrator, or a worker (a relayed step, or a worker reporting to the event sink).
-    const spent = (await k.ports.events.read({ topics: [`run:${run.id}`] })).filter(
+    const spent = (await org.ports.events.read({ topics: [`run:${run.id}`] })).filter(
       (e) => e.type === 'cost.updated',
     );
     const byAgent = (isOrchestrator: boolean) =>
@@ -214,7 +228,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
       `  cost (USD):    ${final.budget.spent ? `$${final.budget.spent.amount}` : 'not reported'}`,
     );
     if (errors.length) out(`  errors:        ${errors.join('; ')}`);
-    await o.inspect?.(k, run.id);
+    await o.inspect?.(k, run.id, orgId);
     return {
       runId: run.id,
       status: final.status,
