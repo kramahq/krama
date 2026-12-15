@@ -1,4 +1,5 @@
 import type {
+  Artifact,
   Capabilities,
   CreateRun,
   Decision,
@@ -70,6 +71,21 @@ export interface ActivityItem {
   [k: string]: unknown;
 }
 
+const isStream = (v: unknown): v is ReadableStream<Uint8Array> =>
+  typeof ReadableStream !== 'undefined' && v instanceof ReadableStream;
+
+export interface UploadOptions {
+  /** The name to keep the file under. Any characters: it is percent-encoded for the wire. */
+  filename: string;
+  /** The media type, as a label. Default: the blob's own type, else `application/octet-stream`. */
+  mediaType?: string;
+  /** What kind of artifact this is. Default `input`. */
+  type?: string;
+  /** Hex SHA-256 of the bytes; the server refuses the upload if they differ. */
+  sha256?: string;
+  signal?: AbortSignal;
+}
+
 export function createClient(o: ClientOptions) {
   const doFetch = o.fetch ?? fetch;
   const base = o.baseUrl.replace(/\/$/, '');
@@ -95,6 +111,8 @@ export function createClient(o: ClientOptions) {
       signal?: AbortSignal;
       headers?: Record<string, string>;
       raw?: boolean;
+      /** Bytes sent as they are (an upload), instead of a JSON `body`. */
+      bytes?: Blob | Uint8Array | ReadableStream<Uint8Array>;
     } = {},
   ): Promise<T> {
     let res: Response;
@@ -108,6 +126,13 @@ export function createClient(o: ClientOptions) {
           ...(opts.headers ?? {}),
         },
         ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+        // A stream is sent as it is read, and fetch wants to be told the request goes first.
+        ...(opts.bytes !== undefined
+          ? {
+              body: opts.bytes as RequestInit['body'],
+              ...(isStream(opts.bytes) ? { duplex: 'half' } : {}),
+            }
+          : {}),
         ...(opts.signal ? { signal: opts.signal } : {}),
       });
     } catch (e) {
@@ -141,6 +166,10 @@ export function createClient(o: ClientOptions) {
 
   /** Calls any operation of the contract by its `operationId`, typed from the route table. */
   const call = (async (id: CallableId, args: CallArgs<CallableId> = {} as CallArgs<CallableId>) => {
+    if (id === 'uploadArtifact')
+      throw new TypeError(
+        'uploadArtifact sends raw bytes: use client.artifacts.upload(file, options)',
+      );
     const op = OPERATIONS[id];
     const a = args as {
       params?: Record<string, string>;
@@ -192,6 +221,28 @@ export function createClient(o: ClientOptions) {
     packs: {
       list: (q?: Query) => get<Page<Pack>>('/packs', q),
       get: (id: string) => get<Pack>(`/packs/${id}`),
+    },
+    artifacts: {
+      /**
+       * Uploads a file and returns its artifact; pass the id in a run's `input.attachments`. The bytes are the request
+       * body, so a `ReadableStream` is sent without being held whole in memory.
+       */
+      upload: (file: Blob | Uint8Array | ReadableStream<Uint8Array>, u: UploadOptions) =>
+        request<Artifact>('POST', '/artifacts', {
+          bytes: file,
+          ...(u.type ? { query: { type: u.type } } : {}),
+          ...(u.signal ? { signal: u.signal } : {}),
+          headers: {
+            'content-type':
+              u.mediaType ??
+              (typeof Blob !== 'undefined' && file instanceof Blob && file.type
+                ? file.type
+                : 'application/octet-stream'),
+            'x-krama-filename': encodeURIComponent(u.filename),
+            ...(u.sha256 ? { 'x-krama-sha256': u.sha256 } : {}),
+          },
+        }),
+      get: (id: string) => get<Artifact>(`/artifacts/${id}`),
     },
     runs: {
       list: (q?: RunQuery, signal?: AbortSignal) => get<Page<Run>>('/runs', q, signal),

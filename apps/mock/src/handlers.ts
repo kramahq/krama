@@ -1,8 +1,18 @@
-import type { ActivityItem, Agent, Decision, Pack, Run, RunCost, Spend } from '@kramahq/contract';
+import { createHash } from 'node:crypto';
+import type {
+  ActivityItem,
+  Agent,
+  Artifact,
+  Decision,
+  Pack,
+  Run,
+  RunCost,
+  Spend,
+} from '@kramahq/contract';
 import type { FastifyReply } from 'fastify';
 import type { EventBus } from './bus.js';
 import { controlRun, resolveDecision, touchRun } from './effects.js';
-import { notFound } from './problems.js';
+import { ProblemError, notFound } from './problems.js';
 import type { MockState } from './state.js';
 import { mockCatalog } from './catalog.js';
 
@@ -410,6 +420,38 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         ),
         req.query,
       ),
+    // The body is the file itself; kept in memory like the seeded artifacts.
+    uploadArtifact: (req, reply) => {
+      const body = req.body as Buffer | undefined;
+      const rawName = req.headers['x-krama-filename'];
+      if (typeof rawName !== 'string' || !rawName.trim())
+        throw new ProblemError('validation_failed', 'The file name is missing', undefined, [
+          { field: 'x-krama-filename', message: 'Send the file name, percent-encoded' },
+        ]);
+      if (!Buffer.isBuffer(body) || body.length === 0)
+        throw new ProblemError('validation_failed', 'The file is empty', undefined, [
+          { field: 'body', message: 'The file is empty' },
+        ]);
+      const mediaType = String(req.headers['content-type'] ?? 'application/octet-stream');
+      const a: Artifact = {
+        id: `art_${Date.now().toString(36)}${s.artifacts.length}` as Artifact['id'],
+        name: decodeURIComponent(rawName).split(/[\\/]/).pop() || 'file',
+        type: req.query.type ?? 'input',
+        mediaType,
+        size: body.length,
+        sha256: createHash('sha256').update(body).digest('hex'),
+        version: 1,
+        status: 'draft',
+        producer: { type: 'user', id: 'u_priya', name: 'Priya' },
+        renditions: [],
+        createdAt: new Date().toISOString(),
+        links: {},
+      };
+      s.artifacts.push(a);
+      s.artifactContent.set(a.id, { body, mediaType });
+      reply.code(201);
+      return a;
+    },
     getArtifact: (req) => find(s.artifacts, req.params.id!, 'Artifact'),
     getArtifactContent: (req, reply) => {
       const a = find(s.artifacts, req.params.id!, 'Artifact');

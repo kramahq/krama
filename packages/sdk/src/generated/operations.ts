@@ -468,7 +468,7 @@ export const OPERATIONS = {
     params: [],
     idempotent: false,
     ifMatch: false,
-    cut1: false,
+    cut1: true,
   },
   getArtifact: {
     method: 'GET',
@@ -1630,6 +1630,13 @@ export interface OperationTypes {
         packTests: boolean;
         builder: boolean;
         typedArtifacts: boolean;
+        attachments?: {
+          enabled: boolean;
+          maxBytes: number;
+          maxPerRun: number;
+          maxTotalBytes: number;
+          delivery: 'workspace' | 'reference' | 'both';
+        };
         eventReplay: boolean;
         multiProject: boolean;
         auth: { mode: 'token' | 'oidc'; roles: string[] };
@@ -3240,10 +3247,10 @@ export interface OperationTypes {
       total?: number;
     };
   };
-  /** POST /artifacts: Upload (multipart or resumable) */
+  /** POST /artifacts: Upload a file */
   uploadArtifact: {
     params: undefined;
-    query: undefined;
+    query: { type?: string };
     body: undefined;
     response: {
       id: string;

@@ -455,9 +455,67 @@ export interface ArtifactContent {
   range?: ByteRange;
 }
 
+/** What `putStream` takes: the same as `put`, with the bytes arriving as a stream. */
+export type PutArtifactStream = Omit<PutArtifact, 'bytes'> & {
+  stream: AsyncIterable<Uint8Array>;
+  /** Stop and throw `ArtifactTooLargeError` as soon as more than this many bytes have arrived. */
+  maxBytes?: number;
+  /** Hex SHA-256 the bytes must have; otherwise `ArtifactDigestMismatchError` and nothing is stored. */
+  expectedSha256?: string;
+  /** Throw `EmptyArtifactError` for a stream with no bytes. */
+  rejectEmpty?: boolean;
+};
+
+/** More bytes than the store (or the caller's `maxBytes`) accepts. */
+export class ArtifactTooLargeError extends Error {
+  constructor(
+    /** Bytes seen so far; for a stream, the count when it was stopped, not the full size. */
+    readonly size: number,
+    readonly max: number,
+  ) {
+    super(`Artifact is ${size} bytes; the limit is ${max}`);
+    this.name = 'ArtifactTooLargeError';
+  }
+}
+
+/** The bytes did not hash to the digest the caller promised. */
+export class ArtifactDigestMismatchError extends Error {
+  constructor(
+    readonly expected: string,
+    readonly actual: string,
+  ) {
+    super('The SHA-256 of the bytes does not match the one given');
+    this.name = 'ArtifactDigestMismatchError';
+  }
+}
+
+/** A stream with no bytes where a file was required. */
+export class EmptyArtifactError extends Error {
+  constructor() {
+    super('The file is empty');
+    this.name = 'EmptyArtifactError';
+  }
+}
+
 export interface ArtifactStore {
   /** Stores bytes content-addressed; computes size and sha256. */
   put(input: PutArtifact): Promise<Artifact>;
+  /**
+   * Like `put`, for bytes that arrive as a stream: a store must not hold the whole body in memory. Nothing is recorded
+   * when it throws (too large, digest mismatch, empty, or the stream failed).
+   */
+  putStream(input: PutArtifactStream): Promise<Artifact>;
+  /**
+   * A direct download URL that works for `ttlSeconds` (a presigned object-store URL). A store that cannot make one, or
+   * does not know the artifact, leaves this out or answers `undefined`; the caller then serves the bytes itself.
+   */
+  urlFor?(id: string, opts: { ttlSeconds: number }): Promise<string | undefined>;
+  /**
+   * Puts the artifact's content at a local path as cheaply as the store can, creating the folders above it, and says
+   * how. The file is read-only and the stored content is never changed by changing it. Safe to repeat: an intact copy
+   * already at the path is left alone. Throws when the artifact has no content.
+   */
+  materialize?(id: string, destPath: string): Promise<'linked' | 'copied'>;
   get(id: string): Promise<Artifact | undefined>;
   read(id: string, range?: ByteRange): Promise<ArtifactContent | undefined>;
   /** Version chain from oldest to newest. */

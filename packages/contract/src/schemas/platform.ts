@@ -248,6 +248,19 @@ export const capabilities = z.object({
     packTests: z.boolean(),
     builder: z.boolean(),
     typedArtifacts: z.boolean(),
+    /** Files a person attaches to a run. Absent on a server that predates attachments. */
+    attachments: z
+      .object({
+        enabled: z.boolean(),
+        /** Largest single file, in bytes. */
+        maxBytes: z.number(),
+        maxPerRun: z.number(),
+        /** Largest total of one run's attachments, in bytes. */
+        maxTotalBytes: z.number(),
+        /** How agents get the files: copied into the workspace, fetched by reference, or both. */
+        delivery: z.enum(['workspace', 'reference', 'both']),
+      })
+      .optional(),
     eventReplay: z.boolean(),
     multiProject: z.boolean(),
     auth: z.object({ mode: z.enum(['token', 'oidc']), roles: z.array(z.string()) }),

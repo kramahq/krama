@@ -1,17 +1,35 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
-import { open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { createReadStream, mkdirSync, rmSync } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  open,
+  readFile,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Artifact } from '@kramahq/contract';
-import type {
-  ArtifactCatalog,
-  ArtifactContent,
-  ArtifactStore,
-  ByteRange,
-  Clock,
-  IdGenerator,
-  PutArtifact,
+import {
+  ArtifactDigestMismatchError,
+  ArtifactTooLargeError,
+  EmptyArtifactError,
+  type ArtifactCatalog,
+  type ArtifactContent,
+  type ArtifactStore,
+  type ByteRange,
+  type Clock,
+  type IdGenerator,
+  type PutArtifact,
+  type PutArtifactStream,
 } from '@kramahq/engine';
+
+// The error moved to the engine's port so every store throws the same one; it stays importable from here.
+export { ArtifactTooLargeError };
 
 export interface FsArtifactStoreOptions {
   /** Directory for blobs. */
@@ -22,16 +40,13 @@ export interface FsArtifactStoreOptions {
   clock: Clock;
   /** Largest artifact accepted. Default 512 MiB (contract). */
   maxBytes?: number;
-}
-
-export class ArtifactTooLargeError extends Error {
-  constructor(
-    readonly size: number,
-    readonly max: number,
-  ) {
-    super(`Artifact is ${size} bytes; the limit is ${max}`);
-    this.name = 'ArtifactTooLargeError';
-  }
+  /**
+   * How `materialize` places a file. `copy` (default): its own bytes, so nothing an agent does to the file can touch the
+   * stored blob. `link`: a hard link to the blob, which costs no space or time but shares the bytes: the file is made
+   * read-only, yet a process allowed to change permissions can still write through it, so use it only where the agents
+   * are trusted not to edit files under `inputs/`.
+   */
+  materializeMode?: 'copy' | 'link';
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -69,35 +84,84 @@ export class FsArtifactStore implements ArtifactStore {
   async put(i: PutArtifact): Promise<Artifact> {
     if (i.bytes.byteLength > this.max)
       throw new ArtifactTooLargeError(i.bytes.byteLength, this.max);
-    const prev = i.supersedes ? await this.o.catalog.get(i.supersedes) : undefined;
-    if (i.supersedes && !prev) throw new Error(`Cannot supersede unknown artifact ${i.supersedes}`);
-
     const sha = createHash('sha256').update(i.bytes).digest('hex');
-    const dest = this.blobPath(sha);
-    const exists = await stat(dest).then(
+    // Identical bytes are already stored: nothing to write.
+    const known = await stat(this.blobPath(sha)).then(
       () => true,
       () => false,
     );
-    if (!exists) {
-      mkdirSync(dirname(dest), { recursive: true });
-      const tmp = join(
-        this.o.dir,
-        'tmp',
-        `${sha}.${process.pid}.${Math.random().toString(36).slice(2)}`,
-      );
+    let tmp: string | undefined;
+    if (!known) {
+      tmp = this.tmpPath(sha);
       await writeFile(tmp, i.bytes);
+    }
+    return this.record(i, tmp, sha, i.bytes.byteLength);
+  }
+
+  async putStream(i: PutArtifactStream): Promise<Artifact> {
+    const limit = Math.min(i.maxBytes ?? Infinity, this.max);
+    const tmp = this.tmpPath('upload');
+    const hash = createHash('sha256');
+    let size = 0;
+    const fh = await open(tmp, 'w');
+    try {
+      for await (const chunk of i.stream) {
+        size += chunk.byteLength;
+        if (size > limit) throw new ArtifactTooLargeError(size, limit);
+        hash.update(chunk);
+        await fh.write(chunk);
+      }
+      await fh.close();
+      if (size === 0 && i.rejectEmpty) throw new EmptyArtifactError();
+      const sha = hash.digest('hex');
+      if (i.expectedSha256 && i.expectedSha256.toLowerCase() !== sha)
+        throw new ArtifactDigestMismatchError(i.expectedSha256, sha);
+      return await this.record(i, tmp, sha, size);
+    } catch (e) {
+      await fh.close().catch(() => undefined);
+      await unlink(tmp).catch(() => undefined);
+      throw e;
+    }
+  }
+
+  private tmpPath(label: string): string {
+    return join(
+      this.o.dir,
+      'tmp',
+      `${label}.${process.pid}.${Math.random().toString(36).slice(2)}`,
+    );
+  }
+
+  /** Moves a finished temp file to its content-addressed place (or drops it when that content is already stored) and records the artifact. */
+  private async record(
+    i: Omit<PutArtifact, 'bytes'>,
+    tmp: string | undefined,
+    sha: string,
+    size: number,
+  ): Promise<Artifact> {
+    const drop = async () => {
+      if (tmp) await unlink(tmp).catch(() => undefined);
+    };
+    const prev = i.supersedes ? await this.o.catalog.get(i.supersedes) : undefined;
+    if (i.supersedes && !prev) {
+      await drop();
+      throw new Error(`Cannot supersede unknown artifact ${i.supersedes}`);
+    }
+    const dest = this.blobPath(sha);
+    const exists = () =>
+      stat(dest).then(
+        () => true,
+        () => false,
+      );
+    if (!tmp || (await exists())) await drop();
+    else {
+      mkdirSync(dirname(dest), { recursive: true });
       try {
         await renameWithRetry(tmp, dest);
       } catch (e) {
-        await unlink(tmp).catch(() => undefined);
+        await drop();
         // Another writer stored the same content first: that is fine.
-        if (
-          !(await stat(dest).then(
-            () => true,
-            () => false,
-          ))
-        )
-          throw e;
+        if (!(await exists())) throw e;
       }
     }
 
@@ -109,7 +173,7 @@ export class FsArtifactStore implements ArtifactStore {
       name: i.name,
       type: i.type,
       mediaType: i.mediaType,
-      size: i.bytes.byteLength,
+      size,
       sha256: sha,
       version: (prev?.version ?? 0) + 1,
       ...(prev ? { supersedes: prev.id } : {}),
@@ -195,8 +259,67 @@ export class FsArtifactStore implements ArtifactStore {
     return next;
   }
 
+  async materialize(id: string, destPath: string): Promise<'linked' | 'copied'> {
+    const a = await this.o.catalog.get(id);
+    const src = a && this.blobPath(a.sha256);
+    if (
+      !a ||
+      !src ||
+      !(await stat(src).then(
+        () => true,
+        () => false,
+      ))
+    )
+      throw new Error(`Artifact ${id} has no content`);
+    mkdirSync(dirname(destPath), { recursive: true });
+
+    // A file already there is kept when it is right (it is only a cache), replaced when it is not.
+    const have = await lstat(destPath).catch(() => undefined);
+    if (have) {
+      if (have.isFile() && have.size === a.size) {
+        const blob = await stat(src);
+        if (have.ino !== 0 && have.ino === blob.ino && have.dev === blob.dev) return 'linked';
+        if ((await hashFile(destPath)) === a.sha256) {
+          await chmod(destPath, 0o444).catch(() => undefined);
+          return 'copied';
+        }
+      }
+      // A read-only file cannot be removed on Windows until it is made writable.
+      await chmod(destPath, 0o666).catch(() => undefined);
+      await unlink(destPath);
+    }
+
+    if (this.o.materializeMode === 'link') {
+      try {
+        await link(src, destPath);
+        await chmod(destPath, 0o444);
+        return 'linked';
+      } catch {
+        // Another volume or a file system without links: copy instead.
+        await unlink(destPath).catch(() => undefined);
+      }
+    }
+    const part = `${destPath}.part-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    try {
+      await copyFile(src, part);
+      await chmod(part, 0o444);
+      await renameWithRetry(part, destPath);
+    } catch (e) {
+      await chmod(part, 0o666).catch(() => undefined);
+      await unlink(part).catch(() => undefined);
+      throw e;
+    }
+    return 'copied';
+  }
+
   /** Removes the whole blob directory (tests and `krama reset`). */
   destroy(): void {
     rmSync(this.o.dir, { recursive: true, force: true });
   }
+}
+
+async function hashFile(path: string): Promise<string> {
+  const h = createHash('sha256');
+  for await (const chunk of createReadStream(path)) h.update(chunk as Buffer);
+  return h.digest('hex');
 }
