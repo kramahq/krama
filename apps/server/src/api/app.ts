@@ -15,6 +15,7 @@ import { etagOf, notModified, parseIfMatch, Versioned } from './helpers.js';
 import { IDEMPOTENCY_HEADER, IdempotencyStore } from './idempotency.js';
 import { Preferences, platformHandlers } from './platform.js';
 import { RawBody } from './raw.js';
+import { hasUi, serveUi } from './ui.js';
 import { scheduleHandlers } from './schedules.js';
 import { registerWebhook } from './triggers.js';
 import { workHandlers } from './work.js';
@@ -145,7 +146,9 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
       .type('application/problem+json')
       .send(p.problem);
   });
-  app.setNotFoundHandler((_req, reply) => {
+  const uiDir = hasUi(config.uiDir) ? config.uiDir : undefined;
+  app.setNotFoundHandler(async (req, reply) => {
+    if (uiDir && (await serveUi(uiDir, req, reply))) return reply;
     const p = new ApiProblem('not_found', 'No such route');
     return reply.code(404).type('application/problem+json').send(p.problem);
   });

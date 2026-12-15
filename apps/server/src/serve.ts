@@ -1,10 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { buildApi, packageVersion } from './api/app.js';
+import { hasUi } from './api/ui.js';
 import { loadConfig, type ConfigInput, type ServerConfig } from './api/config.js';
 import { createKrama, type Krama, type KramaOptions } from './compose.js';
 
 export interface RunningServer {
   url: string;
+  /** Whether the built web app is being served at `/`. */
+  uiServed: boolean;
   config: ServerConfig;
   krama: Krama;
   app: FastifyInstance;
@@ -74,6 +77,7 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     const running = app;
     return {
       url,
+      uiServed: hasUi(config.uiDir),
       config,
       krama,
       app: running,

@@ -48,6 +48,10 @@ export interface ServerConfig {
   recovery: 'auto' | 'manual';
   /** Pack directories to load at start, besides the packs already installed under `<home>` (`--pack`, `KRAMA_PACKS`). Absolute. */
   packs: string[];
+  /** Folder holding the built web app (`--ui-dir`, `KRAMA_UI_DIR`, else the caller's default). Absent: no web app is served. */
+  uiDir?: string;
+  /** `--print-link`: show the sign-in link at start-up even when the output is not a terminal. */
+  printLink: boolean;
 }
 
 export const DEFAULT_PORT = 4747;
@@ -58,6 +62,8 @@ export interface ConfigInput {
   /** Process arguments after the executable and script (`--port 4747 ...`). */
   argv?: readonly string[];
   env?: NodeJS.ProcessEnv;
+  /** Where the built web app is when neither `--ui-dir` nor `KRAMA_UI_DIR` says (the CLI looks next to its own code). */
+  defaultUiDir?: string | undefined;
 }
 
 const OPTIONS = {
@@ -75,6 +81,9 @@ const OPTIONS = {
   'delegation-proxy': { type: 'string' },
   'external-hosts': { type: 'string' },
   recovery: { type: 'string' },
+  'ui-dir': { type: 'string' },
+  'no-ui': { type: 'boolean' },
+  'print-link': { type: 'boolean' },
 } as const;
 
 /**
@@ -180,10 +189,17 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     ),
   ];
 
+  // The web app: off with --no-ui or KRAMA_UI=0; else the flag, the variable, then the caller's default.
+  const uiOff = args['no-ui'] === true || env['KRAMA_UI']?.trim() === '0';
+  const uiPath = (args['ui-dir'] ?? env['KRAMA_UI_DIR'] ?? input.defaultUiDir)?.trim();
+  const uiDir = !uiOff && uiPath ? resolve(uiPath) : undefined;
+
   return {
     home,
     host,
     packs,
+    ...(uiDir ? { uiDir } : {}),
+    printLink: args['print-link'] === true,
     port,
     token,
     tokenGenerated,
