@@ -184,6 +184,12 @@ describe('who may connect', () => {
 
   it('does not let an organisation take a runner id another organisation holds', async () => {
     const { url } = await serverAt();
+    // The other organisation must exist: a runner of an organisation the server does not know is refused outright.
+    await krama.orgs.add({
+      id: 'org_other' as never,
+      name: 'Other',
+      createdAt: '2026-12-16T00:00:00.000Z',
+    });
     const other = new RunnerLink({
       connect: memoryConnector((t) =>
         krama.runners.hub.accept(t, { orgId: 'org_other', runnerId: 'rnr_taken', kind: 'client' }),
