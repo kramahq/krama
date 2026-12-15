@@ -1,0 +1,10 @@
+{
+  "name": "krama-runner-wrappers",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The agent wrappers installed in the runner image, at the versions Krama's backend descriptors expect. Edited together with runner/agent-runtime/src/backends/*.json.",
+  "dependencies": {
+    "a2a-claude": "1.2.0",
+    "a2a-codex": "2.2.0"
+  }
+}

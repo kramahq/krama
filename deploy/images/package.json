@@ -1,0 +1,16 @@
+{
+  "name": "@kramahq/deploy-images",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Container images of Krama (runner, server): Dockerfiles, pinned versions and the Node script that builds them for linux/amd64 and linux/arm64 (ADR-0037).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "images": "node scripts/build-images.mjs",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "vitest": "^5.0.3"
+  }
+}

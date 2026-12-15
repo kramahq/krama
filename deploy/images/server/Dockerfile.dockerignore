@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+.git
+.github
+.husky
+.krama
+**/coverage
