@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { RunnerError } from './errors.js';
 
 /**
@@ -50,11 +50,22 @@ export class PolicyGate {
   }
 }
 
-/** The real path when it exists, the resolved path otherwise. */
+/**
+ * The real path. For a path that does not exist yet, the real path of its nearest existing parent with the rest added
+ * back, so links and aliases in the parents are followed too (macOS `/var` → `/private/var`, Windows 8.3 short names).
+ */
 function real(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return resolve(path);
+  const abs = resolve(path);
+  const rest: string[] = [];
+  let dir = abs;
+  for (;;) {
+    try {
+      return join(realpathSync.native(dir), ...rest);
+    } catch {
+      const parent = dirname(dir);
+      if (parent === dir) return abs;
+      rest.unshift(basename(dir));
+      dir = parent;
+    }
   }
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -142,6 +142,24 @@ describe('local policy', () => {
     );
     expect(code(() => gate.checkPath(`${root}-sibling`, 'workspaces'))).toBe('policy_denied');
     expect(code(() => new PolicyGate().checkPath(tmpdir(), 'workspaces'))).toBeUndefined();
+  });
+
+  it('follows links in the parents of a folder that does not exist yet', (ctx) => {
+    const real = tmp();
+    const alias = `${real}-alias`;
+    try {
+      symlinkSync(real, alias, 'junction');
+    } catch {
+      ctx.skip();
+    }
+    const gate = new PolicyGate({ workspaceRoots: [real] });
+    expect(
+      code(() => gate.checkPath(join(alias, 'not yet made', 'deeper'), 'workspaces')),
+    ).toBeUndefined();
+    const viaAlias = new PolicyGate({ workspaceRoots: [alias] });
+    expect(
+      code(() => viaAlias.checkPath(join(real, 'not yet made'), 'workspaces')),
+    ).toBeUndefined();
   });
 
   it('compares folders without case on Windows', () => {
