@@ -1,0 +1,48 @@
+import type { OrgId } from '@kramahq/contract';
+import { DomainError, requireOrgId } from '@kramahq/engine';
+import { Sources, type SourceEvent, type SourcesOptions } from './sources.js';
+
+export interface OrgSourcesOptions {
+  /** The directory of one organisation's mirrors, work trees and lock file. Two organisations must never share one. */
+  rootFor: (orgId: OrgId) => string;
+  /** What is the same for every organisation (the git runner, the allow-list, signing). `root` and `onEvent` are set per organisation. */
+  common?: Omit<SourcesOptions, 'root' | 'onEvent'>;
+  /** Told what one organisation's sources did, with the organisation. */
+  onEvent?: (orgId: OrgId, e: SourceEvent) => void;
+  /** Refuses an organisation the server does not hold (`org_unavailable`), so no mirror is made for it. */
+  known?: (orgId: OrgId) => boolean;
+}
+
+/**
+ * Other people's repositories, per organisation (ADR-0015, ADR-0036): each organisation has mirrors, work trees and a lock
+ * file of its own, so a repository one organisation can read is never fetched into, or served from, another's. A mirror is
+ * never shared, not even between two organisations that install from the same remote: that remote may be private to one of
+ * them, and what its credentials let one organisation fetch is not for another to read.
+ */
+export class OrgSources {
+  private readonly opened = new Map<OrgId, Promise<Sources>>();
+  constructor(private readonly o: OrgSourcesOptions) {}
+
+  /** The sources of one organisation, opened (and their directories made) the first time. */
+  forOrg(asked: OrgId): Promise<Sources> {
+    const orgId = requireOrgId(asked);
+    let sources = this.opened.get(orgId);
+    if (!sources) {
+      if (this.o.known && !this.o.known(orgId))
+        return Promise.reject(
+          new DomainError('org_unavailable', `This server does not know organisation ${orgId}`, {
+            orgId,
+          }),
+        );
+      const { onEvent } = this.o;
+      sources = Sources.open({
+        ...this.o.common,
+        root: this.o.rootFor(orgId),
+        ...(onEvent ? { onEvent: (e: SourceEvent) => onEvent(orgId, e) } : {}),
+      });
+      sources.catch(() => this.opened.delete(orgId));
+      this.opened.set(orgId, sources);
+    }
+    return sources;
+  }
+}

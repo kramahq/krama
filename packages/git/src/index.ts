@@ -13,3 +13,4 @@ export {
   type SourceRef,
   type SourcesOptions,
 } from './sources.js';
+export { OrgSources, type OrgSourcesOptions } from './org-sources.js';
