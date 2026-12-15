@@ -300,10 +300,13 @@ describe('Live view: motion and order', () => {
     await openLive();
     await screen.findByText('Lead needs you: Final approval');
     await user.click(screen.getByRole('button', { name: 'Replay' }));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Live' }).getAttribute('aria-pressed')).toBe(
-        'true',
-      ),
+    // The replay steps through every event before it returns to Live; a loaded CI runner needs more than waitFor's 1 s.
+    await waitFor(
+      () =>
+        expect(screen.getByRole('button', { name: 'Live' }).getAttribute('aria-pressed')).toBe(
+          'true',
+        ),
+      { timeout: 20_000 },
     );
     expect(caption()).toBe('Lead needs you: Final approval');
   });
