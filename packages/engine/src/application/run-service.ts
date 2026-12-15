@@ -1,4 +1,11 @@
-import type { ActorRef, Artifact, CreateRun, PhaseOutcome, Run } from '@kramahq/contract';
+import type {
+  ActorRef,
+  Artifact,
+  CreateRun,
+  PhaseOutcome,
+  Run,
+  RunRunner,
+} from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
 import { evaluate } from '../domain/evaluator-loop.js';
@@ -70,6 +77,9 @@ export class RunService {
     /** Starts the orchestrator of a run that left the queue; the engine only moves it out of `queued`. */
     private readonly startRun?: (run: Run) => Promise<void>,
   ) {}
+
+  /** What the engine wires in so a run paused for an absent runner is only resumed once the runner is back (ADR-0035). */
+  hooks: { beforeResume?: (run: Run) => Promise<void> } = {};
 
   /** Creates a run in `planning`. Idempotent per key. */
   async create(cmd: CreateRun, actor: ActorRef, opts: CreateRunOptions = {}): Promise<Run> {
@@ -432,8 +442,52 @@ export class RunService {
   pause(runId: string, actor: ActorRef): Promise<Run> {
     return this.control(runId, actor, 'pause', 'run.updated', 'Paused');
   }
-  resume(runId: string, actor: ActorRef): Promise<Run> {
+  async resume(runId: string, actor: ActorRef): Promise<Run> {
+    // A run paused because its runner stayed away: the runner must be back, and what waited for it is settled first, so
+    // the orchestrator that is woken sees the steps as they are.
+    const cur = (await this.c.p.store.runs.get(runId))?.value.run;
+    if (cur?.runner?.pause) await this.hooks.beforeResume?.(cur);
     return this.control(runId, actor, 'resume', 'run.updated');
+  }
+
+  /**
+   * Records where the run's runner stands (`undefined`: it is back to normal and the record goes). Quiet for a run that is
+   * over. Publishes `run.updated`, so a screen that shows the run hears it.
+   */
+  async noteRunner(runId: string, runner: RunRunner | undefined): Promise<Run | undefined> {
+    const cur = await this.c.p.store.runs.get(runId);
+    if (!cur || isTerminalRun(cur.value.run.status)) return undefined;
+    if (!runner && !cur.value.run.runner) return cur.value.run;
+    return this.mutate(runId, SYSTEM, (rec) => {
+      if (runner) rec.run.runner = runner;
+      else delete rec.run.runner;
+      return [runEvent(rec.run, 'run.updated', { runner: runner ?? null })];
+    });
+  }
+
+  /**
+   * The run's runner stayed away past the grace period: the run is paused, with the reason and what a person can do. Does
+   * nothing for a run that is not running (a person may have paused or stopped it already). The owner is told through the
+   * notifier (`run.paused_runner_away`).
+   */
+  async pauseForRunner(runId: string, runner: RunRunner, reason: string): Promise<Run | undefined> {
+    const cur = await this.c.p.store.runs.get(runId);
+    const status = cur?.value.run.status;
+    if (status !== 'running' && status !== 'planning') return undefined;
+    return this.mutate(runId, SYSTEM, async (rec, tx) => {
+      rec.run.status = transitionRun(rec.run.status, 'pause');
+      rec.run.statusReason = reason;
+      rec.run.runner = runner;
+      await audit(this.c, tx, SYSTEM, 'run.pause', { type: 'run', id: runId }, { reason });
+      return [
+        runEvent(rec.run, 'run.updated', { runner }),
+        runEvent(rec.run, 'run.paused_runner_away', {
+          runnerId: runner.id,
+          graceMs: runner.graceMs,
+          options: runner.pause?.options ?? [],
+        }),
+      ];
+    });
   }
 
   /**
@@ -718,6 +772,9 @@ export class RunService {
       run.status = transitionRun(run.status, trigger);
       if (trigger === 'resume') {
         delete run.statusReason;
+        // Back to normal; a runner still away keeps its record so the run goes on showing it.
+        if (run.runner && run.runner.state !== 'disconnected') delete run.runner;
+        else if (run.runner) delete run.runner.pause;
         // A run paused while asleep has no wake-up to wait for any more.
         if (run.wake) {
           delete run.wake;

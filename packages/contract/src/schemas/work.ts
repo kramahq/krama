@@ -9,6 +9,47 @@ export const finding = z.object({
 });
 export type Finding = z.infer<typeof finding>;
 
+/**
+ * Where a runner stands as the control plane sees it (ADR-0035). `connected`: its link is up. `disconnected`: the link
+ * dropped (sleep, a network change, a restart); its agents may still be working and the link resumes where it stopped.
+ * `reset`: it is back on a new session, so what was in flight on the old one is unknown and must be read from the agents.
+ */
+export const runnerState = z.enum(['connected', 'disconnected', 'reset']);
+export type RunnerState = z.infer<typeof runnerState>;
+
+/**
+ * What a run knows of the runner its agents are on. It is set when the runner goes away and kept up to date until the run
+ * is back to normal. End users get a sentence from `state` and `pause`; admins get every field.
+ */
+export const runRunner = z.object({
+  id: z.string(),
+  /** `client`: a person's own machine. `hosted`: a sandbox the service made. `inprocess`: the server's own runner. */
+  kind: z.enum(['inprocess', 'client', 'hosted']).optional(),
+  state: runnerState,
+  /** When it entered this state. */
+  since: iso,
+  /** The last time the control plane heard from it. */
+  lastSeen: iso.optional(),
+  /** Its link session: `active` (connected), `resumable` (dropped, kept for a resume) or `ended`. */
+  session: z.enum(['active', 'resumable', 'ended']).optional(),
+  /** Its lease on this run: `held`, `lapsed` (not renewed in time; the runner refuses new calls) or `released`. */
+  lease: z.enum(['held', 'lapsed', 'released']).optional(),
+  /** How long the run waits for it before it is paused, and (while it is away) when that is. */
+  graceMs: z.number().int(),
+  graceEndsAt: iso.optional(),
+  /** Whether the grace period is the longer one a runner that takes unattended runs gets. */
+  unattended: z.boolean().optional(),
+  /** Set when the run was paused because the runner stayed away past the grace period. */
+  pause: z
+    .object({
+      at: iso,
+      /** What a person can do: `resume` once the runner is back, `move` its remaining work to another runner. */
+      options: z.array(z.enum(['resume', 'move'])),
+    })
+    .optional(),
+});
+export type RunRunner = z.infer<typeof runRunner>;
+
 export const runStatus = z.enum([
   /** Waiting for a free slot: the organisation is at its limit of open runs (ADR-0036). Starts on its own. */
   'queued',
@@ -78,6 +119,8 @@ export type Phase = z.infer<typeof phase>;
 export const stepStatus = z.enum([
   'queued',
   'working',
+  /** The agent's runner is away (its link dropped). Nothing failed: the step carries on when the runner is back. */
+  'waiting_on_runner',
   'input_required',
   'completed',
   'failed',
@@ -106,6 +149,8 @@ export const step = z.object({
      */
     delivery: z.enum(['pending', 'sent', 'uncertain']).optional(),
   }),
+  /** Set while `waiting_on_runner`: which runner is away and since when. */
+  runner: z.object({ id: z.string(), since: iso }).optional(),
   startedAt: iso.optional(),
   endedAt: iso.optional(),
   cost: spend.optional(),
@@ -140,6 +185,8 @@ export const run = z.object({
   workItem: workItem.optional(),
   status: runStatus,
   statusReason: z.string().optional(),
+  /** The runner this run's agents are on, while it is away or the run was paused for it (ADR-0035). */
+  runner: runRunner.optional(),
   /** Set while `waiting`: when the run wakes and the note its orchestrator left for itself. */
   wake: z.object({ at: iso, note: z.string().optional(), count: z.number().int() }).optional(),
   mode: z.enum(['autopilot', 'review']),

@@ -19,6 +19,7 @@ import type {
   Project,
   QuotaOverrides,
   Run,
+  RunnerState,
   RunStatus,
   Schedule,
   Spend,
@@ -735,6 +736,8 @@ export interface SendMessage {
   contextId?: string;
   /** Overrides the default delegation timeout (long media jobs). */
   timeoutMs?: number;
+  /** How long the agent may be silent before the call is abandoned. A runner that is away is silent, so this outlasts its grace period. */
+  inactivityMs?: number;
   signal?: AbortSignal;
   /**
    * Who this call is for. Sent with the request so an agent can stamp it on its events and pass it on to the agents it
@@ -948,6 +951,49 @@ export interface AgentGateway {
   reply?(agent: AgentRef, answer: InteractionAnswer): AsyncIterable<GatewayEvent>;
 }
 
+// ---- Runners ---------------------------------------------------------------
+
+/** What the control plane knows of one runner's connection (ADR-0035). */
+export interface RunnerStatus {
+  runnerId: string;
+  orgId: string;
+  kind?: 'inprocess' | 'client' | 'hosted';
+  state: RunnerState;
+  /** Epoch milliseconds: when it entered this state. */
+  since: number;
+  /** Epoch milliseconds: the last time the control plane heard from it. */
+  lastSeen: number;
+  /** Whether it accepts unattended runs (which earns it the longer grace period). */
+  unattended: boolean;
+  /** How long a run waits for it once it is away. */
+  graceMs: number;
+  /** While `disconnected`: when that waiting ends (epoch milliseconds). */
+  graceEndsAt?: number;
+  /** Its link session, when the hub knows: `active`, `resumable` (dropped, kept for a resume) or `ended`. */
+  session?: 'active' | 'resumable' | 'ended';
+}
+
+/**
+ * How the engine sees runners coming and going. The hub feeds it; the engine only reads. A runner being away is a normal
+ * state: steps wait for it (`waiting_on_runner`) and recover when it is back, and only after the grace period do they
+ * become `uncertain` and the run pause.
+ */
+export interface RunnerWatch {
+  get(runnerId: string): RunnerStatus | undefined;
+  /** Told whenever any runner's state changes (including `reset`). Returns how to stop. */
+  subscribe(
+    listener: (status: RunnerStatus, previous: RunnerState | undefined) => void,
+  ): () => void;
+  /** Milliseconds since the epoch, on the clock grace periods are measured by. */
+  now(): number;
+  /** Runs `fn` after `ms` on that clock. Returns how to cancel. */
+  after(ms: number, fn: () => void): () => void;
+  /** Whether the runner's lease on a run is `held`, has `lapsed` or was `released`; `undefined` when not known. */
+  leaseOf?(runnerId: string, runId: string): 'held' | 'lapsed' | 'released' | undefined;
+  /** What the organisation allows when a run waits too long for a runner. */
+  policy(orgId: string): import('../domain/runner-presence.js').RunnerGracePolicy;
+}
+
 /** Notified whenever a decision settles, including rejections, so a waiting executor never hangs. */
 export interface RunExecutor {
   onDecisionResolved(signal: {
@@ -1016,6 +1062,8 @@ export interface Ports {
   /** Resolves what a graph pack will run; set once the agent directory exists. */
   graphs?: GraphResolver;
   agents?: AgentRuntime;
+  /** Where the runners are: connected, away or reset. Absent when agents never run under a runner. */
+  runners?: RunnerWatch;
   /** How the workspaces of a run are looked into: answered by the machine that holds them. */
   workspaces?: WorkspaceBrowser;
   /** Fire times of time triggers. Required by the schedule service for cron, interval and once schedules. */

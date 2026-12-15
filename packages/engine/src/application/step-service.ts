@@ -21,6 +21,7 @@ import { findPhase, loadRun, nowIso, publish, runEvent, transcribe, type Ctx } f
 import { recordSignal, type IngestSubject } from './ingest-service.js';
 import { aggregateUsage } from '../domain/cost.js';
 import { MAX_TEXT, clip, sidebandActivity } from '../domain/signals.js';
+import { AwayGuard, RunnerAwayError, watched } from './runner-away.js';
 
 export interface DelegateInput {
   runId: string;
@@ -78,6 +79,11 @@ const DEFAULT_DELIVERY: DeliveryPolicy = {
 
 const TERMINAL = new Set<StepStatus>(['completed', 'failed', 'canceled', 'timed_out']);
 
+/** The gateway's own limit on silence from an agent. A runner that is away is silent, so the limit must outlast the grace period. */
+const GATEWAY_IDLE_MS = 15 * 60_000;
+/** Silence the gateway allows beyond the grace period, so the engine's decision comes first. */
+const IDLE_MARGIN_MS = 60_000;
+
 /** Upper bound on consecutive access requests inside one delegation, so a misbehaving agent cannot loop forever. */
 const MAX_ACCESS_ROUNDS = 10;
 const ANSWER_NAMES = new Set(['response', 'message', 'answer', 'result']);
@@ -99,6 +105,9 @@ export class StepService {
   }
 
   private readonly delivery: DeliveryPolicy;
+
+  /** What the engine wires in: pausing the run once its runner has stayed away past the grace period. */
+  hooks: { pauseForRunner?: (runId: string, runnerId: string) => Promise<unknown> } = {};
 
   async delegate(input: DelegateInput): Promise<DelegateResult> {
     const { c } = this;
@@ -233,6 +242,11 @@ export class StepService {
 
     const saveStep = async (patch: Partial<Step>) => {
       step = { ...step, ...patch };
+      // Whatever moves the step on from `waiting_on_runner` (an event from the agent, the runner coming back) ends the wait.
+      if (step.status !== 'waiting_on_runner' && step.runner) {
+        const { runner: _gone, ...rest } = step;
+        step = rest;
+      }
       const cur = await c.p.store.steps.get(step.id);
       await c.p.store.steps.put(step, cur?.version);
     };
@@ -268,7 +282,55 @@ export class StepService {
       setStatus: (s: StepStatus) => (status = s),
       setError: (m: string) => (error = m),
       setAccess: (r: { path: string; mode?: 'read' | 'write' }) => (accessRequest = r),
+      guard: undefined as AwayGuard | undefined,
     };
+    // A runner that goes away is not a failure: the step shows it waits, and carries on when the runner is back.
+    const watch = c.p.runners;
+    const runnerId = watch ? c.p.agents?.get(input.agent.id)?.runnerId : undefined;
+    if (watch && runnerId) {
+      k.guard = new AwayGuard({
+        watch,
+        runnerId,
+        onError: () => undefined,
+        away: async (s) => {
+          if (step.status !== 'working') return;
+          const since = new Date(s.since).toISOString();
+          await saveStep({ status: 'waiting_on_runner', runner: { id: s.runnerId, since } });
+          await transcribe(c, {
+            runId: input.runId,
+            actor: { type: 'system', id: 'engine' },
+            kind: 'step.runner_away',
+            source: 'system',
+            phaseId: input.phaseId,
+            stepId: step.id,
+            payload: { runnerId: s.runnerId, since, graceMs: s.graceMs },
+          });
+          await emit([
+            activity('step.waiting_on_runner', {
+              runnerId: s.runnerId,
+              since,
+              graceMs: s.graceMs,
+              ...(s.graceEndsAt !== undefined
+                ? { graceEndsAt: new Date(s.graceEndsAt).toISOString() }
+                : {}),
+            }),
+          ]);
+        },
+        back: async (s) => {
+          if (step.status === 'waiting_on_runner') await saveStep({ status: 'working' });
+          await transcribe(c, {
+            runId: input.runId,
+            actor: { type: 'system', id: 'engine' },
+            kind: 'step.runner_back',
+            source: 'system',
+            phaseId: input.phaseId,
+            stepId: step.id,
+            payload: { runnerId: s.runnerId, state: s.state },
+          });
+          await emit([activity('step.runner_back', { runnerId: s.runnerId, state: s.state })]);
+        },
+      }).start();
+    }
 
     let text = input.text;
     let contextId = input.contextId;
@@ -319,9 +381,16 @@ export class StepService {
         await saveStep({ status: 'working' });
       }
     } catch (e) {
-      status = 'failed';
-      error = (e as Error).message;
+      if (!(e instanceof RunnerAwayError)) {
+        status = 'failed';
+        error = (e as Error).message;
+      }
     }
+    await k.guard?.stop();
+    // The runner stayed away past the grace period: nothing failed. The step waits for it, the run is paused with the
+    // reason, and the message is not sent again.
+    if (k.guard?.expired && !TERMINAL.has(step.status) && step.status !== 'input_required')
+      return this.parkForRunner(k, runnerId!, { artifacts, answer, usage });
     if (uncertain) {
       status = 'failed';
       error = uncertainText(step.agent.role);
@@ -393,19 +462,21 @@ export class StepService {
     let heard = false;
     for (let attempt = 0; ; attempt++) {
       try {
-        for await (const e of gateway.send(input.agent, {
+        const sent = gateway.send(input.agent, {
           text: msg.text,
           messageId: msg.messageId,
           ...(msg.contextId ? { contextId: msg.contextId } : {}),
           ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
           ...(input.signal ? { signal: input.signal } : {}),
+          ...(k.guard ? { inactivityMs: this.idleFor(k.guard) } : {}),
           correlation: {
             runId: input.runId,
             orgId: c.p.orgId,
             ...(input.phaseId ? { phaseId: input.phaseId } : {}),
             stepId: k.step().id,
           },
-        })) {
+        });
+        for await (const e of watched(sent, k.guard, this.runnerOf(k))) {
           if (!heard) {
             heard = true;
             await k.saveStep({ a2a: { ...k.step().a2a, delivery: 'sent' } });
@@ -414,8 +485,16 @@ export class StepService {
         }
         return 'done';
       } catch (err) {
+        if (err instanceof RunnerAwayError) throw err;
         if (!heard) {
           const notSent = (err as DispatchAware).dispatched === false;
+          // The runner is away and nothing left yet: waiting is safe, and sending then is the first send, not a repeat.
+          if (notSent && k.guard?.isAway()) {
+            if ((await k.guard.waitBack()) === 'expired')
+              throw new RunnerAwayError(this.runnerOf(k));
+            attempt = -1;
+            continue;
+          }
           if (notSent && isUnreachable(err) && attempt < policy.retries) {
             await policy.sleep(policy.backoffMs * 2 ** attempt);
             continue;
@@ -457,6 +536,9 @@ export class StepService {
     const policy = this.delivery;
     const settled = () => TERMINAL.has(k.step().status) || k.step().status === 'input_required';
     for (let attempt = 0; attempt < policy.reattach && !settled(); attempt++) {
+      // While the runner is away there is nobody to ask: wait for it, and do not use up an attempt.
+      if (k.guard?.isAway() && (await k.guard.waitBack()) === 'expired')
+        throw new RunnerAwayError(this.runnerOf(k));
       const taskId = k.step().a2a.taskId;
       if (!taskId) throw cause;
       await transcribe(c, {
@@ -469,12 +551,17 @@ export class StepService {
         payload: { taskId, attempt: attempt + 1, reason: (cause as Error).message },
       });
       try {
-        for await (const e of gateway.subscribe(input.agent, taskId, {
+        const followed = gateway.subscribe(input.agent, taskId, {
           ...(input.signal ? { signal: input.signal } : {}),
           ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-        }))
-          await this.handle(e, k);
+        });
+        for await (const e of watched(followed, k.guard, this.runnerOf(k))) await this.handle(e, k);
       } catch (err) {
+        if (err instanceof RunnerAwayError) throw err;
+        if (k.guard?.isAway()) {
+          attempt--;
+          continue;
+        }
         if ((err as { code?: string }).code === 'task_not_found') {
           k.setStatus('failed');
           k.setError('The agent no longer knows this task');
@@ -487,6 +574,63 @@ export class StepService {
       const snap = await gateway.getTask(input.agent, taskId).catch(() => undefined);
       if (snap) await this.adopt(k, snap);
     }
+  }
+
+  private runnerOf(k: Session): string {
+    return k.guard?.runnerId ?? '';
+  }
+
+  /** The gateway's silence limit for a call to an agent whose runner may be away: longer than the grace period. */
+  private idleFor(guard: AwayGuard): number {
+    const s = this.c.p.runners?.get(guard.runnerId);
+    return Math.max(GATEWAY_IDLE_MS, (s?.graceMs ?? 0) + IDLE_MARGIN_MS);
+  }
+
+  /**
+   * The runner stayed away past the grace period. The step is left `waiting_on_runner` (it did not fail: the agent may be
+   * finishing it), a message nobody confirmed is recorded as `uncertain`, the run is paused with the reason, and the
+   * orchestrator is told, once, that the outcome is not known. Nothing is sent again; when the runner is back and the run is
+   * resumed, the steps are settled from what their agents hold.
+   */
+  private async parkForRunner(
+    k: Session,
+    runnerId: string,
+    got: { artifacts: Artifact[]; answer: string[]; usage: Usage[][] },
+  ): Promise<DelegateResult> {
+    const { c } = this;
+    const step = k.step();
+    const confirmed = step.a2a.delivery === 'sent' && step.a2a.taskId !== undefined;
+    const since = step.runner?.since ?? nowIso(c);
+    await k.saveStep({
+      status: 'waiting_on_runner',
+      runner: { id: runnerId, since },
+      ...(confirmed ? {} : { a2a: { ...step.a2a, delivery: 'uncertain' as const } }),
+    });
+    await transcribe(c, {
+      runId: k.input.runId,
+      actor: { type: 'system', id: 'engine' },
+      kind: 'message.uncertain',
+      source: 'system',
+      phaseId: k.input.phaseId,
+      stepId: step.id,
+      sourceEventId: `step:${step.id}:uncertain:runner-away`,
+      payload: {
+        messageId: step.a2a.messageId,
+        reason: 'The runner was away past the grace period',
+      },
+    });
+    // The run is paused before the orchestrator hears back, so its next delegation is refused instead of started.
+    await this.hooks.pauseForRunner?.(k.input.runId, runnerId).catch(() => undefined);
+    const error = awayText(step.agent.role);
+    return {
+      step: k.step(),
+      status: 'waiting_on_runner',
+      answer: got.answer.join(''),
+      artifacts: got.artifacts,
+      error,
+      uncertain: true,
+      usage: aggregateUsage(got.usage),
+    };
   }
 
   /** Applies what the agent says a task looks like now, through the same path as a live event. */
@@ -733,11 +877,15 @@ export class StepService {
    * - the agent does not know the task, or cannot be reached: the step is failed.
    * A step that is already finished is left as it is.
    */
-  async failOrphaned(runId: string, reason = 'Interrupted by a restart'): Promise<string[]> {
+  async failOrphaned(
+    runId: string,
+    reason = 'Interrupted by a restart',
+    statuses: readonly StepStatus[] = ['working', 'queued', 'waiting_on_runner'],
+  ): Promise<string[]> {
     const { c } = this;
     const ids: string[] = [];
     for (const s of await c.p.store.steps.listByRun(runId)) {
-      if (s.status !== 'working' && s.status !== 'queued') continue;
+      if (!statuses.includes(s.status)) continue;
       ids.push(s.id);
       const run = (await c.p.store.runs.get(runId))?.value.run;
       const ref = c.p.agents?.ref(s.agent.id);
@@ -889,7 +1037,22 @@ export class StepService {
               : {}),
           },
         });
-        await k.saveStep({ a2a, status: mapped });
+        // While the runner is away, a state the agent reported earlier does not take the wait off the step.
+        const waiting = k.guard?.isAway() && mapped === 'working';
+        await k.saveStep({
+          a2a,
+          status: waiting ? 'waiting_on_runner' : mapped,
+          ...(waiting
+            ? {
+                runner: k.step().runner ?? {
+                  id: k.guard!.runnerId,
+                  since: new Date(
+                    c.p.runners?.get(k.guard!.runnerId)?.since ?? Date.now(),
+                  ).toISOString(),
+                },
+              }
+            : {}),
+        });
         k.setInteraction(mapped === 'input_required' ? e.interaction : undefined);
         if (mapped === 'input_required' && e.text) k.setQuestion(e.text);
         if (mapped === 'input_required' && e.request)
@@ -1026,10 +1189,15 @@ interface Session {
   setStatus: (s: StepStatus) => void;
   setError: (m: string) => void;
   setAccess: (r: { path: string; mode?: 'read' | 'write' }) => void;
+  /** Present when the agent runs under a runner: watches for it going away. */
+  guard?: AwayGuard | undefined;
 }
 
 const uncertainText = (role: string): string =>
   `The message to ${role} may or may not have arrived, and it was not sent again. Check what ${role} is doing before asking again.`;
+
+const awayText = (role: string): string =>
+  `The runner of ${role} went away and did not come back in time. Nothing was lost or sent again: the run is paused, and ${role}'s work is read back when the runner is back and the run is resumed.`;
 
 const isUnreachable = (e: unknown): boolean => (e as { code?: string }).code === 'unreachable';
 

@@ -5,6 +5,7 @@ import { IngestService } from './ingest-service.js';
 import { QuotaService } from './quota-service.js';
 import { RunService } from './run-service.js';
 import { ScheduleService } from './schedule-service.js';
+import { RunnerAwayService } from './runner-away.js';
 import { StepService, type DeliveryPolicy } from './step-service.js';
 import { requireOrgId } from '../domain/organization.js';
 import type { Job, Ports, TenantPorts } from '../ports/index.js';
@@ -31,6 +32,20 @@ export {
   type IngestSubject,
 } from './ingest-service.js';
 export {
+  AwayGuard,
+  RunnerAwayError,
+  RunnerAwayService,
+  awayReason,
+  watched,
+} from './runner-away.js';
+export {
+  RunnerRegistry,
+  systemRunnerClock,
+  type RunnerClock,
+  type RunnerRegistryOptions,
+  type RunnerReport,
+} from './runner-registry.js';
+export {
   StepService,
   type DelegateInput,
   type DelegateResult,
@@ -51,6 +66,11 @@ export interface Engine {
   steps: StepService;
   /** Schedules and the triggers that start runs without a person. Needs `store.jobs`, `store.schedules` and `fireTimes`. */
   schedules: ScheduleService;
+  /**
+   * Runners coming and going: keeps runs informed, pauses the ones whose runner stays away past the grace period. Idle
+   * until `start()`; needs `ports.runners`.
+   */
+  away: RunnerAwayService;
   /** The one entry for agent activity and usage, from both the A2A stream and the HTTP event sink. */
   ingest: IngestService;
   /**
@@ -81,6 +101,15 @@ export function createEngine(
     await runs.promoteQueued();
   };
   const schedules = new ScheduleService(ctx, runs, options.startRun);
+  const steps = new StepService(ctx, budget, decisions, options.delivery);
+  const away = new RunnerAwayService(ctx, runs, (runId) =>
+    steps.failOrphaned(runId, 'The runner was away', ['waiting_on_runner']),
+  );
+  runs.hooks.beforeResume = (run) => away.beforeResume(run);
+  steps.hooks.pauseForRunner = async (runId, runnerId) => {
+    const s = ctx.p.runners?.get(runnerId);
+    if (s) await away.pauseRun(runId, s);
+  };
   return {
     orgId: ports.orgId,
     ports,
@@ -88,7 +117,8 @@ export function createEngine(
     quotas,
     decisions,
     budget,
-    steps: new StepService(ctx, budget, decisions, options.delivery),
+    steps,
+    away,
     ingest: new IngestService(ctx, budget),
     schedules,
     jobHandlers: () => ({
@@ -134,6 +164,8 @@ export function createTenantEngine(
         ...(startRun ? { startRun: (run: Run) => startRun(run, id) } : {}),
       });
       engines.set(id, engine);
+      // Runners coming and going are this organisation's business as soon as it has an engine.
+      engine.away.start();
     }
     return engine;
   };
