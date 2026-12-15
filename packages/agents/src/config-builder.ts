@@ -284,6 +284,12 @@ export function deriveLaunch(
         : rt.systemPrompt,
     );
   }
+  // Tools Krama itself gives the agent (its own MCP servers) are added to the pack's list, never in place of it.
+  if (rt.allowedTools?.length && m.allowedTools) {
+    const own = getPath(section, m.allowedTools);
+    const mine = Array.isArray(own) ? own.filter((t): t is string => typeof t === 'string') : [];
+    setPath(section, m.allowedTools, [...new Set([...mine, ...rt.allowedTools])]);
+  }
   config[key] = section;
   if (overrides) config = deepMerge(config, overrides);
 

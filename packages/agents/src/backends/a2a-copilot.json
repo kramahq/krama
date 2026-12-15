@@ -6,9 +6,9 @@
   "package": {
     "name": "a2a-copilot",
     "bin": "a2a-copilot",
-    "install": "npm i -g a2a-copilot@1.8.2",
+    "install": "npm i -g a2a-copilot@3.1.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "minVersion": "1.8.2"
+    "minVersion": "3.1.0"
   },
   "launch": {
     "defaultPort": 3000,
@@ -108,10 +108,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-copilot", "--version"],
-        "expect": "^1\\.8\\.2$"
+        "expect": "^3\\.1\\.0$"
       },
       "install": {
-        "any": "npm i -g a2a-copilot@1.8.2"
+        "any": "npm i -g a2a-copilot@3.1.0"
       }
     },
     {

@@ -6,9 +6,9 @@
   "package": {
     "name": "a2a-codex",
     "bin": "a2a-codex",
-    "install": "npm i -g a2a-codex@1.7.2",
+    "install": "npm i -g a2a-codex@2.2.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "minVersion": "1.7.2"
+    "minVersion": "2.2.0"
   },
   "launch": {
     "defaultPort": 3020,
@@ -31,7 +31,7 @@
     {
       "key": "approvalPolicy",
       "type": "enum",
-      "values": ["never", "on-request", "on-failure", "untrusted"],
+      "values": ["never", "on-failure"],
       "description": "Tool approval policy for shell commands and MCP tool calls.",
       "default": "never",
       "risk": "high"
@@ -133,10 +133,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-codex", "--version"],
-        "expect": "^1\\.7\\.2$"
+        "expect": "^2\\.2\\.0$"
       },
       "install": {
-        "any": "npm i -g a2a-codex@1.7.2"
+        "any": "npm i -g a2a-codex@2.2.0"
       }
     },
     {

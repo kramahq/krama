@@ -1,11 +1,14 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { commandLineHasConfig, isLoopback, type Listener } from './listeners.js';
 
 export interface LedgerEntry {
   id: string;
   pid: number;
   port: number;
   startedAt: string;
+  /** Config file the wrapper was started with. Ledgers written before this field lack it. */
+  configPath?: string;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -32,6 +35,10 @@ export interface OrphanOps {
   /** True when something on `port` still answers like our agent. Guards against pid reuse. */
   answers(port: number): Promise<boolean>;
   kill(pid: number): Promise<void>;
+  /** Who listens on `port`. Optional: without it only the recorded pid is tried. */
+  listeners?(port: number): Promise<Listener[]>;
+  /** Platform whose path rules apply when comparing command lines. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -44,7 +51,12 @@ export class Ledger {
   private read(): LedgerEntry[] {
     try {
       const v = JSON.parse(readFileSync(this.file, 'utf8')) as unknown;
-      return Array.isArray(v) ? (v as LedgerEntry[]) : [];
+      if (!Array.isArray(v)) return [];
+      // Old files have no configPath; skip anything that is not an entry at all.
+      return (v as Partial<LedgerEntry>[]).filter(
+        (x): x is LedgerEntry =>
+          !!x && typeof x.id === 'string' && Number.isFinite(x.pid) && Number.isFinite(x.port),
+      );
     } catch {
       return [];
     }
@@ -73,7 +85,20 @@ export class Ledger {
       if (ops.isAlive(e.pid) && (await ops.answers(e.port))) {
         await ops.kill(e.pid);
         reaped.push(e.id);
+        continue;
       }
+      // The recorded pid can be an intermediate process that is gone while the real wrapper lives on.
+      // Ports get reused by unrelated programs, so a match needs the port AND our config path.
+      if (!e.configPath || !ops.listeners) continue;
+      const platform = ops.platform ?? process.platform;
+      const hits = (await ops.listeners(e.port).catch(() => [])).filter(
+        (l) =>
+          l.pid !== process.pid &&
+          isLoopback(l.address) &&
+          commandLineHasConfig(l.commandLine, e.configPath!, platform),
+      );
+      for (const h of hits) await ops.kill(h.pid);
+      if (hits.length) reaped.push(e.id);
     }
     await writeFileAtomic(this.file, '[]');
     return reaped;

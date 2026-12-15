@@ -19,6 +19,7 @@ import type {
   AgentRef,
   GatewayEvent,
   GatewayTap,
+  InteractionAnswer,
   SendMessage,
   TaskListQuery,
   TaskSnapshot,
@@ -31,7 +32,14 @@ import {
   type SignatureStatus,
 } from './card-trust.js';
 import { reportCard, type CardReport } from './card-report.js';
-import { ArtifactAssembler, decodeEvent, isTerminal, type DecodeState } from './codec.js';
+import {
+  ArtifactAssembler,
+  decodeEvent,
+  defaultCostUnit,
+  isTerminal,
+  type CostUnit,
+  type DecodeState,
+} from './codec.js';
 import {
   EXTERNAL_EGRESS,
   EgressError,
@@ -43,6 +51,12 @@ import {
   type RequestAuth,
   type TlsMaterial,
 } from './egress.js';
+import {
+  INTERACTION_EXTENSION,
+  replyParts,
+  type InteractionReply,
+  type InteractionRequest,
+} from './interactions.js';
 import { dropMalformedSseFrames } from './sse.js';
 import { streamToWire, taskToWire } from './wire.js';
 
@@ -77,6 +91,11 @@ export class GatewayError extends Error {
 }
 
 export interface GatewayOptions {
+  /**
+   * What a backend's reported cost is counted in. Default: `defaultCostUnit`. A backend whose number is a plan quota
+   * (premium requests) must not be recorded as money.
+   */
+  costUnit?: (backend: string) => CostUnit;
   /** Total time one delegation may take. Long media jobs pass a larger `timeoutMs` per call. Default 30 min. */
   defaultTimeoutMs?: number;
   /** Abort when the agent goes silent this long (any event resets it). Default 15 min. */
@@ -111,6 +130,16 @@ export interface GatewayOptions {
   requestTimeoutMs?: number;
   /** Sees every request and stream frame, for the run's transcript. A tap that throws is ignored. */
   tap?: GatewayTap;
+  /**
+   * Called when a task goes to `input-required` with a structured request (a permission prompt or a question), before the
+   * `state` event for it is returned. Answer it with `replyInteraction`. An error thrown here is ignored.
+   */
+  onInteraction?: (e: {
+    agent: AgentRef;
+    taskId: string;
+    contextId?: string;
+    request: InteractionRequest;
+  }) => void;
 }
 
 const newMessageId = () => crypto.randomUUID();
@@ -325,7 +354,59 @@ export class A2AGateway implements AgentGateway {
     return reportCard(card, url, signature);
   }
 
-  async *send(agent: AgentRef, message: SendMessage): AsyncGenerator<GatewayEvent> {
+  /** Decoder state for one stream of `agent`, wired to `onInteraction`. */
+  private decodeState(agent: AgentRef): DecodeState {
+    return {
+      assembler: new ArtifactAssembler(),
+      costUnit: (this.o.costUnit ?? defaultCostUnit)(agent.backend),
+      onInteraction: (e) => {
+        const cb = this.o.onInteraction;
+        if (!cb) return;
+        try {
+          const r: unknown = cb({ agent, ...e });
+          // An async callback must not turn a failure into an unhandled rejection.
+          if (r && typeof (r as Promise<unknown>).then === 'function')
+            (r as Promise<unknown>).then(undefined, () => undefined);
+        } catch {
+          /* the callback must never break the stream */
+        }
+      },
+    };
+  }
+
+  send(agent: AgentRef, message: SendMessage): AsyncGenerator<GatewayEvent> {
+    return this.dispatch(agent, message, {});
+  }
+
+  /**
+   * Answers a request the agent put to a person (see `onInteraction`) and follows the task on, with the same events as
+   * `send`. The reply is a message on the waiting task: a data part `{ interactionId, optionId | answers | values | ... }`.
+   */
+  replyInteraction(agent: AgentRef, reply: InteractionReply): AsyncGenerator<GatewayEvent> {
+    return this.dispatch(
+      agent,
+      {
+        text: reply.text ?? '',
+        ...(reply.messageId ? { messageId: reply.messageId } : {}),
+        ...(reply.contextId ? { contextId: reply.contextId } : {}),
+        ...(reply.timeoutMs ? { timeoutMs: reply.timeoutMs } : {}),
+        ...(reply.signal ? { signal: reply.signal } : {}),
+      },
+      { taskId: reply.taskId, parts: () => replyParts(reply), answered: reply.interactionId },
+    );
+  }
+
+  /** The engine's name for `replyInteraction`. */
+  reply(agent: AgentRef, answer: InteractionAnswer): AsyncGenerator<GatewayEvent> {
+    return this.replyInteraction(agent, answer);
+  }
+
+  /** The one stream loop behind `send` and `replyInteraction`. */
+  private async *dispatch(
+    agent: AgentRef,
+    message: SendMessage,
+    reply: { taskId?: string; parts?: () => Record<string, unknown>[]; answered?: string },
+  ): AsyncGenerator<GatewayEvent> {
     const total = message.timeoutMs ?? this.o.defaultTimeoutMs ?? 30 * 60_000;
     const idle = this.o.inactivityMs ?? 15 * 60_000;
     const ctl = new AbortController();
@@ -344,7 +425,9 @@ export class A2AGateway implements AgentGateway {
     message.signal?.addEventListener('abort', onCaller, { once: true });
     if (message.signal?.aborted) abort('caller');
 
-    const st: DecodeState = { assembler: new ArtifactAssembler() };
+    const st = this.decodeState(agent);
+    if (reply.taskId) st.taskId = reply.taskId;
+    if (reply.answered) st.answeredInteractions = new Set([reply.answered]);
     let sawTerminal = false;
     const callId = message.messageId ?? newMessageId();
     let tapIndex = 0;
@@ -378,7 +461,8 @@ export class A2AGateway implements AgentGateway {
         message: {
           messageId: callId,
           role: 'ROLE_USER',
-          parts: [{ text: message.text, mediaType: 'text/plain' }],
+          parts: reply.parts?.() ?? [{ text: message.text, mediaType: 'text/plain' }],
+          ...(reply.taskId ? { taskId: reply.taskId, extensions: [INTERACTION_EXTENSION] } : {}),
           ...(message.contextId ? { contextId: message.contextId } : {}),
           ...(message.correlation ? { metadata: correlationMetadata(message.correlation) } : {}),
         },
@@ -505,7 +589,7 @@ export class A2AGateway implements AgentGateway {
     const totalTimer = setTimeout(stop, total);
     opts.signal?.addEventListener('abort', stop, { once: true });
     if (opts.signal?.aborted) stop();
-    const st: DecodeState = { assembler: new ArtifactAssembler() };
+    const st = this.decodeState(agent);
     try {
       const { client } = await this.clientFor(agent);
       try {
