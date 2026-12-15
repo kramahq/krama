@@ -8,6 +8,7 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 /**
  * One schema for PGlite (local) and Postgres (hosted). Entities are stored as `jsonb` documents
@@ -178,3 +179,49 @@ export const auditHeads = pgTable('audit_heads', {
   seq: integer('seq').notNull(),
   hash: text('hash').notNull(),
 });
+
+export const schedules = pgTable(
+  'schedules',
+  {
+    id: text('id').primaryKey(),
+    version: integer('version').notNull(),
+    status: text('status').notNull(),
+    packId: text('pack_id').notNull(),
+    projectId: text('project_id'),
+    data: jsonb('data').notNull(),
+  },
+  (t) => [
+    index('schedules_status_idx').on(t.status),
+    index('schedules_pack_idx').on(t.packId),
+    index('schedules_project_idx').on(t.projectId),
+  ],
+);
+
+/**
+ * The single timer row behind every trigger. `payload` is opaque to the store. A job is due when it is `pending` and
+ * `due_at` has passed, or `claimed` and `lease_until` has passed; `jobs_claim_idx` serves that query.
+ */
+export const jobs = pgTable(
+  'jobs',
+  {
+    id: text('id').primaryKey(),
+    kind: text('kind').notNull(),
+    dueAt: text('due_at').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: text('status').notNull(),
+    owner: text('owner'),
+    dedupeKey: text('dedupe_key'),
+    attempts: integer('attempts').notNull(),
+    leaseUntil: text('lease_until'),
+    lastError: text('last_error'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [
+    index('jobs_claim_idx').on(t.status, t.dueAt),
+    index('jobs_owner_idx').on(t.owner),
+    // Only jobs that are not final hold their key; a finished job frees it.
+    uniqueIndex('jobs_dedupe_idx')
+      .on(t.dedupeKey)
+      .where(sql`${t.status} in ('pending', 'claimed')`),
+  ],
+);

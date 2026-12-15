@@ -5,8 +5,10 @@ import {
   PgArtifactCatalog,
   PgAudit,
   PgDecisions,
+  PgJobs,
   PgProjects,
   PgRuns,
+  PgSchedules,
   PgSteps,
   PgUsage,
 } from './repos.js';
@@ -20,6 +22,8 @@ export class PgStore implements Store {
   readonly projects: PgProjects;
   readonly audit: PgAudit;
   readonly usage: PgUsage;
+  readonly schedules: PgSchedules;
+  readonly jobs: PgJobs;
   readonly ledger: PgAuditLedger | undefined;
 
   constructor(
@@ -34,6 +38,8 @@ export class PgStore implements Store {
     this.projects = new PgProjects(db);
     this.audit = new PgAudit(db);
     this.usage = new PgUsage(db);
+    this.schedules = new PgSchedules(db);
+    this.jobs = new PgJobs(db);
   }
 
   /**

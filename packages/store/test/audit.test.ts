@@ -7,7 +7,7 @@ import { InMemoryAuditBlobs, auditLedgerContract } from '@kramahq/engine/testing
 import type { AuditTamper } from '@kramahq/engine/testing';
 import { canonicalJson } from '@kramahq/engine';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openPglite, openPostgres, type OpenedStore } from '../src/index.js';
 
 const open: OpenedStore[] = [];
@@ -17,7 +17,20 @@ const track = async (p: Promise<OpenedStore>) => {
   return o;
 };
 afterAll(async () => {
-  await Promise.all(open.map((o) => o.close()));
+  await Promise.all(open.map((o) => o.close().catch(() => undefined)));
+});
+
+// A hosted database is shared and has a connection limit, so a test's pools are closed as soon as it ends rather
+// than kept until the file is done (one pool per test, all open at once, used every slot of a 100-connection server).
+const openPg: OpenedStore[] = [];
+const trackPg = async (p: Promise<OpenedStore>) => {
+  const o = await p;
+  openPg.push(o);
+  return o;
+};
+afterEach(async () => {
+  // A test may have closed its own store already; closing twice is not an error worth failing on.
+  await Promise.all(openPg.splice(0).map((o) => o.close().catch(() => undefined)));
 });
 
 const pgUrl = process.env.KRAMA_TEST_POSTGRES_URL;
@@ -193,7 +206,7 @@ function suites(name: string, make: () => Promise<OpenedStore>, skip = false) {
 }
 
 suites('PGlite', () => track(openPglite()));
-suites('Postgres', () => track(openPostgres(pgUrl!)), !pgUrl);
+suites('Postgres', () => trackPg(openPostgres(pgUrl!)), !pgUrl);
 
 describe('audit ledger persistence', () => {
   it('survives a restart: records, heads and chain order', async () => {
@@ -289,4 +302,4 @@ function transactional(name: string, open: () => Promise<OpenedStore>, skip = fa
 }
 
 transactional('PGlite', () => openPglite());
-transactional('Postgres', () => openPostgres(pgUrl!), !pgUrl);
+transactional('Postgres', () => trackPg(openPostgres(pgUrl!)), !pgUrl);

@@ -22,6 +22,13 @@
       "when": 1791393489603,
       "tag": "0002_audit_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797332377395,
+      "tag": "0003_triggers",
+      "breakpoints": true
     }
   ]
 }

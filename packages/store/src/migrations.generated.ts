@@ -59,5 +59,18 @@ export const MIGRATIONS: Migration[] = [
       "CREATE TRIGGER audit_heads_no_delete BEFORE DELETE ON \"audit_heads\" FOR EACH ROW EXECUTE FUNCTION audit_refuse_change();",
       "CREATE TRIGGER audit_heads_no_truncate BEFORE TRUNCATE ON \"audit_heads\" FOR EACH STATEMENT EXECUTE FUNCTION audit_refuse_change();"
     ]
+  },
+  {
+    "name": "0003_triggers",
+    "statements": [
+      "CREATE TABLE \"jobs\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"kind\" text NOT NULL,\n\t\"due_at\" text NOT NULL,\n\t\"payload\" jsonb NOT NULL,\n\t\"status\" text NOT NULL,\n\t\"owner\" text,\n\t\"dedupe_key\" text,\n\t\"attempts\" integer NOT NULL,\n\t\"lease_until\" text,\n\t\"last_error\" text,\n\t\"created_at\" text NOT NULL\n);",
+      "CREATE TABLE \"schedules\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"version\" integer NOT NULL,\n\t\"status\" text NOT NULL,\n\t\"pack_id\" text NOT NULL,\n\t\"project_id\" text,\n\t\"data\" jsonb NOT NULL\n);",
+      "CREATE INDEX \"jobs_claim_idx\" ON \"jobs\" USING btree (\"status\",\"due_at\");",
+      "CREATE INDEX \"jobs_owner_idx\" ON \"jobs\" USING btree (\"owner\");",
+      "CREATE UNIQUE INDEX \"jobs_dedupe_idx\" ON \"jobs\" USING btree (\"dedupe_key\") WHERE \"jobs\".\"status\" in ('pending', 'claimed');",
+      "CREATE INDEX \"schedules_status_idx\" ON \"schedules\" USING btree (\"status\");",
+      "CREATE INDEX \"schedules_pack_idx\" ON \"schedules\" USING btree (\"pack_id\");",
+      "CREATE INDEX \"schedules_project_idx\" ON \"schedules\" USING btree (\"project_id\");"
+    ]
   }
 ];

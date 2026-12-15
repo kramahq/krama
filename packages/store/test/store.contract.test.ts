@@ -9,7 +9,7 @@ import {
   sampleRun,
   storeContract,
 } from '@kramahq/engine/testing';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { openPglite, openPostgres, type OpenedStore } from '../src/index.js';
 
 const open: OpenedStore[] = [];
@@ -19,7 +19,20 @@ const track = async (p: Promise<OpenedStore>) => {
   return o;
 };
 afterAll(async () => {
-  await Promise.all(open.map((o) => o.close()));
+  await Promise.all(open.map((o) => o.close().catch(() => undefined)));
+});
+
+// A hosted database is shared and has a connection limit, so a test's pools are closed as soon as it ends rather
+// than kept until the file is done (one pool per test, all open at once, used every slot of a 100-connection server).
+const openPg: OpenedStore[] = [];
+const trackPg = async (p: Promise<OpenedStore>) => {
+  const o = await p;
+  openPg.push(o);
+  return o;
+};
+afterEach(async () => {
+  // A test may have closed its own store already; closing twice is not an error worth failing on.
+  await Promise.all(openPg.splice(0).map((o) => o.close().catch(() => undefined)));
 });
 
 describe('PGlite (in-memory)', () => {
@@ -30,10 +43,10 @@ describe('PGlite (in-memory)', () => {
 const pgUrl = process.env.KRAMA_TEST_POSTGRES_URL;
 describe.skipIf(!pgUrl)('Postgres', () => {
   storeContract({ describe, it, expect } as never, async () => {
-    const o = await track(openPostgres(pgUrl!));
+    const o = await trackPg(openPostgres(pgUrl!));
     await o.db.execute(
       (await import('drizzle-orm')).sql.raw(
-        'truncate runs, decisions, steps, projects, artifacts, audit, usage_entries, memory_records restart identity',
+        'truncate runs, decisions, steps, projects, artifacts, audit, usage_entries, memory_records, schedules, jobs restart identity',
       ),
     );
     return o.store;
@@ -54,7 +67,7 @@ describe.skipIf(!pgUrl)('Postgres event log', () => {
   eventLogContract(
     { describe, it, expect } as never,
     async (o) => {
-      const opened = await track(
+      const opened = await trackPg(
         openPostgres(pgUrl!, { retainCount: o?.retain ?? 100_000, retainMs: 0 }),
       );
       await opened.db.execute(
@@ -71,7 +84,7 @@ describe('persistence', () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama store with spaces-'));
     try {
       const a = await openPglite(dir);
-      expect(a.applied).toEqual(['0000_init', '0001_events', '0002_audit_ledger']);
+      expect(a.applied).toEqual(['0000_init', '0001_events', '0002_audit_ledger', '0003_triggers']);
       await a.store.runs.put(sampleRun('run_1'));
       await a.store.audit.append({
         id: 'aud_1',
