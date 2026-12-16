@@ -548,6 +548,22 @@ export class RunService {
   }
 
   /**
+   * Records where the run's agents run, decided again because a runner they were placed on is gone for good (ADR-0035).
+   * Quiet for a run that is over. Publishes `run.updated`.
+   */
+  async notePlacement(
+    runId: string,
+    placement: NonNullable<Run['placement']>,
+  ): Promise<Run | undefined> {
+    const cur = await this.c.p.store.runs.get(runId);
+    if (!cur || isTerminalRun(cur.value.run.status)) return undefined;
+    return this.mutate(runId, SYSTEM, (rec) => {
+      rec.run.placement = placement;
+      return [runEvent(rec.run, 'run.updated', { placement })];
+    });
+  }
+
+  /**
    * The run's runner stayed away past the grace period: the run is paused, with the reason and what a person can do. Does
    * nothing for a run that is not running (a person may have paused or stopped it already). The owner is told through the
    * notifier (`run.paused_runner_away`).

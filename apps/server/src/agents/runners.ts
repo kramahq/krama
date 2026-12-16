@@ -63,14 +63,6 @@ export interface AgentRunners {
   close(): Promise<void>;
 }
 
-/** Development placement: a connected runner of a user's machine, else any connected one, else the first known. */
-const preferClient: NonNullable<RemoteAgentRuntimeOptions['place']> = (_spec, runners) =>
-  (
-    runners.find((r) => r.connected && r.kind === 'client') ??
-    runners.find((r) => r.connected) ??
-    runners[0]
-  )?.runnerId;
-
 const os = (): 'windows' | 'macos' | 'linux' =>
   platform() === 'win32' ? 'windows' : platform() === 'darwin' ? 'macos' : 'linux';
 
@@ -98,11 +90,6 @@ export function createAgentRunners(o: {
   events: (e: RemoteAgentEvent) => unknown;
   /** A spawn held for approval on the runner's machine: the run shows it while it waits (M13.3c). */
   onConsent?: (e: ConsentWait) => unknown;
-  /**
-   * The runner a run was asked to go to (a schedule that targets a person's machine). When it names one, the run's agents
-   * start there or not at all: they are never placed elsewhere, because another machine may not hold the right logins.
-   */
-  runnerFor?: (runId: string, orgId: string) => string | undefined | Promise<string | undefined>;
   /** Whether a run was started without its owner at hand (a schedule, a webhook), so its runner must not wait for one. */
   unattended?: (runId: string, orgId: string) => boolean | Promise<boolean>;
   /**
@@ -116,8 +103,11 @@ export function createAgentRunners(o: {
   onSecretsIssued?: (r: BrokerRecord) => void;
   /** How long an organisation's runs wait for a runner that went away (defaults: 15 minutes, 2 hours when unattended). */
   runnerGrace?: (orgId: string) => Partial<RunnerGracePolicy> | undefined;
-  /** Development: a connected runner of a user's machine is chosen before the in-process one. */
-  preferClientRunner?: boolean;
+  /**
+   * Which runner starts an agent: what the run's placement decided (ADR-0035). Without it, the run's own sandbox, else the
+   * first connected runner (in a local install, the in-process runner).
+   */
+  place?: RemoteAgentRuntimeOptions['place'];
   /** Whether a runner may connect (its organisation's runner limit); a reason refuses it. */
   admit?: RunnerHubOptions['admit'];
   /**
@@ -130,7 +120,7 @@ export function createAgentRunners(o: {
       tokens: JoinTokenMinter;
       connections: RunnerConnections;
     }) => RunnerProvisioner;
-    isHosted: (runId: string) => Promise<boolean>;
+    isHosted: (runId: string, agentKey?: string) => Promise<boolean>;
     isRunOver: (runId: string) => Promise<boolean>;
     request?: Pick<RunnerRequest, 'resources' | 'labels'>;
     sweepEveryMs?: number;
@@ -184,14 +174,13 @@ export function createAgentRunners(o: {
           ? join(workspaceRoot, 'runs', runId, 'shared')
           : join(workspaceRoot, 'runs', runId, 'agents', workspaceId),
     ...(o.inputs ? { inputs: o.inputs } : {}),
-    ...(o.preferClientRunner ? { place: preferClient } : {}),
+    ...(o.place ? { place: o.place } : {}),
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
     backendAuth: (b) => o.backends.get(b)?.auth,
     events: o.events,
     ...(o.onConsent ? { onConsent: o.onConsent } : {}),
     ...(o.unattended ? { unattended: o.unattended } : {}),
-    ...(o.runnerFor ? { runnerFor: o.runnerFor } : {}),
-    ...(hosted ? { beforePlace: (_spec, runId) => hosted.ensure(runId) } : {}),
+    ...(hosted ? { beforePlace: (spec, runId) => hosted.ensure(runId, spec.placementKey) } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const workspaces = new RunnerWorkspaceBrowser({ hub, orgId: o.orgId });

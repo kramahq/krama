@@ -184,6 +184,9 @@ beforeAll(async () => {
   });
   await krama.orgs.add({ id: ORG_A, name: 'A', createdAt: '2026-12-16T00:00:00.000Z' });
   await krama.orgs.add({ id: ORG_B, name: 'B', createdAt: '2026-12-16T00:00:01.000Z' });
+  // Placement refuses a run no runner can take: both organisations' agents run on this machine.
+  await krama.runners.attachInProcess(ORG_A);
+  await krama.runners.attachInProcess(ORG_B);
   await as('a', ORG_A);
   await as('b', ORG_B);
   await as('local', ORG_LOCAL);

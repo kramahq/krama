@@ -100,17 +100,18 @@ node apps/server/dist/main.js --provisioner docker --runner-image krama/runner:d
   --runner-control-url ws://host.docker.internal:4747/api/v1/runners/connect
 ```
 
-| Setting (flag / environment)                                 | Meaning                                                                                                                                     |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--provisioner` / `KRAMA_PROVISIONER`                        | `inprocess` (default) or `docker`.                                                                                                          |
-| `--runner-image` / `KRAMA_RUNNER_IMAGE`                      | The runner image. Pin a version or digest.                                                                                                  |
-| `--hosted-packs` / `KRAMA_HOSTED_PACKS`                      | `*`, or the ids of the packs whose runs are hosted. Default: none (placement per agent is M13.5).                                           |
-| `--runner-control-url` / `KRAMA_RUNNER_CONTROL_URL`          | Where a sandbox dials the control plane. Default: the public URL, or `host.docker.internal:<port>`, with `/api/v1/runners/connect`.         |
-| `--docker-host` / `KRAMA_DOCKER_HOST` (or `DOCKER_HOST`)     | `unix:///var/run/docker.sock`, `npipe:////./pipe/docker_engine`, `tcp://host:2375`, or Podman's `unix:///run/user/1000/podman/podman.sock`. |
-| `KRAMA_DOCKER_NETWORK`, `KRAMA_DOCKER_OWNER`                 | The sandbox network (default `krama-sandbox`) and the owner label that keeps two servers on one daemon apart.                               |
-| `KRAMA_DOCKER_RUNTIME`                                       | An OCI runtime with stronger isolation: `runsc` (gVisor) or `kata`.                                                                         |
-| `KRAMA_DOCKER_PULL`, `KRAMA_SANDBOX_WORKSPACE`               | `missing` (default), `never` or `always`; `volume` (default) or `tmpfs`.                                                                    |
-| `KRAMA_SANDBOX_CPUS`, `_MEMORY_MB`, `_PIDS`, `_LIFETIME_SEC` | Defaults for each sandbox (1 CPU, 2048 MiB, 512 processes, 6 hours); ceilings 4, 8192, 2048, 24 hours.                                      |
+| Setting (flag / environment)                                 | Meaning                                                                                                                                                                                           |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--provisioner` / `KRAMA_PROVISIONER`                        | `inprocess` (default) or `docker`.                                                                                                                                                                |
+| `--runner-image` / `KRAMA_RUNNER_IMAGE`                      | The runner image. Pin a version or digest.                                                                                                                                                        |
+| `--hosted-packs` / `KRAMA_HOSTED_PACKS`                      | `*`, or the ids of the packs whose runs are hosted. **Deprecated:** a server-wide `hosted` placement default for the packs it names; prefer `placement` in the pack or on the run. Default: none. |
+| `--hosted-auto` / `KRAMA_HOSTED_AUTO`                        | Let automatic placement host an agent that has an organisation credential (an API key). Default: off.                                                                                             |
+| `--runner-control-url` / `KRAMA_RUNNER_CONTROL_URL`          | Where a sandbox dials the control plane. Default: the public URL, or `host.docker.internal:<port>`, with `/api/v1/runners/connect`.                                                               |
+| `--docker-host` / `KRAMA_DOCKER_HOST` (or `DOCKER_HOST`)     | `unix:///var/run/docker.sock`, `npipe:////./pipe/docker_engine`, `tcp://host:2375`, or Podman's `unix:///run/user/1000/podman/podman.sock`.                                                       |
+| `KRAMA_DOCKER_NETWORK`, `KRAMA_DOCKER_OWNER`                 | The sandbox network (default `krama-sandbox`) and the owner label that keeps two servers on one daemon apart.                                                                                     |
+| `KRAMA_DOCKER_RUNTIME`                                       | An OCI runtime with stronger isolation: `runsc` (gVisor) or `kata`.                                                                                                                               |
+| `KRAMA_DOCKER_PULL`, `KRAMA_SANDBOX_WORKSPACE`               | `missing` (default), `never` or `always`; `volume` (default) or `tmpfs`.                                                                                                                          |
+| `KRAMA_SANDBOX_CPUS`, `_MEMORY_MB`, `_PIDS`, `_LIFETIME_SEC` | Defaults for each sandbox (1 CPU, 2048 MiB, 512 processes, 6 hours); ceilings 4, 8192, 2048, 24 hours.                                                                                            |
 
 What happens: when the first agent of a hosted run is placed, the server mints a one-use join token for that
 organisation, run and runner, creates and starts the container, and waits for the runner to connect; the run's agents then

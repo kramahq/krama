@@ -159,6 +159,7 @@ const OPTIONS = {
   'hosted-packs': { type: 'string' },
   kubeconfig: { type: 'string' },
   'k8s-mode': { type: 'string' },
+  'hosted-auto': { type: 'boolean' },
 } as const;
 
 /** A positive number of megabytes from a flag or variable, as bytes. */

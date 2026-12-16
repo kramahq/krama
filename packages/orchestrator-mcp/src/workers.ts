@@ -7,6 +7,7 @@ import {
   type SpawnSpec,
 } from '@kramahq/engine';
 import { guideContextFor } from './graph.js';
+import { subAgentName } from './subagents.js';
 import { kramaGuide } from './guide.js';
 import {
   ATTACHMENT_TOOL_NAMES,
@@ -74,6 +75,7 @@ export async function ensureWorker(
       ...(baseConfig ? { baseConfig } : {}),
       workspace: { mode: 'shared', key: run.id },
       assignment,
+      placementKey: subAgentName(resolved.role),
       // A roster worker has no Krama tools; it still gets the guide after its persona.
       systemPrompt: [
         env.directory.systemPrompt(resolved.definition.id),

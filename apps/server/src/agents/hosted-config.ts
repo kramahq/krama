@@ -56,7 +56,10 @@ export interface HostedConfig {
   runtime?: string;
   pull?: 'missing' | 'never' | 'always';
   workspace?: 'volume' | 'tmpfs';
+  /** Deprecated: `*` or the packs whose agents are all placed hosted (a server-wide `hosted` default for them). */
   hostedPacks: '*' | string[];
+  /** Whether automatic placement may host an agent that has an organisation credential (`--hosted-auto`). Default no. */
+  auto?: boolean;
   resources: RunnerResources;
 }
 
@@ -68,7 +71,14 @@ export interface HostedArgs {
   'hosted-packs'?: string | undefined;
   kubeconfig?: string | undefined;
   'k8s-mode'?: string | undefined;
+  'hosted-auto'?: boolean | undefined;
 }
+
+/** `--hosted-auto` (`KRAMA_HOSTED_AUTO`): automatic placement may host agents that have an organisation credential. */
+const hostedAuto = (args: HostedArgs, env: NodeJS.ProcessEnv): { auto?: true } =>
+  args['hosted-auto'] || /^(1|true|yes)$/i.test(env['KRAMA_HOSTED_AUTO']?.trim() ?? '')
+    ? { auto: true }
+    : {};
 
 const num = (env: NodeJS.ProcessEnv, key: string): number | undefined => {
   const raw = env[key]?.trim();
@@ -122,6 +132,7 @@ export function readHostedConfig(
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean);
+  const auto = hostedAuto(args, env);
   if (kind === 'kubernetes') {
     const sandbox = (k: string) => num(env, k);
     const cpus = sandbox('KRAMA_SANDBOX_CPUS');
@@ -133,6 +144,7 @@ export function readHostedConfig(
       image,
       controlUrl,
       hostedPacks,
+      ...auto,
       kubernetes: readKubernetesConfig(args, env),
       resources: {
         ...(cpus ? { cpus } : {}),
@@ -166,6 +178,7 @@ export function readHostedConfig(
     ...(pull ? { pull: pull as HostedConfig['pull'] } : {}),
     ...(workspace ? { workspace: workspace as HostedConfig['workspace'] } : {}),
     hostedPacks,
+    ...auto,
     resources: {
       ...(cpus ? { cpus } : {}),
       ...(memoryMb ? { memoryMb } : {}),

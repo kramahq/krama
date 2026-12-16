@@ -765,6 +765,11 @@ export interface SpawnSpec {
   /** The organisation the agent works for. Default: the one the runtime was made for. */
   orgId?: OrgId;
   assignment?: Agent['assignment'];
+  /**
+   * The agent's id in the run's graph (`orchestrator` for a run without one), which the run's placement is recorded under.
+   * Absent: placement has nothing to say about it.
+   */
+  placementKey?: string;
   /** `isolated`: a private directory for this agent. `shared`: one directory shared by `key` (usually a run id). */
   workspace: { mode: 'isolated' | 'shared'; key: string };
   /**

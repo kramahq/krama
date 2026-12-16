@@ -3,8 +3,8 @@ import type { RunnerLease, RunnerProvisioner, RunnerRequest } from '@kramahq/eng
 export interface HostedRunnersOptions {
   provisioner: RunnerProvisioner;
   orgId: string;
-  /** Whether a run's agents go to a sandbox of their own (placement per agent is M13.5; until then it is per run). */
-  isHosted: (runId: string) => Promise<boolean>;
+  /** Whether the agent about to be placed (`agentKey`, when known) runs hosted: placement decided it (ADR-0035). */
+  isHosted: (runId: string, agentKey?: string) => Promise<boolean>;
   /** Whether a run is over, so its sandbox can be removed. */
   isRunOver: (runId: string) => Promise<boolean>;
   /** What each sandbox may use, unless a run's pack says otherwise. */
@@ -40,9 +40,9 @@ export class HostedRunners {
     }
   }
 
-  /** Makes sure the run has its sandbox when the run is hosted. Called before an agent is placed. */
-  async ensure(runId: string): Promise<void> {
-    if (!(await this.o.isHosted(runId))) return;
+  /** Makes sure the run has its sandbox when the agent being placed is hosted. Called before an agent is placed. */
+  async ensure(runId: string, agentKey?: string): Promise<void> {
+    if (!(await this.o.isHosted(runId, agentKey))) return;
     let lease = this.leases.get(runId);
     if (!lease) {
       lease = this.o.provisioner.acquire({
