@@ -352,7 +352,12 @@ Its kubeconfig (`/etc/rancher/k3s/k3s.yaml`) names `127.0.0.1`: change it to the
 KRAMA_TEST_K8S_RUNTIME_CLASS=gvisor pnpm -F @kramahq/provisioner-kubernetes test` (it makes and removes a namespace of its own).
 - **Egress by host name.** A network policy knows addresses, so `KRAMA_K8S_EGRESS_HOSTS` is resolved when a namespace is set up and
   every ten minutes; a provider that rotates addresses fast needs `KRAMA_K8S_EGRESS_INTERNET_PORTS` instead.
-- **Several replicas and the reaper.** The reaper and the recovery at start remove a sandbox this process does not hold. With several
-  replicas sharing one `KRAMA_K8S_OWNER`, one replica's reaper treats another's sandboxes as orphans. Dense pods keep a place only while
-  the replica that took it holds it, for the same reason. Until the reaper reads leases, run hosted sandboxes with a single replica or
-  give each replica its own owner.
+- **Several replicas and the reaper.** All replicas share one `KRAMA_K8S_OWNER` (the deployment's label), and none removes a sandbox
+  because it does not hold it itself. With `--replicas` a sandbox is an orphan only by shared state: its run ended or no longer exists,
+  or its run is being driven (planning, running) but has had no live run lease for 15 minutes after the sandbox was made (a lapsed lease
+  is taken over within seconds). A run waiting for a person has no lease and keeps its sandbox until it ends or the sandbox's own
+  lifetime passes. Only the replica that holds the `sandbox-reaper` lease reaps, so an ended run's sandbox is removed once. At start a
+  new replica applies the same rule and leaves what other replicas drive alone. Warm pods are never reaped (the pool controller's
+  leader resizes them); a dense pod goes only by its idle and lifetime rules, and a place in it is kept while its run is open, whoever
+  holds it. If the database cannot be read, nothing is removed. A single server (no `--replicas`) keeps the earlier rule: at start it
+  removes every sandbox of its owner, and later whatever it does not hold.

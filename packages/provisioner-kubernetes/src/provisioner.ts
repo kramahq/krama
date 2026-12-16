@@ -176,6 +176,17 @@ export interface KubernetesProvisionerOptions {
   defaultConcurrentRuns?: number;
   /** Warm sandboxes kept per organisation (agent-sandbox mode). Default 0. */
   warmPoolSize?: number;
+  /**
+   * Whether a sandbox must be kept, from state every replica shares (the run's record and lease), never from what this process
+   * happens to hold. Set when several servers share the cluster: without it a server treats another's live sandboxes as orphans.
+   * `createdAt` is when the sandbox was made (ms), absent for a place in a dense pod.
+   */
+  isLive?: (s: { orgId: string; runId: string; createdAt?: number }) => Promise<boolean>;
+  /**
+   * Asked before each round of the reaper: only the server that answers true reaps, so a sandbox of an ended run is removed once
+   * and two servers never race over the same pod (the pool controller's leader, by lease).
+   */
+  reapGate?: () => Promise<boolean>;
   /** Reads what one organisation may have. Absent: the defaults above for all. */
   org?: (orgId: string) => OrgSandboxPolicy | Promise<OrgSandboxPolicy>;
   egress?: EgressOptions;
@@ -483,7 +494,21 @@ export class KubernetesProvisioner implements RunnerProvisioner, SandboxPools {
           const runner = obj.metadata?.labels?.[LABEL_RUNNER];
           const expires = Date.parse(obj.metadata?.annotations?.[ANN_EXPIRES] ?? '');
           const expired = Number.isFinite(expires) && expires <= this.now();
-          const held = this.held.has(handle) || (runId ? isHeld?.(runId, handle) === true : false);
+          const orgOf = obj.metadata?.annotations?.[ANN_ORG_ID];
+          const created = Date.parse(obj.metadata?.creationTimestamp ?? '');
+          const held =
+            this.held.has(handle) ||
+            (runId ? isHeld?.(runId, handle) === true : false) ||
+            (runId && orgOf && this.o.isLive
+              ? await this.o
+                  .isLive({
+                    orgId: orgOf,
+                    runId,
+                    ...(Number.isFinite(created) ? { createdAt: created } : {}),
+                  })
+                  // The shared state cannot be read: nothing is removed on a guess.
+                  .catch(() => true)
+              : false);
           if (held && !expired) {
             report.kept.push(handle);
             if (runner) keptRunners.add(runner);
@@ -528,11 +553,18 @@ export class KubernetesProvisioner implements RunnerProvisioner, SandboxPools {
   startReaper(everyMs = 60_000, onError?: (e: unknown) => void): void {
     if (this.reaper) return;
     this.reaper = setInterval(() => {
-      this.recover((_run, handle) => this.held.has(handle) || this.isStarting(handle)).catch(
-        onError ?? (() => {}),
-      );
+      this.reapOnce().catch(onError ?? (() => {}));
     }, everyMs);
     this.reaper.unref();
+  }
+
+  /**
+   * One round of the reaper. With `reapGate` only the server that holds the gate reaps. What is removed is what the shared
+   * state calls an orphan (see `isLive`); what this process holds, or is starting, is never removed.
+   */
+  async reapOnce(): Promise<RecoveryReport | undefined> {
+    if (this.o.reapGate && !(await this.o.reapGate())) return undefined;
+    return this.recover((_run, handle) => this.held.has(handle) || this.isStarting(handle));
   }
 
   private isStarting(handle: string): boolean {
@@ -1088,13 +1120,23 @@ export class KubernetesProvisioner implements RunnerProvisioner, SandboxPools {
     const expires = Date.parse(pod.metadata?.annotations?.[ANN_EXPIRES] ?? '');
     const expired = Number.isFinite(expires) && expires <= this.now();
     const live = this.liveSlots(pod);
-    const held = live.filter((runId) => {
+    const orgId = pod.metadata?.annotations?.[ANN_ORG_ID];
+    const held: string[] = [];
+    for (const runId of live) {
       const h = `${handle}/${runId}`;
-      return this.held.has(h) || isHeld?.(runId, h) === true;
-    });
+      if (
+        this.held.has(h) ||
+        isHeld?.(runId, h) === true ||
+        // Another server's run: kept while the run is open, whoever holds it.
+        (orgId && this.o.isLive ? await this.o.isLive({ orgId, runId }).catch(() => true) : false)
+      )
+        held.push(runId);
+    }
     const created = Date.parse(pod.metadata?.annotations?.[ANN_CREATED] ?? '');
     const young =
-      isHeld !== undefined && Number.isFinite(created) && this.now() - created < this.dense!.idleMs;
+      (isHeld !== undefined || this.o.isLive !== undefined) &&
+      Number.isFinite(created) &&
+      this.now() - created < this.dense!.idleMs;
     if (!expired && !podEnded(pod) && (held.length > 0 || young)) {
       if (held.length !== live.length)
         await this.pruneSlots(namespace, name, new Set(held)).catch(() => undefined);
@@ -1103,6 +1145,15 @@ export class KubernetesProvisioner implements RunnerProvisioner, SandboxPools {
       return;
     }
     try {
+      // Another server may have taken a place since the list was read: look again before removing a pod that has not ended.
+      if (this.o.isLive && !expired && !podEnded(pod)) {
+        const fresh = await this.api.get(V1.pod, namespace, name);
+        if (fresh && this.liveSlots(fresh).some((r) => !live.includes(r))) {
+          report.kept.push(handle);
+          if (runner) keptRunners.add(runner);
+          return;
+        }
+      }
       await this.api.delete(V1.pod, namespace, name);
       report.removed.push({
         handle,

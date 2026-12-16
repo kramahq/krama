@@ -52,6 +52,7 @@ import {
 } from '@kramahq/engine';
 import { SandboxService } from './sandboxes.js';
 import { SandboxMetrics } from './metrics.js';
+import { sandboxLiveness } from './agents/liveness.js';
 import {
   AgentEventCollector,
   type OrgContext,
@@ -440,6 +441,28 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const hubOf: { current?: AgentRunners['hub'] } = {};
   // The sandbox service needs the provisioner the hub's runners make, and the provisioner needs its answers: it is bound after.
   const sandboxLate: { service?: SandboxService } = {};
+  // With several servers, one at a time reaps sandboxes (a lease on the database), and what counts as an orphan is read from
+  // the shared state: a server never removes a sandbox because it does not hold it itself.
+  const reapElection = replicas
+    ? new LeaderElection({
+        store: db.leader,
+        name: 'sandbox-reaper',
+        replicaId: replicas.id,
+        ttlMs: 150_000,
+        ...(o.onError ? { onError: o.onError } : {}),
+      })
+    : undefined;
+  const sandboxIsLive = replicas
+    ? sandboxLiveness({
+        knows: (orgId) => orgs.has(orgId as OrgId),
+        status: async (orgId, runId) =>
+          (await engines.forOrg(orgId as OrgId).ports.store.runs.get(runId as Run['id']))?.value.run
+            .status,
+        isTerminal: (status) => isTerminalRun(status as Run['status']),
+        lease: (orgId, runId) => replicas.ownership.lease(orgId as OrgId, runId),
+        now: () => clock.now(),
+      })
+    : undefined;
   const sandboxMetrics = new SandboxMetrics(
     async () => (await sandboxLate.service?.states()) ?? [],
   );
@@ -562,6 +585,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
                         })),
                       }
                     : {}),
+                  ...(sandboxIsLive ? { isLive: sandboxIsLive } : {}),
+                  ...(reapElection ? { reapGate: () => reapElection.campaign() } : {}),
                   ...(k.priorityClass ? { priorityClass: k.priorityClass } : {}),
                   ...(k.protectClaimed ? { protectClaimed: true } : {}),
                   // With the pool controller on, it owns the size of each organisation's warm pool.
@@ -1369,6 +1394,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       // Sizing pools stops before the runners and their sandboxes go, and the lease is given up so another server leads at once.
       await poolController?.stop();
       await poolElection?.resign();
+      await reapElection?.resign();
       await runners.close();
       // Closing the runners reports them away: what the engine does about that (it reads and writes runs) is finished, and
       // it stops listening, before the database goes. Left running it queries a closed database.
