@@ -169,7 +169,12 @@ describe('join file (a warm sandbox)', () => {
             if (++looks === 2)
               writeFileSync(
                 file,
-                JSON.stringify({ runnerId: 'rnr_h_1', token: SECRET, orgId: 'org_a', runId: 'run_1' }),
+                JSON.stringify({
+                  runnerId: 'rnr_h_1',
+                  token: SECRET,
+                  orgId: 'org_a',
+                  runId: 'run_1',
+                }),
               );
           },
         },
