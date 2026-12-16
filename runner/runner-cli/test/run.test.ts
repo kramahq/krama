@@ -75,7 +75,7 @@ describe('krama runner run', () => {
         emit('session', { status: 'new', id: 's1', protocol: 1 });
         // The state is written in the background: wait until it says connected (a loaded machine is slow).
         void (async () => {
-          const until = Date.now() + 2000;
+          const until = Date.now() + 10_000;
           do {
             await new Promise((r) => setTimeout(r, 10));
             seen = await readState(files(t.host.dirs).state);

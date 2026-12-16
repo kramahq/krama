@@ -34,9 +34,26 @@ export async function writeState(path: string, state: RunnerState): Promise<void
   const tmp = join(dir, `.${randomBytes(6).toString('hex')}.tmp`);
   try {
     await writeFile(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
-    await rename(tmp, path);
+    await replace(tmp, path);
   } finally {
     await rm(tmp, { force: true });
+  }
+}
+
+/**
+ * Windows refuses to replace a file another process has open (`krama runner status` reading it, an antivirus scan):
+ * the rename fails with EPERM, EBUSY or EACCES for a moment. Try again for a short while rather than lose the state.
+ */
+async function replace(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (attempt >= 20 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
+      await new Promise((r) => setTimeout(r, 5 + attempt * 5));
+    }
   }
 }
 
