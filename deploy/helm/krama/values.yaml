@@ -1,4 +1,27 @@
-# One control-plane replica: runner sockets are held by the process that accepted them until M13.6b.
+# How many control-plane replicas run. One (the default) keeps an embedded database or a ReadWriteOnce volume workable. Several
+# (M13.6b) need what they share to be shared: a Postgres database (`databaseUrl`), the identity key (`identityKey`) and a
+# volume every pod can write (`persistence.accessMode: ReadWriteMany`, or an `existingClaim`), because artifacts, packs and git
+# mirrors are files under /data until they move to object storage. The chart refuses to render several replicas without them.
+# Runs are driven by one replica at a time and a runner may connect to any of them, so no session affinity is needed.
+replicaCount: 1
+
+replicas:
+  # How long a run's lease lasts without a renewal. A replica that dies is replaced for its runs after about this long
+  # (at once when it shuts down cleanly).
+  leaseSeconds: 30
+  # How often a replica says it is alive; one silent for a few of these is treated as gone.
+  heartbeatSeconds: 5
+  # Seconds a pod gets to hand its runs to the others and close its connections after SIGTERM.
+  terminationGracePeriodSeconds: 60
+
+# Keeps one replica up while nodes are drained. Only rendered with more than one replica.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Spreads the replicas over nodes, softly. Only used with more than one replica.
+spreadReplicas: true
+
 image:
   repository: ghcr.io/kramahq/server
   # Defaults to the chart's appVersion. Pin a version or a digest.
@@ -15,6 +38,9 @@ publicUrl: ''
 service:
   type: ClusterIP
   port: 4747
+  # `ClientIP` keeps a runner's reconnects on the replica it was on, which saves a session reset when its connection drops
+  # and comes back through the Service. It is an optimisation: correctness never depends on it.
+  sessionAffinity: None
   # For type NodePort: the node port (30000-32767). Lets a server outside the cluster reach this one, and the other way round.
   nodePort: null
 
@@ -23,6 +49,8 @@ persistence:
   size: 5Gi
   storageClass: ''
   existingClaim: ''
+  # ReadWriteMany is needed for more than one replica (a claim of your own with `existingClaim` does as well).
+  accessMode: ReadWriteOnce
 
 # Where the server keeps its data. Absent: an embedded database in /data.
 databaseUrl:

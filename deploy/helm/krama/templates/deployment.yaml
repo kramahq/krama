@@ -1,4 +1,11 @@
 {{- $p := .Values.provisioner }}
+{{- $n := int (default 1 .Values.replicaCount) }}
+{{- if gt $n 1 }}
+{{- if not .Values.databaseUrl.existingSecret }}{{ fail "replicaCount above 1 needs a shared Postgres database: set databaseUrl.existingSecret" }}{{ end }}
+{{- if not .Values.identityKey.existingSecret }}{{ fail "replicaCount above 1 needs one identity key for every replica: set identityKey.existingSecret" }}{{ end }}
+{{- if not .Values.persistence.enabled }}{{ fail "replicaCount above 1 needs a data volume every replica can write: enable persistence with accessMode ReadWriteMany, or name an existingClaim" }}{{ end }}
+{{- if and (not .Values.persistence.existingClaim) (ne .Values.persistence.accessMode "ReadWriteMany") }}{{ fail "replicaCount above 1 needs a data volume every replica can write: set persistence.accessMode to ReadWriteMany, or name an existingClaim" }}{{ end }}
+{{- end }}
 {{- if and $p.enabled (not $p.runnerImage) }}{{ fail "provisioner.runnerImage is required (the runner image, pinned)" }}{{ end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -6,10 +13,17 @@ metadata:
   name: {{ include "krama.fullname" . }}
   labels: {{- include "krama.labels" . | nindent 4 }}
 spec:
-  replicas: 1
-  # One replica holds the runner sockets, and the data volume is ReadWriteOnce: stop the old one before starting the new.
+  replicas: {{ $n }}
+  {{- if gt $n 1 }}
+  # Several replicas: start the new one before stopping an old one, so runs and runner sockets are never all in one place.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  {{- else }}
+  # One replica, and the data volume is ReadWriteOnce: stop the old one before starting the new.
   strategy:
     type: Recreate
+  {{- end }}
   selector:
     matchLabels: {{- include "krama.selectorLabels" . | nindent 6 }}
   template:
@@ -20,6 +34,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "krama.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.replicas.terminationGracePeriodSeconds }}
       # The server needs its service account token to talk to the API (the sandboxes never get one).
       automountServiceAccountToken: true
       {{- with .Values.imagePullSecrets }}
@@ -41,14 +56,33 @@ spec:
             capabilities: { drop: [ALL] }
           ports:
             - { name: http, containerPort: 4747 }
-          readinessProbe:
-            tcpSocket: { port: http }
+          # Starting includes the database migrations, which can take a while on a first start.
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 5
+            failureThreshold: 60
+          # Ready means the database answers and (with several replicas) this one has joined the others; not ready once it
+          # starts shutting down.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
           livenessProbe:
-            tcpSocket: { port: http }
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 20
             failureThreshold: 6
+          lifecycle:
+            # The Service stops sending traffic to a pod a moment after it is marked terminating: keep serving until then.
+            preStop:
+              exec: { command: [sleep, '5'] }
           env:
+            {{- if gt $n 1 }}
+            - { name: KRAMA_REPLICAS, value: '1' }
+            - name: KRAMA_REPLICA_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - { name: KRAMA_REPLICA_LEASE_SECONDS, value: {{ .Values.replicas.leaseSeconds | quote }} }
+            - { name: KRAMA_REPLICA_HEARTBEAT_SECONDS, value: {{ .Values.replicas.heartbeatSeconds | quote }} }
+            {{- end }}
             {{- if .Values.publicUrl }}
             - { name: KRAMA_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
             {{- end }}
@@ -142,6 +176,16 @@ spec:
       {{- with .Values.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
-      affinity: {{- toYaml . | nindent 8 }}
+      {{- if .Values.affinity }}
+      affinity: {{- toYaml .Values.affinity | nindent 8 }}
+      {{- else if and (gt $n 1) .Values.spreadReplicas }}
+      # Replicas on different nodes where there is room, so one node going away does not take them all.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {{- include "krama.selectorLabels" . | nindent 20 }}
       {{- end }}

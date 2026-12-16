@@ -148,6 +148,27 @@ a Secret the pod mounts as a file, never in a label, an annotation, the pod's en
 Pod) and `agent-sandbox` (the Kubernetes SIG Apps project, with optional per-organisation warm pools). The settings, the Helm
 chart, the RBAC and the first run on MicroK8s or k3s are in [`kubernetes/RUNBOOK.md`](kubernetes/RUNBOOK.md).
 
+### Several replicas (`replicaCount` above 1)
+
+Replicas share one Postgres database and nothing else is needed to tell them apart: no session affinity, no leader.
+
+- **Runs.** A run is driven by one replica at a time, which holds a lease on it (a row in `run_leases`: holder, fencing token,
+  expiry), renewed every `replicas.leaseSeconds / 3`. A replica that dies is replaced for its runs when the lease lapses
+  (about `leaseSeconds`), or at once when it shuts down cleanly: the replica that takes a run recovers it as after a crash
+  (ADR-0030). A command for a run another replica drives (pause, resume, stop, a decision) is carried out there.
+- **Runners.** A runner connects to any replica. The others see it (`GET /api/v1/runners`, placement, the grace period), send it
+  control requests and A2A streams through the replica that holds its socket, and receive its events; an agent's call for a run
+  another replica drives is served by that replica. Revoking a runner ends its link on every replica. Everything between replicas
+  goes through the database's `LISTEN/NOTIFY` (the `ReplicaBus` port; NATS or Redis can replace it later).
+- **Probes.** `/healthz` (alive) and `/readyz` (the database answers, this replica has joined the others, it is not shutting
+  down), with a PodDisruptionBudget and a rolling update with no unavailable pod.
+- **What it needs.** `databaseUrl`, one `identityKey` and a data volume every pod can write (`persistence.accessMode:
+ReadWriteMany`, or an `existingClaim`): artifacts, packs and git mirrors are still files under `/data`. The chart refuses to render
+  without them.
+- **Not yet shared.** In-memory operations (`GET /operations/{id}`) and idempotency keys belong to the replica that took the
+  request; use `service.sessionAffinity: ClientIP` if clients poll an operation. A runner that reconnects to another replica starts
+  a new session (its in-flight work is reconciled, as after any reset).
+
 ### Tests
 
 The adapter's unit tests use an in-memory engine and need no Docker. A real-daemon test runs with `KRAMA_SLOW_TESTS=1` and
