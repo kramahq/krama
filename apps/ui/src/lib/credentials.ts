@@ -15,6 +15,13 @@ export interface CredentialOption {
 
 const MODE_WORD = { apiKey: 'API key', cloudCredential: 'cloud credentials' } as const;
 
+/** A secret's kind, in words, for the administrator's details. */
+export const KIND_WORD: Record<OrgSecretView['kind'], string> = {
+  apiKey: 'API key',
+  cloudCredential: 'Cloud credentials',
+  other: 'Other',
+};
+
 /**
  * The credentials hosted agents can use, from the backends' declared modes. Backends that take the same variables share
  * one option (so a person picks "Claude API key" once), and the right variable names are used without anyone typing them.

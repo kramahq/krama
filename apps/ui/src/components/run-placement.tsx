@@ -1,7 +1,8 @@
 import type { Run } from '@kramahq/contract';
 import { useMe } from '@/api/queries';
 import { whereText } from '@/lib/placement';
-import { isAdmin } from '@/lib/runners';
+import { isAdmin } from '@/lib/roles';
+import { Disclosure } from './ui/primitives';
 
 /**
  * Where each agent of the run runs (ADR-0035). Everyone sees one line per agent: its name and the machine or sandbox it is
@@ -10,41 +11,38 @@ import { isAdmin } from '@/lib/runners';
  */
 export function RunPlacement({ run }: { run: Run }) {
   const me = useMe();
-  const admin = isAdmin(me.data);
+  const admin = isAdmin(me.data?.roles);
   const agents = Object.values(run.placement?.agents ?? {});
   if (agents.length === 0) return null;
   return (
-    <section aria-label="Where agents run" className="mt-3 max-w-3xl">
-      <h2 className="m-0 mb-1.5 text-[11px] font-normal tracking-wide text-ink3 uppercase">
-        Where agents run
-      </h2>
-      <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-sm">
+    <section aria-label="Where agents run" className="flex flex-col gap-2">
+      <h2 className="label m-0">Where agents run</h2>
+      <ul className="m-0 flex list-none flex-col gap-3 p-0 text-sm">
         {agents.map((a) => (
-          <li key={a.agentId}>
+          <li key={a.agentId} className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-baseline gap-x-3">
-              <span className="font-mono text-xs">{a.agentId}</span>
+              <span className="measured text-[13px]">{a.agentId}</span>
               <span className="text-ink2">{whereText(a)}</span>
             </div>
-            <p className="m-0 text-xs text-ink3">{a.reason}</p>
+            <p className="m-0 text-[13px] text-ink3">{a.reason}</p>
             {admin && (
-              <details className="mt-0.5 text-xs text-ink3">
-                <summary className="cursor-pointer">Details for {a.agentId}</summary>
-                <dl className="m-0 mt-1 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-0.5">
-                  <dt>Asked for</dt>
-                  <dd className="m-0">{JSON.stringify(a.requested)}</dd>
+              <Disclosure title={`Details for ${a.agentId}`}>
+                <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] text-ink2">
+                  <dt className="text-ink3">Asked for</dt>
+                  <dd className="measured m-0 break-all">{JSON.stringify(a.requested)}</dd>
                   {a.where.type === 'runner' && (
                     <>
-                      <dt>Runner</dt>
-                      <dd className="m-0 font-mono">{a.where.runnerId}</dd>
+                      <dt className="text-ink3">Runner</dt>
+                      <dd className="measured m-0">{a.where.runnerId}</dd>
                     </>
                   )}
                   {a.mode && (
                     <>
-                      <dt>Signs in with</dt>
+                      <dt className="text-ink3">Signs in with</dt>
                       <dd className="m-0">{a.mode}</dd>
                     </>
                   )}
-                  <dt>Considered</dt>
+                  <dt className="text-ink3">Considered</dt>
                   <dd className="m-0">
                     <ul className="m-0 list-none p-0">
                       {a.considered.map((c) => (
@@ -56,12 +54,12 @@ export function RunPlacement({ run }: { run: Run }) {
                   </dd>
                   {a.warnings.length > 0 && (
                     <>
-                      <dt>Warnings</dt>
+                      <dt className="text-ink3">Warnings</dt>
                       <dd className="m-0">{a.warnings.join(' ')}</dd>
                     </>
                   )}
                 </dl>
-              </details>
+              </Disclosure>
             )}
           </li>
         ))}

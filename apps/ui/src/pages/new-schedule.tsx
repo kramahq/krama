@@ -1,15 +1,32 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ApiError } from '@kramahq/sdk';
-import { ArrowLeft } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useCapabilities, useCreateSchedule, usePacks, useSchedulePreview } from '@/api/queries';
 import { ALL_PROJECTS, useProject } from '@/app/project';
-import { Button, Card, PageHeader, Segmented, Skeleton } from '@/components/ui/primitives';
-import { useToast } from '@/components/ui/toast';
-import { cn } from '@/lib/cn';
-import { relativeTime } from '@/lib/format';
 import { RUN_ON_DEFAULT, RunOnFields, type RunOnValue } from '@/components/run-on';
-import { browserZone, formatWhen, MISSED_LABEL, TRIGGER_LABEL, waitMinutes } from '@/lib/schedule';
+import {
+  BackLink,
+  Button,
+  Card,
+  Chip,
+  Disclosure,
+  Field,
+  Page,
+  PageHeader,
+  Segmented,
+  Skeleton,
+  buttonStyle,
+} from '@/components/ui/primitives';
+import { useToast } from '@/components/ui/toast';
+import { relativeTime } from '@/lib/format';
+import {
+  browserZone,
+  cronInWords,
+  formatWhen,
+  MISSED_LABEL,
+  TRIGGER_LABEL,
+  waitMinutes,
+} from '@/lib/schedule';
 
 type Kind = 'cron' | 'interval' | 'once' | 'webhook';
 const KINDS: readonly Kind[] = ['cron', 'interval', 'once', 'webhook'];
@@ -23,7 +40,18 @@ const OVERLAPS: { value: 'skip' | 'allow'; label: string }[] = [
 ];
 const MISSED: ('catch_up' | 'drop')[] = ['catch_up', 'drop'];
 
-const control = 'h-9 rounded-lg border bg-raised px-2.5 text-sm';
+/** The usual shapes, so most people never type cron. Nothing is filled in until one is picked. */
+const CRON_PRESETS: { label: string; expression: string }[] = [
+  { label: 'Weekdays at 9:00', expression: '0 9 * * 1-5' },
+  { label: 'Every day at 9:00', expression: '0 9 * * *' },
+  { label: 'Mondays at 9:00', expression: '0 9 * * 1' },
+  { label: 'Every hour', expression: '0 * * * *' },
+];
+
+const CRON_HINT = 'Minute, hour, day of month, month, day of week. For example 0 9 * * 1-5.';
+
+// The fields that live under "More options": an error in one of them opens it.
+const MORE_KEYS = ['project', 'overlap', 'missed', 'target', 'hours'];
 
 /** Where an error the server reports for a field (`trigger.expression`) belongs on this form. */
 function formKey(field: string): string {
@@ -65,45 +93,10 @@ const useDebounced = <T,>(value: T, ms: number): T => {
   return v;
 };
 
-function Field({
-  id,
-  label,
-  required,
-  error,
-  hint,
-  children,
-}: {
-  id: string;
-  label: string;
-  required?: boolean;
-  error: string | undefined;
-  hint?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex gap-1 text-sm font-medium">
-        <label htmlFor={id}>{label}</label>
-        {required && (
-          <span className="text-bad" aria-hidden>
-            *
-          </span>
-        )}
-      </div>
-      {children}
-      {hint && !error && <span className="text-xs text-ink3">{hint}</span>}
-      {error && (
-        <span id={`${id}-error`} className="text-xs text-bad">
-          {error}
-        </span>
-      )}
-    </div>
-  );
-}
-
-const described = (id: string, error: string | undefined) => ({
+/** The wiring a control needs so a screen reader reads its error, or its hint when there is no error. */
+const described = (id: string, error: string | undefined, hint?: boolean) => ({
   'aria-invalid': error ? true : undefined,
-  'aria-describedby': error ? `${id}-error` : undefined,
+  'aria-describedby': error ? `${id}-error` : hint ? `${id}-hint` : undefined,
 });
 
 function Preview({ trigger, kind }: { trigger: Record<string, unknown> | undefined; kind: Kind }) {
@@ -117,34 +110,37 @@ function Preview({ trigger, kind }: { trigger: Record<string, unknown> | undefin
 
   if (kind === 'webhook')
     return (
-      <p className="m-0 text-sm text-ink3">
+      <p className="m-0 text-[13px] text-ink2">
         A webhook has no fire times. It starts a run whenever a signed request arrives; the address
         is shown once the schedule is saved.
       </p>
     );
   if (!trigger || !settled)
-    return <p className="m-0 text-sm text-ink3">Fill in the fields to see the next fire times.</p>;
+    return (
+      <p className="m-0 text-[13px] text-ink3">Fill in the fields to see the next fire times</p>
+    );
   const pending = key !== JSON.stringify(trigger) || q.isFetching;
   if (pending && !q.data)
-    return <p className="m-0 text-sm text-ink3">Working out the next times…</p>;
+    return <p className="m-0 text-[13px] text-ink3">Working out the next times…</p>;
   if (q.isError) {
     const first = q.error instanceof ApiError ? q.error.problem?.errors?.[0]?.message : undefined;
     return (
-      <p role="alert" className="m-0 text-sm text-bad">
+      <p role="alert" className="m-0 text-[13px] text-bad">
         {first ?? q.error.message}
       </p>
     );
   }
   const zone = settled.type === 'cron' ? String(settled.timezone) : undefined;
   const times = q.data?.fireTimes ?? [];
-  if (times.length === 0) return <p className="m-0 text-sm text-ink3">It would not fire again.</p>;
+  if (times.length === 0)
+    return <p className="m-0 text-[13px] text-ink3">It would not fire again</p>;
   return (
-    <div>
-      <div className="mb-1 text-[11px] tracking-wide text-ink3 uppercase">Next fire times</div>
-      <ol aria-label="Next fire times" className="m-0 flex list-none flex-col gap-0.5 p-0 text-sm">
+    <div className="flex flex-col gap-2">
+      <div className="label">Next fire times</div>
+      <ol aria-label="Next fire times" className="m-0 flex list-none flex-col gap-1 p-0">
         {times.map((t) => (
-          <li key={t} className="flex gap-3">
-            <span className="font-mono text-xs">{formatWhen(t, zone)}</span>
+          <li key={t} className="flex flex-wrap items-baseline gap-x-3">
+            <span className="measured text-[13px] text-ink">{formatWhen(t, zone)}</span>
             <span className="text-xs text-ink3">{relativeTime(t)}</span>
           </li>
         ))}
@@ -191,6 +187,7 @@ export function NewSchedulePage() {
   // A real value, not a placeholder: what is shown is what is sent.
   const [budget, setBudget] = useState('5');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [more, setMore] = useState(false);
 
   const kind = offered.includes(chosenKind) ? chosenKind : (offered[0] ?? 'cron');
   const projectId = chosenProject ?? (selected === ALL_PROJECTS ? '' : selected);
@@ -241,9 +238,26 @@ export function NewSchedulePage() {
     !budgetOk && 'a budget per run above 0',
   ].filter((m): m is string => !!m);
 
+  const words = kind === 'cron' ? cronInWords(expression) : undefined;
+  const projectName = projects.find((p) => p.id === projectId)?.name;
+  const moreSummary = [
+    overlap === 'skip'
+      ? 'Skips a run while the last is going'
+      : 'Starts another run while the last is going',
+    runOn.runnerId ? 'runs on your computer' : 'runs wherever Krama places it',
+    projectName && `in ${projectName}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   // An error belongs to what was typed when it came back; typing again clears that field's.
   const touch = (key: string) =>
     setErrors((e) => (key in e || 'form' in e ? { ...e, [key]: '', form: '' } : e));
+
+  const budgetError =
+    errors.budget || (budgetOk ? undefined : 'Enter the most one run may spend, above 0.');
+  const hoursError =
+    errors.hours || (hoursOk ? undefined : 'Enter hours between 1 minute and 7 days.');
 
   function submit() {
     if (!ready || !pack || !trigger) return;
@@ -275,6 +289,7 @@ export function NewSchedulePage() {
         onError: (e) => {
           const fields = problemMap(e);
           setErrors(fields);
+          if (MORE_KEYS.some((k) => fields[k])) setMore(true);
           toast.error(
             'Could not create the schedule',
             Object.keys(fields).length ? 'Check the fields marked in red.' : e.message,
@@ -285,28 +300,25 @@ export function NewSchedulePage() {
   }
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col">
-      <div className="px-4 pt-5 md:px-7">
-        <Link
-          to="/schedules"
-          className="inline-flex items-center gap-1.5 text-sm text-ink2 no-underline hover:text-ink"
-        >
-          <ArrowLeft className="size-4" aria-hidden /> Schedules
-        </Link>
-      </div>
+    <Page width="narrow">
       <PageHeader
         title="New schedule"
-        sub="Start a run by itself, on a timer or when a webhook is called."
+        sub="Start a run by itself, on a timer or when a webhook is called"
+        back={
+          <BackLink>
+            <Link to="/schedules">Schedules</Link>
+          </BackLink>
+        }
       />
       <form
-        className="flex flex-col gap-5 px-4 pb-10 md:px-7"
+        className="flex flex-col gap-6"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
         noValidate
       >
-        <Field id="sch-name" label="Name" required error={errors.name}>
+        <Field label="Name" htmlFor="sch-name" error={errors.name || undefined}>
           <input
             id="sch-name"
             value={name}
@@ -316,12 +328,12 @@ export function NewSchedulePage() {
             }}
             autoFocus
             placeholder="Nightly dependency check"
-            className={cn(control, errors.name ? 'border-bad' : 'border-line2')}
+            className="w-full"
             {...described('sch-name', errors.name)}
           />
         </Field>
 
-        <Field id="sch-text" label="What should the team do?" required error={errors.text}>
+        <Field label="What should the team do?" htmlFor="sch-text" error={errors.text || undefined}>
           <textarea
             id="sch-text"
             value={text}
@@ -331,58 +343,42 @@ export function NewSchedulePage() {
             }}
             rows={5}
             placeholder="Describe the outcome you want, in your own words. Each run starts from this."
-            className={cn(
-              'rounded-card border bg-raised p-3.5 text-[15px] leading-relaxed',
-              errors.text ? 'border-bad' : 'border-line2',
-            )}
+            className="w-full"
             {...described('sch-text', errors.text)}
           />
         </Field>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="sch-pack" label="Pack" error={errors.pack}>
-            {packs.isLoading ? (
-              <Skeleton className="h-9" />
-            ) : (
-              <select
-                id="sch-pack"
-                value={pack?.id ?? ''}
-                onChange={(e) => {
-                  setPackId(e.target.value);
-                  touch('pack');
-                }}
-                className={cn(control, errors.pack ? 'border-bad' : 'border-line2')}
-                {...described('sch-pack', errors.pack)}
-              >
-                {installed.length === 0 && <option value="">No packs are installed</option>}
-                {installed.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} {p.version}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          <Field id="sch-project" label="Project" error={errors.project}>
+        <Field
+          label="Pack"
+          htmlFor="sch-pack"
+          error={errors.pack || undefined}
+          hint="The team that does the work"
+        >
+          {packs.isLoading ? (
+            <Skeleton className="h-9 sm:max-w-sm" />
+          ) : (
             <select
-              id="sch-project"
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className={cn(control, errors.project ? 'border-bad' : 'border-line2')}
-              {...described('sch-project', errors.project)}
+              id="sch-pack"
+              value={pack?.id ?? ''}
+              onChange={(e) => {
+                setPackId(e.target.value);
+                touch('pack');
+              }}
+              className="w-full sm:max-w-sm"
+              {...described('sch-pack', errors.pack, true)}
             >
-              <option value="">No project</option>
-              {projects.map((p) => (
+              {installed.length === 0 && <option value="">No packs are installed</option>}
+              {installed.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {p.name} {p.version}
                 </option>
               ))}
             </select>
-          </Field>
-        </div>
+          )}
+        </Field>
 
-        <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-          <legend className="mb-1 text-sm font-medium">When it runs</legend>
+        <fieldset className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
+          <legend className="mb-3 p-0 text-base font-medium">When it runs</legend>
           <Segmented<Kind>
             label="Trigger type"
             value={kind}
@@ -391,50 +387,64 @@ export function NewSchedulePage() {
               touch('trigger');
             }}
             options={offered.map((k) => ({ value: k, label: TRIGGER_LABEL[k] }))}
+            className="self-start"
           />
           {kind === 'cron' && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field
-                id="sch-cron"
-                label="Cron expression"
-                error={errors.expression}
-                hint="Minute, hour, day of month, month, day of week. For example 0 9 * * 1-5."
-              >
-                <input
-                  id="sch-cron"
-                  value={expression}
-                  onChange={(e) => {
-                    setExpression(e.target.value);
-                    touch('expression');
-                  }}
-                  spellCheck={false}
-                  placeholder="0 9 * * 1-5"
-                  className={cn(
-                    control,
-                    'font-mono',
-                    errors.expression ? 'border-bad' : 'border-line2',
-                  )}
-                  {...described('sch-cron', errors.expression)}
-                />
-              </Field>
-              <Field id="sch-zone" label="Time zone" error={errors.zone}>
-                <input
-                  id="sch-zone"
-                  value={zone}
-                  onChange={(e) => {
-                    setZone(e.target.value);
-                    touch('zone');
-                  }}
-                  spellCheck={false}
-                  className={cn(control, 'font-mono', errors.zone ? 'border-bad' : 'border-line2')}
-                  {...described('sch-zone', errors.zone)}
-                />
-              </Field>
-            </div>
+            <>
+              <div className="scroll-thin -mx-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+                {CRON_PRESETS.map((p) => (
+                  <Chip
+                    key={p.expression}
+                    active={expression.trim() === p.expression}
+                    onClick={() => {
+                      setExpression(p.expression);
+                      touch('expression');
+                    }}
+                  >
+                    {p.label}
+                  </Chip>
+                ))}
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="Cron expression"
+                  htmlFor="sch-cron"
+                  error={errors.expression || undefined}
+                  hint={words ? `In words: ${words}` : CRON_HINT}
+                >
+                  <input
+                    id="sch-cron"
+                    value={expression}
+                    onChange={(e) => {
+                      setExpression(e.target.value);
+                      touch('expression');
+                    }}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="0 9 * * 1-5"
+                    className="measured w-full"
+                    {...described('sch-cron', errors.expression, true)}
+                  />
+                </Field>
+                <Field label="Time zone" htmlFor="sch-zone" error={errors.zone || undefined}>
+                  <input
+                    id="sch-zone"
+                    value={zone}
+                    onChange={(e) => {
+                      setZone(e.target.value);
+                      touch('zone');
+                    }}
+                    spellCheck={false}
+                    className="measured w-full"
+                    {...described('sch-zone', errors.zone)}
+                  />
+                </Field>
+              </div>
+            </>
           )}
           {kind === 'interval' && (
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 sm:max-w-sm">
-              <Field id="sch-every" label="Every" error={errors.every}>
+            <div className="grid grid-cols-2 gap-4 sm:max-w-sm">
+              <Field label="Every" htmlFor="sch-every" error={errors.every || undefined}>
                 <input
                   id="sch-every"
                   inputMode="numeric"
@@ -443,16 +453,16 @@ export function NewSchedulePage() {
                     setEvery(e.target.value);
                     touch('every');
                   }}
-                  className={cn(control, errors.every ? 'border-bad' : 'border-line2')}
+                  className="measured w-full"
                   {...described('sch-every', errors.every)}
                 />
               </Field>
-              <Field id="sch-unit" label="Unit" error={undefined}>
+              <Field label="Unit" htmlFor="sch-unit">
                 <select
                   id="sch-unit"
                   value={unit}
                   onChange={(e) => setUnit(e.target.value as Unit)}
-                  className={cn(control, 'border-line2')}
+                  className="w-full"
                 >
                   <option value="min">minutes</option>
                   <option value="hr">hours</option>
@@ -462,137 +472,150 @@ export function NewSchedulePage() {
             </div>
           )}
           {kind === 'once' && (
-            <div className="sm:max-w-xs">
-              <Field
+            <Field
+              label="Run at"
+              htmlFor="sch-at"
+              error={errors.at || undefined}
+              hint="In your time zone. A schedule that runs once pauses itself afterwards"
+              className="sm:max-w-xs"
+            >
+              <input
                 id="sch-at"
-                label="Run at"
-                error={errors.at}
-                hint="In your time zone. A schedule that runs once pauses itself afterwards."
-              >
-                <input
-                  id="sch-at"
-                  type="datetime-local"
-                  value={at}
-                  onChange={(e) => {
-                    setAt(e.target.value);
-                    touch('at');
-                  }}
-                  className={cn(control, errors.at ? 'border-bad' : 'border-line2')}
-                  {...described('sch-at', errors.at)}
-                />
-              </Field>
-            </div>
+                type="datetime-local"
+                value={at}
+                onChange={(e) => {
+                  setAt(e.target.value);
+                  touch('at');
+                }}
+                className="w-full"
+                {...described('sch-at', errors.at, true)}
+              />
+            </Field>
           )}
           {kind === 'webhook' && (
-            <div className="sm:max-w-sm">
-              <Field
+            <Field
+              label="Secret name"
+              htmlFor="sch-secret"
+              error={errors.secret || undefined}
+              hint="The name of a secret held by the server. Senders sign each request with its value"
+              className="sm:max-w-sm"
+            >
+              <input
                 id="sch-secret"
-                label="Secret name"
-                error={errors.secret}
-                hint="The name of a secret held by the server. Senders sign each request with its value."
-              >
-                <input
-                  id="sch-secret"
-                  value={secret}
-                  onChange={(e) => {
-                    setSecret(e.target.value);
-                    touch('secret');
-                  }}
-                  spellCheck={false}
-                  placeholder="github-webhook"
-                  className={cn(
-                    control,
-                    'font-mono',
-                    errors.secret ? 'border-bad' : 'border-line2',
-                  )}
-                  {...described('sch-secret', errors.secret)}
-                />
-              </Field>
-            </div>
+                value={secret}
+                onChange={(e) => {
+                  setSecret(e.target.value);
+                  touch('secret');
+                }}
+                spellCheck={false}
+                placeholder="github-webhook"
+                className="measured w-full"
+                {...described('sch-secret', errors.secret, true)}
+              />
+            </Field>
           )}
-          {errors.trigger && <p className="m-0 text-xs text-bad">{errors.trigger}</p>}
-          <Card className="bg-panel p-3.5">
+          {errors.trigger && <p className="m-0 text-[13px] text-bad">{errors.trigger}</p>}
+          <Card className="bg-panel p-4">
             <Preview trigger={trigger} kind={kind} />
           </Card>
         </fieldset>
 
-        <RunOnFields
-          value={runOn}
-          onChange={(v) => {
-            setRunOn(v);
-            touch('target');
-          }}
-          error={errors.target}
-          hoursError={
-            errors.hours ?? (hoursOk ? undefined : 'Enter hours between 1 minute and 7 days.')
-          }
-        />
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="sch-overlap" label="If the last run is still going" error={errors.overlap}>
-            <select
-              id="sch-overlap"
-              value={overlap}
-              onChange={(e) => {
-                setOverlap(e.target.value as 'skip' | 'allow');
-                touch('overlap');
-              }}
-              className={cn(control, errors.overlap ? 'border-bad' : 'border-line2')}
-              {...described('sch-overlap', errors.overlap)}
-            >
-              {OVERLAPS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field id="sch-missed" label="If fires were missed" error={errors.missed}>
-            <select
-              id="sch-missed"
-              value={missed}
-              onChange={(e) => {
-                setMissed(e.target.value as 'catch_up' | 'drop');
-                touch('missed');
-              }}
-              className={cn(control, errors.missed ? 'border-bad' : 'border-line2')}
-              {...described('sch-missed', errors.missed)}
-            >
-              {MISSED.map((m) => (
-                <option key={m} value={m}>
-                  {MISSED_LABEL[m]}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-
-        <div className="sm:max-w-xs">
-          <Field
+        <Field
+          label="Budget per run (USD)"
+          htmlFor="sch-budget"
+          error={budgetError}
+          hint="Each run pauses when the spend reported for it reaches this cap"
+        >
+          <input
             id="sch-budget"
-            label="Budget per run (USD)"
+            inputMode="decimal"
+            value={budget}
+            onChange={(e) => {
+              setBudget(e.target.value);
+              touch('budget');
+            }}
             required
-            error={
-              errors.budget || (budgetOk ? undefined : 'Enter the most one run may spend, above 0.')
-            }
-            hint="Required. Each run pauses when the spend reported for it reaches this cap."
-          >
-            <input
-              id="sch-budget"
-              inputMode="decimal"
-              value={budget}
-              onChange={(e) => {
-                setBudget(e.target.value);
-                touch('budget');
-              }}
-              required
-              className={cn(control, errors.budget || !budgetOk ? 'border-bad' : 'border-line2')}
-              {...described(
-                'sch-budget',
-                errors.budget || (budgetOk ? undefined : 'Enter the most one run may spend.'),
-              )}
-            />
-          </Field>
+            className="measured w-40"
+            {...described('sch-budget', budgetError, true)}
+          />
+        </Field>
+
+        <div className="border-t border-line pt-2">
+          <Disclosure title="More options" summary={moreSummary} open={more} onOpenChange={setMore}>
+            <div className="flex flex-col gap-6 pb-2">
+              <Field label="Project" htmlFor="sch-project" error={errors.project || undefined}>
+                <select
+                  id="sch-project"
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                  className="w-full sm:max-w-sm"
+                  {...described('sch-project', errors.project)}
+                >
+                  <option value="">No project</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="If the last run is still going"
+                  htmlFor="sch-overlap"
+                  error={errors.overlap || undefined}
+                >
+                  <select
+                    id="sch-overlap"
+                    value={overlap}
+                    onChange={(e) => {
+                      setOverlap(e.target.value as 'skip' | 'allow');
+                      touch('overlap');
+                    }}
+                    className="w-full"
+                    {...described('sch-overlap', errors.overlap)}
+                  >
+                    {OVERLAPS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field
+                  label="If fires were missed"
+                  htmlFor="sch-missed"
+                  error={errors.missed || undefined}
+                >
+                  <select
+                    id="sch-missed"
+                    value={missed}
+                    onChange={(e) => {
+                      setMissed(e.target.value as 'catch_up' | 'drop');
+                      touch('missed');
+                    }}
+                    className="w-full"
+                    {...described('sch-missed', errors.missed)}
+                  >
+                    {MISSED.map((m) => (
+                      <option key={m} value={m}>
+                        {MISSED_LABEL[m]}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <RunOnFields
+                value={runOn}
+                onChange={(v) => {
+                  setRunOn(v);
+                  touch('target');
+                }}
+                error={errors.target || undefined}
+                hoursError={hoursError || undefined}
+              />
+            </div>
+          </Disclosure>
         </div>
 
         {errors.form && (
@@ -600,7 +623,7 @@ export function NewSchedulePage() {
             {errors.form}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <Button
             type="submit"
             variant="primary"
@@ -608,21 +631,20 @@ export function NewSchedulePage() {
             disabled={!ready}
             aria-describedby={missing.length ? 'sch-missing' : undefined}
             busy={create.isPending}
+            className="w-full sm:w-auto"
           >
             Create schedule
           </Button>
-          <Link to="/schedules" className="no-underline">
-            <Button variant="ghost" size="lg">
-              Cancel
-            </Button>
+          <Link to="/schedules" className={buttonStyle({ variant: 'ghost', size: 'lg' })}>
+            Cancel
           </Link>
           {missing.length > 0 && (
-            <p id="sch-missing" className="m-0 basis-full text-sm text-ink2">
+            <p id="sch-missing" className="m-0 text-[13px] text-ink2 sm:basis-full">
               To create the schedule, add {new Intl.ListFormat('en-GB').format(missing)}.
             </p>
           )}
         </div>
       </form>
-    </div>
+    </Page>
   );
 }

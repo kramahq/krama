@@ -1,6 +1,7 @@
 import { useRunners, useMe } from '@/api/queries';
-import { cn } from '@/lib/cn';
-import { isAdmin, runnerAwakeRows, runnerAwakeText, type RunnerView } from '@/lib/runners';
+import { Disclosure, Field } from '@/components/ui/primitives';
+import { isAdmin } from '@/lib/roles';
+import { runnerAwakeRows, runnerAwakeText, type RunnerView } from '@/lib/runners';
 import {
   DEFAULT_WAIT_HOURS,
   OFFLINE_LABEL,
@@ -8,8 +9,6 @@ import {
   offlineHelp,
   type OfflinePolicy,
 } from '@/lib/schedule';
-
-const control = 'h-9 rounded-lg border border-line2 bg-raised px-2.5 text-sm';
 
 export interface RunOnValue {
   /** The runner id, or '' for wherever Krama places it. */
@@ -24,6 +23,9 @@ export const RUN_ON_DEFAULT: RunOnValue = {
   policy: 'wait',
   hours: String(DEFAULT_WAIT_HOURS),
 };
+
+const invalid = (id: string, error: string | undefined) =>
+  error ? { 'aria-invalid': true, 'aria-describedby': `${id}-error` } : {};
 
 /**
  * "Run on" for a new schedule: wherever Krama places it, or one of your own computers. Picking a computer shows what that
@@ -49,41 +51,46 @@ export function RunOnFields({
   const hours = Number(value.hours);
 
   return (
-    <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-      <legend className="mb-1 text-sm font-medium">Run on</legend>
-      <select
-        aria-label="Run on"
-        value={value.runnerId}
-        onChange={(e) => onChange({ ...value, runnerId: e.target.value })}
-        className={cn(control, 'sm:max-w-sm', error && 'border-bad')}
-      >
-        <option value="">Wherever Krama places it</option>
-        {mine.map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.name}
-            {r.connected ? '' : ' (offline now)'}
-          </option>
-        ))}
-      </select>
-      {error && <span className="text-xs text-bad">{error}</span>}
+    <div className="flex flex-col gap-4">
+      <Field label="Run on" htmlFor="sch-run-on" error={error}>
+        <select
+          id="sch-run-on"
+          value={value.runnerId}
+          onChange={(e) => onChange({ ...value, runnerId: e.target.value })}
+          className="w-full sm:max-w-sm"
+          {...invalid('sch-run-on', error)}
+        >
+          <option value="">Wherever Krama places it</option>
+          {mine.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+              {r.connected ? '' : ' (offline now)'}
+            </option>
+          ))}
+        </select>
+      </Field>
       {value.runnerId && (
         <>
-          <p className="m-0 text-sm text-ink2">{RUN_ON_EXPLANATION}</p>
-          {chosen &&
-            runnerAwakeText(chosen).map((t) => (
-              <p key={t} className="m-0 text-xs text-ink3">
-                {t}
-              </p>
-            ))}
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="sch-offline" className="text-sm font-medium">
-              If that computer is off or offline
-            </label>
+          <div className="flex flex-col gap-1">
+            <p className="m-0 text-[13px] text-ink2">{RUN_ON_EXPLANATION}</p>
+            {chosen &&
+              runnerAwakeText(chosen).map((t) => (
+                <p key={t} className="m-0 text-[13px] text-ink3">
+                  {t}
+                </p>
+              ))}
+          </div>
+          <Field
+            label="If that computer is off or offline"
+            htmlFor="sch-offline"
+            hint={offlineHelp(value.policy, Number.isFinite(hours) ? hours : DEFAULT_WAIT_HOURS)}
+          >
             <select
               id="sch-offline"
               value={value.policy}
               onChange={(e) => onChange({ ...value, policy: e.target.value as OfflinePolicy })}
-              className={cn(control, 'sm:max-w-sm')}
+              className="w-full sm:max-w-sm"
+              aria-describedby="sch-offline-hint"
             >
               {(Object.keys(OFFLINE_LABEL) as OfflinePolicy[]).map((p) => (
                 <option key={p} value={p}>
@@ -91,51 +98,46 @@ export function RunOnFields({
                 </option>
               ))}
             </select>
-            <span className="text-xs text-ink3">
-              {offlineHelp(value.policy, Number.isFinite(hours) ? hours : DEFAULT_WAIT_HOURS)}
-            </span>
-          </div>
+          </Field>
           {value.policy !== 'skip' && (
-            <div className="flex flex-col gap-1.5 sm:max-w-[10rem]">
-              <label htmlFor="sch-wait-hours" className="text-sm font-medium">
-                Wait up to (hours)
-              </label>
+            <Field label="Wait up to (hours)" htmlFor="sch-wait-hours" error={hoursError}>
               <input
                 id="sch-wait-hours"
                 inputMode="decimal"
                 value={value.hours}
                 onChange={(e) => onChange({ ...value, hours: e.target.value })}
-                className={cn(control, hoursError && 'border-bad')}
+                className="measured w-40"
+                {...invalid('sch-wait-hours', hoursError)}
               />
-              {hoursError && <span className="text-xs text-bad">{hoursError}</span>}
-            </div>
+            </Field>
           )}
-          {isAdmin(me.data) && (
-            <details className="text-sm text-ink2">
-              <summary className="cursor-pointer text-ink3">Details for administrators</summary>
-              <dl className="m-0 mt-2 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
-                <dt className="text-ink3">Runner id</dt>
-                <dd className="m-0 break-all">{value.runnerId}</dd>
-                {chosen &&
-                  runnerAwakeRows(chosen).flatMap(([k, v]) => [
-                    <dt key={`${k}-k`} className="text-ink3">
-                      {k}
-                    </dt>,
-                    <dd key={`${k}-v`} className="m-0">
-                      {v}
-                    </dd>,
-                  ])}
-              </dl>
-              <p className="mt-2 mb-0 text-xs text-ink3">
-                A scheduled run only starts when the runner is connected and its policy accepts
-                unattended runs, and only agents approved on that machine run. A run held for the
-                machine is looked at every 30 seconds. A run that falls back to the cloud never uses
-                a subscription login.
-              </p>
-            </details>
+          {isAdmin(me.data?.roles) && (
+            <Disclosure title="Details for administrators">
+              <div className="flex flex-col gap-3">
+                <dl className="m-0 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <dt className="label">Runner id</dt>
+                    <dd className="measured m-0 text-[13px] break-all">{value.runnerId}</dd>
+                  </div>
+                  {chosen &&
+                    runnerAwakeRows(chosen).map(([k, v]) => (
+                      <div key={k} className="flex min-w-0 flex-col gap-0.5">
+                        <dt className="label">{k}</dt>
+                        <dd className="m-0 text-[13px]">{v}</dd>
+                      </div>
+                    ))}
+                </dl>
+                <p className="m-0 text-[13px] text-ink3">
+                  A scheduled run only starts when the runner is connected and its policy accepts
+                  unattended runs, and only agents approved on that machine run. A run held for the
+                  machine is looked at every 30 seconds. A run that falls back to the cloud never
+                  uses a subscription login.
+                </p>
+              </div>
+            </Disclosure>
           )}
         </>
       )}
-    </fieldset>
+    </div>
   );
 }

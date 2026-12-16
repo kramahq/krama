@@ -43,7 +43,8 @@ export function HtmlFrame({
       src="/artifact-frame.html"
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      className={cn('block w-full border-0 bg-white', className)}
+      // A page without a background of its own is drawn on the card; in dark theme the browser gives the light page its own paper.
+      className={cn('block w-full border-0 bg-raised', className)}
     />
   );
 }
@@ -145,7 +146,7 @@ export function FileViewer({ runId, file }: { runId: string; file: FileRef }) {
     );
   else
     body = (
-      <pre className="m-0 p-4 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
+      <pre className="measured m-0 min-h-full p-4 text-xs leading-5 break-words whitespace-pre-wrap">
         {text}
       </pre>
     );
@@ -154,16 +155,22 @@ export function FileViewer({ runId, file }: { runId: string; file: FileRef }) {
     <section
       aria-label={`File ${file.name}`}
       className={cn(
-        'flex min-w-0 flex-col overflow-hidden rounded-card border border-line2 bg-raised',
-        full && 'fixed inset-2 z-50 shadow-2xl',
+        'flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-raised',
+        full && 'fixed inset-2 z-50 animate-fade border-line2 shadow-pop',
       )}
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
           <div className="truncate text-sm font-medium">{file.name}</div>
-          <div className="truncate text-xs text-ink3">
-            {file.kind === 'workspace' ? file.path : 'Saved by the agents'}
-            {file.size !== undefined && ` · ${formatBytes(file.size)}`}
+          <div className="flex min-w-0 gap-3 text-xs text-ink3">
+            {file.kind === 'workspace' ? (
+              <span className="measured truncate">{file.path}</span>
+            ) : (
+              <span className="truncate">Saved by the agents</span>
+            )}
+            {file.size !== undefined && (
+              <span className="measured shrink-0">{formatBytes(file.size)}</span>
+            )}
           </div>
         </div>
         {show && (kind === 'html' || kind === 'markdown') && (

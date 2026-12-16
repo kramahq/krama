@@ -1,47 +1,83 @@
+/* Hallmark Â· shape: app screen Â· genre: modern-minimal Â· theme: Console (deal 2/3, seed operations-console-where-person-e648Â·a40aefe3Â·2026-12-16Â·r0) Â· redesign: full
+ * nav: one piece of markup, a bottom bar on a phone, a rail on a tablet, a sidebar on a desktop Â· signature: the needs-you queue; amber is a person, blue is an agent Â· states: loading, empty, error, full Â· console: paper (light), graphite (dark)
+ * axes: dark/grotesk-sans/chromatic-amber Â· posture: restrained Â· modes: light+dark Â· contrast: pass Â· v2.0.0 */
+/* Hallmark Â· pre-emit critique: P4 H4 E4 S4 R4 V4 Â· weakest: S, a console could be any operations tool; led with the needs-you queue and the person/agent colour rule from the Live view instead of stat cards */
 @import 'tailwindcss';
-@import '@fontsource/ibm-plex-sans/400.css';
-@import '@fontsource/ibm-plex-sans/500.css';
-@import '@fontsource/ibm-plex-sans/600.css';
-@import '@fontsource/ibm-plex-mono/400.css';
-@import '@fontsource/ibm-plex-mono/500.css';
-@import '@fontsource/newsreader/400.css';
-@import '@fontsource/newsreader/400-italic.css';
+@import '@fontsource/host-grotesk/400.css';
+@import '@fontsource/host-grotesk/500.css';
+@import '@fontsource/host-grotesk/600.css';
+@import '@fontsource/atkinson-hyperlegible-mono/400.css';
+@import '@fontsource/atkinson-hyperlegible-mono/500.css';
 
 /* Dark is chosen by the data-theme attribute (set before first paint), never by the media query alone. */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
-/* Design tokens, taken from the prototype. Warm neutrals; colour only means state. */
+/*
+ * Design tokens. The full system is described in apps/ui/DESIGN.md.
+ * Neutral ground, hairline panels, no glow. Colour only means something:
+ *   amber (accent, warn) is a person: the one main action, "needs you", the step that waits for someone.
+ *   blue (info) is an agent or the system: working, live, a link to what a machine wrote.
+ *   green and red (ok, bad) are results.
+ * Light is the theme's "paper" colourway, dark its "graphite" one.
+ */
 :root {
-  --bg: #f5f3ee;
-  --panel: #faf9f6;
-  --raised: #ffffff;
-  --hover: #eeebe4;
-  --ink: #1f1d1a;
-  --ink2: #57534c;
-  --ink3: #7d786f;
-  --line: #e5e1d8;
-  --line2: #d3cdc1;
-  --ok: oklch(0.55 0.12 150);
-  --warn: oklch(0.66 0.14 70);
-  --bad: oklch(0.55 0.17 28);
-  --info: oklch(0.55 0.11 245);
+  --bg: oklch(97.4% 0.005 85);
+  --raised: oklch(99.4% 0.003 85);
+  --panel: oklch(95.6% 0.006 85);
+  --hover: oklch(93.4% 0.007 85);
+  --sunk: oklch(92.4% 0.008 85);
+  --ink: oklch(19% 0.01 60);
+  --ink2: oklch(37% 0.012 60);
+  --ink3: oklch(49% 0.012 60);
+  --line: oklch(90% 0.007 85);
+  --line2: oklch(82% 0.009 85);
+  --field: oklch(64% 0.012 75);
+  --accent: oklch(80% 0.15 80);
+  --accent-hover: oklch(76% 0.155 78);
+  --accent-ink: oklch(21% 0.04 75);
+  --warn: oklch(48% 0.12 68);
+  --info: oklch(48% 0.14 250);
+  --ok: oklch(46% 0.12 150);
+  --bad: oklch(50% 0.19 27);
+  --focus: oklch(52% 0.14 70);
+  --scrim: oklch(19% 0.01 60 / 0.4);
+  --shadow-pop: 0 6px 20px oklch(19% 0.01 60 / 0.12);
   color-scheme: light;
 }
 [data-theme='dark'] {
-  --bg: #171614;
-  --panel: #1d1c19;
-  --raised: #24231f;
-  --hover: #2a2925;
-  --ink: #ece8df;
-  --ink2: #b5afa4;
-  --ink3: #8f897e;
-  --line: #2f2d29;
-  --line2: #403d37;
-  --ok: oklch(0.74 0.13 150);
-  --warn: oklch(0.8 0.13 75);
-  --bad: oklch(0.72 0.15 28);
-  --info: oklch(0.74 0.1 245);
+  --bg: oklch(17% 0.008 250);
+  --raised: oklch(21% 0.009 250);
+  --panel: oklch(14.5% 0.007 250);
+  --hover: oklch(25.5% 0.01 250);
+  --sunk: oklch(13% 0.007 250);
+  --ink: oklch(95% 0.005 250);
+  --ink2: oklch(83% 0.008 250);
+  --ink3: oklch(70% 0.01 250);
+  --line: oklch(29% 0.01 250);
+  --line2: oklch(38% 0.012 250);
+  --field: oklch(52% 0.012 250);
+  --accent: oklch(82% 0.15 80);
+  --accent-hover: oklch(86% 0.14 82);
+  --accent-ink: oklch(18% 0.04 75);
+  --warn: oklch(82% 0.15 80);
+  --info: oklch(77% 0.12 245);
+  --ok: oklch(76% 0.15 150);
+  --bad: oklch(72% 0.17 25);
+  --focus: oklch(82% 0.15 80);
+  --scrim: oklch(8% 0.01 250 / 0.6);
+  --shadow-pop: 0 0 0 1px oklch(38% 0.012 250);
   color-scheme: dark;
+}
+
+:root {
+  /* Motion: three durations and three curves, used everywhere. Exits run at about two thirds of the enter. */
+  --dur-micro: 120ms;
+  --dur-short: 200ms;
+  --dur-long: 360ms;
+  /* The frame: the phone's bottom bar and the safe areas of a device with a notch or a home indicator. */
+  --bar-h: 3.75rem;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
 }
 
 @theme inline {
@@ -49,19 +85,38 @@
   --color-panel: var(--panel);
   --color-raised: var(--raised);
   --color-hover: var(--hover);
+  --color-sunk: var(--sunk);
   --color-ink: var(--ink);
   --color-ink2: var(--ink2);
   --color-ink3: var(--ink3);
   --color-line: var(--line);
   --color-line2: var(--line2);
+  --color-field: var(--field);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --color-info: var(--info);
-  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
-  --font-serif: 'Newsreader', Georgia, serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
-  --radius-card: 10px;
+  --color-focus: var(--focus);
+  --color-scrim: var(--scrim);
+  --shadow-pop: var(--shadow-pop);
+  --font-sans: 'Host Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --default-transition-duration: 160ms;
+  --default-transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-rise: rise-in var(--dur-short) var(--ease-out) both;
+  --animate-fade: fade-in var(--dur-short) var(--ease-out) both;
+  --animate-pop: pop-in var(--dur-short) var(--ease-out) both;
+  --animate-sheet: sheet-in var(--dur-long) var(--ease-out) both;
+  --animate-drawer: drawer-in var(--dur-long) var(--ease-out) both;
+  --animate-page: rise-in var(--dur-long) var(--ease-out) both;
 }
 
 @layer base {
@@ -70,22 +125,48 @@
   #root {
     height: 100%;
   }
+  html,
+  body {
+    overflow-x: clip;
+  }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--ink);
     font-family: var(--font-sans);
     font-size: 14px;
-    line-height: 1.45;
+    line-height: 1.5;
+    font-synthesis: none;
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    caret-color: var(--focus);
+    scrollbar-color: var(--line2) transparent;
   }
   * {
     border-color: var(--line);
   }
+  h1,
+  h2,
+  h3 {
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  /* The ring appears at once, never fades in. */
   :focus-visible {
-    outline: 2px solid var(--info);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
     border-radius: 4px;
+  }
+  a {
+    color: inherit;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
   }
   button {
     font: inherit;
@@ -94,8 +175,74 @@
   button:disabled {
     cursor: not-allowed;
   }
+  /*
+   * Every field looks the same without a class: one height, one edge that never changes width, the ring inside it.
+   * 16px on a touch screen, so a phone does not zoom in when a field takes focus.
+   */
+  input:where(
+    :not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])
+  ),
+  select,
+  textarea {
+    font: inherit;
+    color: var(--ink);
+    background: var(--raised);
+    border: 1px solid var(--field);
+    border-radius: var(--radius-control);
+    min-height: 2.25rem;
+    padding: 0.375rem 0.625rem;
+    transition:
+      border-color var(--dur-micro) var(--ease-out),
+      background-color var(--dur-micro) var(--ease-out);
+  }
+  textarea {
+    min-height: 5rem;
+    resize: vertical;
+    line-height: 1.5;
+  }
+  :where(input, select, textarea):hover:not(:disabled) {
+    border-color: var(--ink3);
+  }
+  :where(input, select, textarea):focus-visible {
+    outline-offset: -1px;
+    border-radius: var(--radius-control);
+  }
+  :where(input, select, textarea):disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  :where(input, select, textarea)[aria-invalid='true'] {
+    border-color: var(--bad);
+  }
+  ::placeholder {
+    color: var(--ink3);
+    opacity: 1;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--ink);
+  }
+  @media (pointer: coarse) {
+    input:where(
+      :not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])
+    ),
+    select,
+    textarea {
+      font-size: 16px;
+      min-height: 2.75rem;
+    }
+  }
   ::selection {
-    background: color-mix(in oklch, var(--info) 30%, transparent);
+    background: color-mix(in oklch, var(--accent) 35%, transparent);
+  }
+  summary {
+    cursor: pointer;
+  }
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
   }
 }
 
@@ -104,6 +251,230 @@
     scrollbar-width: thin;
     scrollbar-color: var(--line2) transparent;
   }
+  /* What the system measured or wrote: an id, a version, a cost, a time. Never a label, a heading or a button. */
+  .measured {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums slashed-zero;
+  }
+  /* A small label: the body face a step smaller, sentence case, never capitals or tracking. */
+  .label {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: var(--ink3);
+  }
+  /* Room for the phone's bottom bar, so the last row of a page is never under it. */
+  .pb-bar {
+    padding-bottom: calc(var(--bar-h) + var(--safe-b));
+  }
+  /* A finger-sized target around a small control, without changing how it looks. */
+  :where(.hit) {
+    position: relative;
+  }
+  .hit::before {
+    content: '';
+    position: absolute;
+    inset: -0.5rem;
+  }
+}
+
+/*
+ * The navigation, laid out by the width of the window. It is written once (app/shell.tsx); these rules are the three
+ * arrangements: a full sidebar from 1024px, a rail of icons with small names from 768px, a bar along the bottom of a
+ * phone. Only the copy inside the frame follows them; the same list inside the menu is always the full one.
+ */
+.nav-frame {
+  width: 15.5rem;
+  border-right: 1px solid var(--line);
+}
+[data-nav='frame'] .nav-more {
+  display: none;
+}
+[data-nav='full'] .nav-brand {
+  margin-right: 2.5rem;
+}
+
+@media (max-width: 63.999rem) {
+  .nav-frame {
+    width: 4.75rem;
+  }
+  [data-nav='frame'].nav-root {
+    gap: 0.5rem;
+    padding: 0.75rem 0.375rem;
+  }
+  [data-nav='frame'] .nav-wordmark,
+  [data-nav='frame'] .nav-group-label,
+  [data-nav='frame'] .nav-foot,
+  [data-nav='frame'] .nav-project .nav-label,
+  [data-nav='frame'] .nav-jump .nav-label {
+    display: none;
+  }
+  [data-nav='frame'] .nav-brand,
+  [data-nav='frame'] .nav-jump,
+  [data-nav='frame'] .nav-project > button {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  [data-nav='frame'] .nav-project,
+  [data-nav='frame'] .nav-jump {
+    margin-inline: 0.5rem;
+  }
+  [data-nav='frame'] .nav-list {
+    gap: 0.5rem;
+    margin-inline: 0;
+    padding-inline: 0;
+    scrollbar-width: none;
+  }
+  [data-nav='frame'] .nav-group + .nav-group {
+    border-top: 1px solid var(--line);
+    padding-top: 0.5rem;
+  }
+  /* An item is its icon in a pill with its name under it. */
+  [data-nav='frame'] .nav-item,
+  [data-nav='frame'] .nav-new {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.125rem;
+    height: auto;
+    min-height: 3.25rem;
+    padding: 0.25rem 0;
+    background: transparent;
+    color: var(--ink2);
+    font-size: 0.6875rem;
+    line-height: 1.15;
+    text-align: center;
+  }
+  [data-nav='frame'] .nav-more {
+    display: flex;
+    flex: none;
+  }
+  [data-nav='frame'] .nav-item .nav-label,
+  [data-nav='frame'] .nav-new .nav-label {
+    flex: none;
+    max-width: 100%;
+    overflow: visible;
+    white-space: normal;
+  }
+  [data-nav='frame'] .nav-icon {
+    width: 3rem;
+    height: 1.75rem;
+    border-radius: 999px;
+    transition: background-color var(--dur-micro) var(--ease-out);
+  }
+  [data-nav='frame'] .nav-item:hover .nav-icon {
+    background: var(--hover);
+  }
+  [data-nav='frame'] .nav-item[aria-current='page'] {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  [data-nav='frame'] .nav-item[aria-current='page'] .nav-icon {
+    background: color-mix(in oklch, var(--ink) 11%, transparent);
+  }
+  [data-nav='frame'] .nav-new {
+    color: var(--ink);
+    font-weight: 500;
+    opacity: 1;
+  }
+  /* Starting a run is always in reach, in ink. Amber is kept for the one thing the open screen asks of a person. */
+  [data-nav='frame'] .nav-new .nav-icon {
+    background: var(--ink);
+    color: var(--bg);
+  }
+  [data-nav='frame'] .nav-badge {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    height: 1.125rem;
+    min-width: 1.125rem;
+    margin-left: 0.5rem;
+    padding-inline: 0.25rem;
+    font-size: 0.6875rem;
+  }
+}
+
+@media (max-width: 47.999rem) {
+  .nav-frame {
+    order: 1;
+    width: auto;
+    height: calc(var(--bar-h) + var(--safe-b));
+    padding-bottom: var(--safe-b);
+    border-top: 1px solid var(--line);
+    border-right: 0;
+  }
+  [data-nav='frame'].nav-root {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    padding: 0 0.25rem;
+  }
+  [data-nav='frame'] .nav-brand,
+  [data-nav='frame'] .nav-project,
+  [data-nav='frame'] .nav-jump,
+  [data-nav='frame'] .nav-item[data-bar='0'] {
+    display: none;
+  }
+  [data-nav='frame'] .nav-list,
+  [data-nav='frame'] .nav-group {
+    display: contents;
+  }
+  [data-nav='frame'] .nav-item,
+  [data-nav='frame'] .nav-new {
+    flex: 1 1 0;
+    order: var(--bar-order, 9);
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+  }
+}
+
+/* The drawing over an empty state. One stroke in four weights, no colour. A shape is filled with
+   the surface it sits on, so the edges behind it stay hidden; a surface names itself in --surface. */
+.bg-bg {
+  --surface: var(--bg);
+}
+.bg-raised {
+  --surface: var(--raised);
+}
+.bg-panel {
+  --surface: var(--panel);
+}
+.figure {
+  display: block;
+  width: 168px;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+.figure :where(path, circle) {
+  fill: var(--surface, var(--bg));
+  stroke: var(--line2);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.figure :where(.nf) {
+  fill: none;
+}
+.figure :where(.fo) {
+  stroke: none;
+}
+.figure :where(.sil) {
+  stroke: var(--ink3);
+}
+.figure :where(.lo) {
+  stroke: var(--line);
+}
+.figure :where(.hi) {
+  stroke: var(--ink);
+}
+.figure :where(.dash) {
+  stroke-dasharray: 1 3;
+}
+.figure :where(.dot) {
+  stroke: none;
+  fill: var(--line2);
 }
 
 /* Text that comes from an agent or a person: keeps its line breaks, wraps long words. */
@@ -112,10 +483,81 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * Motion. Only transform and opacity move, with one easing curve. Everything starts from a visible page, so nothing
+ * depends on a script to appear. A press sinks one pixel; hover is one colour step; things that arrive rise a little.
+ */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+/* A loader is the one loop that keeps running. */
+@keyframes skeleton {
+  50% {
+    opacity: 0.45;
+  }
+}
+.skeleton {
+  animation: skeleton 1.6s var(--ease-in-out) infinite;
+}
+/* A dialog is a sheet from the bottom on a phone, a centred panel on anything wider. */
+.dialog-panel {
+  animation: sheet-in var(--dur-long) var(--ease-out) both;
+}
+@media (min-width: 40rem) {
+  .dialog-panel {
+    animation: dialog-in var(--dur-short) var(--ease-out) both;
+  }
+}
+/* The marker under the chosen tab or segment slides to it; its width follows at once. */
+.indicator {
+  transition: transform var(--dur-short) var(--ease-out);
+  will-change: transform;
+}
+/* Rows that arrive together settle in a short stagger (set --i on each), once. */
+.stagger > * {
+  animation: rise-in var(--dur-long) var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 8) * 35ms);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *:not(.keep-motion),
+  *:not(.keep-motion)::before,
+  *:not(.keep-motion)::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -207,7 +649,7 @@
 }
 .stage-mark {
   fill: var(--ink3);
-  font: 400 10.5px var(--font-mono);
+  font: 400 12px var(--font-mono);
   pointer-events: none;
 }
 .stage-moon {
@@ -218,7 +660,7 @@
 }
 .stage-z {
   fill: var(--ink3);
-  font: 500 11px var(--font-sans);
+  font: 500 12px var(--font-sans);
   opacity: 0;
   animation: stage-z 3.6s ease-in-out infinite;
 }
@@ -312,6 +754,18 @@
 }
 .stage-caption {
   animation: stage-fade-in 0.25s ease-out both;
+}
+/* The agent and "You" panels: a sheet from the bottom on a phone (animate-sheet), a panel from the right from a tablet up. */
+@media (min-width: 48rem) {
+  .live-panel {
+    animation: panel-in var(--dur-short) var(--ease-out) both;
+  }
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
 }
 .stage-caption-out {
   animation: stage-fade-out 0.25s ease-out both;
@@ -412,7 +866,8 @@
   .stage-check,
   .stage-bubble,
   .stage-caption,
-  .stage-caption-out {
+  .stage-caption-out,
+  .live-panel {
     animation: none !important;
   }
   .stage-node[data-state='working'] .stage-halo,

@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import type { Schedule } from '@kramahq/contract';
-import { ArrowLeft, CalendarClock, Plus } from 'lucide-react';
-import { useMemo } from 'react';
+import { Plus } from 'lucide-react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import {
   useMe,
   usePacks,
@@ -10,28 +10,38 @@ import {
   useScheduleRuns,
   useSchedules,
 } from '@/api/queries';
+import { EmptyFigure } from '@/components/figures';
 import { RunStatusBadge } from '@/components/run-bits';
 import {
   ProposedNote,
   ScheduleActions,
   ScheduleStatusBadge,
+  StartedNote,
   WaitingNote,
 } from '@/components/schedule-bits';
 import {
+  BackLink,
   Button,
   Card,
+  Disclosure,
   EmptyState,
   Fact,
+  Notice,
+  Page,
   PageHeader,
+  Section,
   Segmented,
   Skeleton,
+  buttonStyle,
 } from '@/components/ui/primitives';
 import { formatMoney, pluralise, relativeTime } from '@/lib/format';
-import { isAdmin } from '@/lib/runners';
+import { canOperate, isAdmin } from '@/lib/roles';
 import {
+  cronInWords,
   describeOffline,
   describeTarget,
   describeTrigger,
+  durationInWords,
   formatWhen,
   MISSED_LABEL,
   offlineDetails,
@@ -47,20 +57,47 @@ const inView = (s: Schedule, v: View): boolean =>
   v === 'all' ||
   (v === 'problem' ? s.status === 'error' || s.status === 'budget_exhausted' : s.status === v);
 
+/** A next fire time already past means it is due and the server has not got to it yet, not that it ran. */
+function nextWhen(iso: string): string {
+  return Date.parse(iso) <= Date.now() ? 'Due now' : relativeTime(iso);
+}
+
 /** When it runs next, in words. A schedule that is not active has no next time. */
 function nextText(s: Schedule): string {
   if (s.status === 'proposed') return 'Will not run until it is confirmed';
-  if (s.nextFireAt) return `Next run ${relativeTime(s.nextFireAt)}`;
+  if (s.nextFireAt) {
+    const when = nextWhen(s.nextFireAt);
+    return when === 'Due now' ? 'Next run is due now' : `Next run ${when}`;
+  }
   if (s.trigger.type === 'webhook') return 'Runs when its webhook is called';
   if (s.trigger.type === 'event') return 'Runs when a matching event arrives';
   return 'No run is scheduled';
+}
+
+/** A cron schedule in words, when the words are sure; the other kinds already read as words. */
+const cronWords = (t: Schedule['trigger']): string | undefined =>
+  t.type === 'cron' ? cronInWords(t.expression) : undefined;
+
+/**
+ * When a schedule runs: the words first, then the trigger exactly as stored. A cron string is what the system wrote,
+ * so it is set in the measured face; an interval or a webhook is already words and appears once.
+ */
+function When({ trigger }: { trigger: Schedule['trigger'] }) {
+  const words = cronWords(trigger);
+  const raw = describeTrigger(trigger);
+  return (
+    <>
+      {words && <span>{words}</span>}
+      <span className={trigger.type === 'cron' ? 'measured text-ink3' : undefined}>{raw}</span>
+    </>
+  );
 }
 
 function LastRun({ schedule: s }: { schedule: Schedule }) {
   if (!s.lastRun) return <span>Not run yet</span>;
   return (
     <span>
-      Last run:{' '}
+      Last run{' '}
       <Link to="/runs/$runId" params={{ runId: s.lastRun.runId }} className="text-ink2 underline">
         {RUN_STATUS[s.lastRun.status].label}, {relativeTime(s.lastRun.at)}
       </Link>
@@ -72,41 +109,48 @@ function ScheduleRow({
   schedule: s,
   pack,
   project,
+  operator,
+  index,
 }: {
   schedule: Schedule;
   pack: string;
   project: string | undefined;
+  operator: boolean;
+  index: number;
 }) {
+  // The run "Run now" started, so the row can lead to it.
+  const [started, setStarted] = useState<string | undefined>(undefined);
   return (
-    <li className="flex flex-col gap-2.5 border-b border-line px-4 py-3.5 md:px-7">
-      <div className="grid gap-x-4 gap-y-1.5 md:grid-cols-[minmax(0,2fr)_minmax(0,1.6fr)_110px_minmax(0,1.5fr)]">
-        <div className="min-w-0">
-          <Link
-            to="/schedules/$scheduleId"
-            params={{ scheduleId: s.id }}
-            className="block truncate font-medium text-ink no-underline hover:underline"
-          >
-            {s.name}
-          </Link>
-          <div className="mt-0.5 truncate text-xs text-ink3">
-            {pack}
-            {project && ` · ${project}`}
+    <li className="flex flex-col gap-2 p-4" style={{ '--i': index } as CSSProperties}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Link
+          to="/schedules/$scheduleId"
+          params={{ scheduleId: s.id }}
+          className="min-w-0 truncate font-medium text-ink no-underline hover:underline"
+        >
+          {s.name}
+        </Link>
+        <ScheduleStatusBadge status={s.status} />
+        {operator && (
+          <div className="-ml-3 basis-full md:-mr-3 md:ml-auto md:basis-auto">
+            <ScheduleActions schedule={s} onStarted={setStarted} />
           </div>
-        </div>
-        <div className="min-w-0 text-sm text-ink2 [overflow-wrap:anywhere]">
-          {describeTrigger(s.trigger)}
-        </div>
-        <div>
-          <ScheduleStatusBadge status={s.status} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-0.5 text-xs text-ink3">
-          <span>{nextText(s)}</span>
-          <LastRun schedule={s} />
-        </div>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-ink2 [overflow-wrap:anywhere]">
+        <When trigger={s.trigger} />
+        <span>
+          {pack}
+          {project && ` · ${project}`}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-ink3">
+        <span>{nextText(s)}</span>
+        <LastRun schedule={s} />
+        {started && <StartedNote runId={started} />}
       </div>
       {s.status === 'proposed' && <ProposedNote />}
       <WaitingNote schedule={s} />
-      <ScheduleActions schedule={s} />
     </li>
   );
 }
@@ -117,6 +161,8 @@ export function SchedulesPage() {
   const schedules = useSchedules();
   const packs = usePacks();
   const projects = useProjects();
+  const me = useMe();
+  const operator = canOperate(me.data?.roles);
 
   const view = VIEWS.find((v) => v === viewParam) ?? 'all';
   const packName = useMemo(
@@ -128,92 +174,114 @@ export function SchedulesPage() {
     [projects.data],
   );
 
-  if (schedules.isError)
-    return <LoadError error={schedules.error} retry={() => void schedules.refetch()} />;
-
   const all = (schedules.data?.items ?? []) as Schedule[];
   const visible = all.filter((s) => inView(s, view));
   const count = (v: View) => all.filter((s) => inView(s, v)).length;
   const waiting = count('proposed');
+  const setView = (v: View) =>
+    void navigate({ search: (p) => ({ ...p, view: v === 'all' ? undefined : v }) });
+
+  const header = (
+    <PageHeader
+      title="Schedules"
+      sub={
+        schedules.isLoading
+          ? 'Loading…'
+          : schedules.isError
+            ? undefined
+            : `${count('active')} active${waiting ? `, ${waiting} waiting for you` : ''}`
+      }
+    >
+      {operator && (
+        <Link to="/schedules/new" className={buttonStyle({ variant: 'primary' })}>
+          <Plus className="size-4" aria-hidden /> New schedule
+        </Link>
+      )}
+    </PageHeader>
+  );
+
+  if (schedules.isError)
+    return (
+      <Page>
+        {header}
+        <LoadError error={schedules.error} retry={() => void schedules.refetch()} />
+      </Page>
+    );
 
   return (
-    <div className="flex min-h-full flex-col">
-      <PageHeader
-        title="Schedules"
-        sub={
-          schedules.isLoading
-            ? 'Loading…'
-            : `${count('active')} active${waiting ? ` · ${waiting} waiting for you` : ''}`
-        }
-      >
-        <Link to="/schedules/new" className="no-underline">
-          <Button variant="primary">
-            <Plus className="size-4" aria-hidden /> New schedule
-          </Button>
-        </Link>
-      </PageHeader>
+    <Page>
+      {header}
+      {!operator && me.data && (
+        <p className="m-0 -mt-2 mb-4 text-[13px] text-ink3">
+          An operator can create and change schedules
+        </p>
+      )}
 
-      <div className="flex flex-wrap items-center gap-3 px-4 pb-3.5 md:px-7">
-        <Segmented<View>
-          label="Show"
-          value={view}
-          onChange={(v) =>
-            void navigate({ search: (p) => ({ ...p, view: v === 'all' ? undefined : v }) })
-          }
-          options={[
-            { value: 'all', label: 'All', count: count('all') },
-            { value: 'active', label: 'Active', count: count('active') },
-            { value: 'paused', label: 'Paused', count: count('paused') },
-            { value: 'proposed', label: 'Proposed', count: count('proposed') },
-            { value: 'problem', label: 'Needs attention', count: count('problem') },
-          ]}
-        />
-      </div>
+      {all.length > 0 && (
+        <div className="mb-4 flex min-w-0">
+          <Segmented<View>
+            label="Show"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'all', label: 'All', count: count('all') },
+              { value: 'active', label: 'Active', count: count('active') },
+              { value: 'paused', label: 'Paused', count: count('paused') },
+              { value: 'proposed', label: 'Proposed', count: count('proposed') },
+              { value: 'problem', label: 'Needs attention', count: count('problem') },
+            ]}
+          />
+        </div>
+      )}
 
-      <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.6fr)_110px_minmax(0,1.5fr)] gap-x-4 border-y border-line bg-panel px-7 py-2 text-[11px] tracking-wide text-ink3 uppercase md:grid">
-        <span>Schedule</span>
-        <span>When</span>
-        <span>Status</span>
-        <span>Next and last run</span>
-      </div>
-
-      <div className="flex-1 border-t border-line bg-raised md:border-t-0">
-        {schedules.isLoading ? (
-          <div className="flex flex-col gap-3 p-5">
-            {[0, 1, 2, 3].map((n) => (
-              <Skeleton key={n} className="h-16" />
-            ))}
-          </div>
-        ) : visible.length === 0 ? (
+      {schedules.isLoading ? (
+        <div className="flex flex-col gap-3">
+          {[0, 1, 2, 3].map((n) => (
+            <Skeleton key={n} className="h-20" />
+          ))}
+        </div>
+      ) : all.length === 0 ? (
+        <Card>
           <EmptyState
-            icon={<CalendarClock className="size-8" aria-hidden />}
-            title={all.length === 0 ? 'No schedules yet' : 'No schedules match'}
+            art={<EmptyFigure name="schedules" />}
+            title="No schedules yet"
             action={
-              all.length === 0 ? (
-                <Link to="/schedules/new" className="no-underline">
-                  <Button variant="primary">Create your first schedule</Button>
-                </Link>
+              operator ? (
+                <Button variant="primary" onClick={() => void navigate({ to: '/schedules/new' })}>
+                  Create your first schedule
+                </Button>
               ) : undefined
             }
           >
-            {all.length === 0
-              ? 'A schedule starts a run by itself, on a timer or when a webhook is called.'
-              : 'Try another view.'}
+            A schedule starts a run by itself, on a timer or when a webhook is called
           </EmptyState>
-        ) : (
-          <ul className="m-0 list-none p-0">
-            {visible.map((s) => (
+        </Card>
+      ) : visible.length === 0 ? (
+        <Card>
+          <EmptyState
+            title="No schedules match"
+            action={<Button onClick={() => setView('all')}>Show all</Button>}
+          >
+            None of your schedules are in this view
+          </EmptyState>
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <ul className="stagger m-0 list-none divide-y divide-line p-0">
+            {visible.map((s, i) => (
               <ScheduleRow
                 key={s.id}
                 schedule={s}
                 pack={packName.get(s.pack.id) ?? s.pack.id}
                 project={s.projectId ? projectName.get(s.projectId) : undefined}
+                operator={operator}
+                index={i}
               />
             ))}
           </ul>
-        )}
-      </div>
-    </div>
+        </Card>
+      )}
+    </Page>
   );
 }
 
@@ -238,29 +306,36 @@ const HEADERS: { name: string; text: string }[] = [
 
 function WebhookCard({ trigger }: { trigger: Extract<Schedule['trigger'], { type: 'webhook' }> }) {
   return (
-    <Card className="p-4">
-      <h2 className="m-0 mb-2 font-serif text-xl font-normal">Webhook</h2>
-      <dl className="m-0 grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
-        <Fact label="Send a POST to">
-          <code className="font-mono text-xs [overflow-wrap:anywhere]">{trigger.url}</code>
-        </Fact>
-        <Fact label="Signed with the secret named">
-          <code className="font-mono text-xs">{trigger.secretRef}</code>
-        </Fact>
-      </dl>
-      <p className="mt-2 mb-3 text-xs text-ink3">
-        The secret’s value is never shown here. Each request must prove the sender holds it, with
-        these headers:
-      </p>
-      <dl className="m-0 flex flex-col gap-2">
-        {HEADERS.map((h) => (
-          <div key={h.name} className="flex flex-col gap-0.5">
-            <dt className="font-mono text-xs">{h.name}</dt>
-            <dd className="m-0 text-sm text-ink2">{h.text}</dd>
+    <Section title="Webhook" sub="Another system starts a run by calling this address">
+      <Card className="flex flex-col gap-4 p-4">
+        <dl className="m-0 grid gap-x-6 gap-y-4 sm:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <dt className="label">Send a POST to</dt>
+            <dd className="m-0">
+              <code className="measured text-[13px] break-all">{trigger.url}</code>
+            </dd>
           </div>
-        ))}
-      </dl>
-    </Card>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <dt className="label">Signed with the secret named</dt>
+            <dd className="m-0">
+              <code className="measured text-[13px] break-all">{trigger.secretRef}</code>
+            </dd>
+          </div>
+        </dl>
+        <p className="m-0 text-[13px] text-ink2">
+          The secret’s value is never shown here. Each request must prove the sender holds it, with
+          these headers:
+        </p>
+        <dl className="m-0 flex flex-col divide-y divide-line border-t border-line">
+          {HEADERS.map((h) => (
+            <div key={h.name} className="flex flex-col gap-0.5 py-2.5 last:pb-0">
+              <dt className="measured text-[13px] text-ink">{h.name}</dt>
+              <dd className="m-0 text-[13px] text-ink2">{h.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
+    </Section>
   );
 }
 
@@ -268,43 +343,61 @@ function History({ id }: { id: string }) {
   const runs = useScheduleRuns(id);
   const items = runs.data?.items ?? [];
   return (
-    <Card className="overflow-hidden">
-      <h2 className="m-0 px-4 pt-4 pb-2 font-serif text-xl font-normal">Runs</h2>
+    <Section title="Runs" sub="The runs this schedule started, newest first">
       {runs.isLoading ? (
-        <div className="p-4">
+        <Card className="flex flex-col gap-3 p-4">
           <Skeleton className="h-10" />
-        </div>
+          <Skeleton className="h-10" />
+        </Card>
       ) : runs.isError ? (
-        <p role="alert" className="m-0 px-4 pb-4 text-sm text-bad">
-          Could not load the runs: {runs.error.message}
-        </p>
+        <Notice
+          tone="bad"
+          title="The runs did not load"
+          action={
+            <Button size="sm" onClick={() => void runs.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {runs.error.message}
+        </Notice>
       ) : items.length === 0 ? (
-        <p className="m-0 px-4 pb-4 text-sm text-ink3">This schedule has not started a run yet.</p>
+        <Card className="p-4">
+          <p className="m-0 text-ink3">This schedule has not started a run yet.</p>
+        </Card>
       ) : (
-        <ul className="m-0 list-none p-0">
-          {items.map((r) => (
-            <li key={r.id} className="border-t border-line">
-              <Link
-                to="/runs/$runId"
-                params={{ runId: r.id }}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 no-underline hover:bg-hover"
-              >
-                <span className="min-w-0 flex-1 truncate font-medium text-ink">{r.title}</span>
-                <RunStatusBadge status={r.status} />
-                <span className="text-xs text-ink3">{relativeTime(r.createdAt)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <Card className="overflow-hidden">
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {items.map((r) => (
+              <li key={r.id}>
+                <Link
+                  to="/runs/$runId"
+                  params={{ runId: r.id }}
+                  className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-inherit no-underline transition-colors duration-150 hover:bg-hover"
+                >
+                  <span className="min-w-0 flex-1 truncate font-medium text-ink">{r.title}</span>
+                  <RunStatusBadge status={r.status} />
+                  <span className="text-[13px] text-ink3">{relativeTime(r.createdAt)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {runs.data?.nextCursor && (
+            <p className="m-0 border-t border-line px-4 py-2.5 text-[13px] text-ink3">
+              Showing the latest {pluralise(items.length, 'run')}
+            </p>
+          )}
+        </Card>
       )}
-      {runs.data?.nextCursor && (
-        <p className="m-0 border-t border-line px-4 py-2 text-xs text-ink3">
-          Showing the latest {pluralise(items.length, 'run')}.
-        </p>
-      )}
-    </Card>
+    </Section>
   );
 }
+
+const back = (
+  <BackLink>
+    <Link to="/schedules">Schedules</Link>
+  </BackLink>
+);
 
 export function ScheduleDetailPage() {
   const { scheduleId } = useParams({ from: '/schedules/$scheduleId' });
@@ -314,13 +407,26 @@ export function ScheduleDetailPage() {
   const projects = useProjects();
   const me = useMe();
 
-  if (query.isError) return <LoadError error={query.error} retry={() => void query.refetch()} />;
+  if (query.isError)
+    return (
+      <Page>
+        <div className="pt-6 md:pt-8">{back}</div>
+        <LoadError error={query.error} retry={() => void query.refetch()} />
+      </Page>
+    );
   if (!query.data)
     return (
-      <div className="flex flex-col gap-4 p-7">
-        <Skeleton className="h-10 w-72" />
-        <Skeleton className="h-40" />
-      </div>
+      <Page>
+        <div className="flex flex-col gap-3 pt-6 pb-5 md:pt-8">
+          {back}
+          <Skeleton className="h-8 w-72 max-w-full" />
+          <Skeleton className="h-5 w-96 max-w-full" />
+        </div>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <Skeleton className="h-48" />
+          <Skeleton className="h-48" />
+        </div>
+      </Page>
     );
   const s = query.data as Schedule;
   const pack = packs.data?.items.find((p) => p.id === s.pack.id);
@@ -330,137 +436,138 @@ export function ScheduleDetailPage() {
   const period = s.budget.perPeriod;
 
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="px-4 pt-5 md:px-7">
-        <Link
-          to="/schedules"
-          className="inline-flex items-center gap-1.5 text-sm text-ink2 no-underline hover:text-ink"
-        >
-          <ArrowLeft className="size-4" aria-hidden /> Schedules
-        </Link>
-      </div>
-      <div className="flex flex-wrap items-start gap-x-6 gap-y-3 px-4 pt-2 pb-4 md:px-7">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0 font-serif text-[30px] leading-tight font-normal">{s.name}</h1>
-            <ScheduleStatusBadge status={s.status} />
-          </div>
-          {s.description && <p className="mt-1 mb-0 text-ink2">{s.description}</p>}
-          <dl className="m-0 mt-3 grid max-w-3xl grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-4">
-            <Fact label="Pack">
-              {pack ? (
-                <Link to="/packs/$packId" params={{ packId: pack.id }}>
-                  {pack.name}
-                </Link>
-              ) : (
-                s.pack.id
-              )}
-              {s.pack.pin === 'sha' ? ' (pinned)' : ''}
-            </Fact>
-            <Fact label="Project">{project?.name ?? '—'}</Fact>
-            <Fact label="When">{describeTrigger(s.trigger)}</Fact>
-            <Fact label="Created by">{s.owner?.name ?? s.owner?.id ?? '—'}</Fact>
-            <Fact label="Next run">
-              {s.nextFireAt ? `${relativeTime(s.nextFireAt)} (${formatWhen(s.nextFireAt)})` : '—'}
-            </Fact>
-            <Fact label="Last run">
-              {s.lastRun ? (
-                <Link to="/runs/$runId" params={{ runId: s.lastRun.runId }}>
-                  {RUN_STATUS[s.lastRun.status].label}, {relativeTime(s.lastRun.at)}
-                </Link>
-              ) : (
-                'Not run yet'
-              )}
-            </Fact>
-            <Fact label="Created">{s.createdAt ? relativeTime(s.createdAt) : '—'}</Fact>
-          </dl>
-        </div>
-        <div className="flex w-full flex-col gap-2 sm:w-auto">
-          <ScheduleActions schedule={s} onDeleted={() => void navigate({ to: '/schedules' })} />
-        </div>
-      </div>
+    <Page>
+      <PageHeader title={s.name} sub={s.description} back={back}>
+        <ScheduleStatusBadge status={s.status} />
+        <ScheduleActions schedule={s} onDeleted={() => void navigate({ to: '/schedules' })} />
+      </PageHeader>
 
-      {s.status === 'proposed' && (
-        <div className="mx-4 mb-4 rounded-card border border-warn/35 bg-warn/10 p-3.5 md:mx-7">
-          <ProposedNote />
-        </div>
-      )}
-
-      {s.waiting && (
-        <div className="mx-4 mb-4 rounded-card border border-info/35 bg-info/10 p-3.5 md:mx-7">
+      {(s.status === 'proposed' || s.waiting) && (
+        <div className="mb-6 flex flex-col gap-3">
+          {s.status === 'proposed' && <ProposedNote />}
           <WaitingNote schedule={s} />
         </div>
       )}
 
-      <div className="grid gap-5 px-4 pb-8 md:px-7 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
+        <div className="flex min-w-0 flex-col gap-8">
           <Card className="p-4">
-            <h2 className="m-0 mb-2 font-serif text-xl font-normal">What the team does</h2>
-            {typeof text === 'string' && text ? (
-              <p className="m-0 text-[15px] leading-relaxed whitespace-pre-wrap">{text}</p>
-            ) : (
-              <p className="m-0 text-sm text-ink3">No instructions were written.</p>
-            )}
-            {extra && (
-              <pre className="mt-3 mb-0 overflow-x-auto rounded-lg bg-panel p-3 font-mono text-xs">
-                {JSON.stringify(otherInput, null, 2)}
-              </pre>
-            )}
+            <dl className="m-0 grid gap-x-6 gap-y-4 sm:grid-cols-2">
+              <Fact label="When">
+                <span className="flex flex-col">
+                  <When trigger={s.trigger} />
+                </span>
+              </Fact>
+              <Fact label="Next run">
+                {s.nextFireAt ? (
+                  <span className="flex flex-col">
+                    <span>{nextWhen(s.nextFireAt)}</span>
+                    <span className="measured text-[13px] text-ink3">
+                      {formatWhen(s.nextFireAt)}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-ink3">{nextText(s)}</span>
+                )}
+              </Fact>
+              <Fact label="Last run">
+                {s.lastRun ? (
+                  <Link to="/runs/$runId" params={{ runId: s.lastRun.runId }}>
+                    {RUN_STATUS[s.lastRun.status].label}, {relativeTime(s.lastRun.at)}
+                  </Link>
+                ) : (
+                  'Not run yet'
+                )}
+              </Fact>
+              <Fact label="Pack">
+                {pack ? (
+                  <Link to="/packs/$packId" params={{ packId: pack.id }}>
+                    {pack.name}
+                  </Link>
+                ) : (
+                  s.pack.id
+                )}
+                {s.pack.pin === 'sha' ? ', pinned' : ''}
+              </Fact>
+              <Fact label="Project">{project?.name ?? 'None'}</Fact>
+              {s.owner && <Fact label="Created by">{s.owner.name ?? s.owner.id}</Fact>}
+              {s.createdAt && <Fact label="Created">{relativeTime(s.createdAt)}</Fact>}
+            </dl>
           </Card>
+
+          <Section title="What the team does">
+            <Card className="flex flex-col gap-3 p-4">
+              {typeof text === 'string' && text ? (
+                <p className="m-0 leading-relaxed whitespace-pre-wrap">{text}</p>
+              ) : (
+                <p className="m-0 text-ink3">No instructions were written</p>
+              )}
+              {extra && (
+                <pre className="measured m-0 overflow-x-auto rounded-control bg-panel p-3 text-xs">
+                  {JSON.stringify(otherInput, null, 2)}
+                </pre>
+              )}
+            </Card>
+          </Section>
+
           {s.trigger.type === 'webhook' && <WebhookCard trigger={s.trigger} />}
           <History id={s.id} />
         </div>
-        <div className="flex min-w-0 flex-col gap-5">
-          <Card className="p-4">
-            <h2 className="m-0 mb-2 font-serif text-xl font-normal">Policies</h2>
-            <dl className="m-0 flex flex-col gap-2.5">
+
+        <div className="flex min-w-0 flex-col gap-6">
+          <Card className="flex flex-col gap-4 p-4">
+            <h2 className="m-0 text-base font-medium">Policies</h2>
+            <dl className="m-0 flex flex-col gap-4">
               <Fact label="If the last run is still going">
                 {OVERLAP_LABEL[s.policies.overlap]}
               </Fact>
               <Fact label="Fires missed while the server was down">
                 {MISSED_LABEL[s.policies.missedFire]}
               </Fact>
-              <Fact label="Runs at the same time">{s.policies.maxConcurrent}</Fact>
+              <Fact label="Runs at the same time">
+                <span className="measured">{s.policies.maxConcurrent}</span>
+              </Fact>
               <Fact label="Run on">{describeTarget(s.target)}</Fact>
               {s.target?.type === 'runner' && (
                 <Fact label="If that computer is away">{describeOffline(s.offline)}</Fact>
               )}
-              {isAdmin(me.data) && s.target && (
-                <details className="text-sm text-ink2">
-                  <summary className="cursor-pointer text-ink3">Details for administrators</summary>
-                  <dl className="m-0 mt-1.5 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-                    {offlineDetails(s).flatMap(([k, v]) => [
-                      <dt key={`${k}-k`} className="text-ink3">
-                        {k}
-                      </dt>,
-                      <dd key={`${k}-v`} className="m-0 break-all">
-                        {v}
-                      </dd>,
-                    ])}
-                  </dl>
-                </details>
-              )}
               {s.policies.decisionTimeout && (
                 <Fact label="Unanswered decisions">
                   {s.policies.decisionTimeout.action === 'expire' ? 'Expire' : 'Escalate'} after{' '}
-                  {s.policies.decisionTimeout.after}
+                  {durationInWords(s.policies.decisionTimeout.after)}
                 </Fact>
               )}
             </dl>
+            {isAdmin(me.data?.roles) && s.target && (
+              <div className="border-t border-line pt-2">
+                <Disclosure title="Details for administrators">
+                  <dl className="m-0 flex flex-col gap-3">
+                    {offlineDetails(s).map(([k, v]) => (
+                      <div key={k} className="flex min-w-0 flex-col gap-0.5">
+                        <dt className="label">{k}</dt>
+                        <dd className="measured m-0 text-[13px] break-all">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </Disclosure>
+              </div>
+            )}
           </Card>
-          <Card className="p-4">
-            <h2 className="m-0 mb-2 font-serif text-xl font-normal">Budget</h2>
-            <dl className="m-0 flex flex-col gap-2.5">
-              <Fact label="Per run">{formatMoney(s.budget.perRun)}</Fact>
+          <Card className="flex flex-col gap-4 p-4">
+            <h2 className="m-0 text-base font-medium">Budget</h2>
+            <dl className="m-0 flex flex-col gap-4">
+              <Fact label="Per run">
+                <span className="measured">{formatMoney(s.budget.perRun)}</span>
+              </Fact>
               {period && (
                 <Fact label="Per period">
-                  {formatMoney(period.amount)} per {period.period}
+                  <span className="measured">{formatMoney(period.amount)}</span> per {period.period}
                 </Fact>
               )}
             </dl>
           </Card>
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

@@ -1,9 +1,10 @@
 import type { BackendDescriptor, Pack, Run } from '@kramahq/contract';
-import { Bot, CornerDownRight, Crown } from 'lucide-react';
-import { Fragment } from 'react';
+import { Bot } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { useAgentDefinitions, useBackends } from '@/api/queries';
 import { agentSetup, type SetupDefinition } from '@/lib/agent-setup';
-import { Card, RoleChip } from './ui/primitives';
+import { cn } from '@/lib/cn';
+import { Button, RoleChip } from './ui/primitives';
 
 function GraphNode({
   pack,
@@ -14,6 +15,7 @@ function GraphNode({
   backends,
   definitions,
   shared,
+  setup: showSetup,
 }: {
   pack: Pack;
   id: string;
@@ -23,11 +25,18 @@ function GraphNode({
   backends: BackendDescriptor[];
   definitions: SetupDefinition[];
   shared: Set<string>;
+  setup: boolean;
 }) {
   const a = pack.agents?.[id];
+  // Each level steps in by the same amount, with a hairline that ties the agents to the one that calls them.
+  const indent = { marginLeft: `${Math.max(0, depth - 1) * 1.25}rem` };
   if (!a)
     return (
-      <li role="status" className="py-1.5 text-xs text-bad">
+      <li
+        role="status"
+        style={indent}
+        className={cn('py-1.5 text-[13px] text-bad', depth > 0 && 'border-l border-line pl-5')}
+      >
         Unknown agent reference: {id}
       </li>
     );
@@ -35,28 +44,32 @@ function GraphNode({
   const setup = agentSetup(a, backends, definitions);
   return (
     <Fragment>
-      <li className="flex items-start gap-2 py-1.5" style={{ paddingLeft: depth * 20 }}>
-        {depth > 0 ? (
-          <CornerDownRight className="mt-1 size-3.5 shrink-0 text-ink3" aria-hidden />
-        ) : (
-          <Crown className="mt-1 size-3.5 shrink-0 text-ink3" aria-hidden />
+      <li
+        style={indent}
+        className={cn(
+          'flex min-w-0 flex-col gap-1 py-1.5',
+          depth > 0 && 'border-l border-line pl-5',
         )}
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <RoleChip role={a.role ?? id} />
-            {a.role && a.role !== id && (
-              <span className="font-mono text-[11px] text-ink3">{id}</span>
-            )}
-            {shared.has(id) && <span className="text-[11px] text-ink3">shared instance</span>}
-            {loop && <span className="text-[11px] text-bad">cycle</span>}
-          </div>
-          <div className="mt-1 text-xs text-ink3">
-            {setup.source} · {setup.backend ?? 'Backend not resolved'}
-            {setup.model && ` · ${setup.model}`}
-          </div>
-          {a.description && <div className="mt-0.5 text-sm text-ink2">{a.description}</div>}
-          {hint && <div className="mt-0.5 text-xs text-ink3">When to use: {hint}</div>}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <RoleChip role={a.role ?? id} />
+          {showSetup && a.role && a.role !== id && (
+            <span className="measured text-xs text-ink3">{id}</span>
+          )}
+          {showSetup && shared.has(id) && (
+            <span className="text-xs text-ink3">shared instance</span>
+          )}
+          {loop && <span className="text-xs text-bad">cycle</span>}
         </div>
+        {a.description && <div className="text-[13px] text-ink2">{a.description}</div>}
+        {showSetup && (
+          <div className="flex flex-wrap gap-x-3 text-[13px] text-ink3">
+            <span>{setup.source}</span>
+            <span>{setup.backend ?? 'Backend not resolved'}</span>
+            {setup.model && <span className="measured">{setup.model}</span>}
+          </div>
+        )}
+        {hint && <div className="text-[13px] text-ink3">When to use: {hint}</div>}
       </li>
       {!loop &&
         a.subAgents?.map((s) => (
@@ -70,6 +83,7 @@ function GraphNode({
             backends={backends}
             definitions={definitions}
             shared={shared}
+            setup={showSetup}
           />
         ))}
     </Fragment>
@@ -79,8 +93,24 @@ function GraphNode({
 /**
  * Who is on the run. A pack with an agent graph shows the orchestrator and the agents it can call, with the hints, as
  * nested. A pack that still has a roster shows its roles. Phases are not shown here: they appear when the orchestrator plans.
+ *
+ * It answers "who does the work" first: each agent's role and what it does. Where each agent comes from, its backend
+ * and its model are one step away behind "Setup", open from the start where `setup` is passed (the screens where a
+ * pack is reviewed). `flat` drops the card, for use inside another card.
  */
-export function TeamPanel({ pack, run }: { pack: Pack | undefined; run?: Run }) {
+export function TeamPanel({
+  pack,
+  run,
+  flat,
+  setup: setupOpen = false,
+}: {
+  pack: Pack | undefined;
+  run?: Run;
+  flat?: boolean;
+  setup?: boolean;
+}) {
+  const [showSetup, setShowSetup] = useState(setupOpen);
+  const graph = !!(pack?.agents && pack.orchestrator);
   const backends = useBackends();
   const definitions = useAgentDefinitions();
   const descriptors = backends.data?.items ?? [];
@@ -101,33 +131,54 @@ export function TeamPanel({ pack, run }: { pack: Pack | undefined; run?: Run }) 
   if (pack?.orchestrator) visit(pack.orchestrator);
   const shared = new Set([...incoming].filter(([, n]) => n > 1).map(([id]) => id));
   return (
-    <Card className="p-4">
-      <div className="mb-2 flex items-center gap-2 text-[11px] tracking-wide text-ink3 uppercase">
-        <Bot className="size-3.5" aria-hidden /> Team
+    <div
+      className={cn(
+        'flex flex-col gap-3',
+        !flat && 'rounded-card border border-line bg-raised p-4',
+      )}
+    >
+      <div className="flex min-h-8 items-center justify-between gap-2">
+        <div className="label flex items-center gap-2">
+          <Bot className="size-3.5" aria-hidden /> Team
+        </div>
+        {(graph || run) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={showSetup}
+            onClick={() => setShowSetup((v) => !v)}
+          >
+            {showSetup ? 'Hide setup' : 'Setup'}
+          </Button>
+        )}
       </div>
-      {run && (
-        <div className="mb-2 text-sm text-ink2">
-          Recorded backend: <span className="font-mono text-ink">{run.orchestrator.backend}</span>
-          {run.orchestrator.model && <span className="text-ink3"> · {run.orchestrator.model}</span>}
+      {run && showSetup && (
+        <div className="flex flex-wrap items-baseline gap-x-3 text-sm text-ink2">
+          <span>
+            Recorded backend: <span className="measured text-ink">{run.orchestrator.backend}</span>
+          </span>
+          {run.orchestrator.model && (
+            <span className="measured text-[13px] text-ink3">{run.orchestrator.model}</span>
+          )}
         </div>
       )}
       {run && root?.backend && root.backend !== run.orchestrator.backend && (
         <p
           role="status"
-          className="rounded-lg border border-warn/35 bg-warn/10 p-2 text-xs text-ink2"
+          className="m-0 rounded-control border border-warn/35 bg-warn/8 p-2 text-[13px] text-ink2"
         >
           The pack declares {root.backend}, but this run records {run.orchestrator.backend}. The
           active backend is not confirmed.
         </p>
       )}
-      {run && (
-        <p className="mb-2 text-xs text-ink3">
+      {run && showSetup && (
+        <p className="m-0 text-[13px] text-ink3">
           Delegation:{' '}
           {run.orchestrator.delegation === 'native' ? 'Native agent calls' : 'Krama relay'}
         </p>
       )}
       {pack?.agents && pack.orchestrator ? (
-        <ul className="m-0 list-none p-0">
+        <ul className="m-0 flex list-none flex-col p-0">
           <GraphNode
             pack={pack}
             id={pack.orchestrator}
@@ -136,18 +187,19 @@ export function TeamPanel({ pack, run }: { pack: Pack | undefined; run?: Run }) 
             backends={descriptors}
             definitions={agents}
             shared={shared}
+            setup={showSetup}
           />
         </ul>
       ) : pack?.roster?.length ? (
         <>
-          <p className="mb-2 text-xs text-ink3">
+          <p className="m-0 text-[13px] text-ink3">
             Role-based pack. Agent backends are resolved when the run starts.
           </p>
           <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
             {pack.roster.map((r) => (
               <li key={r.role} className="flex items-center gap-1.5">
                 <RoleChip role={r.role} />
-                {r.optional && <span className="text-[11px] text-ink3">optional</span>}
+                {r.optional && <span className="text-xs text-ink3">optional</span>}
               </li>
             ))}
           </ul>
@@ -155,6 +207,6 @@ export function TeamPanel({ pack, run }: { pack: Pack | undefined; run?: Run }) 
       ) : (
         <div className="text-sm text-ink3">No team information for this pack.</div>
       )}
-    </Card>
+    </div>
   );
 }

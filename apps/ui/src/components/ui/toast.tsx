@@ -56,7 +56,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={api}>
       {children}
       <div
-        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+        className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--bar-h)+var(--safe-b)+0.75rem)] z-[60] flex flex-col gap-2 md:inset-x-auto md:right-6 md:bottom-6 md:w-96"
         role="region"
         aria-label="Notifications"
       >
@@ -65,7 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={t.id}
             role={t.tone === 'bad' ? 'alert' : 'status'}
             className={cn(
-              'pointer-events-auto flex items-start gap-2.5 rounded-card border bg-raised p-3 shadow-lg',
+              'pointer-events-auto flex animate-rise items-start gap-3 rounded-card border bg-raised p-3 shadow-pop',
               t.tone === 'bad' ? 'border-bad/40' : 'border-line2',
             )}
           >
@@ -76,15 +76,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             )}
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium">{t.title}</div>
-              {t.detail && <div className="prose-lite mt-0.5 text-xs text-ink2">{t.detail}</div>}
+              {t.detail && (
+                <div className="prose-lite mt-0.5 text-[13px] text-ink2">{t.detail}</div>
+              )}
             </div>
             <button
               type="button"
               aria-label="Dismiss"
               onClick={() => dismiss(t.id)}
-              className="text-ink3 hover:text-ink"
+              className="hit grid size-6 shrink-0 place-items-center rounded-md text-ink3 transition-colors duration-150 hover:bg-hover hover:text-ink"
             >
-              <X className="size-4" />
+              <X className="size-4" aria-hidden />
             </button>
           </div>
         ))}

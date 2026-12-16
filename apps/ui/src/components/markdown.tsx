@@ -16,13 +16,13 @@ function inline(text: string): ReactNode[] {
     const [tok, code, strong, em] = m;
     if (code)
       out.push(
-        <code key={i++} className="rounded bg-hover px-1 py-px font-mono text-[0.92em]">
+        <code key={i++} className="measured rounded-md bg-hover px-1 py-px text-[0.92em]">
           {code.slice(1, -1)}
         </code>,
       );
     else if (strong)
       out.push(
-        <strong key={i++} className="font-semibold">
+        <strong key={i++} className="font-medium">
           {inline(strong.slice(2, -2))}
         </strong>,
       );
@@ -30,7 +30,13 @@ function inline(text: string): ReactNode[] {
     else {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok)!;
       out.push(
-        <a key={i++} href={link[2]} target="_blank" rel="noopener noreferrer" className="underline">
+        <a
+          key={i++}
+          href={link[2]}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline decoration-line2 underline-offset-4 transition-colors duration-150 hover:decoration-ink"
+        >
           {link[1]}
         </a>,
       );
@@ -72,7 +78,10 @@ export function Markdown({ text }: { text: string }) {
       for (i++; i < lines.length && !lines[i]!.startsWith('```'); i++) body.push(lines[i]!);
       i++;
       out.push(
-        <pre key={key++} className="my-3 overflow-x-auto rounded-lg bg-hover p-3 font-mono text-xs">
+        <pre
+          key={key++}
+          className="measured scroll-thin my-3 overflow-x-auto rounded-control bg-sunk p-3 text-xs leading-5"
+        >
           {body.join('\n')}
         </pre>,
       );
@@ -80,13 +89,13 @@ export function Markdown({ text }: { text: string }) {
       const level = m[1]!.length;
       const Tag = `h${Math.min(6, level + 2)}` as 'h3';
       out.push(
-        <Tag key={key++} className={`mt-5 mb-2 font-semibold first:mt-0 ${SIZES[level - 1]}`}>
+        <Tag key={key++} className={`mt-5 mb-2 font-medium first:mt-0 ${SIZES[level - 1]}`}>
           {inline(m[2]!)}
         </Tag>,
       );
       i++;
     } else if (RULE.test(line)) {
-      out.push(<hr key={key++} className="my-4 border-line2" />);
+      out.push(<hr key={key++} className="my-4 border-0 border-t border-line" />);
       i++;
     } else if (line.includes('|') && TABLE_SEP.test(lines[i + 1] ?? '')) {
       const head = cells(line);
@@ -98,7 +107,10 @@ export function Markdown({ text }: { text: string }) {
             <thead>
               <tr>
                 {head.map((c, x) => (
-                  <th key={x} className="border border-line2 bg-hover px-2 py-1 text-left">
+                  <th
+                    key={x}
+                    className="border border-line bg-panel px-2 py-1 text-left font-medium"
+                  >
                     {inline(c)}
                   </th>
                 ))}
@@ -108,7 +120,7 @@ export function Markdown({ text }: { text: string }) {
               {rows.map((r, y) => (
                 <tr key={y}>
                   {r.map((c, x) => (
-                    <td key={x} className="border border-line2 px-2 py-1 align-top">
+                    <td key={x} className="border border-line px-2 py-1 align-top">
                       {inline(c)}
                     </td>
                   ))}

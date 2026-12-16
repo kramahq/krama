@@ -1,21 +1,28 @@
 import { Link, type ErrorComponentProps } from '@tanstack/react-router';
 import { ApiError } from '@kramahq/sdk';
 import { CloudOff, SearchX, TriangleAlert } from 'lucide-react';
-import { Button, EmptyState } from '@/components/ui/primitives';
+import { Button, EmptyState, Page, buttonStyle } from '@/components/ui/primitives';
 
 export function NotFound() {
   return (
-    <EmptyState
-      icon={<SearchX className="size-8" aria-hidden />}
-      title="That page does not exist"
-      action={
-        <Link to="/runs" className="no-underline">
-          <Button>Go to Runs</Button>
-        </Link>
-      }
-    >
-      The link may be old, or the item may have been removed.
-    </EmptyState>
+    <Page className="min-h-[60vh] justify-center">
+      <EmptyState
+        icon={<SearchX aria-hidden />}
+        title="That page does not exist"
+        action={
+          <>
+            <Link to="/" className={buttonStyle({ variant: 'primary' })}>
+              Go to Home
+            </Link>
+            <Link to="/runs" className={buttonStyle()}>
+              See runs
+            </Link>
+          </>
+        }
+      >
+        The link may be old, or the item may have been removed
+      </EmptyState>
+    </Page>
   );
 }
 
@@ -25,13 +32,7 @@ export function LoadError({ error, retry }: { error: unknown; retry?: () => void
   const unreachable = api?.status === 0;
   return (
     <EmptyState
-      icon={
-        unreachable ? (
-          <CloudOff className="size-8" aria-hidden />
-        ) : (
-          <TriangleAlert className="size-8" aria-hidden />
-        )
-      }
+      icon={unreachable ? <CloudOff aria-hidden /> : <TriangleAlert aria-hidden />}
       title={
         unreachable
           ? 'Cannot reach the Krama server'
@@ -39,15 +40,36 @@ export function LoadError({ error, retry }: { error: unknown; retry?: () => void
             ? 'Not found'
             : 'Something went wrong'
       }
-      {...(retry ? { action: <Button onClick={retry}>Try again</Button> } : {})}
+      {...(retry
+        ? {
+            action: (
+              <Button variant="secondary" onClick={retry}>
+                Try again
+              </Button>
+            ),
+          }
+        : {})}
     >
-      {unreachable
-        ? 'Check that the server is running. This page will keep trying and recover on its own.'
-        : `${api?.message ?? (error instanceof Error ? error.message : 'Unknown error')}${api?.traceId ? ` (trace ${api.traceId})` : ''}`}
+      {unreachable ? (
+        'Check that the server is running. This page will keep trying and recover on its own.'
+      ) : (
+        <>
+          {api?.message ?? (error instanceof Error ? error.message : 'Unknown error')}
+          {api?.traceId && (
+            <span className="mt-1 block text-ink3">
+              Trace <span className="measured text-xs">{api.traceId}</span>
+            </span>
+          )}
+        </>
+      )}
     </EmptyState>
   );
 }
 
 export function RouteError({ error, reset }: ErrorComponentProps) {
-  return <LoadError error={error} retry={reset} />;
+  return (
+    <Page className="min-h-[60vh] justify-center">
+      <LoadError error={error} retry={reset} />
+    </Page>
+  );
 }

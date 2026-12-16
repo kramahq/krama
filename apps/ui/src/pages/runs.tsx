@@ -1,17 +1,21 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { Run } from '@kramahq/contract';
-import { Play, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { useMemo } from 'react';
 import { usePacks, useRuns } from '@/api/queries';
 import { ALL_PROJECTS, useProject } from '@/app/project';
+import { EmptyFigure } from '@/components/figures';
 import { PhaseBar, RunStatusBadge } from '@/components/run-bits';
 import {
   Button,
+  Card,
   EmptyState,
   Gauge,
+  Page,
   PageHeader,
   Segmented,
   Skeleton,
+  buttonStyle,
 } from '@/components/ui/primitives';
 import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
 import { RUN_STATUS } from '@/lib/status';
@@ -19,6 +23,8 @@ import { LoadError } from './errors';
 
 type View = 'all' | 'active' | 'needs-you' | 'done' | 'failed';
 const NEEDS_YOU: Run['status'][] = ['awaiting_decision', 'blocked', 'interrupted'];
+// The list asks the server for its newest page; at this many, say that older runs are not shown.
+const PAGE_SIZE = 100;
 
 const inView = (r: Run, v: View): boolean =>
   v === 'all' ||
@@ -27,42 +33,53 @@ const inView = (r: Run, v: View): boolean =>
   (v === 'done' && (r.status === 'completed' || r.status === 'stopped')) ||
   (v === 'failed' && r.status === 'failed');
 
+// The header and every row share these columns from `lg`; below that a row stacks.
+const COLUMNS =
+  'lg:grid lg:grid-cols-[minmax(0,2.4fr)_11rem_9rem_10rem_6rem] lg:items-center lg:gap-4';
+
 function RunRow({ run, pack, project }: { run: Run; pack: string; project: string | undefined }) {
   const pct = percentUsed(run.budget.max, run.budget.spent);
   return (
     <Link
       to="/runs/$runId"
       params={{ runId: run.id }}
-      className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 border-b border-line px-4 py-3.5 no-underline transition-colors hover:bg-hover md:grid-cols-[minmax(0,2.4fr)_150px_minmax(0,1.3fr)_180px_90px] md:items-center md:px-7"
+      className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 text-inherit no-underline transition-colors duration-150 last:border-0 hover:bg-hover ${COLUMNS}`}
     >
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="truncate font-medium text-ink">{run.title}</span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {/* On a phone the ticket drops under a long title, so the title keeps the line. */}
+        <div className="flex min-w-0 items-baseline gap-x-2 gap-y-0.5 max-lg:flex-wrap">
+          <span className="truncate font-medium">{run.title}</span>
           {run.workItem?.ref && (
-            <span className="font-mono text-[11px] text-ink3">{run.workItem.ref}</span>
+            <span className="measured shrink-0 rounded-md border border-line bg-panel px-1.5 text-xs text-ink2">
+              {run.workItem.ref}
+            </span>
           )}
         </div>
-        <div className="mt-0.5 truncate text-xs text-ink3">
-          {pack}
-          {project && ` · ${project}`}
-          {run.mode === 'review' ? ' · review mode' : ' · autopilot'}
+        <div className="flex min-w-0 flex-wrap gap-x-3 text-[13px] text-ink3">
+          <span className="truncate">{pack}</span>
+          {project && <span className="truncate">{project}</span>}
+          <span>{run.mode === 'review' ? 'Review' : 'Autopilot'}</span>
         </div>
       </div>
-      <div className="justify-self-end md:justify-self-start">
+      <div className="self-start justify-self-end lg:self-auto lg:justify-self-start">
         <RunStatusBadge status={run.status} run={run} />
       </div>
-      <PhaseBar phases={run.phases} className="col-span-2 md:col-span-1" />
-      <div className="col-span-2 flex flex-col gap-1 md:col-span-1">
-        <div className="flex items-baseline justify-between text-xs">
-          <span className="font-mono text-ink2">{formatSpend(run.budget.spent)}</span>
-          <span className="text-ink3">of ${run.budget.max.amount}</span>
-          {pct !== undefined && pct > 100 && (
-            <span className="font-medium text-bad">{pct}% · over cap</span>
+      <PhaseBar phases={run.phases} className="min-w-0 flex-1" />
+      <div className="flex w-36 min-w-0 flex-col gap-1 justify-self-end lg:w-auto lg:justify-self-stretch">
+        <div className="flex flex-wrap items-baseline justify-end gap-x-1.5 text-[13px] lg:justify-start">
+          {/* Nothing reported is said in words, not drawn as a measured zero. */}
+          <span className={run.budget.spent ? 'measured text-ink' : 'text-ink2'}>
+            {formatSpend(run.budget.spent)}
+          </span>
+          {pct !== undefined && pct > 100 ? (
+            <span className="text-bad">{pct}% over cap</span>
+          ) : (
+            <span className="text-ink3">of ${run.budget.max.amount}</span>
           )}
         </div>
         <Gauge percent={pct} label="Budget used" />
       </div>
-      <div className="hidden text-right text-xs text-ink3 md:block">
+      <div className="measured hidden text-right text-xs text-ink3 lg:block">
         {relativeTime(run.updatedAt)}
       </div>
     </Link>
@@ -94,98 +111,124 @@ export function RunsPage() {
   const visible = all.filter((r) => inView(r, view) && matches(r));
   const count = (v: View) => all.filter((r) => inView(r, v) && matches(r)).length;
 
-  if (runs.isError) return <LoadError error={runs.error} retry={() => void runs.refetch()} />;
-
   const needs = all.filter((r) => NEEDS_YOU.includes(r.status)).length;
+  const active = all.filter((r) => RUN_STATUS[r.status].active).length;
+  const header = (
+    <PageHeader
+      title="Runs"
+      sub={runs.isLoading ? 'Loading…' : `${active} active${needs ? `, ${needs} need you` : ''}`}
+    />
+  );
+
+  if (runs.isError)
+    return (
+      <Page>
+        {header}
+        <LoadError error={runs.error} retry={() => void runs.refetch()} />
+      </Page>
+    );
+
+  const clear = () =>
+    void navigate({ search: (p) => ({ ...p, view: undefined, q: undefined }), replace: true });
+
   return (
-    <div className="flex min-h-full flex-col">
-      <PageHeader
-        title="Runs"
-        sub={
-          runs.isLoading
-            ? 'Loading…'
-            : `${all.filter((r) => RUN_STATUS[r.status].active).length} active${needs ? ` · ${needs} need you` : ''}`
-        }
-      />
+    <Page>
+      {header}
 
-      <div className="flex flex-wrap items-center gap-3 px-4 pb-3.5 md:px-7">
-        <Segmented<View>
-          label="Show"
-          value={view}
-          onChange={(v) =>
-            void navigate({ search: (p) => ({ ...p, view: v === 'all' ? undefined : v }) })
-          }
-          options={[
-            { value: 'all', label: 'All', count: count('all') },
-            { value: 'active', label: 'Active', count: count('active') },
-            { value: 'needs-you', label: 'Needs you', count: count('needs-you') },
-            { value: 'done', label: 'Done', count: count('done') },
-            { value: 'failed', label: 'Failed', count: count('failed') },
-          ]}
-        />
-        <label className="relative ml-auto w-full max-w-xs md:w-64">
-          <span className="sr-only">Search runs</span>
-          <Search
-            className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-ink3"
-            aria-hidden
-          />
-          <input
-            type="search"
-            value={q ?? ''}
-            onChange={(e) =>
-              void navigate({
-                search: (p) => ({ ...p, q: e.target.value || undefined }),
-                replace: true,
-              })
-            }
-            placeholder="Search title or ticket"
-            className="h-9 w-full rounded-lg border border-line2 bg-raised pr-3 pl-8 text-sm"
-          />
-        </label>
-      </div>
-
-      <div className="hidden grid-cols-[minmax(0,2.4fr)_150px_minmax(0,1.3fr)_180px_90px] gap-x-4 border-y border-line bg-panel px-7 py-2 text-[11px] tracking-wide text-ink3 uppercase md:grid">
-        <span>Run</span>
-        <span>Status</span>
-        <span>Progress</span>
-        <span>Spend</span>
-        <span className="text-right">Updated</span>
-      </div>
-
-      <div className="flex-1 border-t border-line bg-raised md:border-t-0">
-        {runs.isLoading ? (
-          <div className="flex flex-col gap-3 p-5">
-            {[0, 1, 2, 3, 4].map((n) => (
-              <Skeleton key={n} className="h-14" />
-            ))}
-          </div>
-        ) : visible.length === 0 ? (
-          <EmptyState
-            icon={<Play className="size-8" aria-hidden />}
-            title={all.length === 0 ? 'No runs yet' : 'No runs match'}
-            action={
-              all.length === 0 ? (
-                <Link to="/runs/new" className="no-underline">
-                  <Button variant="primary">Start your first run</Button>
-                </Link>
-              ) : undefined
-            }
-          >
-            {all.length === 0
-              ? 'A run is a piece of work you hand to a team of agents.'
-              : 'Try another view, or clear the search.'}
-          </EmptyState>
-        ) : (
-          visible.map((r) => (
-            <RunRow
-              key={r.id}
-              run={r}
-              pack={packName.get(r.pack.id) ?? r.pack.id}
-              project={r.projectId ? projectName.get(r.projectId) : undefined}
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="order-2 -mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 lg:order-1">
+            <Segmented<View>
+              label="Show"
+              value={view}
+              onChange={(v) =>
+                void navigate({ search: (p) => ({ ...p, view: v === 'all' ? undefined : v }) })
+              }
+              options={[
+                { value: 'all', label: 'All', count: count('all') },
+                { value: 'active', label: 'Active', count: count('active') },
+                { value: 'needs-you', label: 'Needs you', count: count('needs-you') },
+                { value: 'done', label: 'Done', count: count('done') },
+                { value: 'failed', label: 'Failed', count: count('failed') },
+              ]}
             />
-          ))
-        )}
+          </div>
+          <label className="relative order-1 w-full lg:order-2 lg:w-72">
+            <span className="sr-only">Search runs</span>
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3"
+              aria-hidden
+            />
+            <input
+              type="search"
+              value={q ?? ''}
+              onChange={(e) =>
+                void navigate({
+                  search: (p) => ({ ...p, q: e.target.value || undefined }),
+                  replace: true,
+                })
+              }
+              placeholder="Search title or ticket"
+              // Room for the search mark; the rest of the field is styled globally.
+              className="w-full pl-9"
+            />
+          </label>
+        </div>
+
+        <Card className="overflow-hidden">
+          {runs.isLoading ? (
+            <div className="flex flex-col gap-3 p-4">
+              {[0, 1, 2, 3, 4].map((n) => (
+                <Skeleton key={n} className="h-14" />
+              ))}
+            </div>
+          ) : all.length === 0 ? (
+            <EmptyState
+              art={<EmptyFigure name="idle" />}
+              title="No runs yet"
+              action={
+                <Link to="/runs/new" className={buttonStyle({ variant: 'primary' })}>
+                  Start your first run
+                </Link>
+              }
+            >
+              A run is a piece of work you hand to a team of agents
+            </EmptyState>
+          ) : visible.length === 0 ? (
+            <EmptyState
+              title="No runs match"
+              action={<Button onClick={clear}>Clear filters</Button>}
+            >
+              Nothing fits this view and search
+            </EmptyState>
+          ) : (
+            <>
+              <div className={`hidden border-b border-line px-4 py-2 ${COLUMNS}`} aria-hidden>
+                <span className="label">Run</span>
+                <span className="label">Status</span>
+                <span className="label">Progress</span>
+                <span className="label">Spend</span>
+                <span className="label text-right">Updated</span>
+              </div>
+              <div className="flex flex-col">
+                {visible.map((r) => (
+                  <RunRow
+                    key={r.id}
+                    run={r}
+                    pack={packName.get(r.pack.id) ?? r.pack.id}
+                    project={r.projectId ? projectName.get(r.projectId) : undefined}
+                  />
+                ))}
+              </div>
+              {all.length >= PAGE_SIZE && (
+                <div className="border-t border-line px-4 py-3 text-[13px] text-ink3">
+                  Showing the newest 100 runs
+                </div>
+              )}
+            </>
+          )}
+        </Card>
       </div>
-    </div>
+    </Page>
   );
 }

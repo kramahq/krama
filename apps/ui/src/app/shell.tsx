@@ -5,29 +5,44 @@ import {
   FolderKanban,
   Laptop,
   LogOut,
-  Menu,
+  Menu as MenuIcon,
   Moon,
   Plus,
+  Search,
   Sun,
+  WifiOff,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { chooseOrg, signOut } from '@/api/auth';
 import { endSession } from '@/api/session';
 import { useLiveStatus } from '@/api/live';
 import { useCapabilities, useDecisions, useMe } from '@/api/queries';
-import { Button } from '@/components/ui/primitives';
+import { PopoverPanel, useModal, usePopover } from '@/components/ui/overlay';
+import { IconButton, Kbd } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
-import { NAV, visibleItems } from './nav';
-import { PopoverPanel, usePopover } from './popover';
+import { CommandPalette } from './command';
+import { NAV, isCurrent, visibleItems } from './nav';
 import { ALL_PROJECTS, useProject } from './project';
 import { useTheme, type ThemeChoice } from './theme';
 
+/*
+ * The frame around every screen. The navigation is written once and laid out three ways by the width of the window:
+ * a bar along the bottom of a phone, a rail of icons on a tablet, a full sidebar on a desktop. The classes named
+ * `nav-*` are what styles.css rearranges; nothing is rendered twice.
+ */
+
 function Brand() {
   return (
-    <Link to="/" className="flex items-center gap-2.5 px-2 py-1 no-underline">
-      <span className="grid size-7 place-items-center rounded-[7px] bg-ink text-bg" aria-hidden>
+    <Link
+      to="/"
+      className="nav-brand flex items-center gap-2.5 rounded-control px-1.5 py-1 no-underline"
+    >
+      <span
+        className="grid size-7 shrink-0 place-items-center rounded-lg bg-ink text-bg"
+        aria-hidden
+      >
         <svg
           viewBox="0 0 32 32"
           className="size-4"
@@ -40,7 +55,9 @@ function Brand() {
           <path d="M10 8v16M10 16l9-8M10 16l9 8" />
         </svg>
       </span>
-      <span className="font-serif text-xl text-ink">Krama</span>
+      <span className="nav-wordmark text-[17px] font-semibold tracking-[-0.02em] text-ink">
+        Krama
+      </span>
     </Link>
   );
 }
@@ -50,26 +67,24 @@ function ProjectSwitcher() {
   const { open, setOpen, ref } = usePopover();
   if (!enabled) return null;
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="nav-project relative">
       <button
         type="button"
         onClick={() => setOpen(!open)}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Switch project"
-        className="flex w-full items-center gap-2 rounded-lg border border-line2 bg-raised px-2.5 py-2 text-left hover:bg-hover"
+        title="Switch project"
+        className="flex h-10 w-full items-center gap-2.5 rounded-control border border-line2 bg-raised px-2.5 text-left transition-colors duration-150 hover:bg-hover"
       >
         <FolderKanban className="size-4 shrink-0 text-ink3" aria-hidden />
-        <span className="min-w-0 flex-1">
-          <span className="block text-[10px] tracking-wide text-ink3 uppercase">Project</span>
-          <span className="block truncate text-sm font-medium">
-            {project?.name ?? 'All projects'}
-          </span>
+        <span className="nav-label min-w-0 flex-1 truncate text-sm font-medium">
+          {project?.name ?? 'All projects'}
         </span>
-        <ChevronsUpDown className="size-4 shrink-0 text-ink3" aria-hidden />
+        <ChevronsUpDown className="nav-label size-4 shrink-0 text-ink3" aria-hidden />
       </button>
       {open && (
-        <PopoverPanel>
+        <PopoverPanel className="min-w-60">
           {[
             { id: ALL_PROJECTS, name: 'All projects', description: 'Everything you can see' },
             ...projects,
@@ -83,7 +98,7 @@ function ProjectSwitcher() {
                 select(p.id);
                 setOpen(false);
               }}
-              className="flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-hover"
+              className="flex min-h-10 w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover"
             >
               <Check
                 className={cn(
@@ -95,7 +110,7 @@ function ProjectSwitcher() {
               <span className="min-w-0">
                 <span className="block text-sm font-medium">{p.name}</span>
                 {'description' in p && p.description && (
-                  <span className="block truncate text-xs text-ink3">{p.description}</span>
+                  <span className="block truncate text-[13px] text-ink3">{p.description}</span>
                 )}
               </span>
             </button>
@@ -106,6 +121,10 @@ function ProjectSwitcher() {
   );
 }
 
+/** A place on the phone's bottom bar; ignored at every other width. */
+const barPlace = (n: number | undefined): CSSProperties | undefined =>
+  n === undefined ? undefined : ({ '--bar-order': n } as CSSProperties);
+
 function Nav({ onNavigate }: { onNavigate?: () => void }) {
   const caps = useCapabilities();
   const me = useMe();
@@ -115,36 +134,39 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav
       aria-label="Main"
-      className="flex flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 scroll-thin"
+      className="nav-list scroll-thin -mx-1 flex flex-1 flex-col gap-5 overflow-y-auto px-1 py-1"
     >
       {NAV.map((g) => {
         const items = visibleItems(g, caps.data, me.data?.roles);
         if (items.length === 0) return null;
         return (
-          <div key={g.label} className="flex flex-col gap-0.5">
-            <div className="px-2.5 pb-1 text-[10px] tracking-wide text-ink3 uppercase">
-              {g.label}
-            </div>
+          <div key={g.label} className="nav-group flex flex-col gap-0.5">
+            <div className="nav-group-label label px-2.5 pb-1.5">{g.label}</div>
             {items.map((i) => {
-              const active = path === i.to || path.startsWith(`${i.to}/`);
+              const active = isCurrent(i, path);
               return (
                 <Link
                   key={i.to}
                   to={i.to}
                   onClick={onNavigate}
                   aria-current={active ? 'page' : undefined}
+                  data-bar={i.bar === undefined ? '0' : '1'}
+                  style={barPlace(i.bar)}
                   className={cn(
-                    'flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm no-underline transition-colors',
+                    'nav-item relative flex h-9 items-center gap-2.5 rounded-control px-2.5 text-sm no-underline transition-colors duration-150',
                     active
                       ? 'bg-hover font-medium text-ink'
                       : 'text-ink2 hover:bg-hover hover:text-ink',
                   )}
                 >
-                  <i.icon className="size-4 shrink-0" aria-hidden />
-                  <span className="flex-1">{i.label}</span>
+                  <span className="nav-icon grid shrink-0 place-items-center">
+                    <i.icon className="size-[18px]" aria-hidden />
+                  </span>
+                  <span className="nav-label min-w-0 flex-1 truncate">{i.label}</span>
                   {i.badge === 'inbox' && count > 0 && (
+                    // Amber, because it counts what is waiting for a person.
                     <span
-                      className="rounded-full bg-warn/20 px-1.5 font-mono text-[11px] text-warn"
+                      className="nav-badge measured grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-xs font-medium text-accent-ink"
                       aria-label={`${count} waiting for you`}
                     >
                       {count}
@@ -170,12 +192,33 @@ function ConnectionStatus() {
   } as const;
   const s = map[status];
   return (
-    <div className="flex items-center gap-2 px-2.5 text-xs text-ink2" role="status" title={reason}>
+    <div
+      className="flex items-center gap-2 px-2 text-[13px] text-ink2"
+      role="status"
+      title={reason}
+    >
       <span
-        className={cn('size-2 rounded-full', s.dot, status === 'reconnecting' && 'animate-pulse')}
+        className={cn('size-2 rounded-full', s.dot, status === 'reconnecting' && 'skeleton')}
         aria-hidden
       />
       {s.label}
+    </div>
+  );
+}
+
+/**
+ * On a phone or a tablet the sidebar's status line is inside the menu, so a lost connection is said here instead:
+ * what is on screen may be out of date, and nobody should have to open a menu to learn that.
+ */
+function ConnectionNotice() {
+  const { status } = useLiveStatus();
+  if (status !== 'reconnecting' && status !== 'disconnected') return null;
+  return (
+    <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-2 text-[13px] text-ink2 lg:hidden">
+      <WifiOff className="size-4 shrink-0 text-warn" aria-hidden />
+      {status === 'reconnecting'
+        ? 'Connection lost. Trying again, what you see may be out of date'
+        : 'No connection to the server. What you see may be out of date'}
     </div>
   );
 }
@@ -193,7 +236,7 @@ function OrgSwitcher() {
   const orgs = me.data?.organizations ?? [];
   if (orgs.length < 2 || !me.data) return null;
   return (
-    <label className="flex items-center gap-2 px-1 text-sm">
+    <label className="flex items-center gap-2 px-2 text-[13px]">
       <span className="text-ink3">Organisation</span>
       <select
         value={me.data.orgId}
@@ -201,7 +244,7 @@ function OrgSwitcher() {
           chooseOrg(e.target.value);
           void qc.resetQueries();
         }}
-        className="min-w-0 flex-1 rounded-md border border-line bg-panel px-1.5 py-1"
+        className="min-w-0 flex-1"
       >
         {orgs.map((o) => (
           <option key={o.orgId} value={o.orgId}>
@@ -217,139 +260,201 @@ function Footer() {
   const me = useMe();
   const [theme, setTheme] = useTheme();
   return (
-    <div className="flex flex-col gap-2.5 border-t border-line px-2 pt-3 pb-2">
+    <div className="nav-foot flex flex-col gap-3 border-t border-line pt-3">
       <ConnectionStatus />
       <OrgSwitcher />
       <div className="flex items-center gap-2 px-1">
         <span
-          className="grid size-7 shrink-0 place-items-center rounded-full bg-hover text-xs font-semibold uppercase"
+          className="grid size-7 shrink-0 place-items-center rounded-full bg-hover text-[13px] font-medium"
           aria-hidden
         >
-          {me.data?.name.slice(0, 1) ?? '·'}
+          {me.data?.name.slice(0, 1).toUpperCase() ?? ''}
         </span>
         <span className="min-w-0 flex-1 truncate text-sm">{me.data?.name ?? 'Signing in…'}</span>
-        <button
-          type="button"
-          aria-label="Sign out"
-          title="Sign out"
-          onClick={() => void signOut(endSession)}
-          className="grid size-7 shrink-0 place-items-center rounded-md text-ink3 hover:bg-hover hover:text-ink"
-        >
-          <LogOut className="size-4" aria-hidden />
-        </button>
-        <div
-          role="radiogroup"
-          aria-label="Theme"
-          className="flex gap-0.5 rounded-md border border-line bg-panel p-0.5"
-        >
-          {THEMES.map((t) => (
-            <button
-              key={t.value}
-              type="button"
-              role="radio"
-              aria-checked={theme === t.value}
-              aria-label={t.label}
-              title={t.label}
-              onClick={() => setTheme(t.value)}
-              className={cn(
-                'grid size-6 place-items-center rounded',
-                theme === t.value
-                  ? 'bg-raised text-ink ring-1 ring-line'
-                  : 'text-ink3 hover:text-ink',
-              )}
-            >
-              <t.icon className="size-3.5" />
-            </button>
-          ))}
-        </div>
+        <IconButton label="Sign out" onClick={() => void signOut(endSession)}>
+          <LogOut aria-hidden />
+        </IconButton>
+      </div>
+      <div
+        role="radiogroup"
+        aria-label="Theme"
+        className="grid grid-cols-3 gap-0.5 rounded-control border border-line bg-bg p-0.5"
+      >
+        {THEMES.map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            role="radio"
+            aria-checked={theme === t.value}
+            aria-label={t.label}
+            title={t.label}
+            onClick={() => setTheme(t.value)}
+            className={cn(
+              'grid h-7 place-items-center rounded-md transition-colors duration-150 pointer-coarse:h-9',
+              theme === t.value
+                ? 'border border-line2 bg-raised text-ink'
+                : 'border border-transparent text-ink3 hover:text-ink',
+            )}
+          >
+            <t.icon className="size-4" aria-hidden />
+          </button>
+        ))}
       </div>
     </div>
   );
 }
 
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+/**
+ * Everything the navigation holds. `frame` is the copy that is always on screen and follows the width of the window;
+ * without it this is the full list, as the menu shows it.
+ */
+function Sidebar({
+  frame,
+  onNavigate,
+  onMenu,
+  onJump,
+}: {
+  frame?: boolean;
+  onNavigate?: () => void;
+  onMenu?: () => void;
+  onJump: () => void;
+}) {
   return (
-    <div className="flex h-full flex-col gap-3 p-2">
+    <div className="nav-root flex h-full flex-col gap-3 p-3" data-nav={frame ? 'frame' : 'full'}>
       <Brand />
-      <div className="px-1">
-        <ProjectSwitcher />
-      </div>
-      <div className="px-1">
-        <Link to="/runs/new" onClick={onNavigate} className="block no-underline">
-          <Button variant="primary" className="w-full">
-            <Plus className="size-4" aria-hidden /> New run
-          </Button>
-        </Link>
-      </div>
+      <ProjectSwitcher />
+      <Link
+        to="/runs/new"
+        onClick={onNavigate}
+        style={barPlace(3)}
+        className="nav-new flex h-10 items-center justify-center gap-2 rounded-control bg-ink text-sm font-medium text-bg no-underline transition-[opacity,transform] duration-150 ease-out hover:opacity-90 active:translate-y-px"
+      >
+        <span className="nav-icon grid shrink-0 place-items-center">
+          <Plus className="size-[18px]" aria-hidden />
+        </span>
+        <span className="nav-label">New run</span>
+      </Link>
+      <button
+        type="button"
+        onClick={onJump}
+        aria-label="Jump to"
+        className="nav-jump flex h-9 items-center gap-2.5 rounded-control border border-line bg-bg px-2.5 text-left text-sm text-ink3 transition-colors duration-150 hover:border-line2 hover:text-ink2"
+      >
+        <Search className="size-4 shrink-0" aria-hidden />
+        <span className="nav-label flex-1">Jump to…</span>
+        <span className="nav-label flex items-center gap-0.5 pointer-coarse:hidden" aria-hidden>
+          <Kbd>Ctrl</Kbd>
+          <Kbd>K</Kbd>
+        </span>
+      </button>
       <Nav {...(onNavigate ? { onNavigate } : {})} />
+      {frame && (
+        <button
+          type="button"
+          aria-label="Open menu"
+          onClick={onMenu}
+          style={barPlace(5)}
+          className="nav-more nav-item relative items-center gap-2.5 rounded-control px-2.5 text-sm text-ink2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+        >
+          <span className="nav-icon grid shrink-0 place-items-center">
+            <MenuIcon className="size-[18px]" aria-hidden />
+          </span>
+          <span className="nav-label">Menu</span>
+        </button>
+      )}
       <Footer />
     </div>
   );
 }
 
-/** The frame around every screen: sidebar on a wide window, a drawer on a narrow one. */
+/** The whole navigation over the page: a sheet from the bottom on a phone, a drawer from the left on a tablet. */
+function MenuLayer({ onClose, onJump }: { onClose: () => void; onJump: () => void }) {
+  const panel = useModal<HTMLDivElement>(true, onClose);
+  return (
+    <div className="fixed inset-0 z-50 lg:hidden">
+      <div className="absolute inset-0 animate-fade bg-scrim" aria-hidden onClick={onClose} />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menu"
+        tabIndex={-1}
+        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] animate-sheet flex-col overflow-hidden rounded-t-2xl border-t border-line2 bg-panel pb-[var(--safe-b)] outline-none md:inset-y-0 md:right-auto md:max-h-none md:w-[304px] md:animate-drawer md:rounded-none md:border-t-0 md:border-r"
+      >
+        <span
+          className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line2 md:hidden"
+          aria-hidden
+        />
+        <IconButton label="Close menu" onClick={onClose} className="absolute top-3 right-3 z-10">
+          <X aria-hidden />
+        </IconButton>
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+          <Sidebar onNavigate={onClose} onJump={onJump} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Shell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
-  // The drawer belongs to the page it was opened on: going anywhere else closes it, with no effect to run.
-  const [drawerFor, setDrawerFor] = useState<string | null>(null);
-  const drawer = drawerFor === path;
-  const setDrawer = (v: boolean) => setDrawerFor(v ? path : null);
+  // The menu belongs to the page it was opened on: going anywhere else closes it, with no effect to run.
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const menu = menuFor === path;
+  const [jump, setJump] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setJump((v) => !v);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  const openJump = () => {
+    setMenuFor(null);
+    setJump(true);
+  };
+
   return (
-    <div className="flex h-dvh bg-bg text-ink">
-      <aside
-        className="hidden w-[248px] shrink-0 border-r border-line bg-panel md:block"
-        aria-label="Sidebar"
+    <div className="flex h-dvh flex-col bg-bg text-ink md:flex-row">
+      <a
+        href="#main"
+        className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-3 focus-visible:left-3 focus-visible:z-[70] focus-visible:rounded-control focus-visible:bg-raised focus-visible:px-3 focus-visible:py-2"
       >
-        <Sidebar />
+        Skip to the page
+      </a>
+      <aside className="nav-frame relative z-30 shrink-0 border-line bg-panel" aria-label="Sidebar">
+        <Sidebar frame onMenu={() => setMenuFor(path)} onJump={openJump} />
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 md:hidden">
-          <Button variant="ghost" size="sm" aria-label="Open menu" onClick={() => setDrawer(true)}>
-            <Menu className="size-4" />
-          </Button>
-          <Brand />
-        </header>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {import.meta.env.VITE_KRAMA_DEMO === '1' && (
           <div
             role="status"
-            className="border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-ink2"
+            className="border-b border-line bg-panel px-4 py-2 text-[13px] text-ink2"
           >
-            Demo workspace · Sample data. Starting a run here does not launch real agents.
+            Demo workspace with sample data. Starting a run here does not launch real agents
           </div>
         )}
-        <main id="main" className="min-h-0 flex-1 overflow-y-auto scroll-thin">
-          <Outlet />
+        <ConnectionNotice />
+        <main
+          id="main"
+          tabIndex={-1}
+          className="scroll-thin min-h-0 flex-1 overflow-y-auto outline-none"
+        >
+          {/* Keyed by the screen, so each one arrives with the same short rise. */}
+          <div key={path} className="h-full animate-page">
+            <Outlet />
+          </div>
         </main>
       </div>
 
-      {drawer && (
-        <div
-          className="fixed inset-0 z-50 md:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Menu"
-        >
-          <button
-            type="button"
-            aria-label="Close menu"
-            className="absolute inset-0 bg-black/40"
-            onClick={() => setDrawer(false)}
-          />
-          <aside className="relative h-full w-[280px] max-w-[85vw] border-r border-line bg-panel shadow-xl">
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Close menu"
-              className="absolute top-2 right-2"
-              onClick={() => setDrawer(false)}
-            >
-              <X className="size-4" />
-            </Button>
-            <Sidebar onNavigate={() => setDrawer(false)} />
-          </aside>
-        </div>
-      )}
+      {menu && <MenuLayer onClose={() => setMenuFor(null)} onJump={openJump} />}
+      {jump && <CommandPalette onClose={() => setJump(false)} />}
     </div>
   );
 }

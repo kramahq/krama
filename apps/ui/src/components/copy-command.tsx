@@ -15,16 +15,16 @@ export function CopyCommand({ command, label }: { command: string; label: string
     }
   }
   return (
-    <div className="flex items-stretch gap-2 rounded-card border border-line2 bg-panel p-2">
+    <div className="flex items-stretch gap-2">
       <code
         aria-label={label}
-        className="min-w-0 flex-1 self-center overflow-x-auto px-2 py-1.5 font-mono text-[13px] whitespace-nowrap select-all"
+        className="measured scroll-thin min-w-0 flex-1 overflow-x-auto rounded-control bg-sunk px-3 py-2.5 text-[13px] whitespace-nowrap select-all"
       >
         {command}
       </code>
-      <Button variant="primary" onClick={() => void copy()} aria-label={`Copy: ${label}`}>
+      <Button onClick={() => void copy()} aria-label={`Copy: ${label}`} className="h-auto">
         {copied ? (
-          <Check className="size-4" aria-hidden />
+          <Check className="size-4 text-ok" aria-hidden />
         ) : (
           <Copy className="size-4" aria-hidden />
         )}

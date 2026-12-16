@@ -3,9 +3,9 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
-  redirect,
   type RouterHistory,
 } from '@tanstack/react-router';
+import { HomePage } from '@/pages/home';
 import { InboxPage } from '@/pages/inbox';
 import { NewRunPage } from '@/pages/new-run';
 import { NotFound, RouteError } from '@/pages/errors';
@@ -36,9 +36,7 @@ const root = createRootRoute({
 const index = createRoute({
   getParentRoute: () => root,
   path: '/',
-  beforeLoad: () => {
-    throw redirect({ to: '/inbox' });
-  },
+  component: HomePage,
 });
 
 export const inboxRoute = createRoute({
@@ -61,10 +59,12 @@ export const runsRoute = createRoute({
   }),
 });
 
-const newRunRoute = createRoute({
+export const newRunRoute = createRoute({
   getParentRoute: () => root,
   path: '/runs/new',
   component: NewRunPage,
+  // `pack` is the pack a link elsewhere (Home, a pack's page) has already chosen.
+  validateSearch: (s: Record<string, unknown>): { pack?: string } => given('pack', s.pack),
 });
 
 const TABS: readonly RunTab[] = [

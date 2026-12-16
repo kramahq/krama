@@ -1,6 +1,7 @@
 import type { Run } from '@kramahq/contract';
 import { useMe } from '@/api/queries';
-import { isAdmin } from '@/lib/runners';
+import { isAdmin } from '@/lib/roles';
+import { Disclosure } from './ui/primitives';
 
 /**
  * Whether the run's agents were sandboxed. Everyone reads one sentence; administrators can open what each agent got and
@@ -12,10 +13,8 @@ export function RunSandboxInfo({ run }: { run: Run }) {
   if (agents.length === 0) return null;
   const free = agents.filter(([, a]) => !a.enabled).length;
   return (
-    <section aria-label="Sandbox" className="mt-3 max-w-3xl">
-      <h2 className="m-0 mb-1.5 text-[11px] font-normal tracking-wide text-ink3 uppercase">
-        Sandbox
-      </h2>
+    <section aria-label="Sandbox" className="flex flex-col gap-2">
+      <h2 className="label m-0">Sandbox</h2>
       <p className="m-0 text-sm text-ink2">
         {free === 0
           ? 'The agents of this run are sandboxed: they can change files only in the run’s folder.'
@@ -23,27 +22,28 @@ export function RunSandboxInfo({ run }: { run: Run }) {
             ? 'The agents of this run are not sandboxed by Krama.'
             : 'Some agents of this run are sandboxed and some are not.'}
       </p>
-      {isAdmin(me.data) && (
-        <details className="mt-0.5 text-xs text-ink3">
-          <summary className="cursor-pointer">Details per agent</summary>
-          <dl className="m-0 mt-1 space-y-1">
-            {agents.map(([key, a]) => (
-              <div key={key}>
-                <dt>
-                  <span className="font-mono">{key}</span>:{' '}
-                  {a.enabled ? 'sandboxed' : 'not sandboxed'}
-                </dt>
-                <dd className="m-0">{a.reason}</dd>
-              </div>
-            ))}
-          </dl>
-          {run.sandbox && (
-            <p className="m-0 mt-1">
-              The pack’s setting when this run started:{' '}
-              {run.sandbox.setting === 'auto' ? 'automatic' : run.sandbox.setting}.
-            </p>
-          )}
-        </details>
+      {isAdmin(me.data?.roles) && (
+        <Disclosure title="Details per agent">
+          <div className="flex flex-col gap-2 text-[13px] text-ink2">
+            <dl className="m-0 flex flex-col gap-2">
+              {agents.map(([key, a]) => (
+                <div key={key}>
+                  <dt>
+                    <span className="measured">{key}</span>:{' '}
+                    {a.enabled ? 'sandboxed' : 'not sandboxed'}
+                  </dt>
+                  <dd className="m-0 text-ink3">{a.reason}</dd>
+                </div>
+              ))}
+            </dl>
+            {run.sandbox && (
+              <p className="m-0">
+                The pack’s setting when this run started:{' '}
+                {run.sandbox.setting === 'auto' ? 'automatic' : run.sandbox.setting}.
+              </p>
+            )}
+          </div>
+        </Disclosure>
       )}
     </section>
   );

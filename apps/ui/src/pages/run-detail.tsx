@@ -1,28 +1,21 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import type { Phase, Run } from '@kramahq/contract';
 import {
-  AlertOctagon,
-  ArrowLeft,
   CheckCircle2,
-  CloudOff,
+  ChevronRight,
   Circle,
   CircleDot,
-  Hourglass,
-  Leaf,
   Loader2,
   MinusCircle,
-  Moon,
-  OctagonX,
   Pause,
   PauseCircle,
   Play,
   RefreshCw,
   ShieldCheck,
   Square,
-  TriangleAlert,
   XCircle,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { ApiError } from '@kramahq/sdk';
 import {
   useAllowedBackends,
@@ -43,15 +36,21 @@ import { LiveView } from '@/components/live/live-view';
 import { RunStatusBadge } from '@/components/run-bits';
 import { TeamPanel } from '@/components/team-panel';
 import { RichText } from '@/components/text';
+import { ConfirmDialog } from '@/components/ui/overlay';
 import {
+  BackLink,
   Badge,
   Button,
   Card,
+  Disclosure,
   Fact,
   Gauge,
+  Notice,
+  Page,
   RoleChip,
   Segmented,
   Skeleton,
+  Tabs,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
@@ -73,13 +72,13 @@ const VIEWS = [
   { value: 'details', label: 'Details' },
 ] as const;
 
-const TABS: { id: RunTab; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'activity', label: 'Activity' },
-  { id: 'changes', label: 'Changes' },
-  { id: 'artifacts', label: 'Artifacts' },
-  { id: 'workspace', label: 'Workspace' },
-  { id: 'cost', label: 'Cost' },
+const TABS: { value: RunTab; label: string }[] = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'activity', label: 'Activity' },
+  { value: 'changes', label: 'Changes' },
+  { value: 'artifacts', label: 'Artifacts' },
+  { value: 'workspace', label: 'Workspace' },
+  { value: 'cost', label: 'Cost' },
 ];
 
 const PHASE_ICON: Record<Phase['status'], { icon: typeof Circle; cls: string; label: string }> = {
@@ -92,12 +91,18 @@ const PHASE_ICON: Record<Phase['status'], { icon: typeof Circle; cls: string; la
   skipped: { icon: MinusCircle, cls: 'text-ink3', label: 'Skipped' },
 };
 
+/** A value from the API as a person reads it: "needs_changes" becomes "Needs changes". */
+const words = (v: string) => {
+  const t = v.replace(/[_-]+/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
 function PhaseList({ phases, runStatus }: { phases: readonly Phase[]; runStatus: Run['status'] }) {
   // A phase that was working is not working while the whole run is stopped or waiting.
   const stalled = !['running', 'planning'].includes(runStatus);
   return (
     <ol className="m-0 flex list-none flex-col p-0">
-      {phases.map((p, i) => {
+      {phases.map((p) => {
         const working = p.status === 'active' || p.status === 'looping';
         const s =
           working && stalled
@@ -110,56 +115,62 @@ function PhaseList({ phases, runStatus }: { phases: readonly Phase[]; runStatus:
                     : `Stopped here (${RUN_STATUS[runStatus].label.toLowerCase()})`,
               }
             : PHASE_ICON[p.status];
+        const more = p.agentRoles.length > 0 || p.outcome;
         return (
-          <li key={p.id} className="relative flex gap-3 pb-5 last:pb-0">
-            {i < phases.length - 1 && (
-              <span className="absolute top-6 bottom-0 left-[9px] w-px bg-line2" aria-hidden />
-            )}
-            <s.icon
-              className={cn('relative mt-0.5 size-5 shrink-0 bg-raised', s.cls)}
-              aria-label={s.label}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-medium">{p.label}</span>
-                <span className="text-xs text-ink3">{s.label}</span>
-                {p.iteration > 1 && <Badge tone="info">round {p.iteration}</Badge>}
-                <span className="ml-auto font-mono text-xs text-ink3">
-                  {p.status === 'pending' || p.cost === undefined ? '' : formatSpend(p.cost)}
-                </span>
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                {p.agentRoles.map((r) => (
-                  <RoleChip key={r} role={r} />
+          <li
+            key={p.id}
+            className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-line py-3 first:border-0 first:pt-0 last:pb-0"
+          >
+            <s.icon className={cn('mt-0.5 size-5', s.cls)} aria-label={s.label} />
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-medium">{p.label}</span>
+              <span className="text-[13px] text-ink3">{s.label}</span>
+              {p.iteration > 1 && <Badge tone="info">round {p.iteration}</Badge>}
+            </div>
+            <span className="measured pt-0.5 text-[13px] text-ink3">
+              {p.status === 'pending' || p.cost === undefined ? '' : formatSpend(p.cost)}
+            </span>
+            {more && (
+              <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-2">
+                {p.agentRoles.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {p.agentRoles.map((r) => (
+                      <RoleChip key={r} role={r} />
+                    ))}
+                  </div>
+                )}
+                {p.outcome && (
+                  <div className="text-sm text-ink2">
+                    <span className="font-medium text-ink">{words(p.outcome.status)}</span>:{' '}
+                    {p.outcome.reason}
+                    {p.outcome.feedback && (
+                      <div className="prose-lite mt-1 text-[13px] text-ink2">
+                        Feedback: {p.outcome.feedback}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {p.outcome?.findings?.map((f, fi) => (
+                  <div key={fi} className="flex items-start gap-2 text-sm">
+                    <Badge
+                      tone={
+                        f.severity === 'blocker'
+                          ? 'bad'
+                          : f.severity === 'major'
+                            ? 'warn'
+                            : 'neutral'
+                      }
+                    >
+                      {f.severity === 'info' ? 'Note' : words(f.severity)}
+                    </Badge>
+                    <div className="min-w-0">
+                      <div className="font-medium">{f.title}</div>
+                      {f.detail && <div className="text-[13px] text-ink2">{f.detail}</div>}
+                    </div>
+                  </div>
                 ))}
               </div>
-              {p.outcome && (
-                <div className="mt-1.5 text-sm text-ink2">
-                  <span className="font-medium text-ink">{p.outcome.status}</span> ·{' '}
-                  {p.outcome.reason}
-                  {p.outcome.feedback && (
-                    <div className="prose-lite mt-1 text-xs text-ink3">
-                      Feedback: {p.outcome.feedback}
-                    </div>
-                  )}
-                </div>
-              )}
-              {p.outcome?.findings?.map((f, fi) => (
-                <div key={fi} className="mt-1.5 flex items-start gap-2 text-sm">
-                  <Badge
-                    tone={
-                      f.severity === 'blocker' ? 'bad' : f.severity === 'major' ? 'warn' : 'neutral'
-                    }
-                  >
-                    {f.severity}
-                  </Badge>
-                  <span>
-                    {f.title}
-                    {f.detail && <span className="text-ink2"> — {f.detail}</span>}
-                  </span>
-                </div>
-              ))}
-            </div>
+            )}
           </li>
         );
       })}
@@ -173,39 +184,51 @@ function Guardrails({ run }: { run: Run }) {
   const backends = (allowed.data?.items ?? [])
     .filter((b) => b.allowed)
     .map((b) => b.wrapper.replace(/^a2a-/, ''));
-  const chip = (icon: ReactNode, text: string, key: string) => (
-    <span
-      key={key}
-      className="inline-flex items-center gap-1.5 rounded-full border border-line2 bg-panel px-2.5 py-1 text-xs text-ink2"
-    >
-      {icon}
-      {text}
-    </span>
-  );
-  const ic = <ShieldCheck className="size-3.5 text-ink3" aria-hidden />;
+  const icon = <ShieldCheck className="size-3.5" aria-hidden />;
+  const review =
+    run.mode === 'review' &&
+    'A review-mode run of a pack without its own reviews completes only after a final human approval.';
+  const native =
+    run.orchestrator.delegation === 'native' &&
+    'Native calls may already be in progress when reported spend reaches the cap.';
   return (
-    <div className="flex flex-wrap items-center gap-1.5" aria-label="Run controls and policy">
-      <span className="mr-1 text-[11px] tracking-wide text-ink3 uppercase">Run controls</span>
-      {chip(
-        ic,
-        `Budget cap $${run.budget.max.amount} · ${run.budget.onExceed === 'pause' ? 'pauses' : 'stops'} on reported spend`,
-        'cap',
-      )}
-      {chip(
-        ic,
-        run.mode === 'review'
-          ? 'Review: required reviews and approvals'
-          : 'Autopilot: required decisions still pause',
-        'mode',
-      )}
-      {backends.length > 0 && chip(ic, `Backend policy: ${backends.join(', ')}`, 'be')}
-      <p className="m-0 basis-full text-xs text-ink3">
-        {run.mode === 'review' &&
-          'A review-mode run of a pack without its own reviews completes only after a final human approval. '}
-        {run.orchestrator.delegation === 'native' &&
-          'Native calls may already be in progress when reported spend reaches the cap.'}
-      </p>
-    </div>
+    <section className="flex flex-col gap-2" aria-label="Run controls and policy">
+      <h2 className="label m-0">Run controls</h2>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge>
+          {icon}
+          {`Budget cap $${run.budget.max.amount}, ${run.budget.onExceed === 'pause' ? 'pauses' : 'stops'} on reported spend`}
+        </Badge>
+        <Badge>
+          {icon}
+          {run.mode === 'review'
+            ? 'Review: required reviews and approvals'
+            : 'Autopilot: required decisions still pause'}
+        </Badge>
+        {backends.length > 0 && (
+          <Badge>
+            {icon}
+            {`Backend policy: ${backends.join(', ')}`}
+          </Badge>
+        )}
+      </div>
+      {review && <p className="m-0 text-[13px] text-ink2">{review}</p>}
+      {native && <p className="m-0 text-[13px] text-ink2">{native}</p>}
+    </section>
+  );
+}
+
+/** Label and value rows for an administrator: every field, in a quiet grid. */
+function DetailRows({ rows }: { rows: readonly (readonly [string, string])[] }) {
+  return (
+    <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-[13px]">
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-ink3">{label}</dt>
+          <dd className="m-0 break-words text-ink2">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -214,19 +237,10 @@ function RunnerDetails({ run }: { run: Run }) {
   const rows = runnerDetails(run);
   if (rows.length === 0) return null;
   return (
-    <section aria-label="Runner details" className="mt-3 max-w-3xl">
-      <h2 className="m-0 mb-1.5 text-[11px] font-normal tracking-wide text-ink3 uppercase">
-        Runner
-      </h2>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        {rows.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-ink3">{label}</dt>
-            <dd className="m-0 break-words text-ink2">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="mt-2">
+    <section aria-label="Runner details" className="flex flex-col gap-2">
+      <h2 className="label m-0">Runner</h2>
+      <DetailRows rows={rows} />
+      <div>
         <MachineLink runner={run.runner!} />
       </div>
     </section>
@@ -238,18 +252,9 @@ function HibernationDetails({ run }: { run: Run }) {
   const rows = hibernationDetails(run);
   if (rows.length === 0) return null;
   return (
-    <section aria-label="Hibernation details" className="mt-3 max-w-3xl">
-      <h2 className="m-0 mb-1.5 text-[11px] font-normal tracking-wide text-ink3 uppercase">
-        Paused to save resources
-      </h2>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        {rows.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-ink3">{label}</dt>
-            <dd className="m-0 break-words text-ink2">{value}</dd>
-          </div>
-        ))}
-      </dl>
+    <section aria-label="Hibernation details" className="flex flex-col gap-2">
+      <h2 className="label m-0">Paused to save resources</h2>
+      <DetailRows rows={rows} />
     </section>
   );
 }
@@ -261,46 +266,10 @@ function MachineLink({ runner }: { runner: NonNullable<Run['runner']> }) {
     <Link
       to="/runners"
       search={{ runner: runner.id }}
-      className="text-sm text-ink2 underline hover:text-ink"
+      className="text-[13px] whitespace-nowrap text-ink2 underline decoration-line2 underline-offset-4 transition-colors duration-150 hover:text-ink"
     >
       See this machine
     </Link>
-  );
-}
-
-function Banner({
-  tone,
-  icon,
-  title,
-  children,
-  action,
-}: {
-  tone: 'warn' | 'bad' | 'info';
-  icon: ReactNode;
-  title: string;
-  children?: ReactNode;
-  action?: ReactNode;
-}) {
-  const cls = {
-    warn: 'border-warn/35 bg-warn/10',
-    bad: 'border-bad/35 bg-bad/8',
-    info: 'border-info/30 bg-info/8',
-  }[tone];
-  return (
-    <div
-      role="status"
-      className={cn(
-        'mx-4 mb-4 flex flex-wrap items-start gap-3 rounded-card border p-3.5 md:mx-7',
-        cls,
-      )}
-    >
-      <span className="mt-0.5 shrink-0">{icon}</span>
-      <div className="min-w-0 flex-1">
-        <div className="font-medium">{title}</div>
-        {children && <div className="mt-0.5 text-sm text-ink2">{children}</div>}
-      </div>
-      {action}
-    </div>
   );
 }
 
@@ -318,52 +287,54 @@ function Actions({ run }: { run: Run }) {
   const live = RUN_STATUS[run.status].active;
   // A run paused because its runner stayed away can be resumed once the runner is back, not before.
   const runnerAway = run.runner?.pause !== undefined && run.runner.state === 'disconnected';
+  if (!canPause && !canResume && !live) return null;
   return (
-    <div className="flex items-center gap-2">
-      {canPause && (
-        <Button
-          busy={pause.isPending}
-          onClick={() => pause.mutate(run.id, { onError: fail('pause') })}
-        >
-          <Pause className="size-4" aria-hidden /> Pause
-        </Button>
-      )}
-      {canResume && (
-        <Button
-          variant="primary"
-          busy={resume.isPending}
-          disabled={runnerAway}
-          title={runnerAway ? 'You can resume once the runner is back online' : undefined}
-          onClick={() => resume.mutate(run.id, { onError: fail('resume') })}
-        >
-          <Play className="size-4" aria-hidden /> Resume
-        </Button>
-      )}
-      {live &&
-        (confirmStop ? (
-          <>
-            <span className="text-sm text-ink2">Stop for good?</span>
-            <Button
-              variant="danger"
-              busy={stop.isPending}
-              onClick={() =>
-                stop.mutate(run.id, {
-                  onError: fail('stop'),
-                  onSettled: () => setConfirmStop(false),
-                })
-              }
-            >
-              Stop run
-            </Button>
-            <Button variant="ghost" onClick={() => setConfirmStop(false)}>
-              Keep going
-            </Button>
-          </>
-        ) : (
+    <div className="flex flex-col gap-2 lg:items-end">
+      <div className="flex flex-wrap items-center gap-2">
+        {canPause && (
+          <Button
+            busy={pause.isPending}
+            onClick={() => pause.mutate(run.id, { onError: fail('pause') })}
+          >
+            <Pause className="size-4" aria-hidden /> Pause
+          </Button>
+        )}
+        {canResume && (
+          <Button
+            variant="primary"
+            busy={resume.isPending}
+            disabled={runnerAway}
+            title={runnerAway ? 'You can resume once the runner is back online' : undefined}
+            onClick={() => resume.mutate(run.id, { onError: fail('resume') })}
+          >
+            <Play className="size-4" aria-hidden /> Resume
+          </Button>
+        )}
+        {live && (
           <Button variant="ghost" onClick={() => setConfirmStop(true)}>
             <Square className="size-3.5" aria-hidden /> Stop
           </Button>
-        ))}
+        )}
+      </div>
+      {canResume && runnerAway && (
+        <p className="m-0 text-[13px] text-ink2">You can resume once the runner is back online</p>
+      )}
+      <ConfirmDialog
+        open={confirmStop}
+        title="Stop this run?"
+        confirmLabel="Stop run"
+        cancelLabel="Keep going"
+        busy={stop.isPending}
+        onCancel={() => setConfirmStop(false)}
+        onConfirm={() =>
+          stop.mutate(run.id, {
+            onError: fail('stop'),
+            onSettled: () => setConfirmStop(false),
+          })
+        }
+      >
+        The agents stop where they are and the run cannot be resumed. Files already saved stay.
+      </ConfirmDialog>
     </div>
   );
 }
@@ -373,25 +344,25 @@ function Overview({ run }: { run: Run }) {
   const pending = useRunDecisions(run.id);
   const ds = pending.data?.items ?? [];
   return (
-    <div className="grid gap-5 px-4 pb-8 md:px-7 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-      <div className="flex min-w-0 flex-col gap-5">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
+      <div className="flex min-w-0 flex-col gap-6">
         {ds.length > 0 && (
-          <Card className="border-warn/40 bg-warn/8 p-4">
-            <div className="mb-2 flex items-center gap-2 font-medium">
-              <CircleDot className="size-4 text-warn" aria-hidden />{' '}
+          <Card className="flex flex-col gap-2 border-accent/60 bg-accent/10 p-4">
+            <div className="font-medium">
               {ds.length === 1
                 ? 'This run is waiting for you'
                 : `${ds.length} questions are waiting for you`}
             </div>
-            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            <ul className="m-0 flex list-none flex-col p-0">
               {ds.map((d) => (
                 <li key={d.id}>
                   <Link
                     to="/inbox"
                     search={{ id: d.id }}
-                    className="text-sm font-medium text-ink underline decoration-line2 underline-offset-2"
+                    className="-mx-2 flex items-center justify-between gap-3 rounded-control px-2 py-2 text-sm font-medium text-ink no-underline transition-colors duration-150 hover:bg-accent/15"
                   >
                     {d.title}
+                    <ChevronRight className="size-4 shrink-0 text-ink2" aria-hidden />
                   </Link>
                 </li>
               ))}
@@ -400,42 +371,134 @@ function Overview({ run }: { run: Run }) {
         )}
         <RunDeliverables runId={run.id} />
         {run.summary && (
-          <Card className="p-4">
-            <div className="mb-1 text-[11px] tracking-wide text-ink3 uppercase">
-              What the orchestrator says
-            </div>
+          <Card className="flex flex-col gap-2 p-4">
+            <div className="label">What the orchestrator says</div>
             <RichText text={run.summary} className="text-[15px] leading-relaxed" />
           </Card>
         )}
         <Card className="p-4">
-          <div className="mb-3 text-[11px] tracking-wide text-ink3 uppercase">Phases</div>
+          <div className="label mb-1">Phases</div>
           {run.phases?.length ? (
             <>
               <PhaseList phases={run.phases} runStatus={run.status} />
               {!pack.data?.methodology &&
                 run.phases.length === 1 &&
                 run.phases[0]!.id === 'run' && (
-                  <p className="m-0 mt-3 text-xs text-ink3">
+                  <p className="m-0 mt-3 text-[13px] text-ink3">
                     No plan has been declared, so the whole run is one phase. If the orchestrator
                     plans, its phases replace this one.
                   </p>
                 )}
             </>
           ) : (
-            <div className="text-sm text-ink3">
+            <p className="m-0 pt-2 text-sm text-ink3">
               The orchestrator has not planned any phases yet. They appear here as it declares them.
-            </div>
+            </p>
           )}
         </Card>
       </div>
-      <div className="flex min-w-0 flex-col gap-5">
-        <TeamPanel pack={pack.data} run={run} />
-        <Card className="p-4">
-          <div className="mb-2 text-[11px] tracking-wide text-ink3 uppercase">Request</div>
+      <div className="flex min-w-0 flex-col gap-6">
+        <Card className="flex flex-col gap-2 p-4">
+          <div className="label">Request</div>
           <RichText text={run.input.text ?? 'No request text.'} className="text-sm" />
         </Card>
         <AttachedFiles ids={run.input.attachments} />
+        <TeamPanel pack={pack.data} run={run} />
       </div>
+    </div>
+  );
+}
+
+/** The messages that sit between the header and the run: why it waits, what went wrong, what to do. */
+function Banners({ run: r }: { run: Run }) {
+  const resume = useRunAction('resume');
+  const toast = useToast();
+  const notice = runnerNotice(r);
+  const byItself = unattendedNote(r);
+  const asleep = hibernationNotice(r);
+  const shown =
+    r.status === 'queued' ||
+    (byItself && !notice) ||
+    notice ||
+    asleep ||
+    r.status === 'interrupted' ||
+    (r.status === 'waiting' && r.wake) ||
+    r.status === 'blocked' ||
+    r.status === 'failed';
+  if (!shown) return null;
+  return (
+    <div className="flex flex-col gap-2 pb-6">
+      {r.status === 'queued' && (
+        <Notice tone="info" title="This run is waiting for a free slot">
+          {sentence(
+            r.statusReason ??
+              'Your organisation is at its limit of active runs; this one starts when one finishes',
+          )}{' '}
+          You do not need to do anything.
+        </Notice>
+      )}
+      {byItself && !notice && (
+        <Notice tone="info" title={byItself.title}>
+          {byItself.detail}
+        </Notice>
+      )}
+      {notice && (
+        <Notice
+          tone={notice.tone === 'warn' ? 'warn' : 'info'}
+          title={notice.title}
+          action={r.runner && <MachineLink runner={r.runner} />}
+        >
+          {notice.detail}
+        </Notice>
+      )}
+      {asleep && (
+        <Notice tone="info" title={asleep.title}>
+          {asleep.detail}
+        </Notice>
+      )}
+      {r.status === 'interrupted' && (
+        <Notice
+          tone="warn"
+          title="This run was interrupted"
+          action={
+            <Button
+              variant="primary"
+              size="sm"
+              busy={resume.isPending}
+              onClick={() =>
+                resume.mutate(r.id, { onError: (e) => toast.error('Could not resume', e.message) })
+              }
+            >
+              <Play className="size-3.5" aria-hidden /> Resume
+            </Button>
+          }
+        >
+          {sentence(r.statusReason ?? 'It stopped before it finished')} Nothing already done is
+          repeated.
+        </Notice>
+      )}
+      {r.status === 'waiting' && r.wake && (
+        <Notice tone="info" title={`This run is sleeping and wakes ${relativeTime(r.wake.at)}`}>
+          {new Date(r.wake.at).toLocaleString('en-GB', {
+            day: 'numeric',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+          {r.wake.note ? `, ${sentence(r.wake.note)}` : ''}
+        </Notice>
+      )}
+      {r.status === 'blocked' && (
+        <Notice tone="warn" title="This run is blocked">
+          {sentence(r.statusReason ?? 'It cannot continue')} Fix the cause, then resume.
+        </Notice>
+      )}
+      {r.status === 'failed' && (
+        // Not tone="bad": that is an alert, and this is a state the page reports, not a failure of the page.
+        <Notice tone="warn" title="This run failed" className="border-bad/35 bg-bad/8">
+          {sentence(r.statusReason ?? 'No reason was recorded')}
+        </Notice>
+      )}
     </div>
   );
 }
@@ -447,61 +510,74 @@ export function RunDetailPage() {
   const run = useRun(runId);
   const pack = usePack(run.data?.pack.id);
   const projects = useProjects();
-  const resume = useRunAction('resume');
-  const toast = useToast();
   const tab = tabParam ?? 'overview';
   const [chosen, chooseView] = useRunView();
   // A link to a tab (Artifacts from the Inbox) is a link to the detail, whatever view was chosen last.
   const view: RunView = tabParam ? 'details' : chosen;
+  const back = (
+    <BackLink>
+      <Link to="/runs">Runs</Link>
+    </BackLink>
+  );
 
   if (run.isLoading)
     return (
-      <div className="flex flex-col gap-4 p-7">
-        <Skeleton className="h-8 w-80" />
-        <Skeleton className="h-5 w-[28rem]" />
-        <Skeleton className="h-40" />
-      </div>
+      <Page width="full">
+        <div className="flex flex-col gap-3 pt-6 pb-5 md:pt-8" aria-busy="true">
+          {back}
+          <Skeleton className="h-8 w-full max-w-md" />
+          <Skeleton className="h-5 w-40" />
+          <div className="mt-2 grid grid-cols-2 gap-3 sm:flex sm:gap-8">
+            {[0, 1, 2, 3].map((n) => (
+              <Skeleton key={n} className="h-9 sm:w-28" />
+            ))}
+          </div>
+        </div>
+        <Skeleton className="h-[22rem] rounded-card" />
+      </Page>
     );
-  if (run.isError) return <LoadError error={run.error} retry={() => void run.refetch()} />;
+  if (run.isError)
+    return (
+      <Page width="full">
+        <div className="pt-6 md:pt-8">{back}</div>
+        <LoadError error={run.error} retry={() => void run.refetch()} />
+      </Page>
+    );
   const r = run.data!;
   const project = projects.data?.items.find((p) => p.id === r.projectId);
   const pct = percentUsed(r.budget.max, r.budget.spent);
   const overCap = pct !== undefined && pct > 100;
-  const notice = runnerNotice(r);
-  const byItself = unattendedNote(r);
-  const asleep = hibernationNotice(r);
+  const tabLabel = TABS.find((t) => t.value === tab)?.label ?? 'Overview';
 
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="px-4 pt-5 md:px-7">
-        <Link
-          to="/runs"
-          className="inline-flex items-center gap-1.5 text-sm text-ink2 no-underline hover:text-ink"
-        >
-          <ArrowLeft className="size-4" aria-hidden /> Runs
-        </Link>
-      </div>
-      <div className="flex flex-wrap items-start gap-x-6 gap-y-3 px-4 pt-2 pb-3 md:px-7">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0 font-serif text-[30px] leading-tight font-normal">{r.title}</h1>
-            <RunStatusBadge status={r.status} run={r} />
-            <Badge>{r.mode === 'review' ? 'Review mode' : 'Autopilot'}</Badge>
+    <Page width="full">
+      <div className="flex flex-col gap-3 pt-6 pb-6 md:pt-8">
+        {back}
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between lg:gap-10">
+          <div className="flex min-w-0 flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <h1 className="m-0 text-2xl leading-8 font-medium tracking-[-0.01em]">{r.title}</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <RunStatusBadge status={r.status} run={r} />
+                <Badge>{r.mode === 'review' ? 'Review mode' : 'Autopilot'}</Badge>
+              </div>
+            </div>
+            {/* On a phone the four facts are one line of values; their names stay for a screen reader. */}
+            <dl className="m-0 flex flex-wrap gap-x-4 gap-y-1 max-sm:text-ink2 sm:gap-x-8 sm:gap-y-3 max-sm:[&_dt]:sr-only">
+              <Fact label="Pack">
+                {pack.data && <>{pack.data.name} </>}
+                <span className="measured text-[13px] text-ink2">{r.pack.version}</span>
+              </Fact>
+              <Fact label="Project">{project?.name ?? 'No project'}</Fact>
+              <Fact label="Started by">{r.createdBy.name ?? r.createdBy.id}</Fact>
+              <Fact label="Updated">{relativeTime(r.updatedAt)}</Fact>
+            </dl>
           </div>
-          <dl className="m-0 mt-3 grid max-w-3xl grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-4">
-            <Fact label="Pack">
-              {pack.data ? `${pack.data.name} ${r.pack.version}` : r.pack.version}
-            </Fact>
-            <Fact label="Project">{project?.name ?? '—'}</Fact>
-            <Fact label="Started by">{r.createdBy.name ?? r.createdBy.id}</Fact>
-            <Fact label="Updated">{relativeTime(r.updatedAt)}</Fact>
-          </dl>
-        </div>
-        <div className="flex w-full flex-col gap-3 sm:w-72">
-          <div className="flex justify-end">
+          <div className="flex flex-col gap-4 lg:w-72 lg:shrink-0 lg:items-end">
             <Segmented
               label="View"
               value={view}
+              className="w-full md:w-fit [&>button]:flex-1 [&>button]:justify-center md:[&>button]:flex-none"
               onChange={(v) => {
                 chooseView(v);
                 if (v === 'live' && tabParam)
@@ -509,177 +585,56 @@ export function RunDetailPage() {
               }}
               options={VIEWS}
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-baseline justify-between text-sm">
-              <span className="font-mono">{formatSpend(r.budget.spent)}</span>
-              <span className={cn('text-xs', overCap ? 'font-medium text-bad' : 'text-ink3')}>
-                of ${r.budget.max.amount} cap{pct !== undefined && ` · ${pct}%`}
-                {overCap && ' · over cap'}
-              </span>
+            <div className="flex w-full flex-col gap-1.5 md:max-w-sm lg:w-56">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="measured font-medium">{formatSpend(r.budget.spent)}</span>
+                <span className={cn('text-[13px]', overCap ? 'font-medium text-bad' : 'text-ink3')}>
+                  of ${r.budget.max.amount} cap{pct !== undefined && ` · ${pct}%`}
+                  {overCap && ' · over cap'}
+                </span>
+              </div>
+              <Gauge percent={pct} label="Budget used" />
             </div>
-            <Gauge percent={pct} label="Budget used" />
+            <Actions run={r} />
           </div>
-          <Actions run={r} />
         </div>
       </div>
 
-      {view === 'details' && (
-        <div className="px-4 pb-4 md:px-7">
-          <Guardrails run={r} />
-          <RunPlacement run={r} />
-          <RunSandboxInfo run={r} />
-          <RunnerDetails run={r} />
-          <HibernationDetails run={r} />
-        </div>
-      )}
-
-      {r.status === 'queued' && (
-        <Banner
-          tone="info"
-          icon={<Hourglass className="size-5 text-info" aria-hidden />}
-          title="This run is waiting for a free slot"
-        >
-          {sentence(
-            r.statusReason ??
-              'Your organisation is at its limit of active runs; this one starts when one finishes',
-          )}{' '}
-          You do not need to do anything.
-        </Banner>
-      )}
-      {byItself && !notice && (
-        <Banner
-          tone="info"
-          icon={<CloudOff className="size-5 text-info" aria-hidden />}
-          title={byItself.title}
-        >
-          {byItself.detail}
-        </Banner>
-      )}
-      {notice && (
-        <Banner
-          tone={notice.tone === 'warn' ? 'warn' : 'info'}
-          icon={
-            notice.tone === 'warn' ? (
-              <PauseCircle className="size-5 text-warn" aria-hidden />
-            ) : (
-              <CloudOff className="size-5 text-info" aria-hidden />
-            )
-          }
-          title={notice.title}
-          action={r.runner && <MachineLink runner={r.runner} />}
-        >
-          {notice.detail}
-        </Banner>
-      )}
-      {asleep && (
-        <Banner
-          tone="info"
-          icon={
-            asleep.busy ? (
-              <Loader2 className="size-5 animate-spin text-info" aria-hidden />
-            ) : (
-              <Leaf className="size-5 text-info" aria-hidden />
-            )
-          }
-          title={asleep.title}
-        >
-          {asleep.detail}
-        </Banner>
-      )}
-      {r.status === 'interrupted' && (
-        <Banner
-          tone="warn"
-          icon={<TriangleAlert className="size-5 text-warn" aria-hidden />}
-          title="This run was interrupted"
-          action={
-            <Button
-              variant="primary"
-              busy={resume.isPending}
-              onClick={() =>
-                resume.mutate(r.id, { onError: (e) => toast.error('Could not resume', e.message) })
-              }
-            >
-              <Play className="size-4" aria-hidden /> Resume
-            </Button>
-          }
-        >
-          {sentence(r.statusReason ?? 'It stopped before it finished')} Nothing already done is
-          repeated.
-        </Banner>
-      )}
-      {r.status === 'waiting' && r.wake && (
-        <Banner
-          tone="info"
-          icon={<Moon className="size-5 text-info" aria-hidden />}
-          title={`This run is sleeping and wakes ${relativeTime(r.wake.at)}`}
-        >
-          {new Date(r.wake.at).toLocaleString('en-GB', {
-            day: 'numeric',
-            month: 'short',
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
-          {r.wake.note ? ` · ${sentence(r.wake.note)}` : ''}
-        </Banner>
-      )}
-      {r.status === 'blocked' && (
-        <Banner
-          tone="bad"
-          icon={<OctagonX className="size-5 text-bad" aria-hidden />}
-          title="This run is blocked"
-        >
-          {sentence(r.statusReason ?? 'It cannot continue')} Fix the cause, then resume.
-        </Banner>
-      )}
-      {r.status === 'failed' && (
-        <Banner
-          tone="bad"
-          icon={<AlertOctagon className="size-5 text-bad" aria-hidden />}
-          title="This run failed"
-        >
-          {sentence(r.statusReason ?? 'No reason was recorded')}
-        </Banner>
-      )}
+      <Banners run={r} />
 
       {view === 'live' ? (
-        <div className="flex-1 pt-3">
-          <LiveView run={r} onShowDetails={() => chooseView('details')} />
-        </div>
+        <LiveView run={r} onShowDetails={() => chooseView('details')} />
       ) : (
         <>
-          <div
-            role="tablist"
-            aria-label="Run"
-            className="flex gap-1 overflow-x-auto border-b border-line px-4 md:px-7"
-          >
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                id={`tab-${t.id}`}
-                aria-selected={tab === t.id}
-                aria-controls="tabpanel"
-                onClick={() =>
-                  void navigate({
-                    search: { tab: t.id === 'overview' ? undefined : t.id },
-                    replace: true,
-                  })
-                }
-                className={cn(
-                  '-mb-px border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors',
-                  tab === t.id
-                    ? 'border-ink text-ink'
-                    : 'border-transparent text-ink2 hover:text-ink',
-                )}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <Card className="mb-6 px-4 py-1">
+            <Disclosure
+              title="Controls and placement"
+              summary="Budget, review rules and where the agents run"
+            >
+              <div className="flex flex-col gap-5 pb-4">
+                <Guardrails run={r} />
+                <RunPlacement run={r} />
+                <RunSandboxInfo run={r} />
+                <RunnerDetails run={r} />
+                <HibernationDetails run={r} />
+              </div>
+            </Disclosure>
+          </Card>
 
-          <div id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="flex-1 pt-5">
+          <Tabs
+            label="Run"
+            value={tab}
+            options={TABS}
+            className="-mx-4 px-4 md:mx-0 md:px-0"
+            onChange={(t) =>
+              void navigate({
+                search: { tab: t === 'overview' ? undefined : t },
+                replace: true,
+              })
+            }
+          />
+
+          <div role="tabpanel" aria-label={tabLabel} className="pt-6">
             {tab === 'overview' && <Overview run={r} />}
             {tab === 'activity' && <ActivityFeed runId={r.id} />}
             {tab === 'changes' && <RunChanges runId={r.id} />}
@@ -689,6 +644,6 @@ export function RunDetailPage() {
           </div>
         </>
       )}
-    </div>
+    </Page>
   );
 }
