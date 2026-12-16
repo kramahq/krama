@@ -1,4 +1,4 @@
-import type { Agent, BackendAuth } from '@kramahq/contract';
+import type { Agent, BackendAuth, RunConsent } from '@kramahq/contract';
 import {
   assertCredentialPlacement,
   type AgentFilter,
@@ -9,6 +9,7 @@ import {
 import { ControlRequestError } from '@kramahq/runner-link';
 import {
   SPAWN_INPUTS_FEATURE,
+  type ConsentRequest,
   type RunnerAgent as ProtocolAgent,
   type SpawnInput,
 } from '@kramahq/runner-protocol';
@@ -82,9 +83,34 @@ export interface RemoteAgentRuntimeOptions {
   events?: (event: RemoteAgentEvent) => unknown;
   /** How long a spawn may take on the runner. Default 120 s. */
   spawnTimeoutMs?: number;
+  /**
+   * Whether the run was started by nobody at the machine (a schedule, a webhook). The runner then starts its agents
+   * only for digests approved beforehand, and never waits for a person. Default: attended.
+   */
+  unattended?: (runId: string) => boolean;
+  /**
+   * A runner holds a spawn until a person approves its bundle on the machine. Told when it starts waiting, and how it
+   * ended, so a run can say "Waiting for your approval on <machine>: run `krama runner approve 7KQ-2PD`".
+   */
+  onConsent?: (e: ConsentWait) => unknown;
+  /** How long a spawn waits for that approval before it fails with the same words. Default 10 minutes; 0: does not wait. */
+  consentWaitMs?: number;
   /** How long other control requests may take. Default 30 s. */
   requestTimeoutMs?: number;
   onError?: (e: unknown, where: string) => void;
+}
+
+/** A spawn held for approval on the runner's machine, as a run shows it. */
+export interface ConsentWait {
+  state: 'waiting' | 'approved' | 'declined' | 'timed_out';
+  runId: string;
+  runnerId: string;
+  agentInstanceId: string;
+  digest: string;
+  /** What the runner says is waiting: its code, the bundle's name and source, and what it asks for. */
+  consent: ConsentRequest;
+  /** The plain sentence for the person who owns the run. */
+  message: string;
 }
 
 /** A runner refused or failed a control request. */
@@ -228,6 +254,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       ...(inputs?.length ? { inputs } : {}),
       agentOfHost: (host) => hub.agentOfHost(host)?.agentInstanceId,
       ...(this.o.overlayAllow?.() ? { overlayAllow: this.o.overlayAllow()! } : {}),
+      ...(this.o.unattended?.(runId) ? { unattended: true } : {}),
     });
     const digest = hub.putBundle(mapped.bundle, runnerId);
     const prior = hub.binding(id);
@@ -244,12 +271,19 @@ export class RemoteAgentRuntime implements AgentRuntime {
     });
     let result;
     try {
-      result = await hub.request(
-        runnerId,
-        'agent.spawn',
-        { ...mapped.params, bundle: { ...mapped.params.bundle, digest } },
-        { deadlineMs: this.o.spawnTimeoutMs ?? 120_000 },
-      );
+      const params = { ...mapped.params, bundle: { ...mapped.params.bundle, digest } };
+      const send = () =>
+        hub.request(runnerId, 'agent.spawn', params, {
+          deadlineMs: this.o.spawnTimeoutMs ?? 120_000,
+        });
+      try {
+        result = await send();
+      } catch (e) {
+        // The machine holds the spawn until its owner approves the bundle there. Wait for the answer, then ask again.
+        if (!(e instanceof ControlRequestError) || e.error.code !== 'consent_required') throw e;
+        await this.awaitConsent(e, { runId, runnerId, agentInstanceId: id });
+        result = await send();
+      }
     } catch (e) {
       if (prior) hub.bind(prior);
       else hub.unbind(id);
@@ -494,9 +528,88 @@ export class RemoteAgentRuntime implements AgentRuntime {
     return { deadlineMs: this.o.requestTimeoutMs ?? 30_000 };
   }
 
+  /**
+   * A runner answered `consent_required`: its owner has to approve the bundle on the machine. Tells `onConsent`, then
+   * waits for the runner's `consent.updated` for this digest. Returns when it was approved; otherwise throws with the
+   * words the person should read (the same ones a run shows). An unattended run never waits.
+   */
+  private async awaitConsent(
+    e: ControlRequestError,
+    at: { runId: string; runnerId: string; agentInstanceId: string },
+  ): Promise<void> {
+    const digest = e.error.digest;
+    const consent = e.error.consent;
+    const wait = this.o.consentWaitMs ?? 10 * 60_000;
+    const tell = (state: ConsentWait['state'], message: string) => {
+      if (consent && digest)
+        void Promise.resolve(this.o.onConsent?.({ state, ...at, digest, consent, message })).catch(
+          (x: unknown) => this.o.onError?.(x, 'consent'),
+        );
+    };
+    const message = e.error.message;
+    if (!digest || wait <= 0 || consent?.unattended) {
+      tell('timed_out', message);
+      throw new RemoteAgentError('consent_required', message);
+    }
+    let release!: (state: 'approved' | 'denied' | 'timeout') => void;
+    const answer = new Promise<'approved' | 'denied' | 'timeout'>((r) => (release = r));
+    const off = this.o.hub.on('consent.updated', (u) => {
+      if (u.runnerId === at.runnerId && u.digest === digest) release(u.state);
+    });
+    const timer = setTimeout(() => release('timeout'), wait);
+    timer.unref();
+    tell('waiting', message);
+    try {
+      const r = await answer;
+      if (r === 'approved') return tell('approved', message);
+      if (r === 'denied') {
+        const m = `You declined ${consent?.name ?? 'this agent'} on ${consent?.machine ?? 'your machine'}, so it was not started.`;
+        tell('declined', m);
+        throw new RemoteAgentError('policy_denied', m);
+      }
+      tell('timed_out', message);
+      throw new RemoteAgentError('consent_required', message);
+    } finally {
+      clearTimeout(timer);
+      off();
+    }
+  }
+
   private failure(e: unknown, doing: string): Error {
     if (e instanceof ControlRequestError)
       return new RemoteAgentError(e.error.code, `${doing}: ${e.error.message}`);
     return e instanceof Error ? e : new Error(`${doing}: ${String(e)}`);
   }
+}
+
+/**
+ * What a run records for a spawn held for approval (`RunService.noteConsent`): the record while it waits, `undefined`
+ * once it was answered or the wait ended. Wire it as `onConsent: (e) => runs.noteConsent(...runConsentOf(e, now))`.
+ */
+export function runConsentOf(
+  e: ConsentWait,
+  since: string = new Date().toISOString(),
+): [runId: string, consent: RunConsent | undefined] {
+  if (e.state !== 'waiting') return [e.runId, undefined];
+  const c = e.consent;
+  return [
+    e.runId,
+    {
+      runnerId: e.runnerId,
+      ...(c.machine ? { machine: c.machine } : {}),
+      code: c.code,
+      name: c.name,
+      kind: c.kind,
+      digest: e.digest,
+      ...(c.source ? { source: c.source } : {}),
+      asks: {
+        backend: c.asks.backend,
+        ...(c.asks.model ? { model: c.asks.model } : {}),
+        mcpServers: c.asks.mcpServers,
+        tools: c.asks.tools,
+        secrets: c.asks.secrets,
+      },
+      since,
+    },
+  ];
 }
