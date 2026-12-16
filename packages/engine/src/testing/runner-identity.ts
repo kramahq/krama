@@ -1,6 +1,7 @@
 import type { OrgId } from '@kramahq/contract';
 import { requireOrgId } from '../domain/organization.js';
 import {
+  DEFAULT_ROLLOUT_CONFIG,
   DEFAULT_RUNNER_SETTINGS,
   type EnrolmentToken,
   type OAuthArtifact,
@@ -8,6 +9,8 @@ import {
   type OrgRunnerStore,
   type RunnerKey,
   type RunnerRecord,
+  type RolloutConfig,
+  type RolloutStore,
   type RunnerSettings,
   type RunnerStore,
   type SigningKeyStorage,
@@ -15,6 +18,17 @@ import {
 } from '../ports/runners.js';
 
 const clone = <T>(v: T): T => structuredClone(v);
+
+/** The rollout held in memory (tests and embedding hosts). */
+export class MemoryRolloutStore implements RolloutStore {
+  private config: RolloutConfig = clone(DEFAULT_ROLLOUT_CONFIG);
+  async get(): Promise<RolloutConfig> {
+    return clone(this.config);
+  }
+  async put(config: RolloutConfig): Promise<void> {
+    this.config = clone(config);
+  }
+}
 
 /** Runners, enrolment tokens and settings held in memory (tests and embedding hosts; the server uses its database). */
 export class MemoryRunnerStore implements RunnerStore {
@@ -75,7 +89,7 @@ export class MemoryRunnerStore implements RunnerStore {
         const r = mine(id);
         if (r) r.lastTokenAt = at;
       },
-      settings: async () => clone(this.settings.get(org) ?? DEFAULT_RUNNER_SETTINGS),
+      settings: async () => ({ ...DEFAULT_RUNNER_SETTINGS, ...clone(this.settings.get(org) ?? {}) }),
       putSettings: async (s) => void this.settings.set(org, clone(s)),
       putEnrolment: async (t) => {
         if (t.orgId !== org)

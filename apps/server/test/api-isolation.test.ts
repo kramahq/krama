@@ -149,6 +149,12 @@ const CLASSIFIED: Record<string, Entry> = {
   getRunner: S(),
   revokeRunner: S({ own: [200] }),
   getRunnerSettings: LIST,
+  getRunnerRollout: ORGLESS(
+    'the deployment`s rollout is one for the whole server; the only organisation data in it is the count of its own runners by version',
+  ),
+  updateRunnerRollout: BY(
+    'runner-updates-api.test.ts: only a platform administrator changes the deployment`s rollout',
+  ),
   updateRunnerSettings: S({ list: true, body: () => ({ attachRole: 'operator' }) }),
   listEnrolmentTokens: LIST,
   // Off until the organisation turns enrolment on, which is the answer for its own data: 409, and nothing is made.

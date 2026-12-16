@@ -138,6 +138,18 @@ export async function runnerAuthFromConfig(
       connected: (id) => hub.runner(id)?.connected ?? false,
       revoke: (id) => void hub.revoke(id),
       runner: (id) => hub.runner(id),
+      live: (id) => {
+        const r = hub.runner(id);
+        if (!r) return undefined;
+        return {
+          version: r.version,
+          ...(r.update ? { update: r.update } : {}),
+          draining: r.draining,
+          ...(r.lastUpdate ? { lastUpdate: r.lastUpdate } : {}),
+          backends: r.capabilities.backends,
+        };
+      },
+      settingsChanged: (orgId) => hub.refreshUpdates(orgId),
     },
   });
 }

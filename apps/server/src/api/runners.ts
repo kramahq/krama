@@ -1,8 +1,14 @@
 import type { z } from 'zod';
-import type { createEnrolmentToken, updateRunnerSettings } from '@kramahq/contract';
+import type {
+  createEnrolmentToken,
+  updateRunnerRollout,
+  updateRunnerSettings,
+} from '@kramahq/contract';
 import type { Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { RunnerError, type RunnerService } from '../runner-auth/service.js';
+import { isPlatformAdmin } from './quotas.js';
+import { actorOf } from './work.js';
 
 const problem = (e: unknown): never => {
   if (e instanceof RunnerError) {
@@ -60,6 +66,27 @@ export function runnerHandlers(): Handlers {
       return s.revoke(req.orgId, id, req.principal).then((r) => s.summary(r), problem);
     },
     getRunnerSettings: async (req) => svc(req).settings(req.orgId),
+    getRunnerRollout: async (req) =>
+      req.ctx.krama.runnerUpdates.view(
+        req.orgId,
+        isPlatformAdmin(req.principal, req.ctx.config.policy.platformAdmins),
+      ),
+    updateRunnerRollout: async (req) => {
+      if (!isPlatformAdmin(req.principal, req.ctx.config.policy.platformAdmins))
+        throw new ApiProblem(
+          'forbidden',
+          'Only a platform administrator can change which runner versions are rolled out',
+        );
+      await req.ctx.krama.runnerUpdates
+        .update(
+          req.body as z.output<typeof updateRunnerRollout>,
+          req.principal,
+          actorOf(req.principal, req.orgId),
+          req.orgId,
+        )
+        .catch(problem);
+      return req.ctx.krama.runnerUpdates.view(req.orgId, true);
+    },
     updateRunnerSettings: async (req) =>
       svc(req)
         .updateSettings(req.orgId, req.body as z.output<typeof updateRunnerSettings>, req.principal)

@@ -29,6 +29,7 @@ import {
   jobsAcrossOrgs,
   perOrg,
   type Clock,
+  type RolloutStore,
   type Engine,
   type Policy,
   type PackRepository,
@@ -67,6 +68,7 @@ import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import { ServerPlacementPlanner, agentPlacer } from './agents/placement.js';
+import { FileRolloutStore, RunnerUpdateService } from './runner-auth/updates.js';
 import type { HostedConfig } from './agents/hosted-config.js';
 import { DockerProvisioner } from '@kramahq/provisioner-docker';
 import { KubernetesProvisioner } from '@kramahq/provisioner-kubernetes';
@@ -125,6 +127,8 @@ export interface KramaOptions {
   };
   /** This Krama's version, for each pack's `engine` range. */
   engineVersion?: string;
+  /** Where the runner rollout is kept. Default: `runner-rollout.json` in the home folder. */
+  rolloutStore?: RolloutStore;
   /** How often the timer loop looks for due jobs (ms). Default 1000. Tests make it short, or long and drive `ticker.tick()`. */
   tickMs?: number;
   /**
@@ -224,6 +228,8 @@ export interface Krama {
   runtime: RemoteAgentRuntime;
   /** The runner hub and this server's in-process runner. */
   runners: AgentRunners;
+  /** Which runner version each runner of a user's machine is steered to: the deployment's rollout and each organisation's policy. */
+  runnerUpdates: RunnerUpdateService;
   /** Writes what the server itself did to an organisation's control chain (never a secret). */
   control(orgId: OrgId): ControlRecorder;
   /** Each organisation's secrets: named values that hosted agents use, write-only (ADR-0036). */
@@ -339,8 +345,23 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     }
     return undefined;
   };
+  // The hub is built just below; the version policy reaches back to it for the runners that are connected.
+  const hubOf: { current?: AgentRunners['hub'] } = {};
+  const runnerUpdates = new RunnerUpdateService({
+    runners: identity.runners,
+    rollout: o.rolloutStore ?? new FileRolloutStore(join(o.home, 'runner-rollout.json')),
+    audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
+    versions: (orgId) =>
+      hubOf.current
+        ?.runners({ orgId, connected: true })
+        .filter((r) => r.kind === 'client')
+        .map((r) => r.version) ?? [],
+    onChanged: () => hubOf.current?.refreshUpdates(),
+    ...(o.onError ? { onError: o.onError } : {}),
+  });
   const runners = createAgentRunners({
     orgId: ORG_LOCAL,
+    updates: runnerUpdates.advisor(),
     backends,
     runtime: {
       ids,
@@ -503,6 +524,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     },
     ...(o.onError ? { onError: o.onError } : {}),
   });
+  hubOf.current = runners.hub;
   const runtime = runners.runtime;
   /** Records what the server itself did (an install, an update) on an organisation's control chain. */
   const controlFor =
@@ -944,6 +966,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     runner,
     runtime,
     runners,
+    runnerUpdates,
     control: controlFor,
     orgSecrets,
     ticker,

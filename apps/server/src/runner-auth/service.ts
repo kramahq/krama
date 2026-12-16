@@ -7,6 +7,7 @@ import {
   type OrgRole,
   type Principal,
   type RunnerSummary,
+  type RunnerUpdateState,
 } from '@kramahq/contract';
 import {
   DEFAULT_RUNNER_SETTINGS,
@@ -21,7 +22,12 @@ import {
   type RunnerSettings,
   type RunnerStore,
 } from '@kramahq/engine';
-import type { RegistrationRequest } from '@kramahq/runner-protocol';
+import {
+  compareVersions,
+  isReleaseVersion,
+  parseVersion,
+  type RegistrationRequest,
+} from '@kramahq/runner-protocol';
 
 /** How long a person has, after approving, for the runner to register its key. */
 export const PENDING_TTL_MS = 10 * 60_000;
@@ -74,6 +80,30 @@ export interface RunnerServiceOptions {
   said?: (runnerId: string) => Pick<RunnerSummary, 'acceptsUnattended' | 'keepAwake'> | undefined;
   /** Forgets what the authorization server holds for a runner (tokens, grants). */
   forget?: (r: RunnerRecord) => Promise<void>;
+  /** What the hub knows of a connected runner: its version, update state and what it reported it can run. */
+  live?: (runnerId: string) => RunnerLive | undefined;
+  /** Told after an organisation's settings changed (the update policy may have): decide again for its runners. */
+  onSettingsChanged?: (orgId: OrgId) => void | Promise<void>;
+}
+
+/** What the service shows of a connected runner beyond its record. Structural, so the hub is not imported here. */
+export interface RunnerLive {
+  version: string;
+  update?: {
+    state: RunnerUpdateState['state'];
+    target?: string;
+    notice: { channel: 'stable' | 'beta' };
+  };
+  draining: boolean;
+  lastUpdate?: NonNullable<RunnerUpdateState['last']>;
+  backends: readonly {
+    id: string;
+    installed: boolean;
+    version?: string;
+    signedIn: boolean | 'unknown';
+    detail?: string;
+    cli?: { name: string; version?: string; minimum?: string };
+  }[];
 }
 
 /**
@@ -98,7 +128,9 @@ export class RunnerService {
 
   async updateSettings(
     orgId: OrgId,
-    patch: Partial<Pick<RunnerSettings, 'enrolmentEnabled' | 'attachRole'>>,
+    patch: Partial<
+      Pick<RunnerSettings, 'enrolmentEnabled' | 'attachRole' | 'updatePolicy' | 'channel'>
+    > & { pinnedVersion?: string | null; approvedVersion?: string | null },
     by: Principal,
   ): Promise<RunnerSettings> {
     if (patch.attachRole !== undefined && !ATTACH_ROLES.includes(patch.attachRole))
@@ -106,15 +138,39 @@ export class RunnerService {
         'validation_failed',
         `The role that may attach a machine is one of ${ATTACH_ROLES.join(', ')}`,
       );
+    for (const [name, v] of [
+      ['The pinned version', patch.pinnedVersion],
+      ['The approved version', patch.approvedVersion],
+    ] as const)
+      if (typeof v === 'string' && !isReleaseVersion(v))
+        throw new RunnerError('validation_failed', `${name} must look like 1.4.0 or 1.5.0-beta.2`);
     const store = this.o.runners.forOrg(orgId);
     const held = await store.settings();
     const next: RunnerSettings = {
       ...held,
       ...(patch.enrolmentEnabled !== undefined ? { enrolmentEnabled: patch.enrolmentEnabled } : {}),
       ...(patch.attachRole !== undefined ? { attachRole: patch.attachRole } : {}),
+      ...(patch.updatePolicy !== undefined ? { updatePolicy: patch.updatePolicy } : {}),
+      ...(patch.channel !== undefined ? { channel: patch.channel } : {}),
       updatedAt: this.iso(),
       updatedBy: by.id,
     };
+    for (const key of ['pinnedVersion', 'approvedVersion'] as const) {
+      if (patch[key] === null) delete next[key];
+      else if (patch[key] !== undefined) next[key] = patch[key];
+    }
+    if (next.updatePolicy === 'pinned' && !next.pinnedVersion)
+      throw new RunnerError('validation_failed', 'Pinning needs the version to stay on');
+    // Approving never moves a runner back: an older approval than the one held is refused.
+    if (
+      typeof patch.approvedVersion === 'string' &&
+      held.approvedVersion &&
+      compareVersions(patch.approvedVersion, held.approvedVersion) < 0
+    )
+      throw new RunnerError(
+        'validation_failed',
+        `${held.approvedVersion} is already approved; an older version cannot be approved after it`,
+      );
     await store.putSettings(next);
     await this.o.audit(
       orgId,
@@ -127,9 +183,21 @@ export class RunnerService {
       {
         enrolmentEnabled: next.enrolmentEnabled,
         attachRole: next.attachRole,
-        before: { enrolmentEnabled: held.enrolmentEnabled, attachRole: held.attachRole },
+        updatePolicy: next.updatePolicy,
+        channel: next.channel,
+        pinnedVersion: next.pinnedVersion ?? null,
+        approvedVersion: next.approvedVersion ?? null,
+        before: {
+          enrolmentEnabled: held.enrolmentEnabled,
+          attachRole: held.attachRole,
+          updatePolicy: held.updatePolicy,
+          channel: held.channel,
+          pinnedVersion: held.pinnedVersion ?? null,
+          approvedVersion: held.approvedVersion ?? null,
+        },
       },
     );
+    await Promise.resolve(this.o.onSettingsChanged?.(orgId)).catch(() => undefined);
     return next;
   }
 
@@ -353,6 +421,23 @@ export class RunnerService {
   summary(r: RunnerRecord): RunnerSummary {
     const connected = r.status === 'active' && (this.o.connected?.(r.id) ?? false);
     const said = connected ? this.o.said?.(r.id) : undefined;
+    const live = connected ? this.o.live?.(r.id) : undefined;
+    const version = live?.version ?? r.version;
+    const update: RunnerUpdateState | undefined = live?.update
+      ? {
+          state:
+            live.draining ||
+            (live.lastUpdate &&
+              (live.lastUpdate.state === 'downloading' || live.lastUpdate.state === 'draining') &&
+              live.update.state !== 'current')
+              ? 'updating'
+              : live.update.state,
+          current: live.version,
+          ...(live.update.target ? { target: live.update.target } : {}),
+          channel: live.update.notice.channel,
+          ...(live.lastUpdate ? { last: live.lastUpdate } : {}),
+        }
+      : undefined;
     return {
       id: r.id as RunnerSummary['id'],
       orgId: r.orgId,
@@ -364,12 +449,39 @@ export class RunnerService {
       ...(r.shared ? { shared: true } : {}),
       ...(r.ownerName ? { ownerName: r.ownerName } : {}),
       ...(r.os ? { os: r.os } : {}),
-      ...(r.version ? { version: r.version } : {}),
+      ...(version ? { version } : {}),
       connected,
       ...(said?.acceptsUnattended !== undefined
         ? { acceptsUnattended: said.acceptsUnattended }
         : {}),
       ...(said?.keepAwake ? { keepAwake: said.keepAwake } : {}),
+      ...(update ? { update } : {}),
+      ...(live
+        ? {
+            backends: live.backends.map((b) => ({
+              id: b.id,
+              installed: b.installed,
+              ...(b.version ? { version: b.version } : {}),
+              signedIn: b.signedIn,
+              ...(b.detail ? { detail: b.detail } : {}),
+              ...(b.cli
+                ? {
+                    cli: {
+                      name: b.cli.name,
+                      ...(b.cli.version ? { version: b.cli.version } : {}),
+                      ...(b.cli.minimum ? { minimum: b.cli.minimum } : {}),
+                      tooOld:
+                        !!b.cli.version &&
+                        !!b.cli.minimum &&
+                        !!parseVersion(b.cli.version) &&
+                        !!parseVersion(b.cli.minimum) &&
+                        compareVersions(b.cli.version, b.cli.minimum) < 0,
+                    },
+                  }
+                : {}),
+            })),
+          }
+        : {}),
       ...(r.key ? { keyThumbprint: r.key.thumbprint, keyAlg: r.key.alg } : {}),
       createdAt: r.createdAt,
       ...(r.attachedAt ? { attachedAt: r.attachedAt } : {}),
