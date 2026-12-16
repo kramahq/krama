@@ -222,8 +222,8 @@ export class RunnerCore {
   async shutdown(): Promise<void> {
     this.closed = true;
     this.stopAvailability();
-    for (const id of [...this.placed.keys()]) await this.turns?.agentStopped(id);
-    await this.turns?.flush();
+    const turnsDone = this.turns?.drain();
+    if (turnsDone) await turnsDone;
     this.uploader?.close();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     await this.runtime.shutdown();
@@ -370,7 +370,8 @@ export class RunnerCore {
 
   /** Stops one agent and its stand-in. Not an error when it is already stopped. */
   async stop(id: string): Promise<void> {
-    await this.turns?.agentStopped(id);
+    const ended = this.turns?.agentStopped(id);
+    if (ended) await ended;
     await this.runtime.stop(id);
     await closeStandIns(this.placed.get(id));
     this.placed.delete(id);
@@ -387,7 +388,8 @@ export class RunnerCore {
   async restart(id: string): Promise<RunnerAgent> {
     const p = this.placed.get(id);
     if (!p) throw new RunnerError('not_found', `Agent not found: ${id}`);
-    await this.turns?.agentStopped(id);
+    const ended = this.turns?.agentStopped(id);
+    if (ended) await ended;
     const agent = await this.runtime.restart(id);
     return {
       ...agent,

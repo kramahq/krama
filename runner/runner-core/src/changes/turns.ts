@@ -117,10 +117,20 @@ export class TurnTracker {
     else turn.working = true;
   }
 
-  /** The agent stopped (or was restarted): what it did so far is looked at once more. */
-  async agentStopped(agentInstanceId: string): Promise<void> {
+  /**
+   * The agent stopped (or was restarted): what it did so far is looked at once more. Returns nothing at all when the agent
+   * has no open turn, so that stopping an agent that never had one takes no more time than before.
+   */
+  agentStopped(agentInstanceId: string): Promise<void> | undefined {
     const turn = this.open.get(agentInstanceId);
-    if (turn) await this.end(turn, 'agent_stopped');
+    return turn ? this.end(turn, 'agent_stopped') : undefined;
+  }
+
+  /** Ends every open turn and waits for every turn being looked at. Nothing (not even a tick) when there is none. */
+  drain(): Promise<void> | undefined {
+    if (this.open.size === 0 && this.pending.size === 0) return undefined;
+    for (const turn of [...this.open.values()]) void this.end(turn, 'agent_stopped');
+    return this.flush();
   }
 
   /** Waits for every turn that is being looked at. */
