@@ -36,10 +36,12 @@ import {
   runnerState,
   runnerStatusText,
   serverOrigin,
+  updateDetailRows,
   type RunnerOs,
   type RunnerView,
 } from '@/lib/runners';
 import { LoadError } from './errors';
+import { UpdatesSection, UpdateSummary } from './runners-updates';
 
 // ---- Your machines -------------------------------------------------------------------
 
@@ -92,8 +94,15 @@ export function RunnersPage() {
           </Card>
         )}
         {sorted.map((r) => (
-          <RunnerRow key={r.id} runner={r} meId={me.data?.id} focused={r.id === focus} />
+          <RunnerRow
+            key={r.id}
+            runner={r}
+            meId={me.data?.id}
+            focused={r.id === focus}
+            admin={admin}
+          />
         ))}
+        {admin && <UpdatesSection runners={items} />}
       </div>
     </>
   );
@@ -103,10 +112,12 @@ function RunnerRow({
   runner: r,
   meId,
   focused,
+  admin,
 }: {
   runner: RunnerView;
   meId: string | undefined;
   focused: boolean;
+  admin: boolean;
 }) {
   const [details, setDetails] = useState(focused);
   const [confirm, setConfirm] = useState(false);
@@ -149,6 +160,7 @@ function RunnerRow({
               {t}
             </div>
           ))}
+          {state !== 'revoked' && <UpdateSummary runner={r} />}
         </div>
         <div className="flex items-center gap-1.5">
           <Button
@@ -202,7 +214,7 @@ function RunnerRow({
           aria-label={`Details of ${r.name}`}
           className="m-0 mt-3 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 border-t border-line pt-3 text-sm"
         >
-          {runnerDetailRows(r).map(([label, value]) => (
+          {[...runnerDetailRows(r), ...(admin ? updateDetailRows(r) : [])].map(([label, value]) => (
             <div key={label} className="contents">
               <dt className="text-ink3">{label}</dt>
               <dd className="m-0 break-all text-ink2">{value}</dd>

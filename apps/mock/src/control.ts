@@ -152,6 +152,16 @@ export function registerMockControl(app: FastifyInstance, ctx: ControlCtx): void
         createdAt: now,
         attachedAt: now,
         lastTokenAt: now,
+        backends: [
+          { id: 'a2a-claude', installed: true, version: '1.2.0', signedIn: true },
+          {
+            id: 'a2a-codex',
+            installed: true,
+            version: '2.2.0',
+            signedIn: 'unknown' as const,
+            cli: { name: 'Codex CLI', version: '0.30.0', minimum: '0.40.0', tooOld: true },
+          },
+        ],
       };
       ctx.handle.state.runners.push(runner as never);
       return runner;

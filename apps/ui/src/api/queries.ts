@@ -221,6 +221,7 @@ export function useCreateSchedule() {
 export const runnerKeys = {
   all: ['runners'] as const,
   settings: ['runner-settings'] as const,
+  rollout: ['runner-rollout'] as const,
   enrolments: ['runner-enrolments'] as const,
 };
 
@@ -256,9 +257,43 @@ export const useRunnerSettings = (enabled: boolean) =>
 export function useUpdateRunnerSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { enrolmentEnabled?: boolean; attachRole?: OrgRole }) =>
-      api.api.updateRunnerSettings({ body }),
-    onSuccess: (s) => qc.setQueryData(runnerKeys.settings, s),
+    mutationFn: (body: {
+      enrolmentEnabled?: boolean;
+      attachRole?: OrgRole;
+      updatePolicy?: 'auto' | 'approve' | 'pinned';
+      pinnedVersion?: string | null;
+      approvedVersion?: string | null;
+      channel?: 'stable' | 'beta';
+    }) => api.api.updateRunnerSettings({ body }),
+    onSuccess: (s) => {
+      qc.setQueryData(runnerKeys.settings, s);
+      void qc.invalidateQueries({ queryKey: runnerKeys.all });
+    },
+  });
+}
+
+/** The deployment's rollout of runner versions. Read by organisation administrators, edited by platform ones. */
+export const useRunnerRollout = (enabled: boolean) =>
+  useQuery({
+    queryKey: runnerKeys.rollout,
+    queryFn: () => api.api.getRunnerRollout({}),
+    enabled,
+    retry: false,
+  });
+
+export function useUpdateRunnerRollout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      minimum?: string | null;
+      recommended?: { stable?: string | null; beta?: string | null };
+      percentage?: number;
+      stopped?: boolean;
+    }) => api.api.updateRunnerRollout({ body }),
+    onSuccess: (r) => {
+      qc.setQueryData(runnerKeys.rollout, r);
+      void qc.invalidateQueries({ queryKey: runnerKeys.all });
+    },
   });
 }
 

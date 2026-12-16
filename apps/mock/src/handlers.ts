@@ -17,6 +17,7 @@ import type { EventBus } from './bus.js';
 import { controlRun, resolveDecision, touchRun } from './effects.js';
 import { ProblemError, notFound } from './problems.js';
 import type { MockState } from './state.js';
+import { rolloutView, rulesOf, runnerWithUpdate, validateSettingsPatch } from './runner-updates.js';
 import { mockCatalog } from './catalog.js';
 
 interface Req {
@@ -809,10 +810,12 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     },
     listRunners: (req) =>
       page(
-        s.runners.filter((r) => !req.query.status || r.status === req.query.status),
+        s.runners
+          .filter((r) => !req.query.status || r.status === req.query.status)
+          .map((r) => runnerWithUpdate(s, r)),
         req.query,
       ),
-    getRunner: (req) => find(s.runners, req.params.id!, 'Runner'),
+    getRunner: (req) => runnerWithUpdate(s, find(s.runners, req.params.id!, 'Runner')),
     revokeRunner: (req) => {
       const r = find(s.runners, req.params.id!, 'Runner');
       if (r.status !== 'revoked') {
@@ -825,13 +828,24 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     },
     getRunnerSettings: () => s.runnerSettings,
     updateRunnerSettings: (req) => {
+      const patch = validateSettingsPatch(s.runnerSettings, req.body as never);
       s.runnerSettings = {
         ...s.runnerSettings,
-        ...req.body,
+        ...patch.set,
         updatedAt: new Date().toISOString(),
         updatedBy: 'u_priya',
       };
+      for (const k of patch.remove) delete (s.runnerSettings as Record<string, unknown>)[k];
       return s.runnerSettings;
+    },
+    getRunnerRollout: () => rolloutView(s),
+    updateRunnerRollout: (req) => {
+      s.rollout = {
+        ...rulesOf(s.rollout, req.body as never),
+        updatedAt: new Date().toISOString(),
+        updatedBy: 'u_priya',
+      };
+      return rolloutView(s);
     },
     listEnrolmentTokens: (req) => page(s.enrolments, req.query),
     createEnrolmentToken: (req, reply) => {
