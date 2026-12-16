@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { PACK_FILE } from '@kramahq/pack';
+import { runnerMain, systemHost } from '@kramahq/runner-cli';
 import type { RunningServer, serve } from '@kramahq/server';
 import { findPacks, formatReports, validatePacks } from './commands/pack-validate.js';
 import { isRemoteCommand, remoteCommand, remoteSummaries } from './commands/remote.js';
@@ -18,6 +19,7 @@ pack is valid, 1 when one is not, 2 when it could not run.
 const SUMMARIES: [string, string][] = [
   ['serve', 'Start the Krama server in this terminal'],
   ...remoteSummaries(),
+  ['runner', 'Run agents on this computer for a Krama server (connect, status, ...)'],
   ['pack validate', 'Check a pack before you install it'],
 ];
 
@@ -61,6 +63,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return 0;
   }
   if (cmd === 'serve') return serveCommand(rest, io);
+  if (cmd === 'runner')
+    return runnerMain(
+      rest,
+      systemHost({
+        out: (t) => io.out(t),
+        err: (t) => io.err(t),
+        ...(io.env ? { env: io.env } : {}),
+      }),
+    );
   if (isRemoteCommand(cmd)) return remoteCommand(cmd, rest, io);
   if (cmd === 'pack') return packCommand(rest, io);
   io.err(`Unknown command "${cmd}"\n\n${HELP}`);

@@ -24,7 +24,8 @@
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {
     "@kramahq/agent-runtime": "workspace:*",

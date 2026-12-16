@@ -29,6 +29,7 @@ export default tseslint.config(
       'scripts/**/*.mjs',
       'packages/*/scripts/**/*.mjs',
       'deploy/*/scripts/**/*.mjs',
+      'runner/*/scripts/**/*.mjs',
     ],
     languageOptions: {
       globals: {
@@ -36,6 +37,8 @@ export default tseslint.config(
         console: 'readonly',
         localStorage: 'readonly',
         URL: 'readonly',
+        fetch: 'readonly',
+        Buffer: 'readonly',
       },
     },
     rules: { 'no-empty': 'off' },
