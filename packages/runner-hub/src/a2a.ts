@@ -1,7 +1,14 @@
-import { createHash, randomUUID } from 'node:crypto';
-import type { BodyReader, OutgoingStream } from '@kramahq/runner-link';
-import type { ReplayPolicy } from '@kramahq/runner-protocol';
+import {
+  AGENT_CARD_PATH,
+  classifyA2A,
+  rewriteCard,
+  type BodyReader,
+  type OutgoingStream,
+} from '@kramahq/runner-link';
 import type { RunnerHub } from './hub.js';
+
+// How an A2A request is classified, and how a card is rewritten, is the same wherever a call to an agent is opened.
+export { classifyA2A, rewriteCard };
 
 /**
  * A2A through the runner link: how the gateway reaches an agent that runs under a runner. The agent has an address of
@@ -36,105 +43,6 @@ export type HubTransport = (
     signal?: AbortSignal | null;
   },
 ) => Promise<Response>;
-
-/** A2A methods that do something to the agent: opened once, never again (ADR-0030, PROTOCOL.md 5). */
-const NEVER_RPC = new Set([
-  'SendMessage',
-  'SendStreamingMessage',
-  'CancelTask',
-  'message/send',
-  'message/stream',
-  'tasks/cancel',
-  'SetTaskPushNotificationConfig',
-  'CreateTaskPushNotificationConfig',
-  'DeleteTaskPushNotificationConfig',
-  'tasks/pushNotificationConfig/set',
-  'tasks/pushNotificationConfig/delete',
-]);
-/** A2A methods that only read or observe: the card, `GetTask`, `SubscribeToTask`, `ListTasks`. */
-const IDEMPOTENT_RPC = new Set([
-  'GetTask',
-  'ListTasks',
-  'SubscribeToTask',
-  'GetExtendedAgentCard',
-  'GetTaskPushNotificationConfig',
-  'ListTaskPushNotificationConfig',
-  'tasks/get',
-  'tasks/list',
-  'tasks/resubscribe',
-  'agent/getAuthenticatedExtendedCard',
-  'tasks/pushNotificationConfig/get',
-  'tasks/pushNotificationConfig/list',
-]);
-
-const hashId = (prefix: string, ...parts: string[]): string =>
-  `${prefix}${createHash('sha256').update(parts.join('\n')).digest('base64url').slice(0, 40)}`;
-const randomId = (): string => `r${randomUUID().replaceAll('-', '')}`;
-
-/**
- * Whether an A2A request may ever be opened again, and the id that names it. A send (or a reply) is named by its A2A
- * `messageId`, so the same message to the same agent is opened at most once whatever the caller does; everything that
- * does something and is not recognised is `never` too. Reads are `idempotent`.
- */
-export function classifyA2A(
-  agentInstanceId: string,
-  method: string,
-  path: string,
-  body: string | undefined,
-): { replay: ReplayPolicy; requestId: string } {
-  if (method === 'GET') return { replay: 'idempotent', requestId: randomId() };
-  let rpc: { method?: unknown; params?: { message?: { messageId?: unknown } } } | undefined;
-  try {
-    rpc = body ? (JSON.parse(body) as typeof rpc) : undefined;
-  } catch {
-    rpc = undefined;
-  }
-  const name = typeof rpc?.method === 'string' ? rpc.method : undefined;
-  const bare = path.split('?')[0]!;
-  // HTTP+JSON: `POST /tasks/{id}:subscribe` observes; `message:send`, `message:stream` and `:cancel` act.
-  const restRead = !name && /:subscribe$/.test(bare);
-  if ((name && IDEMPOTENT_RPC.has(name)) || restRead)
-    return { replay: 'idempotent', requestId: randomId() };
-  const restMessage = !name && /\/message:(send|stream)$/.test(bare);
-  const messageId =
-    (name && NEVER_RPC.has(name)) || restMessage
-      ? (rpc?.params?.message?.messageId ??
-        (rpc as { message?: { messageId?: unknown } } | undefined)?.message?.messageId)
-      : undefined;
-  return {
-    replay: 'never',
-    requestId:
-      typeof messageId === 'string' && messageId
-        ? hashId('m', agentInstanceId, messageId)
-        : randomId(),
-  };
-}
-
-const CARD_PATH = /\/\.well-known\/agent(-card)?\.json$/;
-
-/** The agent's card says where it listens on its own machine; in the control plane that is the hub address. */
-export function rewriteCard(card: unknown, origin: string): unknown {
-  if (!card || typeof card !== 'object') return card;
-  const swap = (u: unknown) => {
-    if (typeof u !== 'string') return u;
-    try {
-      const url = new URL(u);
-      return `${origin}${url.pathname === '/' ? '' : url.pathname}${url.search}`;
-    } catch {
-      return u;
-    }
-  };
-  const c = { ...(card as Record<string, unknown>) };
-  if ('url' in c) c.url = swap(c.url);
-  for (const key of ['supportedInterfaces', 'additionalInterfaces'])
-    if (Array.isArray(c[key]))
-      c[key] = (c[key] as unknown[]).map((i) =>
-        i && typeof i === 'object'
-          ? { ...(i as object), url: swap((i as { url?: unknown }).url) }
-          : i,
-      );
-  return c;
-}
 
 const toText = (body: unknown): string | undefined =>
   typeof body === 'string'
@@ -205,7 +113,7 @@ export function hubTransport(hub: RunnerHub): HubTransport {
     const res = await stream.response;
     const headers = new Headers();
     for (const [k, v] of res.headers) headers.append(k, v);
-    if (method === 'GET' && CARD_PATH.test(url.pathname) && res.status === 200) {
+    if (method === 'GET' && AGENT_CARD_PATH.test(url.pathname) && res.status === 200) {
       const raw = await res.body.text();
       try {
         const card = rewriteCard(JSON.parse(raw), url.origin);

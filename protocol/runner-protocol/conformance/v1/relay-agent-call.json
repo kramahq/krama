@@ -1,0 +1,176 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "relay-agent-call",
+  "title": "A call to an agent on another runner is one stream to the control plane",
+  "description": "With the relay.agent feature on, a runner opens a stream whose target is an agent, bound to the agent that calls. The control plane answers on the same stream; where the called agent runs never appears.",
+  "runnerKind": "client",
+  "subjects": ["runner", "server"],
+  "config": {
+    "server": {
+      "features": ["relay.agent"]
+    }
+  },
+  "application": {
+    "streamResponse": {
+      "status": 200,
+      "headers": [["content-type", "application/json"]],
+      "chunks": ["{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"]
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["relay.agent"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": ["relay.agent"],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    },
+    {
+      "act": "openStream",
+      "by": "runner",
+      "open": {
+        "requestId": "m_01JRELAY0001",
+        "replay": "never",
+        "target": {
+          "kind": "agent",
+          "agentInstanceId": "agt_dev2"
+        },
+        "binding": {
+          "runId": "run_01J9AIDLC",
+          "agentInstanceId": "agt_orch1"
+        },
+        "method": "POST",
+        "path": "/",
+        "headers": [["content-type", "application/json"]]
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"message/send\"}"
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "http.open",
+        "seq": 1,
+        "stream": 2,
+        "requestId": "m_01JRELAY0001",
+        "replay": "never",
+        "target": {
+          "kind": "agent",
+          "agentInstanceId": "agt_dev2"
+        },
+        "binding": {
+          "runId": "run_01J9AIDLC",
+          "agentInstanceId": "agt_orch1"
+        },
+        "method": "POST",
+        "path": "/",
+        "headers": [["content-type", "application/json"]]
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "http.data",
+        "seq": 2,
+        "stream": 2,
+        "encoding": "utf8",
+        "data": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"message/send\"}"
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "http.end",
+        "seq": 3,
+        "stream": 2
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "http.head",
+        "seq": 1,
+        "stream": 2,
+        "status": 200,
+        "headers": [["content-type", "application/json"]]
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "http.data",
+        "seq": 2,
+        "stream": 2,
+        "encoding": "utf8",
+        "data": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "http.end",
+        "seq": 3,
+        "stream": 2
+      }
+    }
+  ]
+}

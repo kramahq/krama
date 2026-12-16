@@ -1,5 +1,6 @@
 import {
   CONTROL_STREAM,
+  RELAY_AGENT_FEATURE,
   REQUEST_HEADERS,
   RESPONSE_HEADERS,
   RUNNER_EVENT_NAMES,
@@ -15,6 +16,7 @@ import {
   type EndpointStreamOpen,
   type HeaderList,
   type LinkLimits,
+  type RelayStreamOpen,
   type ReplayPolicy,
   type RunnerFrame,
   type RunnerKind,
@@ -27,6 +29,7 @@ import type { Clock } from './clock.js';
 import {
   ControlFailure,
   ControlRequestError,
+  FeatureOffError,
   FrameRefusedError,
   LinkError,
   OutcomeUnknownError,
@@ -221,6 +224,11 @@ export class LinkSession {
   }
   get ended(): boolean {
     return this.endedWith !== undefined;
+  }
+
+  /** Whether a feature was turned on for this session in the handshake. */
+  has(feature: string): boolean {
+    return this.features.includes(feature);
   }
 
   /** Whether this end still holds every frame a peer at `peerPosition` needs, so the session can continue. */
@@ -546,7 +554,7 @@ export class LinkSession {
         this.deps.handlers.event?.(frame.event as string, frame.data);
         return;
       case 'http.open':
-        return this.acceptStream(frame as unknown as AgentStreamOpen | EndpointStreamOpen);
+        return this.acceptStream(frame as unknown as OpenFrame);
       default: {
         const stream = this.streams.get(frame.stream as number);
         // Frames for a stream this end already finished or aborted may still be in flight: they are dropped.
@@ -685,6 +693,10 @@ export class LinkSession {
       { direction: this.out, runnerKind: this.runnerKind },
     );
     if (!check.ok) throw new FrameRefusedError(check.violations);
+    // A call to an agent on another runner exists only behind its feature: a control plane that did not turn it on
+    // would not know the frame.
+    if (this.role === 'runner' && spec.target.kind === 'agent' && !this.has(RELAY_AGENT_FEATURE))
+      throw new FeatureOffError(RELAY_AGENT_FEATURE);
     if (spec.replay === 'never' && !this.deps.opened.claim(spec.requestId))
       throw new ReplayRefusedError(spec.requestId);
     this.nextStreamId += 2;
@@ -735,6 +747,11 @@ export class LinkSession {
     this.openedByPeer++;
     if (this.openedByPeer > this.limits.maxOpenStreams)
       return stream.abort('too_many_streams', { dispatched: false });
+    if (this.role === 'server' && open.target.kind === 'agent' && !this.has(RELAY_AGENT_FEATURE))
+      return stream.abort('not_allowed', {
+        dispatched: false,
+        message: `the ${RELAY_AGENT_FEATURE} feature is not on for this session`,
+      });
     if (open.replay === 'never' && !this.deps.received.claim(open.requestId)) {
       // The first one may have reached the agent: this one is refused, without promising anything about the first.
       return stream.abort('duplicate_request', {
@@ -780,7 +797,7 @@ const describe = (violations: Violation[]): string =>
 
 // ---- HTTP streams ---------------------------------------------------------------
 
-type OpenFrame = AgentStreamOpen | EndpointStreamOpen;
+type OpenFrame = AgentStreamOpen | EndpointStreamOpen | RelayStreamOpen;
 type OpenFields<F> = Omit<F, 't' | 'seq' | 'stream' | 'headers' | 'noBody'> & {
   headers?: Iterable<[string, string]>;
   noBody?: boolean;
@@ -789,7 +806,9 @@ type OpenFields<F> = Omit<F, 't' | 'seq' | 'stream' | 'headers' | 'noBody'> & {
 export type AgentOpenSpec = OpenFields<AgentStreamOpen>;
 /** What a runner gives to open a stream to an endpoint of the control plane. */
 export type EndpointOpenSpec = OpenFields<EndpointStreamOpen>;
-export type OpenSpec = AgentOpenSpec | EndpointOpenSpec;
+/** What a runner gives to open a stream to an agent on another runner, relayed by the control plane (`relay.agent`). */
+export type RelayOpenSpec = OpenFields<RelayStreamOpen>;
+export type OpenSpec = AgentOpenSpec | EndpointOpenSpec | RelayOpenSpec;
 
 export interface HttpResponse {
   status: number;

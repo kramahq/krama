@@ -24,6 +24,7 @@ import {
   type EndpointOpenSpec,
   type IncomingStream,
   type OutgoingStream,
+  type RelayOpenSpec,
   type RequestInfo,
 } from './session.js';
 import type { Connector, Transport } from './transport.js';
@@ -127,6 +128,11 @@ export class RunnerLink {
     return this.stateValue;
   }
 
+  /** Whether the current session has a feature on (it was offered here and the control plane knows it). */
+  supports(feature: string): boolean {
+    return this.current?.has(feature) ?? false;
+  }
+
   /** The current session, once there is one. */
   get session(): LinkSession | undefined {
     return this.current;
@@ -158,8 +164,11 @@ export class RunnerLink {
     return this.live().emit(event, data);
   }
 
-  /** Opens a stream to an endpoint of the control plane, for an agent's call to a stand-in. */
-  openStream(spec: EndpointOpenSpec): OutgoingStream {
+  /**
+   * Opens a stream for an agent's call to a stand-in: to an endpoint of the control plane, or (with the `relay.agent`
+   * feature on, else it throws `FeatureOffError`) to an agent on another runner, which the control plane relays.
+   */
+  openStream(spec: EndpointOpenSpec | RelayOpenSpec): OutgoingStream {
     return this.live().openStream(spec);
   }
 

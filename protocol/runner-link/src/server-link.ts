@@ -11,6 +11,7 @@ import {
   type LinkLimits,
   type ProtocolRange,
   type Reject,
+  type RelayStreamOpen,
   type RunnerKind,
   type RunnerMethod,
   type ServerMethod,
@@ -55,10 +56,14 @@ export interface ServerHandlers {
   ) => unknown;
   event?: (session: ServerSession, event: IncomingEvent) => void;
   /**
-   * A call from an agent through the runner's stand-in. The handler checks the binding (`authorizeEndpointStream`)
-   * and aborts with `dispatched: false` when it refuses.
+   * A call from an agent through the runner's stand-in: to an endpoint of the control plane, or (`relay.agent`) to an
+   * agent on another runner. The handler checks the binding (`authorizeEndpointStream`, `authorizeRelayStream`) and
+   * aborts with `dispatched: false` when it refuses.
    */
-  stream?: (session: ServerSession, stream: IncomingStream & { open: EndpointStreamOpen }) => void;
+  stream?: (
+    session: ServerSession,
+    stream: IncomingStream & { open: EndpointStreamOpen | RelayStreamOpen },
+  ) => void;
 }
 
 export interface LinkServerOptions {
@@ -300,7 +305,10 @@ export class LinkServer {
             ...(h.stream
               ? {
                   stream: (s: IncomingStream) =>
-                    h.stream!(session, s as IncomingStream & { open: EndpointStreamOpen }),
+                    h.stream!(
+                      session,
+                      s as IncomingStream & { open: EndpointStreamOpen | RelayStreamOpen },
+                    ),
                 }
               : {}),
           },

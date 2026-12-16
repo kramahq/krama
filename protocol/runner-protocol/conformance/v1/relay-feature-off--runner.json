@@ -1,0 +1,102 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "relay-feature-off--runner",
+  "title": "A runner does not open a relayed call without the feature",
+  "description": "The runner offered relay.agent and the control plane did not turn it on. The runner does not open a stream to an agent: the control plane would not know the frame. Nothing is sent.",
+  "runnerKind": "client",
+  "subjects": ["runner"],
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["relay.agent"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": [],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    },
+    {
+      "act": "openStream",
+      "by": "runner",
+      "open": {
+        "requestId": "m_01JRELAY0001",
+        "replay": "never",
+        "target": {
+          "kind": "agent",
+          "agentInstanceId": "agt_dev2"
+        },
+        "binding": {
+          "runId": "run_01J9AIDLC",
+          "agentInstanceId": "agt_orch1"
+        },
+        "method": "POST",
+        "path": "/",
+        "headers": [["content-type", "application/json"]]
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"message/send\"}",
+      "result": "refused"
+    },
+    {
+      "do": "quiet",
+      "ms": 1000
+    }
+  ]
+}

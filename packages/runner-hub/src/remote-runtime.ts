@@ -8,6 +8,7 @@ import {
 } from '@kramahq/engine';
 import { ControlRequestError } from '@kramahq/runner-link';
 import {
+  RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   type ConsentRequest,
   type RunnerAgent as ProtocolAgent,
@@ -267,9 +268,29 @@ export class RemoteAgentRuntime implements AgentRuntime {
       leaseTtlMs: hub.leaseTtlFor(runnerId),
       ...(inputs?.length ? { inputs } : {}),
       agentOfHost: (host) => hub.agentOfHost(host)?.agentInstanceId,
+      // A peer the hub started on another runner is reached through the hub, which relays the call.
+      relayed: (peer) => {
+        const b = hub.binding(peer);
+        return b !== undefined && b.runnerId !== runnerId;
+      },
       ...(this.o.overlayAllow?.() ? { overlayAllow: this.o.overlayAllow()! } : {}),
       ...((await this.o.unattended?.(runId, orgId)) ? { unattended: true } : {}),
     });
+    const peers = mapped.params.peers ?? [];
+    const across = peers.filter((p) => p.relay);
+    if (across.length && !hub.supports(runnerId, RELAY_AGENT_FEATURE))
+      throw new RemoteAgentError(
+        'unavailable',
+        `${spec.definition.name} calls ${across.map((p) => p.name).join(', ')} on another runner, and runner ${runnerId} cannot do that (it lacks ${RELAY_AGENT_FEATURE}). Update it, place them on one runner, or use Krama relay delegation.`,
+      );
+    for (const p of across) {
+      const there = hub.binding(p.agentInstanceId)!;
+      if (there.runId !== runId || there.orgId !== orgId)
+        throw new RemoteAgentError(
+          'invalid_params',
+          `${spec.definition.name} names ${p.name}, which is not an agent of this run`,
+        );
+    }
     const digest = hub.putBundle(mapped.bundle, runnerId);
     const prior = hub.binding(id);
     // On record before the spawn leaves: the agent may call the control plane while it starts.
@@ -279,6 +300,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       orgId,
       runId,
       endpoints: mapped.params.endpoints ?? [],
+      peers: peers.map((p) => p.agentInstanceId),
       digest,
       secretRefs: mapped.secretRefs,
       credentials: mapped.credentials,

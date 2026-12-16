@@ -114,59 +114,62 @@ send a `hello` that resumes the session. `application` says what its agents answ
 
 ## The exchanges
 
-| Exchange                                           | Plays against         | Needs       | What it checks                                                        |
-| -------------------------------------------------- | --------------------- | ----------- | --------------------------------------------------------------------- |
-| `connect-and-spawn`                                | nothing (transcript)  | -           | A spawn by digest (transcript)                                        |
-| `error-invalid-params--runner`                     | runner                | -           | A known method with invalid params is answered, not closed            |
-| `error-invalid-params--server`                     | control plane         | -           | A known method with invalid params is answered, not closed            |
-| `error-unknown-method-and-event--runner`           | runner                | -           | An unknown method is answered, an unknown event is ignored            |
-| `error-unknown-method-and-event--server`           | control plane         | -           | An unknown method is answered, an unknown event is ignored            |
-| `flow-first-window-when-no-initial-credit--runner` | runner                | -           | A first window is granted when the initial credit is 0                |
-| `flow-first-window-when-no-initial-credit--server` | control plane         | -           | A first window is granted when the initial credit is 0                |
-| `flow-receiver-grants-credit--runner`              | runner                | -           | A receiver grants credit as the application reads                     |
-| `flow-receiver-grants-credit--server`              | control plane         | -           | A receiver grants credit as the application reads                     |
-| `flow-sender-waits-for-credit--runner`             | runner                | -           | A sender sends no more than its credit                                |
-| `flow-sender-waits-for-credit--server`             | control plane         | -           | A sender sends no more than its credit                                |
-| `flow-violation-closes--runner`                    | runner                | -           | Sending past the credit closes the connection                         |
-| `flow-violation-closes--server`                    | control plane         | -           | Sending past the credit closes the connection                         |
-| `handshake-features`                               | runner, control plane | -           | Only the features both ends know are turned on                        |
-| `handshake-new-session`                            | runner, control plane | -           | A first connection                                                    |
-| `handshake-picks-highest-version`                  | runner, control plane | -           | The highest version in both ranges is used                            |
-| `handshake-previous-version`                       | runner, control plane | -           | A runner that speaks only the previous version is accepted            |
-| `heartbeat-ping-and-timeout--runner`               | runner                | virtualTime | An idle end pings; a silent one is closed                             |
-| `heartbeat-ping-and-timeout--server`               | control plane         | virtualTime | An idle end pings; a silent one is closed                             |
-| `invalid-ack-for-unsent--runner`                   | runner                | -           | An acknowledgement of a frame never sent closes the connection        |
-| `invalid-ack-for-unsent--server`                   | control plane         | -           | An acknowledgement of a frame never sent closes the connection        |
-| `invalid-frame-too-large--runner`                  | runner                | -           | A frame larger than maxFrameBytes closes the connection               |
-| `invalid-frame-too-large--server`                  | control plane         | -           | A frame larger than maxFrameBytes closes the connection               |
-| `invalid-invariant-violation--runner`              | runner                | -           | A frame that breaks a security invariant closes the connection        |
-| `invalid-invariant-violation--server`              | control plane         | -           | A frame that breaks a security invariant closes the connection        |
-| `invalid-not-json--runner`                         | runner                | -           | A frame that is not JSON closes the connection                        |
-| `invalid-not-json--server`                         | control plane         | -           | A frame that is not JSON closes the connection                        |
-| `invalid-seq-gap--runner`                          | runner                | -           | A skipped sequence number closes the connection                       |
-| `invalid-seq-gap--server`                          | control plane         | -           | A skipped sequence number closes the connection                       |
-| `invalid-unacked-overflow--runner`                 | runner                | -           | Running past the unacknowledged window closes the connection          |
-| `invalid-unacked-overflow--server`                 | control plane         | -           | Running past the unacknowledged window closes the connection          |
-| `invalid-unknown-frame-type--runner`               | runner                | -           | A frame of an unknown type closes the connection                      |
-| `invalid-unknown-frame-type--server`               | control plane         | -           | A frame of an unknown type closes the connection                      |
-| `never-resend-duplicate-aborted--runner`           | runner                | -           | A repeated request is aborted by the receiver                         |
-| `never-resend-duplicate-aborted--server`           | control plane         | -           | A repeated request is aborted by the receiver                         |
-| `never-resend-refused`                             | control plane         | -           | A request that does something is opened once                          |
-| `ping-answered-with-pong-and-ack--runner`          | runner                | -           | A ping is answered with a pong and with an acknowledgement            |
-| `ping-answered-with-pong-and-ack--server`          | control plane         | -           | A ping is answered with a pong and with an acknowledgement            |
-| `reject-first-frame-not-hello`                     | control plane         | -           | The first frame must be a hello                                       |
-| `reject-runner-kind-not-allowed`                   | runner, control plane | -           | A runner is only what the control plane has on record                 |
-| `reject-unauthorized`                              | runner, control plane | -           | The runner id must be the one the credential names                    |
-| `reject-version-too-new`                           | runner, control plane | -           | A runner above the window is refused                                  |
-| `reject-version-too-old`                           | runner, control plane | -           | A runner below the window is refused                                  |
-| `reset-position-lost`                              | control plane         | -           | A position the control plane never reached is a reset                 |
-| `reset-restarts-numbering`                         | runner                | -           | After a reset, numbering starts again at 1                            |
-| `reset-then-observe`                               | runner, control plane | -           | After a reset the send is not opened again                            |
-| `reset-unknown-session`                            | control plane         | -           | A session the control plane does not know is a reset                  |
-| `resume-drops-repeats`                             | control plane         | -           | A frame received before is dropped when it comes again                |
-| `resume-in-flight-send`                            | runner, control plane | -           | A resumed session sends again only what the other end did not receive |
-| `stalled-sender-pings--runner`                     | runner                | virtualTime | A sender whose frames are not acknowledged pings                      |
-| `stalled-sender-pings--server`                     | control plane         | virtualTime | A sender whose frames are not acknowledged pings                      |
+| Exchange                                           | Plays against         | Needs       | What it checks                                                          |
+| -------------------------------------------------- | --------------------- | ----------- | ----------------------------------------------------------------------- |
+| `connect-and-spawn`                                | nothing (transcript)  | -           | A spawn by digest (transcript)                                          |
+| `error-invalid-params--runner`                     | runner                | -           | A known method with invalid params is answered, not closed              |
+| `error-invalid-params--server`                     | control plane         | -           | A known method with invalid params is answered, not closed              |
+| `error-unknown-method-and-event--runner`           | runner                | -           | An unknown method is answered, an unknown event is ignored              |
+| `error-unknown-method-and-event--server`           | control plane         | -           | An unknown method is answered, an unknown event is ignored              |
+| `flow-first-window-when-no-initial-credit--runner` | runner                | -           | A first window is granted when the initial credit is 0                  |
+| `flow-first-window-when-no-initial-credit--server` | control plane         | -           | A first window is granted when the initial credit is 0                  |
+| `flow-receiver-grants-credit--runner`              | runner                | -           | A receiver grants credit as the application reads                       |
+| `flow-receiver-grants-credit--server`              | control plane         | -           | A receiver grants credit as the application reads                       |
+| `flow-sender-waits-for-credit--runner`             | runner                | -           | A sender sends no more than its credit                                  |
+| `flow-sender-waits-for-credit--server`             | control plane         | -           | A sender sends no more than its credit                                  |
+| `flow-violation-closes--runner`                    | runner                | -           | Sending past the credit closes the connection                           |
+| `flow-violation-closes--server`                    | control plane         | -           | Sending past the credit closes the connection                           |
+| `handshake-features`                               | runner, control plane | -           | Only the features both ends know are turned on                          |
+| `handshake-new-session`                            | runner, control plane | -           | A first connection                                                      |
+| `handshake-picks-highest-version`                  | runner, control plane | -           | The highest version in both ranges is used                              |
+| `handshake-previous-version`                       | runner, control plane | -           | A runner that speaks only the previous version is accepted              |
+| `heartbeat-ping-and-timeout--runner`               | runner                | virtualTime | An idle end pings; a silent one is closed                               |
+| `heartbeat-ping-and-timeout--server`               | control plane         | virtualTime | An idle end pings; a silent one is closed                               |
+| `invalid-ack-for-unsent--runner`                   | runner                | -           | An acknowledgement of a frame never sent closes the connection          |
+| `invalid-ack-for-unsent--server`                   | control plane         | -           | An acknowledgement of a frame never sent closes the connection          |
+| `invalid-frame-too-large--runner`                  | runner                | -           | A frame larger than maxFrameBytes closes the connection                 |
+| `invalid-frame-too-large--server`                  | control plane         | -           | A frame larger than maxFrameBytes closes the connection                 |
+| `invalid-invariant-violation--runner`              | runner                | -           | A frame that breaks a security invariant closes the connection          |
+| `invalid-invariant-violation--server`              | control plane         | -           | A frame that breaks a security invariant closes the connection          |
+| `invalid-not-json--runner`                         | runner                | -           | A frame that is not JSON closes the connection                          |
+| `invalid-not-json--server`                         | control plane         | -           | A frame that is not JSON closes the connection                          |
+| `invalid-seq-gap--runner`                          | runner                | -           | A skipped sequence number closes the connection                         |
+| `invalid-seq-gap--server`                          | control plane         | -           | A skipped sequence number closes the connection                         |
+| `invalid-unacked-overflow--runner`                 | runner                | -           | Running past the unacknowledged window closes the connection            |
+| `invalid-unacked-overflow--server`                 | control plane         | -           | Running past the unacknowledged window closes the connection            |
+| `invalid-unknown-frame-type--runner`               | runner                | -           | A frame of an unknown type closes the connection                        |
+| `invalid-unknown-frame-type--server`               | control plane         | -           | A frame of an unknown type closes the connection                        |
+| `never-resend-duplicate-aborted--runner`           | runner                | -           | A repeated request is aborted by the receiver                           |
+| `never-resend-duplicate-aborted--server`           | control plane         | -           | A repeated request is aborted by the receiver                           |
+| `never-resend-refused`                             | control plane         | -           | A request that does something is opened once                            |
+| `ping-answered-with-pong-and-ack--runner`          | runner                | -           | A ping is answered with a pong and with an acknowledgement              |
+| `ping-answered-with-pong-and-ack--server`          | control plane         | -           | A ping is answered with a pong and with an acknowledgement              |
+| `reject-first-frame-not-hello`                     | control plane         | -           | The first frame must be a hello                                         |
+| `reject-runner-kind-not-allowed`                   | runner, control plane | -           | A runner is only what the control plane has on record                   |
+| `reject-unauthorized`                              | runner, control plane | -           | The runner id must be the one the credential names                      |
+| `reject-version-too-new`                           | runner, control plane | -           | A runner above the window is refused                                    |
+| `reject-version-too-old`                           | runner, control plane | -           | A runner below the window is refused                                    |
+| `relay-agent-call`                                 | runner, control plane | -           | A call to an agent on another runner is one stream to the control plane |
+| `relay-feature-off--runner`                        | runner                | -           | A runner does not open a relayed call without the feature               |
+| `relay-feature-off--server`                        | control plane         | -           | A relayed call without the feature is refused, undelivered              |
+| `reset-position-lost`                              | control plane         | -           | A position the control plane never reached is a reset                   |
+| `reset-restarts-numbering`                         | runner                | -           | After a reset, numbering starts again at 1                              |
+| `reset-then-observe`                               | runner, control plane | -           | After a reset the send is not opened again                              |
+| `reset-unknown-session`                            | control plane         | -           | A session the control plane does not know is a reset                    |
+| `resume-drops-repeats`                             | control plane         | -           | A frame received before is dropped when it comes again                  |
+| `resume-in-flight-send`                            | runner, control plane | -           | A resumed session sends again only what the other end did not receive   |
+| `stalled-sender-pings--runner`                     | runner                | virtualTime | A sender whose frames are not acknowledged pings                        |
+| `stalled-sender-pings--server`                     | control plane         | virtualTime | A sender whose frames are not acknowledged pings                        |
 
 `connect-and-spawn` records the order of a flow that needs a runner core behind the link (a spawn that fetches the
 bundle). It is checked against the schema and the numbering rules in this package's tests, and is documentation for
