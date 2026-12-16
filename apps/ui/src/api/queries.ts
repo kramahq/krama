@@ -3,6 +3,7 @@ import type { CreateRun, OrgRole, ResolveDecision, SetQuotas } from '@kramahq/co
 import type { OrgUsage } from '@/lib/quotas';
 import type { DecisionQuery, RunQuery } from '@kramahq/sdk';
 import { api } from './client';
+import { fetchChangeContent } from '@/lib/attachments';
 
 /** One place for query keys, so the live layer can invalidate exactly what an event touches. */
 export const keys = {
@@ -16,6 +17,8 @@ export const keys = {
   packs: ['packs'] as const,
   pack: (id: string) => ['pack', id] as const,
   activity: (runId: string) => ['activity', runId] as const,
+  runChanges: (runId: string) => ['run-changes', runId] as const,
+  runSteps: (runId: string) => ['run-steps', runId] as const,
   // All under `schedules`, so one invalidation refreshes the list, a detail and its history.
   schedules: ['schedules'] as const,
   schedule: (id: string) => ['schedules', id] as const,
@@ -76,6 +79,31 @@ export const useArtifact = (id: string) =>
     queryKey: ['artifact', id] as const,
     queryFn: () => api.artifacts.get(id),
     staleTime: 5 * 60_000,
+  });
+
+/** What each agent turn changed in its workspace, and the steps they are shown under. */
+export const useRunChanges = (runId: string) =>
+  useQuery({
+    queryKey: keys.runChanges(runId),
+    queryFn: ({ signal }) =>
+      api.api.listRunChanges({ params: { id: runId }, query: { limit: 200 }, signal }),
+    // A turn that ends while the page is open shows up without a reload.
+    refetchInterval: 8_000,
+  });
+export const useRunSteps = (runId: string) =>
+  useQuery({
+    queryKey: keys.runSteps(runId),
+    queryFn: ({ signal }) =>
+      api.api.listSteps({ params: { id: runId }, query: { limit: 200 }, signal }),
+    staleTime: 10_000,
+  });
+/** The text of a changed file, or the diff of a turn, by its hash. It never changes. */
+export const useChangeContent = (runId: string, sha256: string | undefined) =>
+  useQuery({
+    queryKey: ['change-content', runId, sha256] as const,
+    queryFn: ({ signal }) => fetchChangeContent(runId, sha256!, signal),
+    enabled: !!sha256,
+    staleTime: Infinity,
   });
 
 export const useDecisions = (q?: DecisionQuery) =>

@@ -32,6 +32,7 @@
         "evt:runner.capabilities",
         "evt:runner.update",
         "evt:consent.updated",
+        "evt:workspace.changes",
         "http.open",
         "http.head",
         "http.data",

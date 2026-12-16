@@ -1,4 +1,10 @@
-import { primitives } from '@kramahq/runner-protocol';
+import { createHash } from 'node:crypto';
+import {
+  CHANGES_OBJECT_PATH,
+  MAX_CHANGE_BODY_BYTES,
+  primitives,
+  type LogicalEndpoint,
+} from '@kramahq/runner-protocol';
 import type { HubEndpointHandler } from './hub.js';
 
 /**
@@ -22,7 +28,7 @@ export function forwardToHttp(
       };
     const headers = new Headers();
     for (const [k, v] of req.headers) headers.append(k, v);
-    const credential = req.binding.credentials[req.endpoint];
+    const credential = req.binding.credentials[req.endpoint as LogicalEndpoint];
     if (credential) headers.set('authorization', `Bearer ${credential}`);
     const res = await doFetch(`${base.replace(/\/$/, '')}${req.path}`, {
       method: req.method,
@@ -97,4 +103,51 @@ async function* pieces(a: RunArtifact, signal: AbortSignal): AsyncIterable<Uint8
     if (!piece) throw new Error('The content of an artifact is missing');
     yield piece;
   }
+}
+
+const answer = (status: number, body: unknown) => ({
+  status,
+  headers: [['content-type', 'application/json']] as [string, string][],
+  body: once(JSON.stringify(body)),
+});
+
+/**
+ * The `changes` endpoint (feature `workspace.changes`): a runner uploads one body of a turn's workspace changes, addressed
+ * by the sha256 of its bytes. The path names the hash and the hub checks it against what arrived, so a body is stored under
+ * its own hash or not at all; the same body twice is stored once (`200`, the first time `201`). `store` keeps it for the
+ * organisation and run the binding names (the hub has already checked the binding against its own record).
+ */
+export function serveChangeBodies(o: {
+  store: (body: {
+    orgId: string;
+    runId: string;
+    agentInstanceId: string;
+    sha256: string;
+    bytes: Uint8Array;
+    mediaType: string;
+  }) => Promise<'created' | 'exists'>;
+  /** Largest body taken. Default `MAX_CHANGE_BODY_BYTES` (8 MiB). */
+  maxBytes?: number;
+}): HubEndpointHandler {
+  return async (req) => {
+    const match = CHANGES_OBJECT_PATH.exec(req.path);
+    if (!match || req.method !== 'POST') return answer(404, { error: 'not found' });
+    const max = o.maxBytes ?? MAX_CHANGE_BODY_BYTES;
+    if (req.body.length > max) return answer(413, { error: 'the body is too large' });
+    const sha256 = match[1]!;
+    if (createHash('sha256').update(req.body).digest('hex') !== sha256)
+      return answer(400, { error: 'the body does not match its hash' });
+    const mediaType =
+      req.headers.find(([k]) => k === 'content-type')?.[1]?.slice(0, 255) ??
+      'application/octet-stream';
+    const result = await o.store({
+      orgId: req.binding.orgId,
+      runId: req.binding.runId,
+      agentInstanceId: req.binding.agentInstanceId,
+      sha256,
+      bytes: req.body,
+      mediaType,
+    });
+    return answer(result === 'created' ? 201 : 200, { sha256, size: req.body.length });
+  };
 }

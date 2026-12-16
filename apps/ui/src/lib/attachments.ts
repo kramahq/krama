@@ -81,6 +81,24 @@ export async function fetchArtifactBlob(id: string, signal?: AbortSignal): Promi
   return res.blob();
 }
 
+/** The text of a changed file, or the diff of a turn, by its hash (the route needs the bearer token). */
+export async function fetchChangeContent(
+  runId: string,
+  sha256: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const token = currentToken();
+  const res = await fetch(
+    `${API_BASE}/runs/${encodeURIComponent(runId)}/changes/content/${encodeURIComponent(sha256)}`,
+    {
+      ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+      ...(signal ? { signal } : {}),
+    },
+  );
+  if (!res.ok) throw new Error(`Could not load the content (HTTP ${res.status}).`);
+  return res.text();
+}
+
 /** Saves bytes under a name. The type is flattened so the browser can only save it, never open it. */
 export function saveBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));

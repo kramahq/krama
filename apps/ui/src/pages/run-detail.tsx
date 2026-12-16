@@ -33,6 +33,7 @@ import {
 } from '@/api/queries';
 import { ActivityFeed } from '@/components/activity-feed';
 import { AttachedFiles } from '@/components/run-attachments';
+import { RunChanges } from '@/components/run-changes';
 import { LiveView } from '@/components/live/live-view';
 import { RunStatusBadge } from '@/components/run-bits';
 import { TeamPanel } from '@/components/team-panel';
@@ -57,7 +58,7 @@ import { RunPlacement } from '@/components/run-placement';
 import { RUN_STATUS } from '@/lib/status';
 import { LoadError } from './errors';
 
-export type RunTab = 'overview' | 'activity' | 'artifacts' | 'workspace' | 'cost';
+export type RunTab = 'overview' | 'activity' | 'changes' | 'artifacts' | 'workspace' | 'cost';
 /** A reason from the platform or an agent, ended properly so it reads in a sentence. */
 const sentence = (t: string): string => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
 
@@ -69,6 +70,7 @@ const VIEWS = [
 const TABS: { id: RunTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'activity', label: 'Activity' },
+  { id: 'changes', label: 'Changes' },
   { id: 'artifacts', label: 'Artifacts' },
   { id: 'workspace', label: 'Workspace' },
   { id: 'cost', label: 'Cost' },
@@ -640,6 +642,7 @@ export function RunDetailPage() {
           <div id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="flex-1 pt-5">
             {tab === 'overview' && <Overview run={r} />}
             {tab === 'activity' && <ActivityFeed runId={r.id} />}
+            {tab === 'changes' && <RunChanges runId={r.id} />}
             {tab === 'artifacts' && (
               <Later title="Artifacts">
                 Documents, code, diffs, images and media this run produced, with their version

@@ -1,0 +1,130 @@
+import type { ChangedFile, RunChangeSet } from '@kramahq/contract';
+
+/** What a person sees for how a file changed. */
+export const CHANGE_LABEL: Record<ChangedFile['change'], string> = {
+  added: 'Added',
+  modified: 'Changed',
+  deleted: 'Removed',
+  renamed: 'Moved',
+};
+
+/** The last part of a path: what a person recognises a file by. */
+export const fileName = (path: string): string => path.split('/').at(-1) || path;
+
+/**
+ * "3 files changed: README.md, src/app.ts, +1 more" (or "1 file changed: README.md"). Names are shown as written, in the
+ * order the runner listed them; `more` counts the ones that are not named, including files the runner left off its list.
+ */
+export function summariseFiles(
+  files: readonly Pick<ChangedFile, 'path'>[],
+  omittedFiles = 0,
+  show = 2,
+): string {
+  const total = files.length + omittedFiles;
+  if (total === 0) return 'No files changed';
+  const names = files.slice(0, show).map((f) => f.path);
+  const more = total - names.length;
+  return `${total} ${total === 1 ? 'file' : 'files'} changed: ${names.join(', ')}${more > 0 ? `, +${more} more` : ''}`;
+}
+
+/** Why a file's content is not here, in a sentence an administrator can act on. */
+export function omittedText(
+  f: Pick<ChangedFile, 'omitted'>,
+  maxFileBytes: number,
+): string | undefined {
+  switch (f.omitted) {
+    case 'too_large':
+      return `Larger than the upload limit (${bytesText(maxFileBytes)}); only its name, size and fingerprint were uploaded.`;
+    case 'binary':
+      return 'Not text; only its name, size and fingerprint were uploaded.';
+    case 'turn_limit':
+      return 'This turn changed more than the runner uploads at once; only its name, size and fingerprint were uploaded.';
+    case 'spool_full':
+      return 'The machine was offline for long and could not hold the content; only its name, size and fingerprint were uploaded.';
+    case 'policy':
+      return 'This machine’s policy does not upload this file’s content.';
+    case 'unreadable':
+      return 'The machine could not read it as it changed.';
+    default:
+      return undefined;
+  }
+}
+
+/** "1 MiB", "256 KiB". */
+export function bytesText(n: number): string {
+  if (n >= 1024 * 1024) return `${+(n / (1024 * 1024)).toFixed(1)} MiB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KiB`;
+  return `${n} bytes`;
+}
+
+/** The files of a change set that went up as a hash only. */
+export const hashOnly = (set: Pick<RunChangeSet, 'files'>): ChangedFile[] =>
+  set.files.filter((f) => !f.body && f.change !== 'deleted');
+
+/** The part of a unified diff for each file, by the path it names (the new one, or the old one for a removal). */
+export function splitPatch(patch: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let current: string[] = [];
+  let name: string | undefined;
+  const flush = () => {
+    if (name !== undefined && current.length) out.set(name, `${current.join('\n')}\n`);
+  };
+  for (const line of patch.split('\n')) {
+    const m = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    if (m) {
+      flush();
+      current = [line];
+      name = m[2]!;
+    } else if (name !== undefined) current.push(line);
+  }
+  // The last file has no line after it: drop the empty piece a closing newline leaves.
+  if (current.at(-1) === '') current.pop();
+  flush();
+  return out;
+}
+
+export type DiffLineKind = 'add' | 'del' | 'hunk' | 'meta' | 'context';
+
+/** A line of a unified diff, and how to show it. The `diff --git`, `---` and `+++` lines are dropped: the file is named above. */
+export function diffLines(diff: string): { kind: DiffLineKind; text: string }[] {
+  const out: { kind: DiffLineKind; text: string }[] = [];
+  for (const line of diff.split('\n')) {
+    if (
+      line === '' ||
+      /^(diff --git|--- |\+\+\+ |index |new file mode|deleted file mode)/.test(line)
+    )
+      continue;
+    if (line.startsWith('@@')) out.push({ kind: 'hunk', text: line });
+    else if (line.startsWith('\\') || line.startsWith('Binary files'))
+      out.push({ kind: 'meta', text: line });
+    else if (line.startsWith('+')) out.push({ kind: 'add', text: line.slice(1) });
+    else if (line.startsWith('-')) out.push({ kind: 'del', text: line.slice(1) });
+    else out.push({ kind: 'context', text: line.slice(1) });
+  }
+  return out;
+}
+
+export interface StepGroup {
+  /** `undefined`: turns the control plane could not tie to a step. */
+  stepId: string | undefined;
+  sets: RunChangeSet[];
+}
+
+/** Change sets grouped by the step they belong to, in the order the first of each was recorded. */
+export function groupByStep(sets: readonly RunChangeSet[]): StepGroup[] {
+  const groups = new Map<string, StepGroup>();
+  for (const s of sets) {
+    const key = s.stepId ?? '';
+    const g = groups.get(key) ?? { stepId: s.stepId, sets: [] };
+    g.sets.push(s);
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
+/** The files of several turns, a file that changed twice once (its last change counts). */
+export function mergedFiles(sets: readonly RunChangeSet[]): ChangedFile[] {
+  const byPath = new Map<string, ChangedFile>();
+  for (const s of sets) for (const f of s.files) byPath.set(f.path, f);
+  return [...byPath.values()];
+}

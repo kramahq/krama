@@ -76,6 +76,7 @@ describe('JSON Schema export', () => {
     'http-head-set-cookie.json',
     'http-head-wrong-side.json',
     'http-open-authorization-header.json',
+    'http-open-changes-wrong-path.json',
     'http-open-endpoint-wrong-method.json',
     'http-open-endpoint-wrong-path.json',
     'http-open-even-stream-from-server.json',

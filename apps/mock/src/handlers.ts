@@ -34,6 +34,53 @@ export interface Ctx {
   autoProgress: boolean;
 }
 
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/** The text bodies a run's change set names, by hash: the workspace files and the patch. */
+function changeBodies(s: MockState): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const body of Object.values(s.workspaceFiles)) out.set(sha256(body), body);
+  const patch = Buffer.from(s.artifactContent.get('art_patch')?.body ?? '').toString();
+  out.set(sha256(patch), patch);
+  return out;
+}
+
+function changeSet(s: MockState, runId: string) {
+  const paths = Object.keys(s.workspaceFiles).slice(0, 3);
+  const patch = Buffer.from(s.artifactContent.get('art_patch')?.body ?? '').toString();
+  const at = new Date().toISOString();
+  return {
+    id: `rec_${runId}`,
+    seq: 1,
+    at,
+    runId,
+    agent: { id: 'agt_mock', role: 'developer' },
+    workspaceId: 'ws_main',
+    turn: {
+      turnId: 'trn_mock0001',
+      startedAt: at,
+      endedAt: at,
+      state: 'completed',
+      endedBy: 'task_state' as const,
+    },
+    method: 'git' as const,
+    files: paths.map((path) => {
+      const body = s.workspaceFiles[path]!;
+      return {
+        path,
+        change: 'modified' as const,
+        size: body.length,
+        sha256: sha256(body),
+        binary: false,
+        body: { sha256: sha256(body), size: body.length },
+      };
+    }),
+    omittedFiles: 0,
+    ...(patch ? { patch: { sha256: sha256(patch), size: patch.length, truncated: false } } : {}),
+    limits: { maxFileBytes: 1024 * 1024 },
+  };
+}
+
 const OPEN: Run['status'][] = [
   'planning',
   'running',
@@ -467,6 +514,18 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       base: 'main',
       diff: Buffer.from(s.artifactContent.get('art_patch')?.body ?? '').toString(),
     }),
+
+    // What each agent turn changed (M13.3f): one turn per run, made of the files this mock keeps for its workspace.
+    listRunChanges: (req) => {
+      const r = run(req.params.id!);
+      return { items: [changeSet(s, r.id)] };
+    },
+    getRunChangeContent: (req, reply) => {
+      run(req.params.id!);
+      const body = changeBodies(s).get(req.params.sha256!);
+      if (body === undefined) throw notFound('Change content', req.params.sha256!);
+      return sendBytes(req, reply, Buffer.from(body), 'text/plain; charset=utf-8');
+    },
 
     // Artifacts
     listRunArtifacts: (req) =>

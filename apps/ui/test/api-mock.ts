@@ -80,6 +80,8 @@ export function resetApi(): void {
       rollbackAgentDefinition: vi.fn(),
       uninstallAgentDefinition: vi.fn(),
       getOperation: vi.fn(),
+      listRunChanges: vi.fn().mockResolvedValue(page([])),
+      listSteps: vi.fn().mockResolvedValue(page([])),
       listRunners: vi.fn().mockResolvedValue(page([])),
       revokeRunner: vi.fn().mockResolvedValue({}),
       getRunnerSettings: vi.fn().mockResolvedValue({

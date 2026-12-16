@@ -308,3 +308,23 @@ describe('events', () => {
     );
   });
 });
+
+describe('workspace changes (M13.3f)', () => {
+  it('lists a turn for a run and serves the content its files name, by hash', async () => {
+    const res = await mock.app.inject({ url: '/api/v1/runs/run_01J9DECK/changes' });
+    expect(res.statusCode).toBe(200);
+    const [set] = res.json().items;
+    expect(set.files.length).toBeGreaterThan(0);
+    const body = await mock.app.inject({
+      url: `/api/v1/runs/run_01J9DECK/changes/content/${set.files[0].body.sha256}`,
+    });
+    expect(body.statusCode).toBe(200);
+    expect(
+      (
+        await mock.app.inject({
+          url: `/api/v1/runs/run_01J9DECK/changes/content/${'0'.repeat(64)}`,
+        })
+      ).statusCode,
+    ).toBe(404);
+  });
+});

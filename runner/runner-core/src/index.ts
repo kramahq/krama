@@ -14,6 +14,7 @@ export * from './stand-in-refs.js';
 export * from './stand-in.js';
 export * from './peer-stand-in.js';
 export * from './runner-core.js';
+export * from './changes/index.js';
 export * from './linked-runner.js';
 export * from './leases.js';
 export * from './keep-awake.js';

@@ -353,12 +353,13 @@ did not verify). It reports progress with `runner.update`.
 
 ### 8.3 Events, runner to control plane
 
-| Event                 | Says                                                                                    |
-| --------------------- | --------------------------------------------------------------------------------------- |
-| `agent.status`        | An agent changed state: starting, idle, busy, unhealthy, stopped.                       |
-| `runner.capabilities` | What the runner can do changed. Replaces what `hello` said.                             |
-| `consent.updated`     | A person on the machine approved or refused a digest.                                   |
-| `runner.update`       | Feature `update.policy`: `downloading`, `draining`, `updated`, `rolled_back`, `failed`. |
+| Event                 | Says                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `agent.status`        | An agent changed state: starting, idle, busy, unhealthy, stopped.                        |
+| `runner.capabilities` | What the runner can do changed. Replaces what `hello` said.                              |
+| `consent.updated`     | A person on the machine approved or refused a digest.                                    |
+| `runner.update`       | Feature `update.policy`: `downloading`, `draining`, `updated`, `rolled_back`, `failed`.  |
+| `workspace.changes`   | What one agent turn changed in its workspace (feature `workspace.changes`, section 8.6). |
 
 There are no events from the control plane to a runner in this version.
 
@@ -393,11 +394,12 @@ The runner forwards it to that agent's own loopback listener if, and only if, it
 the agent whose stand-in received the request. The control plane serves it if, and only if, it asked this runner to
 start that agent for that run and the spawn granted that endpoint (`authorizeEndpointStream`).
 
-| Endpoint    | Methods               | Path                             |
-| ----------- | --------------------- | -------------------------------- |
-| `mcp`       | `GET` `POST` `DELETE` | `/mcp`                           |
-| `events`    | `POST`                | `/agent-events`                  |
-| `artifacts` | `GET`                 | `/api/v1/artifacts/{id}/content` |
+| Endpoint    | Methods               | Path                                                                 |
+| ----------- | --------------------- | -------------------------------------------------------------------- |
+| `mcp`       | `GET` `POST` `DELETE` | `/mcp`                                                               |
+| `events`    | `POST`                | `/agent-events`                                                      |
+| `artifacts` | `GET`                 | `/api/v1/artifacts/{id}/content`                                     |
+| `changes`   | `POST`                | `/workspace-changes/objects/{sha256}` (the runner only, section 8.6) |
 
 A tool result of the control plane may name this endpoint (and the others) as a stand-in reference, for example a
 download link `krama-standin://endpoint/artifacts/api/v1/artifacts/<id>/content?ticket=<ticket>`. The control plane does
@@ -442,7 +444,26 @@ receives one aborts it with `not_allowed` and `dispatched: false`.
 `upgrade`, `transfer-encoding`, forwarding headers) are on neither. The sender drops what is not listed; the receiver
 refuses a frame that carries one.
 
-### 8.6 Codes
+### 8.6 Workspace changes (feature `workspace.changes`)
+
+After each agent turn the runner uploads what the turn changed in the agent's workspace, so the record of a run is lossless
+(ADR-0013; owner decision OD5: everything is uploaded by default). It is two parts, both additive:
+
+1. **Bodies.** One `POST /workspace-changes/objects/{sha256}` stream to the runner-only endpoint `changes`, with `replay: idempotent`.
+   The path names the hash of the body; the control plane checks it, stores the body by that hash (the same body twice is stored
+   once), and answers `201` (new) or `200` (it had it). The endpoint is not granted by a spawn and has no stand-in: an agent
+   cannot reach it. The stream still needs a binding the control plane recorded for this runner, organisation and run.
+2. **The event** `workspace.changes`, sent **after** the bodies it names. It lists the changed files (path, `added`, `modified`,
+   `deleted` or `renamed`, size and sha256 now and before, whether binary) and, for each, either the `body` that went up or the
+   reason it did not (`omitted`: `too_large`, `binary`, `turn_limit`, `spool_full`, `policy`, `unreadable`), and a `patch` (a
+   unified diff of the text files, also a body). `turn.turnId` makes a resent event the same turn. A file that went up as a hash
+   only is read on demand with `workspace.read`.
+
+The runner decides the limit (`limits.maxFileBytes`, default 1 MiB, lowered by the machine's own policy). The control plane
+records what it is told and never asks for more. A runner offers the feature in `hello`; the control plane never needs to
+send anything for it. Without the feature neither the stream nor the event is used.
+
+### 8.7 Codes
 
 Three closed lists in `common.ts`: why a connection is refused or closed (`CLOSE_CODES`), why a control request failed
 (`CONTROL_ERROR_CODES`), why a stream was aborted (`STREAM_ABORT_CODES`). A code keeps its meaning for ever.
@@ -499,11 +520,12 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines three features:
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines four features:
   `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on),
   `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
-  on) and `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
-  without it).
+  on), `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
+  without it) and `workspace.changes` (section 8.6; a runner does not send the event or the bodies unless the control
+  plane turned it on).
 - **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
   highest version in both ranges. Features are the names both ends know.
 - **A breaking change is a new version**, and the control plane keeps the previous one for a window.
@@ -562,8 +584,8 @@ above); a runner in another language is checked the same way, by playing the kit
    open: a request body is read whole by the control plane before it is relayed (4 MiB), which suits A2A and would
    not suit large uploads between agents; and the record of `never` requests the control plane keeps does not survive
    its restart (a restart resets every session, and the runners' own records still hold).
-3. **Workspace changes per turn.** Uploading the diff and changed files of each agent turn is not in this version. It
-   fits as an event plus an `idempotent` stream to a new endpoint.
+3. **Workspace changes per turn.** Decided and built as the feature `workspace.changes` (section 8.6): an event plus an
+   `idempotent` stream to a runner-only endpoint.
 4. **Binary frames.** Bodies are text or base64 in JSON. A binary frame form would cut a third off large artifact
    transfers; it would be a feature.
 5. **A lapsed lease while offline.** This version fences (no new work) and lets the control plane decide on

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { API_BASE_PATH, jsonSchema, page } from './schemas/common.js';
 import { auditRecord, auditVerifyResult } from './schemas/audit.js';
+import { runChangeSet } from './schemas/changes.js';
 import { backendCheckResult, backendDescriptor } from './schemas/backends.js';
 import {
   activityItem,
@@ -1316,6 +1317,46 @@ const asyncOp: Opts = { status: 202, response: operation };
     'Recompute the run chain and its blob hashes and report the first break',
     'operator',
     { response: auditVerifyResult, ...later() },
+  );
+}
+
+// ---- Workspace changes (M13.3f) ----------------------------------------------
+{
+  const d = def('Workspaces');
+  d(
+    'GET',
+    '/runs/{id}/changes',
+    'listRunChanges',
+    'What each agent turn changed in its workspace, oldest first',
+    'viewer',
+    {
+      query: z.object({
+        step: str,
+        agent: str,
+        after: str,
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+      }),
+      response: z.object({
+        items: z.array(runChangeSet),
+        /** Pass as `after` for the next page; absent on the last page. */
+        nextCursor: z.string().optional(),
+      }),
+      description:
+        "Recorded from what the runner uploaded after each turn: the files that changed and how, with the hash and size of each, and the content (or its hash only) of changed files up to the runner's size limit. Read the content with `getRunChangeContent`.",
+      ...later(),
+    },
+  );
+  d(
+    'GET',
+    '/runs/{id}/changes/content/{sha256}',
+    'getRunChangeContent',
+    'The content of a changed file, or the diff of a turn, by its hash',
+    'viewer',
+    {
+      description:
+        'Only content that a change set of this run names. Text, served as an attachment; a file that went up as a hash only is read from the machine through the workspace routes while it is online.',
+      ...later(),
+    },
   );
 }
 

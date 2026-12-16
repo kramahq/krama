@@ -12,7 +12,18 @@ import {
   streamAbortCode,
   streamId,
 } from './common.js';
-import { logicalEndpoint, type LogicalEndpoint } from './control.js';
+import { logicalEndpoint } from './control.js';
+import { CHANGES_OBJECT_PATH } from './changes.js';
+
+/**
+ * Endpoints only the runner itself calls, for its own business: never named in a spawn, never given a stand-in, never
+ * reachable by an agent. `changes` takes the bodies of a turn's workspace changes (feature `workspace.changes`).
+ */
+export const RUNNER_ONLY_ENDPOINTS = ['changes'] as const;
+export const streamEndpoint = z.enum([...logicalEndpoint.options, ...RUNNER_ONLY_ENDPOINTS]);
+export type StreamEndpoint = z.infer<typeof streamEndpoint>;
+export const isRunnerOnlyEndpoint = (e: string): boolean =>
+  (RUNNER_ONLY_ENDPOINTS as readonly string[]).includes(e);
 
 /**
  * HTTP streams: one HTTP exchange carried over the link. Not a tunnel. The control plane may open a stream only to an
@@ -114,7 +125,7 @@ export const AGENT_METHODS = ['GET', 'POST'] as const;
 
 /** What a runner may ask of each endpoint. */
 export const ENDPOINT_RULES: Record<
-  LogicalEndpoint,
+  StreamEndpoint,
   { methods: readonly string[]; path: RegExp; description: string }
 > = {
   mcp: {
@@ -132,6 +143,12 @@ export const ENDPOINT_RULES: Record<
     path: new RegExp(`^${API_BASE_PATH}/artifacts/[A-Za-z0-9_-]{1,128}/content(\\?[^#]*)?$`),
     description:
       'Content of an artifact the run was given: by a one-use ticket (a link an agent was handed), or, with none, an attachment the spawn named in `inputs`.',
+  },
+  changes: {
+    methods: ['POST'],
+    path: CHANGES_OBJECT_PATH,
+    description:
+      "One body of a turn's workspace changes, addressed by the sha256 of its bytes (feature `workspace.changes`). The runner calls it, never an agent.",
   },
 };
 
@@ -168,7 +185,7 @@ export const agentStreamOpen = z.object({
 });
 export type AgentStreamOpen = z.infer<typeof agentStreamOpen>;
 
-const endpointTarget = z.object({ kind: z.literal('endpoint'), endpoint: logicalEndpoint });
+const endpointTarget = z.object({ kind: z.literal('endpoint'), endpoint: streamEndpoint });
 /** The agent that is called. An instance id, never an address. */
 const agentTarget = z.object({ kind: z.literal('agent'), agentInstanceId });
 /** Who is calling: the agent whose stand-in received the request, and its run. Stated by the runner, not by the agent. */
@@ -178,7 +195,7 @@ type RefineCtx = { addIssue: (issue: { code: 'custom'; path: string[]; message: 
 
 /** The methods and paths of the endpoint a stream names. */
 function checkEndpointOpen(
-  open: { target: { endpoint: LogicalEndpoint }; method: string; path: string },
+  open: { target: { endpoint: StreamEndpoint }; method: string; path: string },
   ctx: RefineCtx,
 ): void {
   const rule = ENDPOINT_RULES[open.target.endpoint];

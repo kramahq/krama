@@ -15,7 +15,12 @@ import {
   type ToRunnerFrame,
   type ToServerFrame,
 } from './frames.js';
-import type { AgentStreamOpen, EndpointStreamOpen, RelayStreamOpen } from './http.js';
+import {
+  isRunnerOnlyEndpoint,
+  type AgentStreamOpen,
+  type EndpointStreamOpen,
+  type RelayStreamOpen,
+} from './http.js';
 
 /**
  * The rules of the protocol that must hold however it grows, as code. `checkFrame` is the one gate: both ends pass
@@ -378,7 +383,12 @@ export function authorizeEndpointStream(
 ): StreamDecision {
   const agent = spawned.get(open.binding.agentInstanceId);
   if (!agent || agent.runId !== open.binding.runId) return refuse('binding_invalid');
-  if (!agent.endpoints.includes(open.target.endpoint)) return refuse('not_allowed');
+  // A runner-only endpoint is the runner's own business: it needs a binding the control plane recorded, not a grant.
+  if (
+    !isRunnerOnlyEndpoint(open.target.endpoint) &&
+    !agent.endpoints.includes(open.target.endpoint as LogicalEndpoint)
+  )
+    return refuse('not_allowed');
   return { allowed: true };
 }
 

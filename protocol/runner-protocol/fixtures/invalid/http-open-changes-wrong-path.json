@@ -1,0 +1,18 @@
+{
+  "why": "The changes endpoint takes one body at a time, addressed by the sha256 of its bytes: no other path.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 36,
+    "stream": 6,
+    "requestId": "chg_01JCHANGE02",
+    "replay": "idempotent",
+    "target": { "kind": "endpoint", "endpoint": "changes" },
+    "binding": { "runId": "run_01J9AIDLC", "agentInstanceId": "agt_dev2" },
+    "method": "POST",
+    "path": "/workspace-changes/objects/../../mcp",
+    "headers": []
+  }
+}

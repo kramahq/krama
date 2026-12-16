@@ -1,3 +1,4 @@
+import type { ChangeSetDraft } from './changes/capture.js';
 import type { AgentCallRequest, AgentStatusEvent, EndpointRequest } from './upstream.js';
 
 /**
@@ -8,7 +9,9 @@ export type OutgoingFrame =
   | { kind: 'endpoint.request'; request: EndpointRequest }
   /** An agent's call to an agent on another runner, on its way to the control plane to be relayed. */
   | { kind: 'agent.call'; request: AgentCallRequest }
-  | { kind: 'agent.status'; event: AgentStatusEvent };
+  | { kind: 'agent.status'; event: AgentStatusEvent }
+  /** What one agent turn changed in its workspace, with the content of the changed files (ADR-0013). */
+  | { kind: 'workspace.changes'; changes: ChangeSetDraft };
 
 /**
  * The one function every outgoing frame passes through (ADR-0035, "Data"). Redaction rules and the masking of local
