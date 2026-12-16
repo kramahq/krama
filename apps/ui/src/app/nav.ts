@@ -6,6 +6,7 @@ import {
   Gauge,
   Hammer,
   Inbox,
+  Laptop,
   Brain,
   Package,
   Play,
@@ -71,6 +72,13 @@ export const NAV: NavGroup[] = [
   {
     label: 'Operate',
     items: [
+      {
+        to: '/runners',
+        label: 'Machines',
+        icon: Laptop,
+        built: true,
+        show: on(() => true),
+      },
       { to: '/fleet', label: 'Fleet', icon: Cpu, built: false, show: on(() => true) },
       {
         to: '/schedules',
