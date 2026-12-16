@@ -17,6 +17,14 @@ export interface RunnerState {
   lastProblem?: { text: string; at: string };
   proxy?: string;
   caFile?: string;
+  /** The version policy the server announced: channel, mode, minimum and recommended. */
+  update?: {
+    channel: string;
+    mode: string;
+    minimum?: string | undefined;
+    recommended?: string | undefined;
+    belowMinimum?: boolean;
+  };
   updatedAt: string;
 }
 

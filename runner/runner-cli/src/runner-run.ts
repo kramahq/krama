@@ -4,6 +4,7 @@ import {
   type RunnerIdentity,
 } from '@kramahq/runner-identity';
 import { WebSocketConnectError, proxyFor, stripCredentials } from '@kramahq/runner-ws';
+import { dirname, join } from 'node:path';
 import type { Host } from './host.js';
 import { files } from './paths.js';
 import { EXIT_ATTACH_AGAIN } from './login/content.js';
@@ -12,6 +13,10 @@ import { LocalTrust, PolicyFileError } from '@kramahq/runner-core';
 import { attachAgain, explainProblem, looksStale, CLOCK_HINT } from './problems.js';
 import { readSettings } from './settings.js';
 import { clearState, writeState, type RunnerState } from './state.js';
+import { releaseClientFor } from './update/client.js';
+import { LAUNCHER_CMD_ENV } from './update/launcher-main.js';
+import { Updater, EXIT_UPDATED } from './update/updater.js';
+import { versionStoreAt } from './update/versions.js';
 
 export interface RunFlags {
   caFile?: string;
@@ -96,6 +101,27 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
   let stopping = false;
   let attachNeeded = false;
 
+  // Updating is the launcher's business too: without one (a source checkout) nothing would start the new version.
+  const store = versionStoreAt(host.dirs.config, host.platform);
+  const updater: Updater | undefined = host.env[LAUNCHER_CMD_ENV]
+    ? new Updater({
+        version: host.version,
+        store,
+        client: () => releaseClientFor(host),
+        report: (r) => runner.reportUpdate(r),
+        drain: (ms) => runner.drain(ms),
+        finish: () => void stop(EXIT_UPDATED),
+        check: async (program, version) => {
+          const r = await host.run(program, ['runner', '--version'], { timeoutMs: 30_000 });
+          return r.code === 0 && r.stdout.includes(version)
+            ? undefined
+            : `it answered ${r.code === 0 ? r.stdout.trim().slice(0, 80) : `exit ${r.code}`}`;
+        },
+        now: () => host.now(),
+        log: (l) => p.say(l),
+      })
+    : undefined;
+
   const runner = host.createRunner({
     runnerId: identity.clientId,
     name: identity.name,
@@ -115,6 +141,23 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
     ...(proxy !== undefined ? { proxy } : {}),
     trust,
     dataDir: host.dirs.data,
+    wrappersDir: join(dirname(host.dirs.config), 'wrappers'),
+    run: host.run,
+    log: (l) => p.detail(l),
+    ...(updater
+      ? {
+          updates: {
+            notice: (n) => {
+              updater.notice(n);
+              if (n) {
+                state.update = n;
+                void save();
+              }
+            },
+            available: (req) => updater.available(req),
+          },
+        }
+      : {}),
     onConnectError: (e: WebSocketConnectError) => {
       const text = explainProblem(e, identity.issuer) ?? e.message;
       if (text !== state.lastProblem?.text) p.say(text);
@@ -138,8 +181,13 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
     else p.detail(`Sign-in problem: ${e instanceof Error ? e.message : String(e)}`);
   }
 
+  let reportedBoot = false;
   runner.on('session', (s) => {
     state.connection = 'connected';
+    if (!reportedBoot && updater) {
+      reportedBoot = true;
+      void reportBoot();
+    }
     state.sessionId = s.id;
     state.protocol = s.protocol;
     delete state.lastProblem;
@@ -190,6 +238,32 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
     ];
     void save();
   });
+
+  /** Tells the control plane how the last update ended: this version is the new one, or the launcher went back to it. */
+  async function reportBoot(): Promise<void> {
+    try {
+      const rollback = await store.rollbackReport();
+      if (rollback) {
+        runner.reportUpdate({
+          state: 'rolled_back',
+          version: rollback.restored,
+          other: rollback.failed,
+          detail: rollback.reason,
+        });
+        p.say(
+          `Version ${rollback.failed} did not work here, so ${rollback.restored} is running again.`,
+        );
+        await store.clearRollbackReport();
+      }
+      const probation = await store.probation();
+      if (probation && probation.to === host.version) {
+        runner.reportUpdate({ state: 'updated', version: host.version, other: probation.from });
+        p.say(`Updated to ${host.version}.`);
+      }
+    } catch (e) {
+      p.detail(`Could not report the update: ${(e as Error).message}`);
+    }
+  }
 
   async function stop(code: number): Promise<void> {
     if (stopping) return;

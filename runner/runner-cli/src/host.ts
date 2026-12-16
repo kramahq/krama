@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, statSync, truncateSync } from 'node:fs';
 import { arch, homedir, hostname, userInfo } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isSea } from 'node:sea';
 import { runCommand, type CommandRunner } from './exec.js';
-import { runnerProgram } from './launcher.js';
+import { isLauncherProcess, runnerProgram } from './launcher.js';
 import type { ChildLike } from './supervisor.js';
 import { defaultDirs, files, type Dirs } from './paths.js';
 import { createKeyStore } from './keystore/index.js';
@@ -41,12 +41,25 @@ export interface Host {
   openUrl(url: string): Promise<void>;
   /** The key store of this system (the OS's protected store, or the owner-only file). */
   keyStore(onFallback?: (why: string) => void): ProtectedKeyStore;
-  /** The command that starts the runner (see `launcher.ts`). */
+  /** The command that starts the runner: the launcher (see `launcher.ts`). */
   program(): string[];
+  /** This program's own executable. */
+  execPath: string;
+  /** Running as the single executable. */
+  isSea(): boolean;
+  /** This process is the launcher, not a version it keeps (see `isLauncherProcess`). */
+  isLauncher(): boolean;
+  /** Runs a command with this terminal and waits for it: the exit code. For handing a command to the current version. */
+  forward(command: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<number>;
   /** Starts a program that outlives this one. */
   spawnDetached(command: string, args: readonly string[]): void;
   /** Starts the runner as a child process of the supervisor, logging to a file when there is no terminal. */
-  spawnChild(command: string, args: readonly string[], logFile?: string): ChildLike;
+  spawnChild(
+    command: string,
+    args: readonly string[],
+    logFile?: string,
+    env?: NodeJS.ProcessEnv,
+  ): ChildLike & { pid?: number | undefined };
   isProcessAlive(pid: number): boolean;
   stopProcess(pid: number): void;
   /** Builds the runner. Tests give a fake. */
@@ -110,8 +123,35 @@ export function systemHost(overrides: Partial<Host> = {}): Host {
     },
     keyStore: (onFallback) =>
       createKeyStore({ platform, run, dirs, ...(onFallback ? { onFallback } : {}) }),
+    execPath: process.execPath,
+    isSea: () => isSea(),
+    isLauncher: () =>
+      isLauncherProcess({
+        isSea: isSea(),
+        execPath: process.execPath,
+        versionsDir: join(dirs.config, 'versions'),
+        env,
+      }),
     program: () =>
-      runnerProgram({ isSea: isSea(), execPath: process.execPath, script: process.argv[1] }),
+      runnerProgram({
+        isSea: isSea(),
+        execPath: process.execPath,
+        script: process.argv[1],
+        launcherCmd: env['KRAMA_LAUNCHER_CMD'],
+      }),
+    forward: (command, args, childEnv) =>
+      new Promise<number>((resolve) => {
+        const child = spawn(command, [...args], {
+          stdio: 'inherit',
+          windowsHide: true,
+          ...(childEnv ? { env: childEnv } : {}),
+        });
+        child.once('error', (e) => {
+          process.stderr.write(`Could not start ${command}: ${e.message}\n`);
+          resolve(1);
+        });
+        child.once('exit', (code) => resolve(code ?? 1));
+      }),
     spawnDetached(command, args) {
       const child = spawn(command, [...args], {
         detached: true,
@@ -121,7 +161,7 @@ export function systemHost(overrides: Partial<Host> = {}): Host {
       child.on('error', () => undefined);
       child.unref();
     },
-    spawnChild(command, args, logFile) {
+    spawnChild(command, args, logFile, childEnv) {
       let out: number | 'inherit' = 'inherit';
       if (logFile) {
         mkdirSync(dirname(logFile), { recursive: true, mode: 0o700 });
@@ -135,6 +175,7 @@ export function systemHost(overrides: Partial<Host> = {}): Host {
       const child = spawn(command, [...args], {
         stdio: ['ignore', out, out],
         windowsHide: true,
+        ...(childEnv ? { env: childEnv } : {}),
       });
       if (typeof out === 'number') child.once('close', () => closeSync(out));
       return child;

@@ -10,6 +10,8 @@ import {
 import { createDevRunner } from './dev-runner.js';
 import { EXIT_USAGE } from './exit.js';
 import { systemHost, type Host } from './host.js';
+import { launcherMain } from './update/launcher-main.js';
+import { verifyReleaseCommand } from './update/verify-command.js';
 
 export const RUNNER_HELP = `krama runner: run agents on this computer for your Krama server
 
@@ -29,6 +31,9 @@ Add --verbose to any command for the details an administrator needs.
 Run "krama runner <command> --help" for its options.
 `;
 
+/** What the launcher answers itself, without setting up a version: it is also how the installers check a download. */
+const LAUNCHER_OWN = new Set(['help', '--help', '-h', 'version', '--version', 'verify-release']);
+
 /**
  * `krama runner ...` (the program's name does not matter: a leading `runner` is optional). `connect --dev` is the development
  * path of M13.3a: an admin token instead of signing in.
@@ -39,6 +44,9 @@ export async function runnerMain(
 ): Promise<number> {
   const args = argv[0] === 'runner' ? argv.slice(1) : argv;
   const [cmd, ...rest] = args;
+  // The launcher (a small program that rarely changes) starts the current version and hands it every command but help.
+  if (host.isLauncher() && cmd !== undefined && !LAUNCHER_OWN.has(cmd))
+    return launcherMain(args, host);
   switch (cmd) {
     case undefined:
     case 'help':
@@ -46,6 +54,12 @@ export async function runnerMain(
     case '-h':
       host.out(RUNNER_HELP);
       return 0;
+    case '--version':
+    case 'version':
+      host.out(`krama-runner ${host.version}\n`);
+      return 0;
+    case 'verify-release':
+      return verifyReleaseCommand(rest, host);
     case 'connect':
       return rest.includes('--dev') ? devConnect(rest, host) : connectCommand(rest, host);
     case 'start':

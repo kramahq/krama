@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { LocalTrust, PolicyFileError, describePending, normalizeCode } from '@kramahq/runner-core';
 import { EXIT_ATTACH_AGAIN, EXIT_FAILED, EXIT_USAGE } from './exit.js';
@@ -145,6 +146,12 @@ export async function statusCommand(argv: readonly string[], host: Host): Promis
       ['Organisation', identity.orgId],
       ['Kind', identity.kind],
       ['Version', host.version],
+      [
+        'Updates',
+        state?.update
+          ? `${state.update.mode} on the ${state.update.channel} channel${state.update.recommended ? `; recommended ${state.update.recommended}` : ''}${state.update.minimum ? `; minimum ${state.update.minimum}` : ''}`
+          : '-',
+      ],
       ['Process', alive ? `pid ${state.pid}, since ${state.startedAt}` : 'not running'],
       ['Connection', alive ? state.connection : '-'],
       ['Session', state?.sessionId ? `${state.sessionId} (protocol ${state.protocol})` : '-'],
@@ -316,10 +323,15 @@ export async function uninstallCommand(argv: readonly string[], host: Host): Pro
     .remove()
     .catch((e: Error) => p.detail(`Start-at-login entry: ${e.message}`));
   await host.keyStore().delete();
-  const { rm } = await import('node:fs/promises');
-  await rm(host.dirs.config, { recursive: true, force: true });
+  // The versions of the program stay: the one running this command is among them, and Windows will not delete a running file.
+  const { readdir, rm } = await import('node:fs/promises');
+  for (const name of await readdir(host.dirs.config).catch(() => [] as string[]))
+    if (name !== 'versions')
+      await rm(join(host.dirs.config, name), { recursive: true, force: true });
   p.say('Removed.');
-  p.say(`The program is still in ${host.dirs.bin}; delete that folder to finish.`);
+  p.say(
+    `The program is still in ${host.dirs.bin} and ${join(host.dirs.config, 'versions')}; delete ${dirname(host.dirs.bin)} to finish.`,
+  );
   p.say('To remove this computer from your organisation as well, remove it in Krama ("Machines").');
   return 0;
 }
