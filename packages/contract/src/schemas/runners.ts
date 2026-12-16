@@ -13,7 +13,7 @@ export const runnerRecordId = id('rnr');
 export type RunnerRecordId = z.infer<typeof runnerRecordId>;
 
 export const runnerStatus = z.enum(['pending', 'active', 'revoked']);
-export type RunnerStatus = z.infer<typeof runnerStatus>;
+export type RunnerRecordStatus = z.infer<typeof runnerStatus>;
 
 export const runnerAttachMethod = z.enum(['browser', 'device', 'enrolment']);
 

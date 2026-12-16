@@ -14,7 +14,7 @@ export type RunnerRecordKind = 'client' | 'hosted';
  * `pending`: a person approved the attach and the runner has not registered its key yet (a few minutes at most).
  * `active`: it may authenticate. `revoked`: it may not, ever; the record stays as history.
  */
-export type RunnerStatus = 'pending' | 'active' | 'revoked';
+export type RunnerRecordStatus = 'pending' | 'active' | 'revoked';
 
 /** How the runner came to exist. */
 export type RunnerAttachMethod = 'browser' | 'device' | 'enrolment';
@@ -37,7 +37,7 @@ export interface RunnerRecord {
   /** What the person (or the enrolment) called the machine. Shown in lists; never trusted for a decision. */
   name: string;
   kind: RunnerRecordKind;
-  status: RunnerStatus;
+  status: RunnerRecordStatus;
   attachedVia: RunnerAttachMethod;
   /** The person who attached it (a `usr_` id), or who made the enrolment token. The runner acts for no one else. */
   ownerId: string;
