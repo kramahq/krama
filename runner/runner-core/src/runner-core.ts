@@ -22,6 +22,17 @@ import { PolicyGate, type LocalPolicy } from './policy.js';
 import { publishAsIs, type Publish } from './publish.js';
 import { Spool, type SpoolOptions, type SpoolStats } from './spool.js';
 import { checkStandIns, resolveStandIns } from './stand-in-refs.js';
+import {
+  ChangeCapture,
+  ChangeUploader,
+  TurnTracker,
+  type ChangeCaptureOptions,
+  type ChangeLimits,
+  type ObservedState,
+  type TurnHandle,
+  type TurnStart,
+} from './changes/index.js';
+import { workspaceIdOf } from './workspaces.js';
 import { StandIn, type StandInRequest } from './stand-in.js';
 import { PeerStandIn, type PeerRequest } from './peer-stand-in.js';
 import {
@@ -45,6 +56,11 @@ export interface RunnerCoreOptions {
   eventWaitMs?: number;
   /** Bounds of the event spool. */
   spool?: SpoolOptions;
+  /**
+   * What the runner uploads of the changes an agent turn makes in its workspace (ADR-0013). On by default; the size limit
+   * and the machine's own policy are set here (see `ChangeUploadPolicy`). `{ enabled: false }` turns it off.
+   */
+  changes?: ChangeCaptureOptions;
   /** How long a call to the MCP or artifacts endpoint waits for an unreachable control plane. Default 60 s. */
   upstreamWaitMs?: number;
   /** Largest request body a stand-in takes. Default 4 MiB. */
@@ -121,6 +137,9 @@ export class RunnerCore {
   private readonly placed = new Map<string, Placed>();
   private readonly stopAvailability: () => void;
   private pumping = false;
+  private readonly capture: ChangeCapture | undefined;
+  private readonly uploader: ChangeUploader | undefined;
+  private readonly turns: TurnTracker | undefined;
   /** Agents waiting for their event to reach the control plane, by request. */
   private readonly landed = new Map<EndpointRequest, () => void>();
   private retryTimer: NodeJS.Timeout | undefined;
@@ -141,6 +160,57 @@ export class RunnerCore {
     this.stopAvailability = this.upstream.onAvailability((up) => {
       if (up) void this.pump();
     });
+    if (o.changes?.enabled !== false) {
+      this.capture = new ChangeCapture(o.changes);
+      const limits = this.capture.limits;
+      this.uploader = new ChangeUploader({
+        upstream: this.upstream,
+        publish: this.publish,
+        maxBytes: limits.spoolBytes,
+        maxEntries: limits.spoolEntries,
+        ...(o.retry ? { retry: o.retry } : {}),
+        ...(o.onError ? { onError: o.onError } : {}),
+      });
+      this.turns = new TurnTracker({
+        capture: this.capture,
+        uploader: this.uploader,
+        wanted: () => this.upstream.changesSupported !== false,
+        ...(o.onError ? { onError: o.onError } : {}),
+      });
+    }
+  }
+
+  /** What this runner uploads of workspace changes, or `undefined` when it uploads none. For the upload notice. */
+  get changeLimits(): ChangeLimits | undefined {
+    return this.capture?.limits;
+  }
+
+  /** Turns whose changes are being worked out or sent (tests wait on it). */
+  async flushChanges(): Promise<void> {
+    await this.turns?.flush();
+  }
+
+  /**
+   * A message is going to an agent: its workspace is looked at before it starts, so that the changes of its turn can be
+   * told afterwards. The handle reads the agent's answer; `undefined` when changes are not recorded for this agent.
+   */
+  async beginTurn(
+    runId: string,
+    agentInstanceId: string,
+    start: TurnStart,
+  ): Promise<TurnHandle | undefined> {
+    const turns = this.turns;
+    const path = this.runtime.get(agentInstanceId)?.workspace?.path;
+    const placed = this.placed.get(agentInstanceId);
+    if (!turns || !path || placed?.runId !== runId) return undefined;
+    const workspaceId = workspaceIdOf(this.runtime.workspaceRoot, path);
+    if (!workspaceId) return undefined;
+    return turns.begin({ runId, agentInstanceId, dir: path, workspaceId }, start);
+  }
+
+  /** A task state in an answer that is not to a message (asking for the task again). */
+  observeTask(agentInstanceId: string, s: ObservedState): void {
+    this.turns?.observeAny(agentInstanceId, s);
   }
 
   /** Reaps agents a crashed previous runner left behind and starts supervision. */
@@ -151,6 +221,9 @@ export class RunnerCore {
   async shutdown(): Promise<void> {
     this.closed = true;
     this.stopAvailability();
+    for (const id of [...this.placed.keys()]) await this.turns?.agentStopped(id);
+    await this.turns?.flush();
+    this.uploader?.close();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     await this.runtime.shutdown();
     await Promise.allSettled([...this.placed.values()].map((p) => closeStandIns(p)));
@@ -296,6 +369,7 @@ export class RunnerCore {
 
   /** Stops one agent and its stand-in. Not an error when it is already stopped. */
   async stop(id: string): Promise<void> {
+    await this.turns?.agentStopped(id);
     await this.runtime.stop(id);
     await closeStandIns(this.placed.get(id));
     this.placed.delete(id);
@@ -312,6 +386,7 @@ export class RunnerCore {
   async restart(id: string): Promise<RunnerAgent> {
     const p = this.placed.get(id);
     if (!p) throw new RunnerError('not_found', `Agent not found: ${id}`);
+    await this.turns?.agentStopped(id);
     const agent = await this.runtime.restart(id);
     return {
       ...agent,

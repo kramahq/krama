@@ -18,6 +18,7 @@ import {
   RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   UPDATE_POLICY_FEATURE,
+  WORKSPACE_CHANGES_FEATURE,
   narrowOverlayAllow,
   overlayConfigViolations,
   type AgentStreamOpen,
@@ -26,7 +27,16 @@ import {
   type RunnerAgent as ProtocolAgent,
   type SpawnParams,
   type UpdateNotice,
+  type UploadNotice,
+  type WorkspaceChangesInput,
+  uploadNotice,
 } from '@kramahq/runner-protocol';
+import {
+  StateScanner,
+  classifyTurnStart,
+  type ObservedState,
+  type TurnHandle,
+} from './changes/index.js';
 import { RunnerError } from './errors.js';
 import { ConsentGate, type BundleFacts } from './consent-gate.js';
 import type { ConsentStore } from './consent.js';
@@ -85,6 +95,17 @@ export class LinkUpstream implements Upstream {
 
   get available(): boolean {
     return this.up;
+  }
+
+  /** Whether the control plane turned the feature on in this session; `undefined` until there is one. */
+  get changesSupported(): boolean | undefined {
+    const session = this.link?.session;
+    return session ? session.features.includes(WORKSPACE_CHANGES_FEATURE) : undefined;
+  }
+
+  async workspaceChanges(event: WorkspaceChangesInput): Promise<void> {
+    if (!this.link || !this.up) throw new UpstreamUnavailableError();
+    await this.link.emit('workspace.changes', event);
   }
 
   onAvailability(listener: (available: boolean) => void): () => void {
@@ -304,7 +325,10 @@ export class LinkedRunner {
   private localPolicyOf: PolicyFile | undefined;
   private localPolicy: LocalPolicy = {};
 
+  private readonly onError: LinkedRunnerOptions['onError'];
+
   constructor(o: LinkedRunnerOptions) {
+    this.onError = o.onError;
     this.local = o.local;
     this.updates = o.updates;
     if (o.local)
@@ -380,6 +404,7 @@ export class LinkedRunner {
         SPAWN_INPUTS_FEATURE,
         RELAY_AGENT_FEATURE,
         ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
+        ...(this.core.changeLimits ? [WORKSPACE_CHANGES_FEATURE] : []),
       ],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
@@ -522,6 +547,15 @@ export class LinkedRunner {
         at: new Date().toISOString(),
       })
       .catch(() => undefined);
+  }
+
+  /**
+   * What this runner tells a person it uploads: the notice of the attach page and the connect command, with the size limit
+   * this machine applies to the content of changed files.
+   */
+  get uploadNotice(): UploadNotice {
+    const limit = this.core.changeLimits?.maxFileBytes;
+    return uploadNotice(limit === undefined ? {} : { maxFileBytes: limit });
   }
 
   /** Reaps agents a previous runner left behind, then connects. Resolves with the first session. */
@@ -846,7 +880,20 @@ export class LinkedRunner {
       stream.abort(target.allowed ? 'agent_not_running' : target.code, { dispatched: false });
       return;
     }
-    await forwardAgentStream(stream, target.url);
+    const agentId = open.target.agentInstanceId;
+    await forwardAgentStream(stream, target.url, {
+      // A message to the agent starts a turn: its workspace is looked at before the agent can change it.
+      beginTurn: (body) => {
+        const start = classifyTurnStart(open.method, open.path, body);
+        return start
+          ? this.core.beginTurn(open.runId, agentId, start).catch((e: unknown) => {
+              this.onError?.(e, 'workspace changes');
+              return undefined;
+            })
+          : Promise.resolve(undefined);
+      },
+      observeTask: (st) => this.core.observeTask(agentId, st),
+    });
   }
 
   // ---- shapes --------------------------------------------------------------
@@ -890,13 +937,21 @@ export class LinkedRunner {
 export async function forwardAgentStream(
   stream: IncomingStream & { open: AgentStreamOpen },
   url: string,
+  watch: {
+    /** Called with the request body before it is sent: a message that starts an agent turn begins a handle here. */
+    beginTurn?: (body: Uint8Array | undefined) => Promise<TurnHandle | undefined>;
+    /** A task state in an answer that does not belong to a turn begun here. */
+    observeTask?: (s: ObservedState) => void;
+  } = {},
 ): Promise<void> {
   const open = stream.open;
   const ctl = new AbortController();
   void stream.done.catch(() => ctl.abort());
   let res: Response;
+  let turn: TurnHandle | undefined;
   try {
     const body = open.noBody ? undefined : await stream.body.bytes();
+    turn = await watch.beginTurn?.(body);
     const headers = new Headers();
     for (const [k, v] of open.headers) headers.append(k, v);
     res = await fetch(`${url}${open.path}`, {
@@ -907,6 +962,7 @@ export async function forwardAgentStream(
       signal: ctl.signal,
     });
   } catch (e) {
+    turn?.responseEnded(false);
     // A refused connection means nothing reached the agent.
     const refused = /ECONNREFUSED/.test(String((e as { cause?: unknown }).cause ?? e));
     stream.abort('upstream_unreachable', {
@@ -919,11 +975,24 @@ export async function forwardAgentStream(
     const headers: [string, string][] = [];
     res.headers.forEach((v, k) => headers.push([k, v]));
     await stream.respond(res.status, headers);
+    // The answer is read as it passes (never changed): a task that finished or waits for input ends the turn.
+    const scanner =
+      (turn || watch.observeTask) &&
+      /json|event-stream/i.test(res.headers.get('content-type') ?? '')
+        ? new StateScanner(res.headers.get('content-type'), (st) =>
+            turn ? turn.observe(st) : watch.observeTask?.(st),
+          )
+        : undefined;
     if (res.body)
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>)
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        scanner?.push(chunk);
         await stream.write(chunk);
+      }
+    scanner?.end();
     await stream.end();
+    turn?.responseEnded(false);
   } catch {
+    turn?.responseEnded(true);
     ctl.abort();
     stream.abort('upstream_reset', { message: 'the agent closed the response' });
   }

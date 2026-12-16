@@ -55,6 +55,18 @@ export function maskingPublish(mask: SecretMask, inner: Publish): Publish {
           : { kind: 'agent.status', event: { ...frame.event, detail: mask.text(detail) } },
       );
     }
+    if (frame.kind === 'workspace.changes') {
+      // The content of changed files and their diff: a secret value that an agent wrote into a file is hidden like any other.
+      const { bodies, patch } = frame.changes;
+      return inner({
+        kind: 'workspace.changes',
+        changes: {
+          ...frame.changes,
+          bodies: new Map([...bodies].map(([path, bytes]) => [path, mask.bytes(bytes)])),
+          ...(patch ? { patch: { ...patch, bytes: mask.bytes(patch.bytes) } } : {}),
+        },
+      });
+    }
     const r = frame.request;
     const body = mask.bytes(r.body);
     const masked: [string, string][] = r.headers.map(([k, v]) => [k, mask.text(v)]);

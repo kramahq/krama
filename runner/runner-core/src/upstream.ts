@@ -1,4 +1,4 @@
-import type { LogicalEndpoint, ReplayPolicy } from '@kramahq/runner-protocol';
+import type { ReplayPolicy, StreamEndpoint, WorkspaceChangesInput } from '@kramahq/runner-protocol';
 
 /**
  * The upstream is the control plane as the runner reaches it. Over the network it is the runner link (wired in a later
@@ -15,7 +15,7 @@ export interface Binding {
 export interface EndpointRequest {
   /** Unique per request. A request sent again from the spool keeps it, so the receiver can drop a duplicate. */
   requestId: string;
-  endpoint: LogicalEndpoint;
+  endpoint: StreamEndpoint;
   binding: Binding;
   method: 'GET' | 'POST' | 'DELETE';
   /** Path on the endpoint, in origin form (`/mcp`, `/agent-events`). */
@@ -105,6 +105,13 @@ export interface Upstream {
    * sent, and with `AgentCallError` when the call was refused, lost or of unknown outcome.
    */
   call?(req: AgentCallRequest, signal?: AbortSignal): Promise<EndpointResponse>;
+  /**
+   * Whether the control plane takes workspace changes (the feature `workspace.changes`). `undefined`: not known yet (not
+   * connected); changes wait. `false`: it does not, and they are dropped.
+   */
+  readonly changesSupported?: boolean | undefined;
+  /** Reports what an agent turn changed, once its bodies have been sent. Rejects with `UpstreamUnavailableError` when not sent. */
+  workspaceChanges?(event: WorkspaceChangesInput): Promise<void>;
 }
 
 /** The upstream cannot take a request now, and nothing of this one was sent. */
@@ -132,11 +139,13 @@ export class InProcessUpstream implements Upstream {
 
   constructor(
     private readonly o: {
-      endpoints: Partial<Record<LogicalEndpoint, EndpointHandler>>;
+      endpoints: Partial<Record<StreamEndpoint, EndpointHandler>>;
       /** Serves calls to agents on other runners, as the control plane's relay would. Without it there is no relay. */
       agents?: (req: AgentCallRequest, signal?: AbortSignal) => Promise<EndpointResponse>;
       /** Where agent status goes. Default: kept in `events`. */
       onEvent?: (event: AgentStatusEvent) => void | Promise<void>;
+      /** Where the changes of an agent turn go. Without it the upstream says it does not take them. */
+      onWorkspaceChanges?: (event: WorkspaceChangesInput) => void | Promise<void>;
       /** Start unavailable. */
       unavailable?: boolean;
     },
@@ -174,6 +183,15 @@ export class InProcessUpstream implements Upstream {
     const handler = this.o.endpoints[req.endpoint];
     if (!handler) return json(404, { error: `no ${req.endpoint} endpoint` });
     return handler(req, signal);
+  }
+
+  get changesSupported(): boolean {
+    return !!this.o.onWorkspaceChanges;
+  }
+
+  async workspaceChanges(event: WorkspaceChangesInput): Promise<void> {
+    if (!this.up || !this.o.onWorkspaceChanges) throw new UpstreamUnavailableError();
+    await this.o.onWorkspaceChanges(event);
   }
 
   async event(event: AgentStatusEvent): Promise<void> {

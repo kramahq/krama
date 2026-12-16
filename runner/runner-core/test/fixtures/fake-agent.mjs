@@ -2,7 +2,8 @@
 //   node fake-agent.mjs --config <file> --port <n> ...
 // It answers its agent card, shows its config, and on request calls the endpoints its config names, as an agent does.
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const arg = (name) => {
   const i = process.argv.indexOf(name);
@@ -125,6 +126,27 @@ const server = createServer(async (req, res) => {
     });
   }
   if (url.pathname === '/debug/received') return json(200, { received });
+  if (req.method === 'POST' && url.pathname === '/') {
+    // A2A: a message is a turn. The agent writes a file in its workspace and answers with a finished task (or a stream).
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    const text = rpc.params?.message?.parts?.[0]?.text ?? 'done';
+    const ws = process.env.WORKSPACE_DIR ?? config.cwd;
+    if (ws) writeFileSync(join(ws, 'turn.txt'), `${text}\n`);
+    const task = { kind: 'task', id: 'task-1', contextId: 'ctx-1', status: { state: 'completed' } };
+    if (rpc.method === 'message/stream') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(
+        `data: ${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { ...task, status: { state: 'working' } } })}\n\n`,
+      );
+      res.write(
+        `data: ${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { kind: 'status-update', taskId: 'task-1', status: { state: 'completed' }, final: true } })}\n\n`,
+      );
+      return res.end();
+    }
+    return json(200, { jsonrpc: '2.0', id: rpc.id, result: task });
+  }
   return json(404, { error: 'not found' });
 });
 server.listen(port, host, () => console.log(`fake agent listening on ${host}:${port}`));
