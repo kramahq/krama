@@ -81,6 +81,11 @@ export interface RunRecord {
   warned?: boolean;
   /** A person chose to continue past the cap; budget enforcement is waived for this run. */
   capWaived?: boolean;
+  /**
+   * For agents that report what their whole session has cost so far rather than what one task cost: the highest total
+   * counted, in USD, per session. What a new report adds to the run's spend is its growth over this.
+   */
+  sessionTotals?: Record<string, number>;
   /** A person gave the final approval a `review`-mode run needs before it can complete (M4.9). Cleared by a re-plan. */
   finalApproved?: boolean;
   idempotencyKey?: string;
@@ -751,7 +756,13 @@ export type GatewayEvent =
       raw?: unknown;
     }
   | { kind: 'artifact'; name: string; mediaType: string; bytes?: Uint8Array; data?: unknown }
-  | { kind: 'usage'; usage: Usage[]; cost: Spend };
+  | {
+      kind: 'usage';
+      usage: Usage[];
+      cost: Spend;
+      /** Set when the agent reported its session's cost so far (USD) instead of this task's: see `UsageReport.session`. */
+      session?: { series: string; total: number };
+    };
 
 /** One thing that passed between Krama and an agent over A2A, as the gateway saw it. */
 export interface GatewayTapEvent {

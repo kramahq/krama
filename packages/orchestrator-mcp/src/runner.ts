@@ -87,6 +87,11 @@ interface RunnerSettings {
    * gets this long to read the tool result and do so. Default 30 s.
    */
   sleepGraceMs?: number;
+  /**
+   * When a run reaches its budget cap while the orchestrator is in a turn, how long that turn may carry on before it is
+   * ended. Long enough for a turn whose own last report reached the cap to finish on its own. Default 2 s.
+   */
+  budgetGraceMs?: number;
   /** Several servers share the runs: which one drives a run. Absent (a local install): this server drives every run. */
   ownership?: RunOwnershipGate;
   onError?: (e: unknown, where: string) => void;
@@ -120,6 +125,8 @@ interface Drive {
   afterRestart?: boolean;
   /** Ends the turn of an orchestrator that kept working after it was put to sleep. */
   grace?: ReturnType<typeof setTimeout>;
+  /** Ends the turn of an orchestrator that kept working after the run reached its budget cap. */
+  budgetGrace?: ReturnType<typeof setTimeout>;
   /**
    * A turn is about to start or is running. Set before the run is asked to be awake, so a hibernation that begins at
    * the same moment sees it and gives way (`turnInFlight`).
@@ -506,6 +513,10 @@ export class OrchestratorRunner implements RunExecutor {
           this.onWoken(d, e.data as WakeEventData | undefined);
           return;
         }
+        if (e.type === 'budget.exceeded') {
+          this.armBudgetGrace(d);
+          return;
+        }
         if (
           e.type !== 'run.updated' &&
           e.type !== 'run.stopped' &&
@@ -537,6 +548,21 @@ export class OrchestratorRunner implements RunExecutor {
       d.turn?.abort();
       this.notify(d);
     }, this.o.sleepGraceMs ?? 30_000);
+  }
+
+  /**
+   * The run reached its cap, and waits for a person. No new turn starts while it waits; a turn that is running now is
+   * spending past the cap, so it is ended, after a moment for the case where its own final report was what reached it.
+   */
+  private armBudgetGrace(d: Drive): void {
+    const turn = d.turn;
+    if (!turn || d.budgetGrace) return;
+    d.budgetGrace = setTimeout(() => {
+      d.budgetGrace = undefined;
+      if (d.turn !== turn) return;
+      turn.abort();
+      this.notify(d);
+    }, this.o.budgetGraceMs ?? 2_000);
   }
 
   /** The run woke, on time or early: the orchestrator is told, with the note it left, once its turn is over. */
@@ -735,6 +761,8 @@ export class OrchestratorRunner implements RunExecutor {
       d.abort.signal.removeEventListener('abort', onStop);
       clearTimeout(d.grace);
       d.grace = undefined;
+      clearTimeout(d.budgetGrace);
+      d.budgetGrace = undefined;
       d.turn = undefined;
     }
     return { state, text: last };
