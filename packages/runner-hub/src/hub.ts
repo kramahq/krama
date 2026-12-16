@@ -15,6 +15,7 @@ import {
 } from '@kramahq/runner-link';
 import {
   RELAY_AGENT_FEATURE,
+  RUN_SNAPSHOT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   UPDATE_POLICY_FEATURE,
   WORKSPACE_CHANGES_FEATURE,
@@ -123,6 +124,19 @@ export interface HubEndpointResponse {
 }
 
 export type HubEndpointHandler = (req: HubEndpointRequest) => Promise<HubEndpointResponse>;
+
+/** A snapshot a runner was asked to put back: what it may fetch, and how the bytes are read. */
+export interface SnapshotOffer {
+  orgId: string;
+  runId: string;
+  snapshotId: string;
+  parts: readonly { id: string; sizeBytes: number; sha256: string }[];
+  /** The inclusive byte range of a part; `undefined` when it is not in storage. */
+  read(
+    part: { id: string; sha256: string },
+    range: { start: number; end: number },
+  ): Promise<Uint8Array | undefined>;
+}
 
 export interface RunnerHubOptions {
   /** How the link behaves (limits, heartbeat, session lifetime). Handlers and replay guards are the hub's own. */
@@ -270,6 +284,8 @@ export class RunnerHub {
   private readonly relay: AgentRelay;
   /** The version last announced to a runner, by runner id and session, so a refresh does not say it twice. */
   private readonly announced = new Map<string, string>();
+  /** Snapshots being put back: the runner that was asked, and how its parts are read. By runner id. */
+  private readonly restores = new Map<string, SnapshotOffer>();
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
@@ -299,6 +315,7 @@ export class RunnerHub {
           RELAY_AGENT_FEATURE,
           ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
           WORKSPACE_CHANGES_FEATURE,
+          RUN_SNAPSHOT_FEATURE,
           ...(o.link?.features ?? []),
         ]),
       ],
@@ -767,6 +784,19 @@ export class RunnerHub {
     });
   }
 
+  // ---- snapshots ------------------------------------------------------------
+
+  /**
+   * Lets one runner fetch the parts of one snapshot (`snapshot.fetch`) while it puts a run back. Returns the function
+   * that ends it. A runner has one offer at a time: a new one replaces the one before.
+   */
+  offerSnapshot(runnerId: string, offer: SnapshotOffer): () => void {
+    this.restores.set(runnerId, offer);
+    return () => {
+      if (this.restores.get(runnerId) === offer) this.restores.delete(runnerId);
+    };
+  }
+
   // ---- what runners ask ------------------------------------------------------
 
   private async serveRequest(
@@ -821,6 +851,45 @@ export class RunnerHub {
           p,
           this.bindings.get(p.agentInstanceId),
         );
+      }
+      case 'snapshot.fetch': {
+        const p = params as {
+          runId: string;
+          snapshotId: string;
+          part: string;
+          offset: number;
+          maxBytes: number;
+        };
+        // Answered only to the runner that was asked to put this snapshot of this run back, of the same organisation.
+        const offer = this.restores.get(session.runnerId);
+        const part = offer?.parts.find((x) => x.id === p.part);
+        if (
+          !offer ||
+          !part ||
+          offer.runId !== p.runId ||
+          offer.snapshotId !== p.snapshotId ||
+          offer.orgId !== session.identity.orgId
+        )
+          throw new ControlFailure({
+            code: 'not_found',
+            message: 'No such snapshot part for this runner',
+            retryable: false,
+          });
+        const end = Math.min(part.sizeBytes, p.offset + p.maxBytes) - 1;
+        const data =
+          end >= p.offset ? await offer.read(part, { start: p.offset, end }) : new Uint8Array();
+        if (!data)
+          throw new ControlFailure({
+            code: 'not_found',
+            message: 'The snapshot part is no longer in storage',
+            retryable: false,
+          });
+        return {
+          sizeBytes: part.sizeBytes,
+          offset: p.offset,
+          data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64'),
+          eof: p.offset + data.byteLength >= part.sizeBytes,
+        };
       }
       case 'lease.renew': {
         const p = params as { runIds: string[] };

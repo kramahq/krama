@@ -45,6 +45,11 @@ export interface RemoteAgentRuntimeOptions {
     runId: string,
   ) => string | undefined | Promise<string | undefined>;
   /**
+   * The instance id for an agent whose spec names none. A run that was hibernated answers with the id of the agent
+   * this one takes the place of, so its own files are its own again. `undefined`: a new id.
+   */
+  instanceFor?: (spec: SpawnSpec, runId: string, orgId: string) => Promise<string | undefined>;
+  /**
    * Called before a runner is chosen, with the spec and the run. A server that places a run on a hosted sandbox starts
    * the sandbox here (the provisioner) and returns when it is connected. A rejection fails the spawn.
    */
@@ -225,8 +230,10 @@ export class RemoteAgentRuntime implements AgentRuntime {
     const runId = spec.assignment?.runId;
     if (!runId) throw new RemoteAgentError('invalid_params', 'An agent is started for a run');
     const orgId = spec.orgId ?? this.o.orgId;
-    const id = spec.instanceId ?? this.o.ids.next('agt');
+    // First the gate (a hibernated run is put back before anything of it is started), then the id.
     if (this.o.beforePlace) await this.o.beforePlace(spec, runId);
+    const id =
+      spec.instanceId ?? (await this.o.instanceFor?.(spec, runId, orgId)) ?? this.o.ids.next('agt');
     // A sandbox admitted for one run serves that run only: it is never offered to another.
     // A runner too old to work, or restarting to update, is given no new work.
     const runners = this.o.hub
@@ -397,6 +404,16 @@ export class RemoteAgentRuntime implements AgentRuntime {
     m.agent.startedAt = result.agent.startedAt;
     if (!m.agent.assignment) m.agent.assignment = { runId: binding.runId as never };
     return structuredClone(m.agent);
+  }
+
+  /**
+   * The agents started for a run that are not stopped, whether or not one is assigned work now, with the organisation
+   * each works for.
+   */
+  agentsOfRun(runId: string): (Agent & { orgId: string })[] {
+    return [...this.agents.values()]
+      .filter((m) => m.runId === runId && m.agent.status !== 'stopped')
+      .map((m) => ({ ...structuredClone(m.agent), orgId: m.orgId }));
   }
 
   /** The organisation an agent works for, as recorded when it was started. */

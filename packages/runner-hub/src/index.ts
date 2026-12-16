@@ -11,3 +11,4 @@ export * from './endpoints.js';
 export * from './workspaces.js';
 export * from './join-tokens.js';
 export * from './updates.js';
+export * from './sandboxes.js';
