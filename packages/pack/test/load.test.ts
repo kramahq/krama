@@ -487,3 +487,28 @@ agents:
     expect(errors(missing)).toContain('git_source_missing @ agents.helper.git');
   });
 });
+
+describe('placement', () => {
+  it('reads where agents run, and names an agent the pack does not have', async () => {
+    const ok = await loadPackText(
+      edit((p) => (p.placement = { orchestrator: 'hosted', default: { labels: ['laptop'] } })),
+      undefined,
+      env(),
+    );
+    expect(errors(ok)).toEqual([]);
+    expect(ok.file?.placement).toEqual({ orchestrator: 'hosted', default: { labels: ['laptop'] } });
+    const bad = await loadPackText(
+      edit((p) => (p.placement = { agents: { ghost: 'hosted' } })),
+      undefined,
+      env(),
+    );
+    expect(errors(bad)).toContain('placement_agent @ placement.agents.ghost');
+    const named = await loadPackText(
+      edit((p) => (p.placement = { default: { runner: 'rnr_1' } })),
+      undefined,
+      env(),
+    );
+    expect(codes(named)).toContain('placement_runner');
+    expect(errors(named)).toEqual([]);
+  });
+});

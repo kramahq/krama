@@ -16,6 +16,7 @@ import type {
   OrgId,
   Organization,
   Pack,
+  PlacementRequest,
   Project,
   QuotaOverrides,
   Run,
@@ -28,6 +29,7 @@ import type {
   WorkItem,
 } from '@kramahq/contract';
 import type { DecisionRecord } from '../domain/decision.js';
+import type { PlacementOutcome } from '../domain/placement.js';
 
 // ---- Cross-cutting ---------------------------------------------------------
 
@@ -763,6 +765,11 @@ export interface SpawnSpec {
   /** The organisation the agent works for. Default: the one the runtime was made for. */
   orgId?: OrgId;
   assignment?: Agent['assignment'];
+  /**
+   * The agent's id in the run's graph (`orchestrator` for a run without one), which the run's placement is recorded under.
+   * Absent: placement has nothing to say about it.
+   */
+  placementKey?: string;
   /** `isolated`: a private directory for this agent. `shared`: one directory shared by `key` (usually a run id). */
   workspace: { mode: 'isolated' | 'shared'; key: string };
   /**
@@ -906,6 +913,23 @@ export interface GraphResolver {
     /** The organisation the run is for, whose agent definitions the graph is resolved against. */
     orgId?: OrgId,
   ): { root: { backend: string; model?: string }; backends: string[] } | undefined;
+}
+
+/**
+ * Decides where each agent of a run will run (ADR-0035). The server implements it: it knows the graph's agents, the runners
+ * and the organisation's policy, and the pure `decidePlacement` does the deciding. A run is refused when it says so.
+ */
+export interface PlacementPlanner {
+  plan(i: {
+    orgId: OrgId;
+    pack: Pack;
+    /** The run's own wishes (`CreateRun.placement`). The pack's and the server's are added by the planner. */
+    request?: PlacementRequest | undefined;
+    orchestrator: Run['orchestrator'];
+    /** Who the run is for; their own runners are theirs to use. */
+    caller: ActorRef;
+    runId?: string | undefined;
+  }): Promise<{ request: PlacementRequest; outcome: PlacementOutcome }>;
 }
 
 /** What an agent reports about one task when asked (`GetTask`, `ListTasks`): its state now and its finished artifacts. */
@@ -1063,6 +1087,8 @@ export interface Ports {
   backends?: BackendCatalog;
   /** Resolves what a graph pack will run; set once the agent directory exists. */
   graphs?: GraphResolver;
+  /** Decides where agents run. Absent: nothing is decided, and the runtime places each agent by its own default. */
+  placement?: PlacementPlanner;
   agents?: AgentRuntime;
   /** Where the runners are: connected, away or reset. Absent when agents never run under a runner. */
   runners?: RunnerWatch;

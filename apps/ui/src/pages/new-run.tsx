@@ -16,6 +16,7 @@ import { cn } from '@/lib/cn';
 import { formatSpend } from '@/lib/format';
 import { useAttachments } from '@/lib/use-attachments';
 import { inputModel, readInputs, type InputDraft } from '@/lib/pack-inputs';
+import { INITIAL_TARGET, placementRequest, type RunTargetState } from '@/lib/placement';
 
 /** History only: what runs of this pack have cost, as the providers reported it. No history, nothing is shown. */
 function typical(p: Pack): string | undefined {
@@ -56,6 +57,7 @@ export function NewRunPage() {
   const [budget, setBudget] = useState<string>('');
   const [delegation, setDelegation] = useState<DelegationMode>('native');
   const [drafts, setDrafts] = useState<Record<string, InputDraft>>({});
+  const [target, setTarget] = useState<RunTargetState>(INITIAL_TARGET);
 
   // Until you choose, the pack is the suggestion: the project's default.
   const chosenId = packId ?? suggestedId;
@@ -92,6 +94,7 @@ export function NewRunPage() {
         title: text.trim().split('\n')[0]!.slice(0, 80),
         mode,
         orchestrator: { delegation: effectiveDelegation },
+        ...(placementRequest(target) ? { placement: placementRequest(target)! } : {}),
         ...(projectId ? { projectId: projectId as never } : {}),
         ...(budget !== '' ? { budget: { max: cap } } : {}),
       },
@@ -113,6 +116,8 @@ export function NewRunPage() {
             e.status === 422 &&
             e.problem?.errors?.find((x) => x.field.startsWith('input.attachments'));
           if (bad) setAttachError(bad.message);
+          else if (e instanceof ApiError && e.status === 409)
+            toast.error('This run cannot be placed', e.message);
           else if (e instanceof ApiError && e.problem?.code === 'quota_exceeded')
             toast.error('Your organisation is at a limit', e.message);
           else toast.error('Could not start the run', e.message);
@@ -309,7 +314,7 @@ export function NewRunPage() {
             </p>
           </div>
 
-          <RunTarget />
+          <RunTarget pack={pack} value={target} onChange={setTarget} />
 
           <div className="flex flex-wrap items-center gap-3">
             <Button

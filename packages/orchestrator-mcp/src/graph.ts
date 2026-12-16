@@ -1,7 +1,15 @@
-import type { AgentDefinition, DelegationMode, Pack, PackAgent, Run } from '@kramahq/contract';
+import type {
+  AgentDefinition,
+  BackendAuthMode,
+  DelegationMode,
+  Pack,
+  PackAgent,
+  Run,
+} from '@kramahq/contract';
 import {
   DomainError,
   resolveAgentGraph,
+  resolveRoster,
   type AgentGraph,
   type AgentGraphInput,
   type AgentRef,
@@ -322,6 +330,82 @@ export function resolveGraphBackends(
   return { root, backends: [...backends] };
 }
 
+/** One agent Krama will start for a run, as placement needs to know it. */
+export interface PlacementSubject {
+  /** The id its placement is recorded under: the graph's agent id, `orchestrator` for a roster run, a worker's role name. */
+  id: string;
+  backend: string;
+  /** The sign-in mode its definition or pack states. */
+  mode?: BackendAuthMode;
+  isOrchestrator: boolean;
+  /** The agents it calls from its own process (`native` delegation); relayed calls through Krama are not listed. */
+  calls: string[];
+}
+
+/**
+ * The agents a run will start, before any run exists: for a graph pack the agents reachable from its orchestrator (only the
+ * orchestrator's direct agents when Krama relays the calls, since the others are never started), for a roster the
+ * orchestrator and each rostered worker. Throws `invalid_graph` exactly as starting would.
+ */
+export function placementSubjects(
+  env: Pick<GraphEnv, 'ports' | 'directory'>,
+  pack: Pack,
+  orchestrator: Run['orchestrator'],
+): PlacementSubject[] {
+  const native = (orchestrator.delegation ?? 'krama') === 'native';
+  const plan = planFromPack(pack);
+  if (plan) {
+    const graph = graphOf(plan);
+    const direct = new Set((graph.children[graph.orchestrator] ?? []).map((r) => r.agent));
+    const out: PlacementSubject[] = [];
+    for (const id of graph.order) {
+      if (plan.agents[id]!.external) continue;
+      if (!native && id !== graph.orchestrator && !direct.has(id)) continue;
+      const { definition } = managed(env, pack, plan, id);
+      out.push({
+        id,
+        backend: definition.backend.wrapper,
+        ...(definition.backend.authMode ? { mode: definition.backend.authMode } : {}),
+        isOrchestrator: id === graph.orchestrator,
+        calls: native
+          ? (graph.children[id] ?? []).map((r) => r.agent).filter((a) => !plan.agents[a]!.external)
+          : [],
+      });
+    }
+    return out;
+  }
+  const defs = env.directory.definitions();
+  // A roster that cannot be filled is the orchestrator's to report when it starts, as before: here only what resolves is placed.
+  const roster = (() => {
+    try {
+      return resolveRoster(pack.roster ?? [], defs, {
+        backendUsable: (b) => env.directory.backendUsable(b),
+      }).resolved;
+    } catch (e) {
+      if (e instanceof DomainError && e.code === 'roster_unsatisfied') return [];
+      throw e;
+    }
+  })();
+  const head = defs.find((d) => d.id === orchestrator.definitionId);
+  const workers = roster.map((r) => ({
+    id: subAgentName(r.role),
+    backend: r.backend,
+    ...(r.definition.backend.authMode ? { mode: r.definition.backend.authMode } : {}),
+    isOrchestrator: false,
+    calls: [] as string[],
+  }));
+  return [
+    {
+      id: ORCHESTRATOR_ID,
+      backend: orchestrator.backend,
+      ...(head?.backend.authMode ? { mode: head.backend.authMode } : {}),
+      isOrchestrator: true,
+      calls: native ? workers.map((w) => w.id) : [],
+    },
+    ...workers,
+  ];
+}
+
 /** A role the relay can delegate to, backed by one agent of a graph pack: how to start it comes with it. */
 export interface GraphRole extends ResolvedRole {
   /** The spawn spec for this agent in a run: its own config and persona, and no sub-agents (the relay is one level). */
@@ -545,6 +629,7 @@ export async function specFor(
     definition,
     workspace: { mode: 'shared', key: run.id },
     assignment: { runId: run.id },
+    placementKey: id,
     ...(systemPrompt ? { systemPrompt } : {}),
     ...(instanceId ? { instanceId } : {}),
     ...(baseConfig ? { baseConfig } : {}),

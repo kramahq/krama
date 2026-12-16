@@ -7,6 +7,7 @@ import {
   memoryScopeType,
   packUi,
   permissionRequest,
+  placementRequest,
   subAgentRef,
 } from '@kramahq/contract';
 import { parse as parseYaml, YAMLParseError } from 'yaml';
@@ -44,6 +45,8 @@ export const packFile = z
     engine: z.string().optional(),
     orchestrator: z.string(),
     agents: z.record(z.string(), agentEntry),
+    /** Where the agents run unless the run says otherwise: `default`, `orchestrator`, and per agent id. */
+    placement: placementRequest.optional(),
     tags: z.array(z.string()).optional(),
     icon: z.string().optional(),
     /** Delegation modes the pack supports; a graph pack needs `native`. */

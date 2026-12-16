@@ -78,6 +78,8 @@ beforeAll(async () => {
     definitions: DEMO_DEFINITIONS,
     backends,
     policy: { quotas: { defaults: { runsPerDay: 100 } } },
+    // Placement refuses a run no runner can take; Acme's agents run on this machine.
+    inProcessOrgs: [ACME],
   });
   vi.spyOn(krama.runner, 'start').mockImplementation(async (id) => void started.push(id));
   await krama.orgs.add({ id: ACME, name: 'Acme', createdAt: '2030-01-01T00:00:00.000Z' });

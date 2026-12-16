@@ -2,6 +2,8 @@ import type {
   ActorRef,
   Artifact,
   CreateRun,
+  Pack,
+  PlacementRequest,
   PhaseOutcome,
   Run,
   RunConsent,
@@ -126,6 +128,10 @@ export class RunService {
       for (const backend of graph.backends) assertBackendAllowed(backend, c.policy.allowedBackends);
     } else assertBackendAllowed(orch.backend, c.policy.allowedBackends);
 
+    // Where each agent will run is decided before the run exists, so a run that cannot be placed is refused with the
+    // reason instead of failing at its first agent.
+    const placement = await this.placeAgents(cmd, actor, pack, orch, opts);
+
     const created = await c.p.store.transaction(async (tx) => {
       if (opts.idempotencyKey) {
         const prior = await tx.runs.findByIdempotencyKey(opts.idempotencyKey);
@@ -157,6 +163,7 @@ export class RunService {
           warnAtPct: 80,
           onExceed: 'pause',
         },
+        ...(placement ? { placement } : {}),
         currentPhaseIds: [],
         pendingDecisions: 0,
         trigger: opts.trigger ?? { type: 'manual' },
@@ -239,6 +246,50 @@ export class RunService {
       if (created.run.status === 'queued') this.kickQueue();
     }
     return created.run;
+  }
+
+  /** Asks the placement planner where the run's agents go. `undefined` when there is none; a refusal throws with the reasons. */
+  private async placeAgents(
+    cmd: CreateRun,
+    actor: ActorRef,
+    pack: Pack,
+    orchestrator: Run['orchestrator'],
+    opts: CreateRunOptions,
+  ): Promise<Run['placement']> {
+    const { c } = this;
+    const planner = c.p.placement;
+    if (!planner) {
+      if (cmd.placement)
+        throw new DomainError('invalid_option', 'This server does not place agents yet', {
+          errors: [{ field: 'placement', message: 'placement is not available' }],
+        });
+      return undefined;
+    }
+    // A schedule's target is a placement request like any other: its machine, or the hosted sandbox it fell back to.
+    const fromTarget: PlacementRequest | undefined = opts.target
+      ? { default: opts.target.type === 'hosted' ? 'hosted' : { runner: opts.target.runnerId } }
+      : undefined;
+    const { request, outcome } = await planner.plan({
+      orgId: c.p.orgId,
+      pack,
+      request: cmd.placement ?? fromTarget,
+      orchestrator,
+      caller: actor,
+    });
+    // A run a schedule, a webhook or an event starts is not refused because a runner is away: its agents wait for the runner
+    // as they always did (a schedule that targets a machine is held before it gets here, ADR-0035).
+    if (
+      !outcome.ok &&
+      outcome.runnerOffline &&
+      opts.trigger &&
+      ['schedule', 'webhook', 'event'].includes(opts.trigger.type)
+    )
+      return undefined;
+    if (!outcome.ok)
+      throw new DomainError('placement_refused', outcome.refusals.map((r) => r.message).join(' '), {
+        refusals: outcome.refusals,
+      });
+    return { request, agents: outcome.agents, decidedAt: nowIso(c) };
   }
 
   /** The files a run is created with must exist and stay within the limits; the error names the field. */
@@ -509,6 +560,22 @@ export class RunService {
       ],
       SYSTEM,
     );
+  }
+
+  /**
+   * Records where the run's agents run, decided again because a runner they were placed on is gone for good (ADR-0035).
+   * Quiet for a run that is over. Publishes `run.updated`.
+   */
+  async notePlacement(
+    runId: string,
+    placement: NonNullable<Run['placement']>,
+  ): Promise<Run | undefined> {
+    const cur = await this.c.p.store.runs.get(runId);
+    if (!cur || isTerminalRun(cur.value.run.status)) return undefined;
+    return this.mutate(runId, SYSTEM, (rec) => {
+      rec.run.placement = placement;
+      return [runEvent(rec.run, 'run.updated', { placement })];
+    });
   }
 
   /**

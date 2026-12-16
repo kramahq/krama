@@ -74,6 +74,7 @@ export function toPack(load: PackLoad, info: InstallInfo): Pack {
     },
     orchestrator: file.orchestrator,
     agents,
+    ...(file.placement ? { placement: file.placement } : {}),
     inputsSchema: file.inputsSchema ?? {},
     ui: file.ui ?? {},
     artifactTypes: file.artifactTypes ?? [],

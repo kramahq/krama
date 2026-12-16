@@ -121,16 +121,8 @@ export function admitRun(i: RunAdmissionInput): RunAdmission {
     );
   const storage = storageRefusal(limits, i.storageBytes, 0);
   if (storage) return { action: 'refuse', refusal: storage };
-  if (limits.sandboxMinutesPerMonth !== null) {
-    const usedMin = Math.floor(i.sandboxMs / 60_000);
-    if (usedMin >= limits.sandboxMinutesPerMonth)
-      return refuse(
-        'sandboxMinutesPerMonth',
-        limits.sandboxMinutesPerMonth,
-        usedMin,
-        `Your organisation has used its ${plural(limits.sandboxMinutesPerMonth, 'minute', 'minutes')} of hosted sandbox time this month. It starts again next month, or an administrator can raise the limit.`,
-      );
-  }
+  const sandbox = sandboxRefusal(limits, i.sandboxMs);
+  if (sandbox) return { action: 'refuse', refusal: sandbox };
   if (limits.concurrentRuns !== null && (i.openRuns >= limits.concurrentRuns || i.queuedRuns > 0)) {
     // Runs already waiting go first, so a new one never jumps the queue even when a slot has just opened.
     return {
@@ -141,6 +133,19 @@ export function admitRun(i: RunAdmissionInput): RunAdmission {
     };
   }
   return { action: 'start' };
+}
+
+/** Whether this month's hosted sandbox time is used up. Placement reads it: a run that would need a sandbox is refused. */
+export function sandboxRefusal(limits: QuotaLimits, sandboxMs: number): QuotaRefusal | undefined {
+  if (limits.sandboxMinutesPerMonth === null) return undefined;
+  const usedMin = Math.floor(sandboxMs / 60_000);
+  if (usedMin < limits.sandboxMinutesPerMonth) return undefined;
+  return {
+    quota: 'sandboxMinutesPerMonth',
+    limit: limits.sandboxMinutesPerMonth,
+    used: usedMin,
+    message: `Your organisation has used its ${plural(limits.sandboxMinutesPerMonth, 'minute', 'minutes')} of hosted sandbox time this month. It starts again next month, or an administrator can raise the limit.`,
+  };
 }
 
 /** The sentence a queued run carries, and the interface shows. */

@@ -66,6 +66,7 @@ import { localPrincipal, type Principal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
+import { ServerPlacementPlanner, agentPlacer } from './agents/placement.js';
 import type { HostedConfig } from './agents/hosted-config.js';
 import { DockerProvisioner } from '@kramahq/provisioner-docker';
 import { KubernetesProvisioner } from '@kramahq/provisioner-kubernetes';
@@ -146,8 +147,8 @@ export interface KramaOptions {
   /** The address agents use to reach this server's API, when it is not the one it listens on. */
   publicUrl?: string;
   /**
-   * Development (until placement is decided per agent, M13.5a): start agents on a connected runner of a user's machine
-   * (kind `client`) in preference to the in-process runner. When none is connected the in-process runner is used.
+   * Deprecated alias for the placement policy `preferClient` (ADR-0035): a connected machine of a person is chosen before
+   * every other place, hosted and the in-process runner included. Placement is otherwise decided per agent.
    */
   preferClientRunner?: boolean;
   /** How long an organisation's runs wait for a runner that went away before they pause (default 15 minutes). */
@@ -163,7 +164,11 @@ export interface KramaOptions {
    * on loopback. `fetch` replaces it (tests).
    */
   externalSecrets?: { allowLoopback?: boolean; fetch?: typeof fetch };
-  /** Hosted placement (M13.4a): a sandbox container per run for the packs it names. Absent: in-process runner only. */
+  /**
+   * Hosted placement (M13.4a): a sandbox container per run that has a hosted agent. Which agents are hosted is placement's
+   * decision; `hostedPacks` is a deprecated alias for a server-wide `hosted` default on the packs it names. Absent:
+   * nothing is hosted.
+   */
   hosted?: HostedConfig;
   onError?: (e: unknown, where: string) => void;
 }
@@ -318,13 +323,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     forOrg?: (orgId: OrgId) => Ports;
     delivery?: AttachmentDelivery;
     secretStore?: OrgSecretStore;
+    place?: NonNullable<Parameters<typeof createAgentRunners>[0]['place']>;
   } = {};
   // A runner names a run and nothing else, so the run says which organisation it is in: the one whose store holds it.
   const attachedTo = async (runId: string) => {
     for (const orgId of orgs.list()) {
       const ports = late.forOrg?.(orgId);
       const got = await ports?.store.runs.get(runId);
-      if (got) return { run: got.value.run, ports: ports! };
+      if (got) return { run: got.value.run, ports: ports!, orgId };
     }
     return undefined;
   };
@@ -339,7 +345,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       ...(o.resolveCommand ? { resolveCommand: o.resolveCommand } : {}),
     },
     endpoints: () => ({ ...listening, artifacts: downloads.baseUrl }),
-    ...(o.preferClientRunner ? { preferClientRunner: true } : {}),
+    // Which runner an agent starts on is what its run's placement decided (the planner is wired once the engine exists).
+    place: (spec, runnersNow, runId) => late.place!(spec, runnersNow, runId),
     ...(o.runnerGrace ? { runnerGrace: o.runnerGrace } : {}),
     // A runner fetches the files a run was given for itself, through its link, when it starts an agent in the workspace.
     inputs: async (runId) => {
@@ -438,17 +445,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
                 log,
               });
             },
-            // A run is hosted when its pack is one of the hosted packs; read from the run's own record.
-            isHosted: async (runId) => {
-              const hostedPacks = o.hosted!.hostedPacks;
-              if (hostedPacks === '*') return true;
-              const rec = await engine.ports.store.runs.get(runId as Run['id']);
-              // A schedule that fell back to a sandbox says so on its run.
-              return (
-                !!rec &&
-                (rec.value.run.target?.type === 'hosted' ||
-                  hostedPacks.includes(rec.value.run.pack.id))
-              );
+            // An agent is hosted when its run's placement says so (ADR-0035), whichever provisioner makes the sandbox.
+            isHosted: async (runId, agentKey) => {
+              const found = await attachedTo(runId);
+              const decided = agentKey ? found?.run.placement?.agents[agentKey] : undefined;
+              // A run placed before this decision, or a schedule that fell back to a sandbox, says so on the run itself.
+              if (decided) return decided.where.type === 'hosted';
+              return found?.run.target?.type === 'hosted';
             },
             isRunOver: async (runId) => {
               const rec = await engine.ports.store.runs.get(runId as Run['id']);
@@ -471,12 +474,6 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           code: e.consent.code,
           message: e.message,
         });
-    },
-    // A schedule that targets a person's machine says which one: the run's agents go there or the run does not start.
-    runnerFor: async (runId, orgId) => {
-      const t = (await engines.forOrg(orgId as OrgId).ports.store.runs.get(runId))?.value.run
-        .target;
-      return t?.type === 'runner' ? t.runnerId : undefined;
     },
     // A run a schedule or a webhook started has nobody at the machine to approve anything.
     unattended: async (runId, orgId) => {
@@ -810,6 +807,36 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     }
     return { ok: true };
   };
+  // Where each agent of a run runs (ADR-0035): decided when the run is created, recorded on it, and read when its agents start.
+  const placement = new ServerPlacementPlanner({
+    hub: runners.hub,
+    backends,
+    orgContext,
+    records: (orgId) => identity.runners.forOrg(orgId).list(),
+    quotas: (orgId) => engines.forOrg(orgId).quotas,
+    ...(o.hosted ? { hosted: { auto: o.hosted.auto === true } } : {}),
+    // The deprecated per-pack switch is a server-wide default for the packs it names.
+    ...(o.hosted && o.hosted.hostedPacks.length > 0
+      ? {
+          serverRequest: (pack) =>
+            o.hosted!.hostedPacks === '*' || o.hosted!.hostedPacks.includes(pack.id)
+              ? { default: 'hosted' as const }
+              : undefined,
+        }
+      : {}),
+    ...(o.preferClientRunner ? { preferClient: true } : {}),
+  });
+  ports.placement = placement;
+  late.place = agentPlacer({
+    planner: placement,
+    hub: runners.hub,
+    orgContext,
+    find: async (runId) => {
+      const found = await attachedTo(runId);
+      return found ? { run: found.run, orgId: found.orgId } : undefined;
+    },
+    record: (orgId, runId, next) => engines.forOrg(orgId).runs.notePlacement(runId, next),
+  });
   const mcp = new OrchestratorMcp({
     forOrg: orgContext,
     tokens: new TokenRegistry(undefined, (t) => redactor.addValue(t, 'krama-token')),

@@ -9,6 +9,7 @@ import {
   type SpawnSpec,
 } from '@kramahq/engine';
 import {
+  ORCHESTRATOR_ID,
   childrenOf,
   graphRoles,
   graphOf,
@@ -708,6 +709,7 @@ export class OrchestratorRunner implements RunExecutor {
         definition,
         workspace: { mode: 'shared', key: run.id },
         assignment: { runId: run.id },
+        placementKey: ORCHESTRATOR_ID,
         systemPrompt: [persona, renderOrchestratorPrompt({ run, pack, roster, attachments: files })]
           .filter(Boolean)
           .join('\n\n'),

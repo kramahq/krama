@@ -4,6 +4,7 @@ export * from './schemas/organization.js';
 export * from './schemas/identity.js';
 export * from './schemas/runners.js';
 export * from './schemas/secrets.js';
+export * from './schemas/placement.js';
 export * from './schemas/work.js';
 export * from './schemas/catalog.js';
 export * from './schemas/platform.js';

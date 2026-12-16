@@ -168,6 +168,26 @@ export async function loadPackText(
     });
   }
 
+  // Placement names agents of this pack, and a pack cannot know the runners of the install that runs it.
+  for (const id of Object.keys(file.placement?.agents ?? {}))
+    if (!(id in file.agents))
+      issues.push(
+        error('placement_agent', `placement.agents.${id}`, `"${id}" is not an agent of this pack`),
+      );
+  for (const [where, t] of [
+    ['default', file.placement?.default],
+    ['orchestrator', file.placement?.orchestrator],
+    ...Object.entries(file.placement?.agents ?? {}).map(([id, t]) => [`agents.${id}`, t] as const),
+  ] as const)
+    if (t && typeof t === 'object' && 'runner' in t)
+      issues.push(
+        warning(
+          'placement_runner',
+          `placement.${where}`,
+          'A runner id belongs to one install; a pack travels better with labels',
+        ),
+      );
+
   // 2. Warnings that are not about one agent.
   const reachable = reach(file);
   for (const id of Object.keys(file.agents))

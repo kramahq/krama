@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { placementRequest, runPlacement } from './placement.js';
 import { actorRef, id, iso, links, money, packRef, spend, usage } from './common.js';
 
 export const finding = z.object({
@@ -240,6 +241,8 @@ export const run = z.object({
   target: runTarget.optional(),
   /** Set while an agent of this run waits for its owner to approve it on the runner's machine. */
   consent: runConsent.optional(),
+  /** Where each agent of the run runs, and why (ADR-0035). Absent on runs created before placement was decided per agent. */
+  placement: runPlacement.optional(),
   /** Set while `waiting`: when the run wakes and the note its orchestrator left for itself. */
   wake: z.object({ at: iso, note: z.string().optional(), count: z.number().int() }).optional(),
   mode: z.enum(['autopilot', 'review']),
@@ -294,6 +297,8 @@ export const createRun = z.object({
     })
     .optional(),
   labels: z.array(z.string()).optional(),
+  /** Where agents run: the whole run, the orchestrator, or per agent id. Absent: the pack's own, else `auto`. */
+  placement: placementRequest.optional(),
 });
 export type CreateRun = z.infer<typeof createRun>;
 

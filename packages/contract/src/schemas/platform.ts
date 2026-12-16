@@ -303,6 +303,8 @@ export const capabilities = z.object({
         delivery: z.enum(['workspace', 'reference', 'both']),
       })
       .optional(),
+    /** Where agents may run (ADR-0035). Absent on a server that decides nothing per agent. */
+    placement: z.object({ hosted: z.boolean() }).optional(),
     eventReplay: z.boolean(),
     multiProject: z.boolean(),
     auth: z.object({
