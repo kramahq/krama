@@ -104,6 +104,13 @@ export async function recoverRuns(o: {
   ports: Ports;
   runner: OrchestratorRunner;
   mode: RecoveryMode;
+  /**
+   * Several servers: which runs this one takes over. A run another server drives is left alone; the ones it takes are
+   * recovered as after a crash. Without it every run is this server's (a single server).
+   */
+  mine?: (runId: string) => Promise<boolean>;
+  /** Several servers: gives a run back (in `manual` mode, an interrupted run has no orchestrator to hold it). */
+  release?: (runId: string) => Promise<void>;
   onError?: ((e: unknown, where: string) => void) | undefined;
 }): Promise<RecoveryResult> {
   const { engine, ports, runner, mode } = o;
@@ -112,6 +119,7 @@ export async function recoverRuns(o: {
 
   if (mode === 'auto' && ports.store.jobs) {
     for (const run of await allRunning(ports)) {
+      if (o.mine && !(await o.mine(run.id))) continue;
       try {
         const mark = await progressOf(ports, run);
         const last = await readCounter(ports, run.id);
@@ -134,7 +142,7 @@ export async function recoverRuns(o: {
   // The engine takes a page of runs at a time; ask again until none is left.
   const interrupted: string[] = [];
   for (;;) {
-    const ids = await engine.runs.markInterrupted();
+    const ids = await engine.runs.markInterrupted(o.mine);
     if (ids.length === 0) break;
     interrupted.push(...ids);
   }
@@ -143,7 +151,15 @@ export async function recoverRuns(o: {
 
   // Interrupted runs wait for a person in `manual` mode; the sleeping ones are watched in both.
   const resumed = await runner
-    .recoverAll({ interrupted: mode === 'auto', orgId: o.orgId })
+    .recoverAll({
+      interrupted: mode === 'auto',
+      orgId: o.orgId,
+      ...(o.mine ? { mine: o.mine } : {}),
+    })
     .catch((e: unknown) => (report(e, 'recover'), [] as string[]));
+  // What was taken to be recovered but is not resumed (`manual`, or held for a person) has no orchestrator to keep it.
+  if (o.release)
+    for (const id of [...interrupted, ...held])
+      if (!resumed.includes(id)) await o.release(id).catch((e: unknown) => report(e, 'recover'));
   return { interrupted, resumed, held };
 }

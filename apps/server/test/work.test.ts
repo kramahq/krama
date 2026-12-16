@@ -254,7 +254,7 @@ describe('runs', () => {
     const stopped = await call('POST', `/runs/${run.id}/stop`, { body: { reason: 'enough' } });
     expect(stopped.statusCode).toBe(200);
     expect(stopped.json()).toMatchObject({ status: 'stopped', statusReason: 'enough' });
-    expect(stop).toHaveBeenCalledWith(run.id);
+    expect(stop).toHaveBeenCalledWith(run.id, 'org_local');
     stop.mockRestore();
     // A stopped run cannot be paused: a rule of the engine, answered as a conflict.
     expect((await call('POST', `/runs/${run.id}/pause`)).statusCode).toBe(409);

@@ -66,6 +66,7 @@ import {
 } from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
 import { TicketStore } from './api/tickets.js';
+import { createReplicas, type ReplicaOptions, type Replicas } from './replicas.js';
 import { localPrincipal, type Principal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
@@ -122,6 +123,17 @@ export interface KramaOptions {
   auditStorage?: 'same' | 'separate';
   /** A Postgres connection string. Absent: the embedded database under `<home>/db`. */
   databaseUrl?: string;
+  /**
+   * An already opened database to use instead of opening one. The caller owns it: `close()` leaves it open. Tests run several
+   * servers on one embedded database this way (each given a store of its own over it: `openOn(db, �)`).
+   */
+  store?: OpenedStore;
+  /**
+   * Several servers share this database (M13.6b): this one joins them. Runs are then driven by one server at a time, runners
+   * connected to any server are reached through it, and events and revocations reach every server. Absent (the default, and
+   * every local install): this server is alone and none of that runs.
+   */
+  replicas?: ReplicaOptions;
   /** Git sources: which remotes may be used, which are trusted, and whether they must be signed. */
   sources?: {
     allow?: string[];
@@ -279,6 +291,13 @@ export interface Krama {
   downloads: { tickets: TicketStore; baseUrl: string | undefined };
   /** The timer loop behind schedules, sleeping runs and decision deadlines. Already started; tests may call `tick()`. */
   ticker: Ticker | undefined;
+  /** This server among several (M13.6b): present when started with `replicas`. */
+  replicas: Replicas | undefined;
+  /**
+   * Whether this server can take requests now (what a load balancer asks): the database answers, the replicas' bus is up, and
+   * the server is not shutting down. Never rejects.
+   */
+  readiness(): Promise<{ ready: boolean; checks: Record<string, 'ok' | string> }>;
   /**
    * Hands a created run of an organisation (default `org_local`) to the orchestrator and returns once it is started. It never rejects: a run that cannot start is
    * failed (still `planning`, which cannot be blocked) or blocked (already running, so a person can resume it), and the
@@ -295,13 +314,32 @@ export interface Krama {
  */
 export async function createKrama(o: KramaOptions): Promise<Krama> {
   const backends = o.backends ?? BackendRegistry.withBuiltins();
-  const db: OpenedStore = o.databaseUrl
-    ? await openPostgres(o.databaseUrl)
-    : await openPglite(join(o.home, 'db'));
+  const db: OpenedStore =
+    o.store ??
+    (o.databaseUrl ? await openPostgres(o.databaseUrl) : await openPglite(join(o.home, 'db')));
   const auditDb: OpenedStore | undefined =
     o.auditStorage === 'separate' ? await openPglite(join(o.home, 'audit-db')) : undefined;
   const identity = openIdentity(db, { home: o.home, key: o.identityKey });
   const clock = o.clock ?? new SystemClock();
+  // Other servers on this database: how to reach them, and which of them drives which run.
+  const replicas = o.replicas
+    ? await createReplicas(db, { ...o.replicas, ...(o.onError ? { onError: o.onError } : {}) })
+    : undefined;
+  if (replicas) {
+    // An event appended here reaches the subscribers of every server, and theirs reach this one's, each once.
+    db.events.connectReplicas((orgId, seq) => {
+      replicas.bus
+        .publish('events', { orgId, seq })
+        .catch((e: unknown) => o.onError?.(e, 'events'));
+    });
+    replicas.bus.subscribe('events', (m) => {
+      const e = m as { orgId: OrgId; seq: number };
+      db.events.deliverRemote(e.orgId, e.seq).catch((err: unknown) => o.onError?.(err, 'events'));
+    });
+    replicas.bus.onResync(
+      () => void db.events.catchUp().catch((e: unknown) => o.onError?.(e, 'events')),
+    );
+  }
   const ids = new UlidIdGenerator();
   // What a server kept before organisations had places of their own is the built-in organisation's: move it there.
   await migrateLocalStorage(o.home);
@@ -341,7 +379,18 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // The control plane's endpoints agents call through their stand-ins; known once they listen (below).
   const listening: { mcp?: string; events?: string } = {};
   // Agents fetch an attached file by a one-use link on this server; through a runner that call goes via its stand-in.
-  const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
+  const downloads: Krama['downloads'] = {
+    tickets: new TicketStore(
+      undefined,
+      undefined,
+      replicas && {
+        relay: replicas.relay,
+        replicaId: replicas.id,
+        live: (id) => replicas.membership.isLive(id),
+      },
+    ),
+    baseUrl: o.publicUrl,
+  };
   // What the runners need from the engine's ports, which exist only after them.
   const late: {
     forOrg?: (orgId: OrgId) => Ports;
@@ -394,6 +443,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       ),
     },
     ...(o.runnerGrace ? { runnerGrace: o.runnerGrace } : {}),
+    ...(replicas
+      ? { replicas: replicas.hub, joinKey: new Uint8Array(identity.deriveKey('join-tokens')) }
+      : {}),
     // A runner fetches the files a run was given for itself, through its link, when it starts an agent in the workspace.
     inputs: async (runId) => {
       const found = await attachedTo(runId);
@@ -952,10 +1004,26 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     mcp,
     mcpBaseUrl,
     collector,
+    ...(replicas ? { ownership: replicas.gate } : {}),
     ...(o.subAgents ? { subAgents: o.subAgents } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   link.runner = runner;
+  // Runs another server drove are recovered here when its lease lapses, one at a time, as after a crash.
+  const recoverOne = async (orgId: OrgId, runId: string): Promise<void> => {
+    await prepare(orgId);
+    const org = orgContext(orgId);
+    await recoverRuns({
+      orgId,
+      engine: org.engine,
+      ports: org.ports,
+      runner,
+      mode: o.recovery ?? 'auto',
+      mine: async (id) => id === runId,
+      onError: o.onError,
+    });
+  };
+  replicas?.attach({ runner, recover: recoverOne, knows: (orgId) => orgs.has(orgId) });
   ports.executor = runner; // the runner is told whenever a decision settles
   await runners.start();
   for (const orgId of o.inProcessOrgs ?? []) await runners.attachInProcess(orgId);
@@ -980,6 +1048,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           ports: org.ports,
           runner,
           mode: o.recovery ?? 'auto',
+          // Runs another server drives are left to it; the rest are taken, with their leases.
+          ...(replicas
+            ? {
+                mine: async (runId: string) =>
+                  (await replicas.gate.acquire(orgId, runId)) === 'mine',
+                release: (runId: string) => replicas.gate.release(runId),
+              }
+            : {}),
           onError: o.onError,
         });
       })
@@ -1026,6 +1102,20 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     control: controlFor,
     orgSecrets,
     ticker,
+    replicas,
+    async readiness() {
+      const checks: Record<string, string> = {};
+      if (closed) checks['server'] = 'shutting down';
+      try {
+        await db.ping();
+        checks['database'] = 'ok';
+      } catch (e) {
+        checks['database'] = e instanceof Error ? e.message.slice(0, 200) : 'unavailable';
+      }
+      if (replicas)
+        checks['replicas'] = replicas.membership.isLive(replicas.id) ? 'ok' : 'not a member yet';
+      return { ready: Object.values(checks).every((c) => c === 'ok'), checks };
+    },
     startRun,
     packs: packManager,
     packsFor: async (orgId) => (await homeOf(orgId)).packs,
@@ -1054,11 +1144,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       await ticker?.stop(); // first: nothing new may start while the rest shuts down
       await Promise.allSettled([...starting]);
       await runner.shutdown();
+      // After the drives end and before the database goes: unfinished runs are handed to the other servers at once.
+      await replicas?.close();
       await mcp.close();
       await collector.close();
       await runners.close();
       await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
-      await db.close();
+      if (!o.store) await db.close();
       await auditDb?.close();
     },
   };
