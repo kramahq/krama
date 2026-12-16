@@ -4,6 +4,7 @@ import {
   renderInstallScript,
   type InstallScriptKind,
 } from '@kramahq/runner-install';
+import { releaseKeyLine } from '@kramahq/runner-protocol';
 import type { FastifyInstance } from 'fastify';
 import type { ServerConfig } from './config.js';
 import { ApiProblem } from './problems.js';
@@ -28,6 +29,8 @@ export function registerInstallScripts(
       const script = renderInstallScript(kind, {
         server: config.publicUrl,
         releaseBase: config.runnerReleaseUrl ?? DEFAULT_RELEASE_BASE,
+        // The public key of the release pipeline, so the script checks what it downloads. Nothing a server can change at run time.
+        ...(releaseKeyLine() ? { releaseKey: releaseKeyLine()! } : {}),
       });
       return reply
         .header('content-type', INSTALL_CONTENT_TYPE[kind])

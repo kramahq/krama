@@ -34,7 +34,9 @@ export class FileRolloutStore implements RolloutStore {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ...DEFAULT_ROLLOUT_CONFIG };
       // A file nobody can read must not move runners: fall back to "no rollout", and say so to whoever asks.
-      throw new Error(`Cannot read the runner rollout file ${this.path}: ${(e as Error).message}`);
+      throw new Error(`Cannot read the runner rollout file ${this.path}: ${(e as Error).message}`, {
+        cause: e,
+      });
     }
   }
 

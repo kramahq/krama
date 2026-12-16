@@ -10,6 +10,11 @@ export interface InstallScriptValues {
   releaseBase: string;
   /** A release folder under the base. Default `latest`. */
   version?: string;
+  /**
+   * The release public key (the base64 line of a minisign public key). The scripts check the signature of `SHA256SUMS` with
+   * it. Absent or `UNSET`: the scripts say that nothing signed was checked and rely on the checksum alone.
+   */
+  releaseKey?: string;
 }
 
 /** Where releases come from unless the operator says otherwise. */
@@ -34,6 +39,7 @@ function template(kind: InstallScriptKind): string {
 /** A value that goes inside quotes in a script must be plain: a URL of safe characters, https (http only on loopback). */
 const SAFE_URL = /^https?:\/\/[A-Za-z0-9.\-_~:/[\]@%+=]+$/;
 const SAFE_VERSION = /^[A-Za-z0-9._/-]{1,64}$/;
+const SAFE_KEY = /^([A-Za-z0-9+/]{56}|UNSET)$/;
 
 function plainUrl(label: string, value: string): string {
   const v = value.replace(/\/+$/, '');
@@ -57,7 +63,10 @@ export function renderInstallScript(kind: InstallScriptKind, values: InstallScri
   const version = values.version ?? DEFAULT_RELEASE_VERSION;
   if (!SAFE_VERSION.test(version) || version.includes('..'))
     throw new Error('The release version is not plain text');
+  const releaseKey = values.releaseKey?.trim() || 'UNSET';
+  if (!SAFE_KEY.test(releaseKey)) throw new Error('The release key is not a minisign public key');
   return template(kind)
+    .replaceAll('__KRAMA_RELEASE_KEY__', releaseKey)
     .replaceAll('__KRAMA_SERVER__', server)
     .replaceAll('__KRAMA_RELEASE_BASE__', base)
     .replaceAll('__KRAMA_VERSION__', version);

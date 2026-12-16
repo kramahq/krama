@@ -11,3 +11,4 @@ export * from './auth.js';
 export * as primitives from './primitives.js';
 export * from './schema.js';
 export * from './version.js';
+export * from './release-key.js';

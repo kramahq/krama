@@ -92,6 +92,40 @@ describe('renderInstallScript', () => {
   });
 });
 
+describe('the signature of the release', () => {
+  const key = 'RWRdRKjXEvmeCbmrs5WViJOW6Z1bLx7+kFG1+1DhPNZlT1qNh7G3lgIJ';
+
+  it.each(['sh', 'ps1'] as const)(
+    'writes the release key into %s and checks the list`s signature',
+    (kind) => {
+      const s = renderInstallScript(kind, { ...values, releaseKey: key });
+      expect(s).toContain(key);
+      expect(s).toContain('SHA256SUMS.minisig');
+      expect(s).toContain('verify-release');
+      expect(s).toContain('KRAMA_SIGNATURE_VERIFIER');
+      expect(s).not.toContain('__KRAMA_RELEASE_KEY__');
+    },
+  );
+
+  it.each(['sh', 'ps1'] as const)('says so when the server carries no key (%s)', (kind) => {
+    const s = renderInstallScript(kind, values);
+    expect(s).toContain('UNSET');
+    expect(s).toMatch(/carries no release key/);
+  });
+
+  it('refuses a key that is not a minisign public key line', () => {
+    for (const releaseKey of ['x"; rm -rf ~; "', 'short', `${key}extra`])
+      expect(() => renderInstallScript('sh', { ...values, releaseKey })).toThrow(/release key/);
+  });
+
+  it('checks the signature only after the program matched the signed list, and before installing it', () => {
+    const sh = renderInstallScript('sh', { ...values, releaseKey: key });
+    const at = (needle: string) => sh.indexOf(needle);
+    expect(at('does not match its checksum')).toBeLessThan(at('\nverify_signature\n'));
+    expect(at('\nverify_signature\n')).toBeLessThan(at('mv -f'));
+  });
+});
+
 describe('installCommand', () => {
   it('is the one command the web app shows', () => {
     expect(installCommand('sh', 'https://krama.example.com/')).toBe(
