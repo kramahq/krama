@@ -51,6 +51,11 @@ export class TurnTracker {
       uploader: ChangeUploader;
       /** `false`: the control plane does not take changes, so none are looked for. */
       wanted: () => boolean;
+      /**
+       * How long a message to an agent waits for its workspace to be looked at. A workspace that takes longer is looked at
+       * in the background (what the agent changes meanwhile may show in this turn or the next). Default 15 s.
+       */
+      beginWaitMs?: number;
       now?: () => Date;
       onError?: (e: unknown, where: string) => void;
     },
@@ -78,8 +83,16 @@ export class TurnTracker {
       this.o.onError?.(e, 'workspace changes: baseline');
       return undefined;
     });
-    // The agent must not start before the workspace was looked at.
-    await turn.baseline;
+    // The agent should not start before the workspace was looked at, but a very large one must not hold the message for long.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      turn.baseline,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, this.o.beginWaitMs ?? 15_000);
+        timer.unref();
+      }),
+    ]);
+    clearTimeout(timer);
     this.open.set(ws.agentInstanceId, turn);
     return {
       observe: (s) => this.observe(turn, s, true),

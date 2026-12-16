@@ -408,3 +408,28 @@ describe('where a turn ends', () => {
     await turns.agentStopped('agt_1');
   });
 });
+
+describe('a very large workspace', () => {
+  it('does not hold a message to the agent for longer than the wait it is given', async () => {
+    const dir = tmp();
+    const upstream = new InProcessUpstream({
+      endpoints: {},
+      onWorkspaceChanges: () => undefined,
+    });
+    const capture = new ChangeCapture();
+    // Looking at the workspace takes much longer than the message may wait.
+    capture.begin = () => new Promise(() => undefined);
+    const uploader = new ChangeUploader({
+      upstream,
+      publish: publishAsIs,
+      maxBytes: 1024,
+      maxEntries: 4,
+    });
+    const turns = new TurnTracker({ capture, uploader, wanted: () => true, beginWaitMs: 30 });
+    const t0 = Date.now();
+    const handle = await turns.begin(WS(dir), { messageId: 'm' });
+    expect(handle).toBeDefined();
+    expect(Date.now() - t0).toBeLessThan(2000);
+    uploader.close();
+  });
+});

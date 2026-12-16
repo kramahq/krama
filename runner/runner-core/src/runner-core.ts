@@ -175,6 +175,7 @@ export class RunnerCore {
         capture: this.capture,
         uploader: this.uploader,
         wanted: () => this.upstream.changesSupported !== false,
+        ...(o.changes?.beginWaitMs ? { beginWaitMs: o.changes.beginWaitMs } : {}),
         ...(o.onError ? { onError: o.onError } : {}),
       });
     }

@@ -49,8 +49,10 @@ export interface ChangeCaptureOptions {
   spoolEntries?: number;
   /** What this machine allows (the local policy file's upload limits). */
   policy?: ChangeUploadPolicy;
-  /** How long a turn may wait for its end to be seen before the next message closes it. Default: until then. */
+  /** Longest wait for one git command. Default 20 s. */
   gitTimeoutMs?: number;
+  /** How long a message to an agent waits for its workspace to be looked at. Default 15 s. */
+  beginWaitMs?: number;
 }
 
 export interface ChangeLimits {
