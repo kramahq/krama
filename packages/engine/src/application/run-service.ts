@@ -1,3 +1,4 @@
+import { titleFromText } from '../domain/title.js';
 import type {
   ActorRef,
   Artifact,
@@ -143,7 +144,7 @@ export class RunService {
       const now = nowIso(c);
       const run: Run = {
         id: c.p.ids.next('run'),
-        title: cmd.title ?? cmd.input.text?.slice(0, 80) ?? pack.name,
+        title: cmd.title ?? titleFromText(cmd.input.text) ?? pack.name,
         input: opts.triggerData
           ? {
               ...cmd.input,

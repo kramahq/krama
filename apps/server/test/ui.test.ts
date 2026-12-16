@@ -44,6 +44,7 @@ beforeAll(async () => {
   writeFileSync(join(ui, 'assets', 'app-abc123.js'), 'console.log(1)');
   writeFileSync(join(ui, 'assets', 'app-abc123.css'), 'body{}');
   writeFileSync(join(ui, 'robots.txt'), 'User-agent: *');
+  writeFileSync(join(ui, 'artifact-frame.html'), '<!doctype html>');
   writeFileSync(join(ui, '.secret'), 'nope');
   writeFileSync(join(root, 'outside.txt'), 'outside the app folder');
   krama = await createKrama({ home: join(root, 'home'), packs: [], definitions: [] });
@@ -93,6 +94,22 @@ describe('web app on the server', () => {
       expect(csp).not.toContain('unsafe-eval');
       expect(csp).toContain("frame-ancestors 'none'");
     }
+  });
+
+  it('serves the preview frame sandboxed by its own headers, with no network', async () => {
+    const r = await get(withUi, '/artifact-frame.html');
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['x-frame-options']).toBe('SAMEORIGIN');
+    const csp = String(r.headers['content-security-policy']);
+    expect(csp).toContain('sandbox allow-scripts');
+    expect(csp).not.toContain('allow-same-origin');
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toContain('connect-src');
+    expect(csp).toContain("frame-ancestors 'self'");
+    // The app itself may frame only this origin, and nobody may frame the app.
+    const app = String((await get(withUi, '/')).headers['content-security-policy']);
+    expect(app).toContain("frame-src 'self'");
+    expect(app).toContain("frame-ancestors 'none'");
   });
 
   it('needs no token for the files', async () => {
