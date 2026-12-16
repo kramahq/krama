@@ -43,6 +43,15 @@ export interface RunnerNotice {
 
 /** The calm sentence for a run whose runner is away, or whose run was paused because of it. `undefined` when all is well. */
 export function runnerNotice(run: Run): RunnerNotice | undefined {
+  const c = run.consent;
+  if (c)
+    return {
+      tone: 'info',
+      paused: false,
+      away: false,
+      title: `Waiting for your approval on ${c.machine ?? 'your machine'}`,
+      detail: `Run \`krama runner approve ${c.code}\` there to let ${c.name} start. Nothing runs until you do.`,
+    };
   const r = run.runner;
   if (!r) return undefined;
   const { Subject, subject } = runnerName(r.kind);
@@ -73,6 +82,8 @@ export function runnerNotice(run: Run): RunnerNotice | undefined {
 
 /** What the status badge says instead of "Running" while the runner is away. */
 export function runnerBadge(run: Run): { label: string; tone: Tone } | undefined {
+  if (run.consent && (run.status === 'running' || run.status === 'planning'))
+    return { label: 'Waiting for your approval', tone: 'warn' };
   if (run.status === 'running' && run.runner?.state === 'disconnected')
     return { label: `Waiting for ${runnerName(run.runner.kind).subject}`, tone: 'warn' };
   if (run.status === 'paused' && run.runner?.pause)
@@ -116,7 +127,8 @@ const at = (iso: string): string =>
 /** Every field an administrator may want, as label and value. */
 export function runnerDetails(run: Run): [label: string, value: string][] {
   const r = run.runner;
-  if (!r) return [];
+  const consent = consentDetails(run);
+  if (!r) return consent;
   const rows: [string, string][] = [
     ['Runner id', r.id],
     ...(r.kind ? ([['Type', KIND[r.kind]]] as [string, string][]) : []),
@@ -141,5 +153,31 @@ export function runnerDetails(run: Run): [label: string, value: string][] {
         .join(' · '),
     ]);
   }
-  return rows;
+  return [...rows, ...consent];
+}
+
+const sourceText = (s: NonNullable<Run['consent']>['source']): string => {
+  if (!s) return 'Not stated by the server';
+  if (s.type === 'git') return `git ${s.url ?? ''}${s.ref ? ` at ${s.ref}` : ''}`.trim();
+  return `${s.type}${s.name ? ` ${s.name}` : ''}`;
+};
+
+/** What an agent waiting for approval asks for, for an administrator. It is the runner's own reading of the bundle. */
+function consentDetails(run: Run): [label: string, value: string][] {
+  const c = run.consent;
+  if (!c) return [];
+  const none = (l: string[]) => (l.length ? l.join(', ') : 'none');
+  return [
+    [
+      'Waiting for approval',
+      `${c.name} (${c.kind}) on ${c.machine ?? c.runnerId} since ${at(c.since)}`,
+    ],
+    ['Approve with', `krama runner approve ${c.code}`],
+    ['Bundle digest', c.digest],
+    ['Source', sourceText(c.source)],
+    ['Backend', `${c.asks.backend}${c.asks.model ? ` (model ${c.asks.model})` : ''}`],
+    ['MCP servers', none(c.asks.mcpServers)],
+    ['Tools', none(c.asks.tools)],
+    ['Secrets (names)', none(c.asks.secrets)],
+  ];
 }

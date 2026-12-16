@@ -25,6 +25,44 @@ const runner = (over: Partial<RunRunner> = {}): RunRunner => ({
 const withRunner = (r: RunRunner | undefined, over: Partial<Run> = {}): Run =>
   run({ ...(r ? { runner: r } : {}), ...over });
 
+const consent: NonNullable<Run['consent']> = {
+  runnerId: 'rnr_laptop',
+  machine: 'Ana’s laptop',
+  code: '7KQ-2PD',
+  name: 'Reviewer',
+  kind: 'agent',
+  digest: `sha256:${'a'.repeat(64)}`,
+  source: { type: 'git', url: 'https://github.com/acme/agents', ref: 'main' },
+  asks: {
+    backend: 'a2a-claude',
+    mcpServers: ['gh: npx gh'],
+    tools: [],
+    secrets: ['ANTHROPIC_API_KEY'],
+  },
+  since: SINCE,
+};
+
+describe('a run whose agent waits for approval on the machine', () => {
+  it('says it plainly to a person, with the command to run', () => {
+    const r = run({ status: 'running', consent });
+    expect(runnerNotice(r)).toMatchObject({
+      title: 'Waiting for your approval on Ana’s laptop',
+      detail:
+        'Run `krama runner approve 7KQ-2PD` there to let Reviewer start. Nothing runs until you do.',
+    });
+    expect(runnerBadge(r)).toEqual({ label: 'Waiting for your approval', tone: 'warn' });
+    expect(JSON.stringify(runnerNotice(r))).not.toContain('sha256');
+  });
+
+  it('gives an administrator the digest, source and what it asks for', () => {
+    const rows = Object.fromEntries(runnerDetails(run({ consent })));
+    expect(rows['Bundle digest']).toBe(consent.digest);
+    expect(rows['Source']).toBe('git https://github.com/acme/agents at main');
+    expect(rows['MCP servers']).toBe('gh: npx gh');
+    expect(rows['Secrets (names)']).toBe('ANTHROPIC_API_KEY');
+  });
+});
+
 describe('what a run says about its runner', () => {
   it('says nothing while the runner is fine', () => {
     expect(runnerNotice(withRunner(undefined))).toBeUndefined();
