@@ -128,6 +128,14 @@ export function createEngine(
     steps.failOrphaned(runId, 'The runner was away', ['waiting_on_runner']),
   );
   runs.hooks.beforeResume = (run) => away.beforeResume(run);
+  runs.hooks.capRaised = async (decisionId, max, actor) => {
+    await decisions
+      .resolve(decisionId, { optionId: 'raise', input: String(max) }, actor)
+      .catch((e: unknown) => {
+        // Answered by someone else in the same moment: the cap is raised either way.
+        if ((e as { code?: string }).code !== 'decision_resolved') throw e;
+      });
+  };
   steps.hooks.pauseForRunner = async (runId, runnerId) => {
     const s = ctx.p.runners?.get(runnerId);
     if (s) await away.pauseRun(runId, s);

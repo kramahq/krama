@@ -25,6 +25,7 @@ import {
   transcribe,
   type Ctx,
 } from './context.js';
+import { holdForBudget, raisedCap } from './budget-hold.js';
 import { completeIfDone, finishRun, reopenForLoop, startReadyPhases } from './run-ops.js';
 
 export interface ResolveCommand {
@@ -102,6 +103,11 @@ export class DecisionService {
         by,
         at,
       });
+      // A cap that cannot be applied refuses the answer before anything is written: the question stays open.
+      if (res.settled && res.effect === 'raise_cap' && res.record.decision.runId) {
+        const run = await tx.runs.get(res.record.decision.runId);
+        if (run) this.raisedCapFor(run.value, cmd);
+      }
       await tx.decisions.put(res.record, cur.version);
       const events: DomainEvent[] = [];
       const d = res.record.decision;
@@ -271,14 +277,20 @@ export class DecisionService {
       const rec: RunRecord = structuredClone(cur.value);
       rec.run.status = transitionRun(rec.run.status, 'unblock');
       delete rec.run.statusReason;
+      const held = await holdForBudget(c, tx, rec);
       rec.run.updatedAt = nowIso(c);
       await tx.runs.put(rec, cur.version);
-      return [runEvent(rec.run, 'run.updated')];
+      return [...held, runEvent(rec.run, 'run.updated')];
     });
     await publish(c, events);
   }
 
   // ---- effects -------------------------------------------------------------
+
+  private raisedCapFor(rec: RunRecord, cmd: ResolveCommand): number {
+    const { budget } = rec.run;
+    return raisedCap(budget.max.amount, budget.spent, cmd.input, this.c.policy.raiseFactor ?? 1.5);
+  }
 
   private async pendingFor(
     tx: Store,
@@ -356,6 +368,12 @@ export class DecisionService {
         run.status = transitionRun(run.status, 'decision_resolved');
         delete run.statusReason;
       }
+    };
+    // A run whose last phase ended while it waited for more budget has nothing left to do but finish.
+    const finishIfDone = async () => {
+      if (run.status !== 'running') return;
+      const pack = await c.p.packs.get(run.pack.id, run.pack.sha);
+      events.push(...(await finishRun(c, r, tx, pack, now)));
     };
     const advance = async () => {
       const phase = d.phaseId ? findPhase(run, d.phaseId) : undefined;
@@ -443,21 +461,16 @@ export class DecisionService {
         break;
       }
       case 'raise_cap': {
-        const asNumber = Number(cmd.input);
-        run.budget.max = {
-          amount:
-            Number.isFinite(asNumber) && asNumber > 0
-              ? asNumber
-              : Math.ceil(run.budget.max.amount * (c.policy.raiseFactor ?? 1.5)),
-          currency: 'USD',
-        };
+        run.budget.max = { amount: this.raisedCapFor(r, cmd), currency: 'USD' };
         r.warned = false;
         await resume();
+        await finishIfDone();
         break;
       }
       case 'continue_capped':
         r.capWaived = true;
         await resume();
+        await finishIfDone();
         break;
       case 'grant_once':
       case 'grant_project':
@@ -487,6 +500,8 @@ export class DecisionService {
         await resume();
     }
 
+    // An answer never sets a run going past its cap, whatever the question was.
+    if (run.status === 'running') events.push(...(await holdForBudget(c, tx, r)));
     run.updatedAt = now;
     await tx.runs.put(r, cur.version);
     if (isTerminalRun(run.status)) await releaseRunJobs(tx, run.id);

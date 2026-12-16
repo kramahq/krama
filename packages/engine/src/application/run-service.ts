@@ -37,6 +37,7 @@ import {
   transcribe,
   type Ctx,
 } from './context.js';
+import { budgetForbids, holdForBudget } from './budget-hold.js';
 import { finishRun, gateDecision, reopenForLoop, downstream, startReadyPhases } from './run-ops.js';
 import type { QuotaService } from './quota-service.js';
 
@@ -85,7 +86,11 @@ export class RunService {
   ) {}
 
   /** What the engine wires in so a run paused for an absent runner is only resumed once the runner is back (ADR-0035). */
-  hooks: { beforeResume?: (run: Run) => Promise<void> } = {};
+  hooks: {
+    beforeResume?: (run: Run) => Promise<void>;
+    /** Answers an open budget question with "raise the cap to this", when a person raised the cap on the run itself. */
+    capRaised?: (decisionId: string, max: number, actor: ActorRef) => Promise<void>;
+  } = {};
 
   /** Creates a run in `planning`. Idempotent per key. */
   async create(cmd: CreateRun, actor: ActorRef, opts: CreateRunOptions = {}): Promise<Run> {
@@ -394,6 +399,7 @@ export class RunService {
       run.status = transitionRun(run.status, 'plan_ok');
       run.startedAt = nowIso(c);
       const started = startReadyPhases(run, nowIso(c));
+      // (A plan is made before any agent works, so there is nothing to hold here.)
       return [
         runEvent(run, 'run.planned', { phases: (run.phases ?? []).map((p) => p.id) }),
         ...started,
@@ -481,17 +487,31 @@ export class RunService {
         run.budget.max = { amount: patch.budget.max, currency: 'USD' };
         rec.warned = false; // the warning fires again against the new cap
       }
+      // A cap lowered to or below what was spent is reached now, not at the next report.
+      const held = patch.budget ? await holdForBudget(c, tx, rec) : [];
       run.updatedAt = nowIso(c);
       const saved = await tx.runs.put(rec, cur.version);
+      if (isTerminalRun(run.status)) await releaseRunJobs(tx, runId);
       const changed = Object.keys(patch).filter((k) => patch[k as keyof RunPatch] !== undefined);
       await audit(c, tx, actor, 'run.updated', { type: 'run', id: runId }, { changed });
+      let answers: string | undefined;
+      if (patch.budget && !isTerminalRun(run.status) && !budgetForbids(rec)) {
+        const { items } = await tx.decisions.list({ runId, status: ['pending'] });
+        answers = items.find((i) => i.value.decision.kind === 'budget')?.value.decision.id;
+      }
       return {
         run: saved.value.run,
         version: saved.version,
-        event: runEvent(run, 'run.updated', { changed }),
+        events: [...held, runEvent(run, 'run.updated', { changed })],
+        answers,
       };
     });
-    await publish(c, [out.event], actor);
+    await publish(c, out.events, actor);
+    if (out.answers && patch.budget && this.hooks.capRaised) {
+      await this.hooks.capRaised(out.answers, patch.budget.max, actor);
+      const cur = await loadRun(c.p.store, runId);
+      return { run: cur.value.run, version: cur.version };
+    }
     return { run: out.run, version: out.version };
   }
 
@@ -677,6 +697,7 @@ export class RunService {
       if (cur.value.run.status !== 'waiting') return { run: cur.value.run, events: [] };
       const rec: RunRecord = structuredClone(cur.value);
       const events = await this.wakeUp(rec, tx, 'wake', opts.reason ?? 'due');
+      events.push(...(await holdForBudget(c, tx, rec)));
       rec.run.updatedAt = nowIso(c);
       await tx.runs.put(rec, cur.version);
       await audit(
@@ -883,6 +904,7 @@ export class RunService {
       if (trigger === 'resume' && run.status === 'waiting') {
         // A person cutting a sleep short is an early wake-up.
         events.push(...(await this.wakeUp(rec, tx, 'resume', 'resumed by a person')));
+        events.push(...(await holdForBudget(this.c, tx, rec)));
         await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId });
         return events;
       }
@@ -911,6 +933,8 @@ export class RunService {
         }
         run.pendingDecisions = 0;
       }
+      // Resume does not get a run past its cap: it waits for the person to raise or waive it.
+      if (trigger === 'resume') events.push(...(await holdForBudget(this.c, tx, rec)));
       events.push(runEvent(run, type));
       await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId });
       return events;

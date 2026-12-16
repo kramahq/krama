@@ -132,6 +132,7 @@ export class IngestService {
           cost: s.cost,
           usage: s.usage,
           agent: subject.agent,
+          ...(s.session ? { session: s.session } : {}),
         });
         continue;
       }
