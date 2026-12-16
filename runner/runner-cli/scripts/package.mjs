@@ -7,7 +7,9 @@
 // <out>/krama-<target>[.exe] and a line in <out>/SHA256SUMS, the names install.sh and install.ps1 download.
 //
 // The pinned Node is downloaded from nodejs.org and checked against the SHA-256 list published beside it; the same list is
-// the only place the pinned version's hashes come from. Release signing (M13.3e follow-up) signs SHA256SUMS afterwards.
+// the only place the pinned version's hashes come from. The release pipeline then signs SHA256SUMS and the release manifest
+// with `scripts/release-sign.mjs` (the key is in its secret store, never here). The release PUBLIC key is built in from the
+// environment (`KRAMA_RELEASE_PUBLIC_KEY`, the key file's text or its base64 line) or, without it, from the protocol package.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
@@ -104,6 +106,20 @@ export async function bundle(outFile) {
     legalComments: 'none',
     // `ws` uses these native speed-ups when present; without them it uses plain JavaScript (no native modules, ADR-0002).
     external: ['bufferutil', 'utf-8-validate'],
+    // A test release or a self-hosted build puts its own release public key in; otherwise the one in the protocol package stays.
+    define: {
+      ...(process.env.KRAMA_RELEASE_PUBLIC_KEY?.trim()
+        ? {
+            __KRAMA_RELEASE_PUBLIC_KEY__: JSON.stringify(
+              process.env.KRAMA_RELEASE_PUBLIC_KEY.trim(),
+            ),
+          }
+        : {}),
+      // The release pipeline names the version it is building (the tag); the source says 0.0.0 until then.
+      ...(process.env.KRAMA_RUNNER_VERSION?.trim()
+        ? { __KRAMA_RUNNER_VERSION__: JSON.stringify(process.env.KRAMA_RUNNER_VERSION.trim()) }
+        : {}),
+    },
     logLevel: 'warning',
   });
 }

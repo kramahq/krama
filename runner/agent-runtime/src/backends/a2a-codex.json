@@ -8,7 +8,12 @@
     "bin": "a2a-codex",
     "install": "npm i -g a2a-codex@2.2.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
+    "version": "2.2.0",
     "minVersion": "2.2.0"
+  },
+  "providerCli": {
+    "name": "Codex",
+    "bin": "codex"
   },
   "launch": {
     "defaultPort": 3020,

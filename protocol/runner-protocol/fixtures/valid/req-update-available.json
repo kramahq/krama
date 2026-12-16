@@ -1,0 +1,16 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 6,
+    "stream": 0,
+    "id": "s-6",
+    "method": "update.available",
+    "params": {
+      "version": "1.4.0",
+      "channel": "stable",
+      "reason": "recommended"
+    }
+  }
+}

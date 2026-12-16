@@ -72,6 +72,11 @@ and signed in and which ways it can get credentials there (`apiKey`, `cloudCrede
 labels, capacity, and whether the machine's own policy lets it take unattended runs. They are a statement by the
 runner. The runner checks again when asked to spawn, and sends `runner.capabilities` when they change.
 
+**The version policy** (feature `update.policy`): `welcome` then carries `update`: the `channel` (`stable` or `beta`),
+the `mode` of the organisation (`auto`, `approve`, `pinned`), the `minimum` and `recommended` runner versions, and
+`belowMinimum`. A runner below the minimum stays connected only to update: the control plane gives it no work and
+answers its other requests with `forbidden`. The policy names versions, never places. See section 8.6.
+
 **The version** is the highest number in both ranges (`negotiateProtocol`). When the ranges do not meet the control
 plane answers `reject` with `version_unsupported` and a message that says which end to update (`versionMismatch`). The
 runner does not retry until it has been updated.
@@ -284,6 +289,7 @@ for hours find out whether its run is still wanted before it carries on.
 | `workspace.read`      | A range of a file, base64.                                                                                 |
 | `workspace.gitStatus` | Branch and changed files.                                                                                  |
 | `workspace.diff`      | A unified diff against a base.                                                                             |
+| `update.available`    | Feature `update.policy`: a newer runner version is wanted (below).                                         |
 
 **A spawn** carries: organisation, run and agent instance id (chosen by the control plane); `bundle` (digest, kind,
 which agent inside it, and where it came from, for the consent prompt); the backend the control plane expects; role;
@@ -328,6 +334,15 @@ Spawn errors a control plane must expect: `consent_required` (the digest is not 
 short code, the bundle's name and source and what it asks for, to show a person; retry after `consent.updated`), `policy_denied` (the machine's policy forbids the backend, folder or MCP server),
 `backend_unavailable`, `backend_signed_out`, `capacity_exhausted`, `bundle_unavailable`, `digest_mismatch`, `conflict`.
 
+**`update.available`** (feature `update.policy`): a newer runner version is wanted. Params: `version`, `channel` and
+`reason` (`minimum`, `recommended`, `approved`). The control plane names a version and nothing else. The runner builds the
+address of the release itself from a fixed release host, downloads the signed manifest of that version and checks its
+signature against a key built into the runner (a key the control plane does not hold), the SHA-256 of the file for its
+platform, that the version is newer than its own (a runner never goes back, except the launcher's rollback), and that
+the channel matches. It answers at once: `accepted` (it will fetch, stop taking new runs, let active runs finish within
+a window and restart), `current` (already that version or newer) or `declined` (with `detail`: for example the signature
+did not verify). It reports progress with `runner.update`.
+
 ### 8.2 Control requests, runner to control plane
 
 | Method           | Does                                                                                                             |
@@ -338,11 +353,12 @@ short code, the bundle's name and source and what it asks for, to show a person;
 
 ### 8.3 Events, runner to control plane
 
-| Event                 | Says                                                              |
-| --------------------- | ----------------------------------------------------------------- |
-| `agent.status`        | An agent changed state: starting, idle, busy, unhealthy, stopped. |
-| `runner.capabilities` | What the runner can do changed. Replaces what `hello` said.       |
-| `consent.updated`     | A person on the machine approved or refused a digest.             |
+| Event                 | Says                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| `agent.status`        | An agent changed state: starting, idle, busy, unhealthy, stopped.                       |
+| `runner.capabilities` | What the runner can do changed. Replaces what `hello` said.                             |
+| `consent.updated`     | A person on the machine approved or refused a digest.                                   |
+| `runner.update`       | Feature `update.policy`: `downloading`, `draining`, `updated`, `rolled_back`, `failed`. |
 
 There are no events from the control plane to a runner in this version.
 
@@ -483,10 +499,11 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines two features:
-  `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on) and
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines three features:
+  `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on),
   `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
-  on).
+  on) and `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
+  without it).
 - **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
   highest version in both ranges. Features are the names both ends know.
 - **A breaking change is a new version**, and the control plane keeps the previous one for a window.

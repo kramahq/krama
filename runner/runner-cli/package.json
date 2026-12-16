@@ -10,7 +10,8 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "krama-runner": "./dist/bin.js"
+    "krama-runner": "./dist/bin.js",
+    "krama-launcher": "./dist/launcher-bin.js"
   },
   "exports": {
     ".": {

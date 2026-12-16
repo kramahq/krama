@@ -131,6 +131,7 @@ send a `hello` that resumes the session. `application` says what its agents answ
 | `flow-violation-closes--server`                    | control plane         | -           | Sending past the credit closes the connection                           |
 | `handshake-features`                               | runner, control plane | -           | Only the features both ends know are turned on                          |
 | `handshake-new-session`                            | runner, control plane | -           | A first connection                                                      |
+| `handshake-update-policy`                          | runner, control plane | -           | The version policy travels in welcome only when update.policy is on     |
 | `handshake-picks-highest-version`                  | runner, control plane | -           | The highest version in both ranges is used                              |
 | `handshake-previous-version`                       | runner, control plane | -           | A runner that speaks only the previous version is accepted              |
 | `heartbeat-ping-and-timeout--runner`               | runner                | virtualTime | An idle end pings; a silent one is closed                               |

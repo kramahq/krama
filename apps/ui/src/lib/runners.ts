@@ -168,3 +168,92 @@ export function runnerAwakeRows(r: RunnerView): [string, string][] {
     ]);
   return rows;
 }
+
+// ---- Updates (M13.3i) --------------------------------------------------------------
+
+type UpdateInfo = NonNullable<RunnerView['update']>;
+type BackendInfo = NonNullable<RunnerView['backends']>[number];
+
+/** One plain sentence about a machine's version. End users get this and nothing more. */
+export function updateLine(r: Pick<RunnerView, 'update' | 'status'>): string | undefined {
+  const u = r.update;
+  if (!u || r.status !== 'active') return undefined;
+  const to = u.target ? ` ${u.target}` : '';
+  switch (u.state) {
+    case 'current':
+    case 'unknown':
+      return 'Up to date';
+    case 'updating':
+      return 'Updating…';
+    case 'available':
+      return 'Update available: it will update by itself';
+    case 'awaiting_approval':
+      return `Waiting for an administrator to approve${to}`;
+    case 'held':
+      return 'An update is coming to this machine soon';
+    case 'stopped':
+      return 'Updates are paused for now';
+    case 'pinned':
+      return 'Kept on this version by your administrator';
+    case 'below_minimum':
+      return 'Too old to run work: it is updating';
+  }
+}
+
+/** A tone for the update line: only things that need attention are not neutral. */
+export const updateTone = (u: UpdateInfo | undefined): 'neutral' | 'warn' =>
+  u?.state === 'below_minimum' || u?.state === 'awaiting_approval' ? 'warn' : 'neutral';
+
+/** One warning per provider tool that is older than the backend or a pack needs. The tool stays the user's. */
+export function cliWarnings(r: Pick<RunnerView, 'backends'>): string[] {
+  return (r.backends ?? [])
+    .filter((b) => b.cli?.tooOld)
+    .map((b) => {
+      const c = b.cli!;
+      return `${c.name} ${c.version ?? ''} is older than ${c.minimum ?? 'the version'} that this pack needs; update it on that machine.`.replace(
+        / {2,}/g,
+        ' ',
+      );
+    });
+}
+
+/** Extra rows for administrators: where the machine stands, its last update event, and each backend's versions. */
+export function updateDetailRows(r: RunnerView): [label: string, value: string][] {
+  const u = r.update;
+  const rows: [string, string | undefined][] = [];
+  if (u) {
+    rows.push(['Update state', u.state.replace(/_/g, ' ')]);
+    rows.push(['Channel', u.channel]);
+    if (u.target) rows.push(['Moving to', u.target]);
+    if (u.last)
+      rows.push([
+        'Last update event',
+        [
+          u.last.state.replace(/_/g, ' '),
+          u.last.version ? `version ${u.last.version}` : undefined,
+          u.last.other
+            ? u.last.state === 'rolled_back'
+              ? `(${u.last.other} failed)`
+              : `(from ${u.last.other})`
+            : undefined,
+          u.last.detail,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      ]);
+  }
+  for (const b of r.backends ?? []) rows.push([`Backend ${b.id}`, backendText(b)]);
+  return rows.filter((x): x is [string, string] => x[1] !== undefined);
+}
+
+function backendText(b: BackendInfo): string {
+  const parts = [
+    b.installed ? `wrapper ${b.version ?? 'installed'}` : 'not installed',
+    b.cli
+      ? `${b.cli.name} ${b.cli.version ?? 'version unknown'}${b.cli.tooOld ? ` (needs ${b.cli.minimum})` : ''}`
+      : undefined,
+    b.signedIn === true ? 'signed in' : b.signedIn === false ? 'signed out' : undefined,
+    b.detail,
+  ];
+  return parts.filter(Boolean).join(' · ');
+}

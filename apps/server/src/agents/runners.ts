@@ -111,6 +111,8 @@ export function createAgentRunners(o: {
   place?: RemoteAgentRuntimeOptions['place'];
   /** Whether a runner may connect (its organisation's runner limit); a reason refuses it. */
   admit?: RunnerHubOptions['admit'];
+  /** Which version each runner of a user's machine is steered to (M13.3i). */
+  updates?: RunnerHubOptions['updates'];
   /**
    * Calls between agents on different runners, which the hub relays (ADR-0035): the tap that writes them to the run's
    * transcript, and how long a call waits for a runner that is away.
@@ -154,6 +156,7 @@ export function createAgentRunners(o: {
     },
     ...(o.admit ? { admit: o.admit } : {}),
     ...(o.relay ? { relay: o.relay } : {}),
+    ...(o.updates ? { updates: o.updates } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const hosted = o.hosted

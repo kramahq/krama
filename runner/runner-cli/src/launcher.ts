@@ -1,15 +1,15 @@
-import { join } from 'node:path';
+import { join, relative, isAbsolute } from 'node:path';
 import type { Dirs } from './paths.js';
 
 /**
- * SEAM for the self-update task (M13.3i). Everything that starts the runner (the start-at-login entries, the
- * supervisor's child) asks this one function for the command line, so the launcher can take its place later:
+ * The command that starts the runner, for the start-at-login entries and anything else that must start it. It is always the
+ * launcher (M13.3i): a small program, installed at `<bin>/krama`, that rarely changes. It starts the current version from
+ * `<runner folder>/versions/<v>/krama`, switches versions and goes back when a new one does not come up. The login entries
+ * are written once and never name a version, so an update never has to rewrite them.
  *
- *   - Today the command is this program: the single executable (`<bin>/krama`), or `node <script>` in a source checkout.
- *   - M13.3i installs a small launcher at `<bin>/krama` that picks the current version from `<bin>/../versions/<v>/krama`,
- *     keeps versions side by side and rolls back; then `runnerProgram` returns the launcher and nothing else changes.
- *
- * The login entries are written once at attach and never name a version, so an update never has to rewrite them.
+ *   - In the launcher itself the command is this program: the single executable, or `node <script>` (the npm route).
+ *   - In a version the launcher started, it is the launcher: the launcher hands its own command down in the environment.
+ *   - In a source checkout it is `node <script>`.
  */
 export function runnerProgram(o: {
   /** `node:sea`'s `isSea()`: running as the single executable. */
@@ -17,8 +17,45 @@ export function runnerProgram(o: {
   execPath: string;
   /** `process.argv[1]`: the script, when not a single executable. */
   script: string | undefined;
+  /** What the launcher handed down (`KRAMA_LAUNCHER_CMD`): the command that starts it, as JSON. */
+  launcherCmd?: string | undefined;
 }): string[] {
+  const handed = parseLauncherCmd(o.launcherCmd);
+  if (handed) return handed;
   return o.isSea || !o.script ? [o.execPath] : [o.execPath, o.script];
+}
+
+/** The command a launcher handed down, or `undefined` when there is none or it is not a list of words. */
+export function parseLauncherCmd(text: string | undefined): string[] | undefined {
+  if (!text) return undefined;
+  try {
+    const v: unknown = JSON.parse(text);
+    return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.length > 0)
+      ? (v as string[])
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const inside = (child: string, folder: string): boolean => {
+  const r = relative(folder, child);
+  return r !== '' && !r.startsWith('..') && !isAbsolute(r);
+};
+
+/**
+ * Whether this process is the launcher: the single executable that is not one of the versions the launcher keeps (it was
+ * installed at `<bin>/krama`, or by a package manager), or the npm route's launcher entry (`KRAMA_LAUNCHER=1`). A source
+ * checkout is neither: it runs the runner itself.
+ */
+export function isLauncherProcess(o: {
+  isSea: boolean;
+  execPath: string;
+  versionsDir: string;
+  env: NodeJS.ProcessEnv;
+}): boolean {
+  if (o.env['KRAMA_LAUNCHER'] === '1') return true;
+  return o.isSea && !inside(o.execPath, o.versionsDir);
 }
 
 /** Where the installed program is, by default. */

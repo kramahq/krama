@@ -14,7 +14,7 @@ export interface CommandResult {
 export type CommandRunner = (
   command: string,
   args: readonly string[],
-  options?: { input?: string; timeoutMs?: number },
+  options?: { input?: string; timeoutMs?: number; cwd?: string },
 ) => Promise<CommandResult>;
 
 export const runCommand: CommandRunner = (command, args, options = {}) =>
@@ -31,6 +31,7 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
     const child = spawn(command, [...args], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
     });
     const timer = setTimeout(() => {
       child.kill();

@@ -13,7 +13,7 @@ import type { IdentityService } from '../identity/service.js';
 import { RunnerAuthority } from './authority.js';
 import { registerInteraction } from './interaction.js';
 import { registerRegistration } from './registration.js';
-import { RunnerService, type RunnerAudit } from './service.js';
+import { RunnerService, type RunnerAudit, type RunnerLive } from './service.js';
 import { SigningKeys, type SigningKeyOptions } from './signing-keys.js';
 import { RunnerVerifier, type AccessRequest, type RunnerAccess } from './verify.js';
 import { deviceCodePage, deviceConfirmPage, deviceDonePage, messagePage } from './views.js';
@@ -21,6 +21,7 @@ import { deviceCodePage, deviceConfirmPage, deviceDonePage, messagePage } from '
 export * from './authority.js';
 export * from './dpop.js';
 export * from './service.js';
+export * from './updates.js';
 export * from './signing-keys.js';
 export * from './verify.js';
 export { toRunnerKey } from './registration.js';
@@ -44,6 +45,10 @@ export interface RunnerAuthOptions {
     connected(runnerId: string): boolean;
     revoke(runnerId: string): void;
     runner(runnerId: string): { capabilities: RunnerCapabilities } | undefined;
+    /** What the hub knows of a connected runner (its version, update state, backends). */
+    live?(runnerId: string): RunnerLive | undefined;
+    /** An organisation's settings changed: decide again which version its runners are steered to. */
+    settingsChanged?(orgId: OrgId): void | Promise<void>;
   };
   signing?: SigningKeyOptions;
   now?: () => number;
@@ -83,6 +88,10 @@ export class RunnerAuth {
                 ...(c.keepAwake ? { keepAwake: c.keepAwake } : {}),
               };
             },
+            ...(o.hub.live ? { live: (id: string) => o.hub!.live!(id) } : {}),
+            ...(o.hub.settingsChanged
+              ? { onSettingsChanged: (orgId: OrgId) => o.hub!.settingsChanged!(orgId) }
+              : {}),
             onRevoked: (r: RunnerRecord) => o.hub!.revoke(r.id),
           }
         : {}),

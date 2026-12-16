@@ -54,6 +54,24 @@ export const SPAWN_INPUTS_FEATURE = 'spawn.inputs' as const;
  */
 export const RELAY_AGENT_FEATURE = 'relay.agent' as const;
 
+/**
+ * `update.policy` (M13.3i): `welcome` carries `update` (the version policy of this runner: minimum, recommended, channel
+ * and mode) and the control plane may send `update.available` and receive `runner.update`. A control plane sends none of
+ * them to a runner that has not turned the feature on.
+ */
+export const UPDATE_POLICY_FEATURE = 'update.policy' as const;
+
+/** A release channel. `stable` is the default; `beta` gets releases earlier. */
+export const releaseChannel = z.enum(['stable', 'beta']);
+export type ReleaseChannel = z.infer<typeof releaseChannel>;
+
+/** A runner version as releases name it: `1.4.0` or `1.5.0-beta.2` (semantic versioning, no build metadata). */
+export const releaseVersion = z
+  .string()
+  .max(64)
+  .regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$/);
+export type ReleaseVersion = z.infer<typeof releaseVersion>;
+
 // ---- Identifiers -----------------------------------------------------------
 
 export const orgId = id('org');

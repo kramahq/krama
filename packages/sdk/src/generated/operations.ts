@@ -290,6 +290,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  getRunnerRollout: {
+    method: 'GET',
+    path: '/runner-rollout',
+    tag: 'Runners',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateRunnerRollout: {
+    method: 'PUT',
+    path: '/runner-rollout',
+    tag: 'Runners',
+    perm: 'any',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   listEnrolmentTokens: {
     method: 'GET',
     path: '/runner-enrolments',
@@ -2366,6 +2390,36 @@ export interface OperationTypes {
           method?: string;
           reason?: string;
         };
+        update?: {
+          state:
+            | 'current'
+            | 'available'
+            | 'awaiting_approval'
+            | 'held'
+            | 'stopped'
+            | 'pinned'
+            | 'below_minimum'
+            | 'updating'
+            | 'unknown';
+          current?: string;
+          target?: string;
+          channel: 'stable' | 'beta';
+          last?: {
+            state: 'downloading' | 'draining' | 'updated' | 'rolled_back' | 'failed';
+            version?: string;
+            other?: string;
+            detail?: string;
+            at: string;
+          };
+        };
+        backends?: {
+          id: string;
+          installed: boolean;
+          version?: string;
+          signedIn: boolean | 'unknown';
+          detail?: string;
+          cli?: { name: string; version?: string; minimum?: string; tooOld: boolean };
+        }[];
         keyThumbprint?: string;
         keyAlg?: 'EdDSA' | 'ES256';
         createdAt: string;
@@ -2405,6 +2459,36 @@ export interface OperationTypes {
         method?: string;
         reason?: string;
       };
+      update?: {
+        state:
+          | 'current'
+          | 'available'
+          | 'awaiting_approval'
+          | 'held'
+          | 'stopped'
+          | 'pinned'
+          | 'below_minimum'
+          | 'updating'
+          | 'unknown';
+        current?: string;
+        target?: string;
+        channel: 'stable' | 'beta';
+        last?: {
+          state: 'downloading' | 'draining' | 'updated' | 'rolled_back' | 'failed';
+          version?: string;
+          other?: string;
+          detail?: string;
+          at: string;
+        };
+      };
+      backends?: {
+        id: string;
+        installed: boolean;
+        version?: string;
+        signedIn: boolean | 'unknown';
+        detail?: string;
+        cli?: { name: string; version?: string; minimum?: string; tooOld: boolean };
+      }[];
       keyThumbprint?: string;
       keyAlg?: 'EdDSA' | 'ES256';
       createdAt: string;
@@ -2441,6 +2525,36 @@ export interface OperationTypes {
         method?: string;
         reason?: string;
       };
+      update?: {
+        state:
+          | 'current'
+          | 'available'
+          | 'awaiting_approval'
+          | 'held'
+          | 'stopped'
+          | 'pinned'
+          | 'below_minimum'
+          | 'updating'
+          | 'unknown';
+        current?: string;
+        target?: string;
+        channel: 'stable' | 'beta';
+        last?: {
+          state: 'downloading' | 'draining' | 'updated' | 'rolled_back' | 'failed';
+          version?: string;
+          other?: string;
+          detail?: string;
+          at: string;
+        };
+      };
+      backends?: {
+        id: string;
+        installed: boolean;
+        version?: string;
+        signedIn: boolean | 'unknown';
+        detail?: string;
+        cli?: { name: string; version?: string; minimum?: string; tooOld: boolean };
+      }[];
       keyThumbprint?: string;
       keyAlg?: 'EdDSA' | 'ES256';
       createdAt: string;
@@ -2459,6 +2573,10 @@ export interface OperationTypes {
     response: {
       enrolmentEnabled: boolean;
       attachRole: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      updatePolicy: 'auto' | 'approve' | 'pinned';
+      pinnedVersion?: string;
+      approvedVersion?: string;
+      channel: 'stable' | 'beta';
       updatedAt?: string;
       updatedBy?: string;
     };
@@ -2470,12 +2588,57 @@ export interface OperationTypes {
     body: {
       enrolmentEnabled?: boolean;
       attachRole?: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      updatePolicy?: 'auto' | 'approve' | 'pinned';
+      pinnedVersion?: string | null;
+      approvedVersion?: string | null;
+      channel?: 'stable' | 'beta';
     };
     response: {
       enrolmentEnabled: boolean;
       attachRole: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      updatePolicy: 'auto' | 'approve' | 'pinned';
+      pinnedVersion?: string;
+      approvedVersion?: string;
+      channel: 'stable' | 'beta';
       updatedAt?: string;
       updatedBy?: string;
+    };
+  };
+  /** GET /runner-rollout: The rollout of runner versions */
+  getRunnerRollout: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      minimum?: string;
+      recommended: { stable?: string; beta?: string };
+      percentage: number;
+      stopped: boolean;
+      updatedAt?: string;
+      updatedBy?: string;
+      canEdit: boolean;
+      versions: { version: string; count: number }[];
+    };
+  };
+  /** PUT /runner-rollout: Change the rollout of runner versions */
+  updateRunnerRollout: {
+    params: undefined;
+    query: undefined;
+    body: {
+      minimum?: string | null;
+      recommended?: { stable?: string | null; beta?: string | null };
+      percentage?: number;
+      stopped?: boolean;
+    };
+    response: {
+      minimum?: string;
+      recommended: { stable?: string; beta?: string };
+      percentage: number;
+      stopped: boolean;
+      updatedAt?: string;
+      updatedBy?: string;
+      canEdit: boolean;
+      versions: { version: string; count: number }[];
     };
   };
   /** GET /runner-enrolments: Enrolment tokens made for the organisation */
@@ -7333,7 +7496,16 @@ export interface OperationTypes {
         id: string;
         label: string;
         description?: string;
-        package: { name: string; bin: string; install: string; docs?: string; minVersion?: string };
+        package: {
+          name: string;
+          bin: string;
+          install: string;
+          docs?: string;
+          version?: string;
+          integrity?: string;
+          minVersion?: string;
+        };
+        providerCli?: { name: string; bin: string; versionArgs?: string[]; minVersion?: string };
         launch: {
           defaultPort: number;
           readyPath: string;
@@ -7401,7 +7573,16 @@ export interface OperationTypes {
       id: string;
       label: string;
       description?: string;
-      package: { name: string; bin: string; install: string; docs?: string; minVersion?: string };
+      package: {
+        name: string;
+        bin: string;
+        install: string;
+        docs?: string;
+        version?: string;
+        integrity?: string;
+        minVersion?: string;
+      };
+      providerCli?: { name: string; bin: string; versionArgs?: string[]; minVersion?: string };
       launch: {
         defaultPort: number;
         readyPath: string;

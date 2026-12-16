@@ -12,6 +12,7 @@ import type {
   MemoryScope,
   Operation,
   QuotaOverrides,
+  RunnerRolloutView,
   RunnerSettingsView,
   RunnerSummary,
   Pack,
@@ -64,6 +65,8 @@ export interface MockState {
   /** The machines attached to the organisation, with the settings and enrolment tokens that go with them. */
   runners: RunnerSummary[];
   runnerSettings: RunnerSettingsView;
+  /** The deployment's rollout of runner versions (without `canEdit` and `versions`, which are worked out). */
+  rollout: Omit<RunnerRolloutView, 'canEdit' | 'versions'>;
   enrolments: EnrolmentRecord[];
 }
 
@@ -131,7 +134,18 @@ export function createState(): MockState {
     streamPaused: false,
     quotas: {},
     runners: [],
-    runnerSettings: { enrolmentEnabled: false, attachRole: 'operator' },
+    runnerSettings: {
+      enrolmentEnabled: false,
+      attachRole: 'operator',
+      updatePolicy: 'auto',
+      channel: 'stable',
+    },
+    rollout: {
+      minimum: '0.8.0',
+      recommended: { stable: '1.0.0' },
+      percentage: 100,
+      stopped: false,
+    },
     enrolments: [],
   };
 }

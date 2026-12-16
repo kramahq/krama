@@ -8,7 +8,12 @@
     "bin": "a2a-copilot",
     "install": "npm i -g a2a-copilot@3.1.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
+    "version": "3.1.0",
     "minVersion": "3.1.0"
+  },
+  "providerCli": {
+    "name": "GitHub Copilot CLI",
+    "bin": "copilot"
   },
   "launch": {
     "defaultPort": 3000,

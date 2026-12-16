@@ -10,3 +10,5 @@ export * from './auth.js';
 /** Copies of a few shared API shapes, kept here so the protocol imports nothing internal. A server test checks they match. */
 export * as primitives from './primitives.js';
 export * from './schema.js';
+export * from './version.js';
+export * from './release-key.js';

@@ -68,6 +68,14 @@ export interface RunnerSettings {
   enrolmentEnabled: boolean;
   /** The lowest role that may approve attaching a machine. Default `operator`. */
   attachRole: OrgRole;
+  /** How the organisation's runners update (M13.3i): by themselves, with an administrator's approval, or not at all. */
+  updatePolicy: 'auto' | 'approve' | 'pinned';
+  /** With `pinned`: the version they are kept on. */
+  pinnedVersion?: string;
+  /** With `approve`: the newest version an administrator approved. */
+  approvedVersion?: string;
+  /** The release channel of the organisation's runners. */
+  channel: 'stable' | 'beta';
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -75,7 +83,35 @@ export interface RunnerSettings {
 export const DEFAULT_RUNNER_SETTINGS: RunnerSettings = {
   enrolmentEnabled: false,
   attachRole: 'operator',
+  updatePolicy: 'auto',
+  channel: 'stable',
 };
+
+/**
+ * The deployment's rollout of runner versions (M13.3i): one for the whole server, set by a platform administrator. `minimum`:
+ * below it a runner may connect only to update. `recommended`: per channel, where runners are steered. `percentage`: how many
+ * of them may take it now. `stopped`: nobody is moved until it is lifted (the minimum still applies).
+ */
+export interface RolloutConfig {
+  minimum?: string;
+  recommended: { stable?: string; beta?: string };
+  percentage: number;
+  stopped: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_ROLLOUT_CONFIG: RolloutConfig = {
+  recommended: {},
+  percentage: 100,
+  stopped: false,
+};
+
+/** Where the rollout is kept. One document for the deployment. */
+export interface RolloutStore {
+  get(): Promise<RolloutConfig>;
+  put(config: RolloutConfig): Promise<void>;
+}
 
 /** A one-time initial access token for dynamic registration. Only its digest is kept. */
 export interface EnrolmentToken {

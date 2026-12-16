@@ -143,8 +143,25 @@ export const backendDescriptor = z.object({
     bin: z.string(),
     install: z.string(),
     docs: z.string().optional(),
+    /** The one version of the package a runner installs (exact, no range). Default: `minVersion`. */
+    version: z.string().optional(),
+    /** The npm integrity (`sha512-...`) of that version's tarball, checked after install when given. */
+    integrity: z.string().optional(),
     minVersion: z.string().optional(),
   }),
+  /**
+   * The provider's own command line tool, which stays the user's (Codex, Claude Code): the runner reports its version and the
+   * web app warns when it is older than `minVersion`. A pack's backend may raise the minimum.
+   */
+  providerCli: z
+    .object({
+      name: z.string(),
+      bin: z.string(),
+      /** Default `--version`. */
+      versionArgs: z.array(z.string()).optional(),
+      minVersion: z.string().optional(),
+    })
+    .optional(),
   launch: z.object({
     defaultPort: z.number().int().positive(),
     /** GET path that answers once the wrapper is ready. */

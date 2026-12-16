@@ -1,0 +1,14 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 8,
+    "stream": 0,
+    "id": "s-6",
+    "method": "update.available",
+    "result": {
+      "state": "accepted"
+    }
+  }
+}

@@ -43,6 +43,8 @@ export interface PlacementRunner {
   /** Other people of the organisation may use it. */
   shared?: boolean | undefined;
   connected: boolean;
+  /** Connected but taking no new work: older than the minimum version, or restarting to update (M13.3i). */
+  updating?: boolean | undefined;
   backends: readonly { id: string; installed: boolean; signedIn: boolean | 'unknown' }[];
   labels: readonly string[];
   /** The one run it exists for (a sandbox). Another run never uses it. */
@@ -235,6 +237,11 @@ function check(
     return { ok: false, why: `${p.label} was made for another run.` };
   if (!r.connected)
     return { ok: false, why: `${p.label} is not connected. Start it, then try again.` };
+  if (r.updating)
+    return {
+      ok: false,
+      why: `${p.label} is updating and takes no new work right now. Try again in a few minutes.`,
+    };
   if (r.kind === 'client' && r.ownerId && r.ownerId !== i.caller.userId && !r.shared)
     return {
       ok: false,

@@ -17,12 +17,15 @@ import {
   OVERLAY_ALLOW_ALL,
   RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
+  UPDATE_POLICY_FEATURE,
   narrowOverlayAllow,
   overlayConfigViolations,
   type AgentStreamOpen,
   type ControlErrorCode,
+  type ReleaseChannel,
   type RunnerAgent as ProtocolAgent,
   type SpawnParams,
+  type UpdateNotice,
 } from '@kramahq/runner-protocol';
 import { RunnerError } from './errors.js';
 import { ConsentGate, type BundleFacts } from './consent-gate.js';
@@ -215,6 +218,20 @@ export class LinkUpstream implements Upstream {
   }
 }
 
+/**
+ * What the program around a runner does about updates (M13.3i). Given, the runner offers the feature `update.policy`: the
+ * control plane's policy reaches `notice`, and `update.available` is answered by `available`. The runner core only carries
+ * the messages and stops taking new runs while it drains; fetching and checking the update is the program's business.
+ */
+export interface UpdateHooks {
+  notice?: (notice: UpdateNotice | undefined) => void;
+  available: (req: {
+    version: string;
+    channel: ReleaseChannel;
+    reason: string;
+  }) => Promise<{ state: 'accepted' | 'current' | 'declined'; detail?: string }>;
+}
+
 export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'> {
   connect: Connector;
   runner: RunnerLinkOptions['runner'];
@@ -239,6 +256,8 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
    * operating system's own inhibitor, released when the runner ends); a test or an embedding can give its own or `false`.
    */
   keepAwake?: KeepAwake | false;
+  /** Self-update (M13.3i). */
+  updates?: UpdateHooks;
   /** A run's lease was renewed, lapsed or released by the control plane. */
   onLease?: (e: { runId: string; state: 'renewed' | 'lapsed' | 'released' }) => void;
 }
@@ -280,11 +299,14 @@ export class LinkedRunner {
   private readonly stops: (() => void)[] = [];
   private readonly awake: KeepAwake | undefined;
   private awakeTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly updates: UpdateHooks | undefined;
+  private draining = false;
   private localPolicyOf: PolicyFile | undefined;
   private localPolicy: LocalPolicy = {};
 
   constructor(o: LinkedRunnerOptions) {
     this.local = o.local;
+    this.updates = o.updates;
     if (o.local)
       this.consentGate = new ConsentGate({
         policy: o.local.policy,
@@ -354,7 +376,11 @@ export class LinkedRunner {
       connect: o.connect,
       runner: o.runner,
       capabilities: this.capabilities,
-      features: [SPAWN_INPUTS_FEATURE, RELAY_AGENT_FEATURE],
+      features: [
+        SPAWN_INPUTS_FEATURE,
+        RELAY_AGENT_FEATURE,
+        ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
+      ],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
       handlers: {
@@ -364,6 +390,10 @@ export class LinkedRunner {
       },
     });
     this.upstream.attach(this.link);
+    if (o.updates?.notice) {
+      const notice = o.updates.notice;
+      this.link.on('session', (s) => notice(s.update));
+    }
     // After a drop, or a long sleep, the control plane is asked at once whether the runs are still this runner's.
     this.link.on('state', (st) => {
       if (st === 'connected') {
@@ -449,6 +479,49 @@ export class LinkedRunner {
         return; // not connected: it is sent again when the link is back
       }
     }
+  }
+
+  /**
+   * Stops taking new runs (a spawn is refused, `unavailable`, and the control plane places the work elsewhere or waits), then
+   * waits for the agents that are working to finish, up to `windowMs`. Resolves with how many were still working.
+   */
+  async drain(windowMs: number, pollMs = 500): Promise<number> {
+    this.draining = true;
+    const working = () =>
+      this.core.list().filter((a) => a.status === 'busy' || a.status === 'starting').length;
+    const until = Date.now() + windowMs;
+    while (working() > 0 && Date.now() < until)
+      await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(1, until - Date.now()))));
+    return working();
+  }
+
+  /** Tells the control plane where an update stands. Lost when the link is down: it is only a report. */
+  async reportUpdate(
+    r: {
+      state: 'downloading' | 'draining' | 'updated' | 'rolled_back' | 'failed';
+      version?: string;
+      other?: string;
+      detail?: string;
+    },
+    at = new Date().toISOString(),
+  ): Promise<void> {
+    if (!this.updates) return;
+    await this.link
+      .emit('runner.update', { ...(r as { state: 'failed' }), at })
+      .catch(() => undefined);
+  }
+
+  /** Replaces what the runner says it can do (a wrapper was installed, a CLI was found) and tells the control plane. */
+  async updateCapabilities(
+    change: (c: RunnerLinkOptions['capabilities']) => RunnerLinkOptions['capabilities'],
+  ): Promise<void> {
+    this.capabilities = change(this.capabilities);
+    await this.link
+      .emit('runner.capabilities', {
+        capabilities: this.capabilities as never,
+        at: new Date().toISOString(),
+      })
+      .catch(() => undefined);
   }
 
   /** Reaps agents a previous runner left behind, then connects. Resolves with the first session. */
@@ -557,6 +630,12 @@ export class LinkedRunner {
           const p = params as { runId: string; workspaceId: string; base?: string };
           return await this.files.diff(p.runId, p.workspaceId, p.base);
         }
+        case 'update.available': {
+          const p = params as { version: string; channel: ReleaseChannel; reason: string };
+          if (!this.updates)
+            return { state: 'declined', detail: 'This runner does not update itself' };
+          return await this.updates.available(p);
+        }
         default:
           throw new ControlFailure({
             code: 'method_not_found',
@@ -571,6 +650,14 @@ export class LinkedRunner {
 
   private async spawn(p: SpawnParams): Promise<unknown> {
     const config = p.overlay.config;
+    if (
+      this.draining &&
+      !this.core.list().some((a) => a.id === p.agentInstanceId && a.status !== 'stopped')
+    )
+      throw new RunnerError(
+        'unavailable',
+        'This runner is restarting to update and takes no new work.',
+      );
     const allow = this.local
       ? narrowOverlayAllow(this.overlayAllow, this.local.policy.policy.overlayAllow)
       : this.overlayAllow;

@@ -82,10 +82,21 @@ export function resetApi(): void {
       getOperation: vi.fn(),
       listRunners: vi.fn().mockResolvedValue(page([])),
       revokeRunner: vi.fn().mockResolvedValue({}),
-      getRunnerSettings: vi
-        .fn()
-        .mockResolvedValue({ enrolmentEnabled: false, attachRole: 'operator' }),
+      getRunnerSettings: vi.fn().mockResolvedValue({
+        enrolmentEnabled: false,
+        attachRole: 'operator',
+        updatePolicy: 'auto',
+        channel: 'stable',
+      }),
       updateRunnerSettings: vi.fn(),
+      getRunnerRollout: vi.fn().mockResolvedValue({
+        recommended: {},
+        percentage: 100,
+        stopped: false,
+        canEdit: true,
+        versions: [],
+      }),
+      updateRunnerRollout: vi.fn(),
       listEnrolmentTokens: vi.fn().mockResolvedValue(page([])),
       createEnrolmentToken: vi.fn(),
       getOrgUsage: vi.fn(),
