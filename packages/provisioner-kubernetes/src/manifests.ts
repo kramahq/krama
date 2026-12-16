@@ -173,7 +173,6 @@ export function resourceQuotaManifest(i: QuotaInput): KubeObject {
     // A join secret per sandbox, while it is starting; nothing else lives here.
     secrets: String(n * 2 + 4),
     persistentvolumeclaims: '0',
-    services: '0',
   };
   if (i.sandboxes) {
     hard[`count/sandboxes.${groupOf(i.sandboxes.sandbox.apiVersion)}`] = String(n);
@@ -546,9 +545,11 @@ export function sandboxManifest(kinds: SandboxKinds, i: RunObjectInput): KubeObj
     kind: kinds.sandbox.kind,
     metadata: runMeta(i, workloadName(i.id.runnerId)),
     spec: {
-      replicas: 1,
       podTemplate: podTemplate(i),
-      lifecycle: { shutdownTime: i.expiresAt, shutdownPolicy: 'Delete' },
+      // No Service: the runner dials out, nothing dials in.
+      service: false,
+      shutdownTime: i.expiresAt,
+      shutdownPolicy: 'Delete',
     },
   };
 }
@@ -560,8 +561,14 @@ export function claimManifest(kinds: SandboxKinds, i: Omit<RunObjectInput, 'podS
     kind: kinds.claim.kind,
     metadata: runMeta({ ...i, podSpec: {} }, workloadName(i.id.runnerId)),
     spec: {
-      sandboxTemplateRef: { name: TEMPLATE_NAME },
+      // A claim names a warm pool (the project requires it), whose template the pool's sandboxes were made from.
+      warmPoolRef: { name: WARM_POOL_NAME },
       lifecycle: { shutdownTime: i.expiresAt, shutdownPolicy: 'Delete' },
+      // The claimed pod gets this run's labels, so it can be found and recovered like any other sandbox pod.
+      additionalPodMetadata: {
+        labels: { ...operatorLabels(i.extraLabels), ...runLabels(i.id) },
+        annotations: runAnnotations(i.id, i.expiresAt),
+      },
     },
   };
 }
@@ -575,7 +582,12 @@ export function templateManifest(
     apiVersion: kinds.template.apiVersion,
     kind: kinds.template.kind,
     metadata: { name: TEMPLATE_NAME, namespace, labels: baseLabels() },
-    spec: { podTemplate: { metadata: { labels: baseLabels() }, spec: podSpec } },
+    spec: {
+      podTemplate: { metadata: { labels: baseLabels() }, spec: podSpec },
+      // Krama manages the network policy of the namespace itself; the controller must not add one of its own.
+      networkPolicyManagement: 'Unmanaged',
+      service: false,
+    },
   });
 }
 

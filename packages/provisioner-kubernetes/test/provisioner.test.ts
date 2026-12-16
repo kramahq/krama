@@ -393,6 +393,11 @@ describe('agent-sandbox mode', () => {
     expect(kube.all('SandboxWarmPool')).toHaveLength(0);
     expect(kube.all('SandboxClaim')).toHaveLength(0);
     expect(kube.one('Sandbox', NS_A).apiVersion).toBe('agents.x-k8s.io/v1beta1');
+    expect(kube.one('Sandbox', NS_A).spec).toMatchObject({
+      service: false,
+      shutdownPolicy: 'Delete',
+    });
+    expect(tpl.spec).toMatchObject({ networkPolicyManagement: 'Unmanaged' });
     expect(kube.all('Pod', NS_A)).toHaveLength(1);
     expect(
       (kube.one('ResourceQuota', NS_A).spec as { hard: Record<string, string> }).hard,
@@ -421,7 +426,11 @@ describe('agent-sandbox mode', () => {
       '7',
     );
     const claim = kube.one('SandboxClaim', NS_A);
-    expect(claim.spec).toMatchObject({ sandboxTemplateRef: { name: 'krama-runner' } });
+    expect(claim.spec).toMatchObject({
+      warmPoolRef: { name: 'krama-runner' },
+      lifecycle: { shutdownPolicy: 'Delete' },
+      additionalPodMetadata: { labels: { 'krama.dev/runner': lease.runnerId } },
+    });
     expect(claim.metadata?.labels?.['krama.dev/runner']).toBe(lease.runnerId);
 
     expect(kube.execs).toHaveLength(1);
