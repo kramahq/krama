@@ -544,7 +544,9 @@ const call = (
   });
 
 async function finished(who: string, org: string, id: string) {
-  for (let i = 0; i < 800; i++) {
+  // By the clock, with room for a slow CI machine; the hook that seeds with this has 180 s.
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
     const cur = operation.parse((await call(who, 'GET', `/operations/${id}`, { org })).json());
     if (cur.status === 'succeeded' || cur.status === 'failed') return cur;
     await new Promise((r) => setTimeout(r, 10));

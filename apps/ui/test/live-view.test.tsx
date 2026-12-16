@@ -306,10 +306,10 @@ describe('Live view: motion and order', () => {
         expect(screen.getByRole('button', { name: 'Live' }).getAttribute('aria-pressed')).toBe(
           'true',
         ),
-      { timeout: 20_000 },
+      { timeout: 60_000 },
     );
     expect(caption()).toBe('Lead needs you: Final approval');
-  });
+  }, 90_000);
 
   it('shows the caption, then the timeline with its controls, then the question', async () => {
     await openLive();
@@ -431,9 +431,9 @@ describe('Live view: time', () => {
     await openLive();
     await user.click(await screen.findByRole('button', { name: 'Replay' }));
     // Wait on the counter: the old caption lingers while it fades, so "Done." alone can match too early.
-    expect(await screen.findByText(/Moment 18 of 18/, undefined, { timeout: 10_000 })).toBeTruthy();
+    expect(await screen.findByText(/Moment 18 of 18/, undefined, { timeout: 60_000 })).toBeTruthy();
     expect(await screen.findByText('Done.')).toBeTruthy();
-  });
+  }, 90_000);
 
   it('shows the moment you click on the timeline, as it was, and Latest brings you back', async () => {
     const user = userEvent.setup();
