@@ -57,6 +57,13 @@
       "when": 1797379256160,
       "tag": "0007_runner_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797380689225,
+      "tag": "0008_org_secrets",
+      "breakpoints": true
     }
   ]
 }

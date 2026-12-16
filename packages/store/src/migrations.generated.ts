@@ -304,5 +304,18 @@ export const MIGRATIONS: Migration[] = [
       "ALTER TABLE \"oauth_signing_keys\" FORCE ROW LEVEL SECURITY;",
       "CREATE POLICY \"oauth_signing_keys_lookup\" ON \"oauth_signing_keys\" USING (current_setting('app.oauth_keys', true) = 'all') WITH CHECK (current_setting('app.oauth_keys', true) = 'all');"
     ]
+  },
+  {
+    "name": "0008_org_secrets",
+    "statements": [
+      "CREATE TABLE \"org_secret_settings\" (\n\t\"org_id\" text PRIMARY KEY NOT NULL,\n\t\"data\" jsonb NOT NULL,\n\t\"sealed_token\" text\n);",
+      "CREATE TABLE \"org_secrets\" (\n\t\"org_id\" text NOT NULL,\n\t\"key\" text NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"kind\" text NOT NULL,\n\t\"description\" text DEFAULT '' NOT NULL,\n\t\"provider\" text,\n\t\"env\" text,\n\t\"location\" text DEFAULT 'internal' NOT NULL,\n\t\"sealed\" text,\n\t\"created_by\" text NOT NULL,\n\t\"created_at\" text NOT NULL,\n\t\"updated_by\" text NOT NULL,\n\t\"updated_at\" text NOT NULL,\n\t\"last_used_at\" text,\n\t\"last_used_run_id\" text,\n\tCONSTRAINT \"org_secrets_org_id_key_pk\" PRIMARY KEY(\"org_id\",\"key\")\n);",
+      "-- Organisation secrets (ADR-0036): tenant data under forced row-level security like every tenant table. Values are sealed\n-- (or held by an external manager); the policy is the backstop, the seal's binding to organisation and name the second.\nALTER TABLE \"org_secrets\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_secrets\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_secrets_org_isolation\" ON \"org_secrets\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));",
+      "ALTER TABLE \"org_secret_settings\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_secret_settings\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_secret_settings_org_isolation\" ON \"org_secret_settings\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));"
+    ]
   }
 ];
