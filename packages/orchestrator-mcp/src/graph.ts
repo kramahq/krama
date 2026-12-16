@@ -375,9 +375,17 @@ export function placementSubjects(
     return out;
   }
   const defs = env.directory.definitions();
-  const roster = resolveRoster(pack.roster ?? [], defs, {
-    backendUsable: (b) => env.directory.backendUsable(b),
-  }).resolved;
+  // A roster that cannot be filled is the orchestrator's to report when it starts, as before: here only what resolves is placed.
+  const roster = (() => {
+    try {
+      return resolveRoster(pack.roster ?? [], defs, {
+        backendUsable: (b) => env.directory.backendUsable(b),
+      }).resolved;
+    } catch (e) {
+      if (e instanceof DomainError && e.code === 'roster_unsatisfied') return [];
+      throw e;
+    }
+  })();
   const head = defs.find((d) => d.id === orchestrator.definitionId);
   const workers = roster.map((r) => ({
     id: subAgentName(r.role),
