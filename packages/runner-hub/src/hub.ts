@@ -232,6 +232,7 @@ export class RunnerHub {
           else if (evt.event === 'runner.capabilities') {
             const info = this.infos.get(session.runnerId);
             if (info) info.capabilities = evt.data.capabilities;
+            this.registry.setUnattended(session.runnerId, evt.data.capabilities.acceptsUnattended);
           }
         },
         stream: (session, stream) => void this.serveStream(session, stream),
@@ -265,7 +266,9 @@ export class RunnerHub {
         orgId: session.identity.orgId,
         signal: 'link_down',
         kind: session.identity.kind,
-        unattended: session.hello.capabilities.acceptsUnattended,
+        unattended:
+          this.infos.get(session.runnerId)?.capabilities.acceptsUnattended ??
+          session.hello.capabilities.acceptsUnattended,
       });
     });
     this.server.on('ended', ({ session }) => {

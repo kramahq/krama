@@ -22,6 +22,7 @@ import {
   DEFAULT_MAX_ATTACHMENTS,
   DEFAULT_MAX_ATTACHMENT_BYTES,
   DomainError,
+  checkCredentialPlacement,
   createGatewayTap,
   createTenantEngine,
   isTerminalRun,
@@ -442,7 +443,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
               const hostedPacks = o.hosted!.hostedPacks;
               if (hostedPacks === '*') return true;
               const rec = await engine.ports.store.runs.get(runId as Run['id']);
-              return !!rec && hostedPacks.includes(rec.value.run.pack.id);
+              // A schedule that fell back to a sandbox says so on its run.
+              return (
+                !!rec &&
+                (rec.value.run.target?.type === 'hosted' ||
+                  hostedPacks.includes(rec.value.run.pack.id))
+              );
             },
             isRunOver: async (runId) => {
               const rec = await engine.ports.store.runs.get(runId as Run['id']);
@@ -454,10 +460,24 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       : {}),
     maskSecret: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     // A spawn held for approval on its runner's machine shows on its run, in the run's organisation, until it is answered.
-    onConsent: (e) =>
-      engines
-        .forOrg(e.orgId as OrgId)
-        .runs.noteConsent(...runConsentOf(e, clock.now().toISOString())),
+    onConsent: async (e) => {
+      const runs = engines.forOrg(e.orgId as OrgId).runs;
+      await runs.noteConsent(...runConsentOf(e, clock.now().toISOString()));
+      // Nobody can approve an agent on the machine during a run nobody started there: its owner is told what to do.
+      if (e.state === 'timed_out' && e.consent.unattended)
+        await runs.noteUnattendedApproval(e.runId, {
+          name: e.consent.name,
+          ...(e.consent.machine ? { machine: e.consent.machine } : {}),
+          code: e.consent.code,
+          message: e.message,
+        });
+    },
+    // A schedule that targets a person's machine says which one: the run's agents go there or the run does not start.
+    runnerFor: async (runId, orgId) => {
+      const t = (await engines.forOrg(orgId as OrgId).ports.store.runs.get(runId))?.value.run
+        .target;
+      return t?.type === 'runner' ? t.runnerId : undefined;
+    },
     // A run a schedule or a webhook started has nobody at the machine to approve anything.
     unattended: async (runId, orgId) => {
       const rec = await engines.forOrg(orgId as OrgId).ports.store.runs.get(runId);
@@ -769,6 +789,26 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       const org = orgContext(orgId);
       return resolveGraphBackends({ ports: org.ports, directory: org.directory }, pack);
     },
+  };
+  // A schedule that targets a person's machine may fall back to a hosted sandbox when it is away (ADR-0035, OD6), but only
+  // where hosted runs exist, the organisation allows them, and no agent would need a subscription login there.
+  ports.hostedFallback = async (pack, orgId) => {
+    if (!o.hosted)
+      return { ok: false, message: 'this installation does not run hosted sandboxes.' };
+    const org = orgContext(orgId);
+    const { limits } = await org.engine.quotas.limits();
+    if (limits.sandboxMinutesPerMonth === 0)
+      return { ok: false, message: 'your organisation does not allow hosted runs.' };
+    const graph = resolveGraphBackends({ ports: org.ports, directory: org.directory }, pack);
+    for (const id of new Set(graph ? [graph.root.backend, ...graph.backends] : ['a2a-claude'])) {
+      const r = checkCredentialPlacement({
+        agent: { name: id },
+        backend: { id, auth: backends.get(id)?.auth },
+        runner: 'hosted',
+      });
+      if (!r.ok) return { ok: false, message: r.message };
+    }
+    return { ok: true };
   };
   const mcp = new OrchestratorMcp({
     forOrg: orgContext,

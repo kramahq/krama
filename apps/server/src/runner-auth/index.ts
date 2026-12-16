@@ -6,7 +6,7 @@ import type {
   RunnerStore,
   SigningKeyStorage,
 } from '@kramahq/engine';
-import { AUTH_PATHS } from '@kramahq/runner-protocol';
+import { AUTH_PATHS, type RunnerCapabilities } from '@kramahq/runner-protocol';
 import type { FastifyInstance } from 'fastify';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { IdentityService } from '../identity/service.js';
@@ -40,7 +40,11 @@ export interface RunnerAuthOptions {
   /** Derived from the identity key (`deriveKey`): signs the library's cookies. */
   cookieKey: Uint8Array;
   /** The hub: whether a runner is connected, and how to close its link when it is revoked. */
-  hub?: { connected(runnerId: string): boolean; revoke(runnerId: string): void };
+  hub?: {
+    connected(runnerId: string): boolean;
+    revoke(runnerId: string): void;
+    runner(runnerId: string): { capabilities: RunnerCapabilities } | undefined;
+  };
   signing?: SigningKeyOptions;
   now?: () => number;
   onError?: (e: unknown, where: string) => void;
@@ -71,6 +75,14 @@ export class RunnerAuth {
       ...(o.hub
         ? {
             connected: (id) => o.hub!.connected(id),
+            said: (id) => {
+              const c = o.hub!.runner(id)?.capabilities;
+              if (!c) return undefined;
+              return {
+                acceptsUnattended: c.acceptsUnattended,
+                ...(c.keepAwake ? { keepAwake: c.keepAwake } : {}),
+              };
+            },
             onRevoked: (r: RunnerRecord) => o.hub!.revoke(r.id),
           }
         : {}),

@@ -89,6 +89,11 @@ export interface RemoteAgentRuntimeOptions {
    */
   unattended?: (runId: string, orgId: string) => boolean | Promise<boolean>;
   /**
+   * The runner a run was asked to go to. When it names one, an agent of the run starts on that runner, if it is connected,
+   * and otherwise does not start: it is never placed on another runner (it may not hold the same logins or files).
+   */
+  runnerFor?: (runId: string, orgId: string) => string | undefined | Promise<string | undefined>;
+  /**
    * A runner holds a spawn until a person approves its bundle on the machine. Told when it starts waiting, and how it
    * ended, so a run can say "Waiting for your approval on <machine>: run `krama runner approve 7KQ-2PD`".
    */
@@ -211,14 +216,22 @@ export class RemoteAgentRuntime implements AgentRuntime {
     if (this.o.beforePlace) await this.o.beforePlace(spec, runId);
     // A sandbox admitted for one run serves that run only: it is never offered to another.
     const runners = this.o.hub.runners({ orgId }).filter((r) => !r.runId || r.runId === runId);
-    const runnerId = this.o.place
-      ? this.o.place(spec, runners)
-      : (
-          runners.find((r) => r.connected && r.runId === runId) ??
-          runners.find((r) => r.connected && !r.runId) ??
-          runners.find((r) => r.connected) ??
-          runners[0]
-        )?.runnerId;
+    const wanted = await this.o.runnerFor?.(runId, orgId);
+    if (wanted !== undefined && !runners.some((r) => r.runnerId === wanted && r.connected))
+      throw new RunnerUnavailableError(
+        `Runner ${wanted}, which this run was asked to use, is not connected to start ${spec.definition.role}`,
+      );
+    const runnerId =
+      wanted !== undefined
+        ? wanted
+        : this.o.place
+          ? this.o.place(spec, runners)
+          : (
+              runners.find((r) => r.connected && r.runId === runId) ??
+              runners.find((r) => r.connected && !r.runId) ??
+              runners.find((r) => r.connected) ??
+              runners[0]
+            )?.runnerId;
     if (!runnerId)
       throw new RunnerUnavailableError(
         `No runner of ${orgId} is connected to start ${spec.definition.role}`,

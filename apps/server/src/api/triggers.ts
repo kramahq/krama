@@ -152,14 +152,17 @@ export async function registerWebhook(app: FastifyInstance, ctx: () => ApiContex
           await jobs.cancel(seen.id).catch(() => undefined);
           throw e;
         }
-        // Only a run that started uses the delivery up: a sender that retries a skipped or failed one must get its turn.
-        if (result.outcome !== 'started') await jobs.cancel(seen.id).catch(() => undefined);
+        // Only a run that started, or one held for its machine, uses the delivery up: a sender that retries a skipped or
+        // failed one must get its turn, and a held one must not be held twice.
+        if (result.outcome !== 'started' && result.outcome !== 'waiting')
+          await jobs.cancel(seen.id).catch(() => undefined);
         return reply.code(202).send({
           outcome: result.outcome,
           ...(result.outcome === 'started' || result.outcome === 'duplicate'
             ? { runId: result.run.id }
             : {}),
           ...(result.outcome === 'skipped' ? { reason: result.reason } : {}),
+          ...(result.outcome === 'waiting' ? { reason: result.reason } : {}),
           ...(result.outcome === 'ignored' ? { status: result.status } : {}),
           ...(result.outcome === 'failed' ? { error: result.error } : {}),
         });

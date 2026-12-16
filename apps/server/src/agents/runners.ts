@@ -98,6 +98,11 @@ export function createAgentRunners(o: {
   events: (e: RemoteAgentEvent) => unknown;
   /** A spawn held for approval on the runner's machine: the run shows it while it waits (M13.3c). */
   onConsent?: (e: ConsentWait) => unknown;
+  /**
+   * The runner a run was asked to go to (a schedule that targets a person's machine). When it names one, the run's agents
+   * start there or not at all: they are never placed elsewhere, because another machine may not hold the right logins.
+   */
+  runnerFor?: (runId: string, orgId: string) => string | undefined | Promise<string | undefined>;
   /** Whether a run was started without its owner at hand (a schedule, a webhook), so its runner must not wait for one. */
   unattended?: (runId: string, orgId: string) => boolean | Promise<boolean>;
   /**
@@ -185,6 +190,7 @@ export function createAgentRunners(o: {
     events: o.events,
     ...(o.onConsent ? { onConsent: o.onConsent } : {}),
     ...(o.unattended ? { unattended: o.unattended } : {}),
+    ...(o.runnerFor ? { runnerFor: o.runnerFor } : {}),
     ...(hosted ? { beforePlace: (_spec, runId) => hosted.ensure(runId) } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
