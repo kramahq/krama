@@ -8,7 +8,7 @@ import type { Host } from './host.js';
 import { files } from './paths.js';
 import { EXIT_ATTACH_AGAIN } from './login/content.js';
 import type { Printer } from './output.js';
-import { readPolicyFile, toCorePolicy } from './policy-file.js';
+import { LocalTrust, PolicyFileError } from '@kramahq/runner-core';
 import { attachAgain, explainProblem, looksStale, CLOCK_HINT } from './problems.js';
 import { readSettings } from './settings.js';
 import { clearState, writeState, type RunnerState } from './state.js';
@@ -39,12 +39,16 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
   const settings = await readSettings(paths.settings);
   const caFile = flags.caFile ?? settings?.caFile;
   const proxy = flags.proxy ?? settings?.proxy;
-  let policyFile;
+  // A policy file that cannot be understood stops the runner, with a message that says what to fix.
+  let trust: LocalTrust;
   try {
-    policyFile = await readPolicyFile(paths.policy);
+    trust = LocalTrust.open(host.dirs.config);
   } catch (e) {
-    p.problem((e as Error).message);
-    return 1;
+    if (e instanceof PolicyFileError) {
+      p.problem(e.message);
+      return 1;
+    }
+    throw e;
   }
 
   const credentials = new RunnerCredentials({
@@ -103,8 +107,7 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
     env: host.env,
     ...(caFile ? { caFile } : {}),
     ...(proxy !== undefined ? { proxy } : {}),
-    policy: policyFile ? toCorePolicy(policyFile) : {},
-    acceptsUnattended: policyFile?.acceptUnattended ?? false,
+    trust,
     dataDir: host.dirs.data,
     onConnectError: (e: WebSocketConnectError) => {
       const text = explainProblem(e, identity.issuer) ?? e.message;

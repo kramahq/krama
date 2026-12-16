@@ -2,8 +2,14 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import type { Host } from './host.js';
 import type { Printer } from './output.js';
-import { DEFAULT_POLICY, type PolicyAnswers } from './policy-file.js';
 import { defaultsPrompter, type Prompter } from './prompts.js';
+
+/** The answers, which `connect` writes into the policy file through `LocalTrust.writePolicy` (M13.3c). */
+export interface PolicyAnswers {
+  acceptUnattended: boolean;
+  workspaceRoots: string[];
+  keepAwake: boolean;
+}
 
 /** Answers given on the command line, which skip the questions they answer. */
 export interface PolicyFlags {
@@ -47,7 +53,11 @@ export async function askPolicy(
   flags: PolicyFlags,
   existing?: PolicyAnswers,
 ): Promise<PolicyAnswers> {
-  const base = existing ?? DEFAULT_POLICY(host.home);
+  const base: PolicyAnswers = existing ?? {
+    acceptUnattended: false,
+    workspaceRoots: [host.home],
+    keepAwake: true,
+  };
   const ask: Prompter = flags.yes || !host.interactive ? defaultsPrompter : host.prompter;
   const asking = ask !== defaultsPrompter;
   if (asking) {
@@ -86,10 +96,8 @@ export async function askPolicy(
     (await ask.confirm('Keep this computer awake while a run is in progress?', base.keepAwake));
 
   return {
-    version: 1,
     acceptUnattended,
     workspaceRoots: workspaceRoots.map((r) => (isAbsolute(r) ? r : resolve(r))),
     keepAwake,
-    ...(base.allowedBackends ? { allowedBackends: base.allowedBackends } : {}),
   };
 }

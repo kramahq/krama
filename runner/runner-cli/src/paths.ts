@@ -39,8 +39,6 @@ export function defaultDirs({ platform, env, home }: PathsInput): Dirs {
 export const files = (d: Dirs) => ({
   /** Not secret: which server, and the runner's name. */
   settings: join(d.config, 'settings.json'),
-  /** The local policy (see `policy-file.ts`). */
-  policy: join(d.config, 'policy.json'),
   /** What the running runner says about itself, for `status`. */
   state: join(d.config, 'state.json'),
   /** The identity where no OS store is available (0600), and the Windows DPAPI-protected copy. */

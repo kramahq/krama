@@ -12,8 +12,9 @@ import { createLoginItem } from './login/index.js';
 import { files } from './paths.js';
 import { proxiedFetch } from './net.js';
 import { createPrinter, type Printer } from './output.js';
-import { readPolicyFile, writePolicyFile } from './policy-file.js';
+import { LocalTrust, PolicyFileError } from '@kramahq/runner-core';
 import { askPolicy } from './questions.js';
+import { toAnswers, toPolicy } from './policy-answers.js';
 import { looksStale, CLOCK_HINT } from './problems.js';
 import { readSettings, writeSettings } from './settings.js';
 import { EXIT_FAILED, EXIT_USAGE } from './exit.js';
@@ -91,6 +92,16 @@ export async function connectCommand(argv: readonly string[], host: Host): Promi
   const p = createPrinter(host, v.verbose === true);
   const paths = files(host.dirs);
   const settings = await readSettings(paths.settings);
+  let trust: LocalTrust;
+  try {
+    trust = LocalTrust.open(host.dirs.config);
+  } catch (e) {
+    if (e instanceof PolicyFileError) {
+      p.problem(e.message);
+      return EXIT_FAILED;
+    }
+    throw e;
+  }
 
   const rawServer = v.server ?? host.env['KRAMA_SERVER']?.trim() ?? settings?.server;
   if (!rawServer) {
@@ -198,10 +209,10 @@ export async function connectCommand(argv: readonly string[], host: Host): Promi
       keepAwake: v['keep-awake'],
       yes: v.yes,
     },
-    await readPolicyFile(paths.policy).catch(() => undefined),
+    toAnswers(trust.readPolicy().policy, host.home),
   );
-  await writePolicyFile(paths.policy, policy);
-  p.detail(`Local policy: ${paths.policy}`);
+  trust.writePolicy(toPolicy(trust.readPolicy().policy, policy));
+  p.detail(`Local policy: ${trust.policy.path}`);
 
   if (v.start === false) {
     p.say();

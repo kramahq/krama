@@ -1,7 +1,7 @@
 {
   "name": "@kramahq/runner-cli",
   "version": "0.0.0",
-  "description": "Development entry point of the Krama runner: connects a runner to a control plane over a WebSocket with an admin token (ADR-0035). The real `krama runner` command comes with M13.3e.",
+  "description": "The Krama runner command line: krama runner connect, start, status, approve, logout, uninstall; packaged as one executable per OS (ADR-0035).",
   "publishConfig": {
     "access": "public"
   },

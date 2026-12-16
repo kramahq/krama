@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { BackendRegistry } from '@kramahq/agent-runtime';
-import { LinkedRunner, PolicyGate, type LocalPolicy } from '@kramahq/runner-core';
+import { LinkedRunner, type LocalTrust } from '@kramahq/runner-core';
 import { webSocketConnector, WebSocketConnectError } from '@kramahq/runner-ws';
 import { arch, platform, release } from 'node:os';
 import { RUNNER_VERSION } from './version.js';
@@ -32,8 +32,8 @@ export interface CreateRunnerOptions {
   env: NodeJS.ProcessEnv;
   caFile?: string;
   proxy?: string | false;
-  policy: LocalPolicy;
-  acceptsUnattended: boolean;
+  /** This machine's policy file and consent store (M13.3c): the runner asks them, the control plane cannot change them. */
+  trust: LocalTrust;
   dataDir: string;
   onConnectError(e: WebSocketConnectError): void;
   onError(e: unknown, where: string): void;
@@ -46,7 +46,6 @@ const osName = (): 'windows' | 'macos' | 'linux' =>
 export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
   const catalog = BackendRegistry.withBuiltins();
   mkdirSync(o.dataDir, { recursive: true });
-  new PolicyGate(o.policy); // fails now, not at the first run, when a folder of the policy cannot be resolved
   const connect = webSocketConnector({
     url: o.url,
     env: o.env,
@@ -65,7 +64,8 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
       secrets: { resolve: (ref) => Promise.resolve(o.env[ref.replace(/^env:/, '')]) },
       dataDir: o.dataDir,
     },
-    policy: o.policy,
+    // Required for a runner on a person's machine: policy, backends, folders and digests come from this machine only.
+    local: { policy: o.trust.policy, consent: o.trust.consent, machine: o.name },
     connect,
     runner: {
       id: o.runnerId as `rnr_${string}`,
@@ -80,7 +80,7 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
         .map((b) => ({ id: b.id, installed: true, signedIn: 'unknown' as const })),
       labels: [],
       capacity: { maxAgents: 16, runningAgents: 0 },
-      acceptsUnattended: o.acceptsUnattended,
+      acceptsUnattended: o.trust.readPolicy().policy.acceptUnattended,
     },
     onError: o.onError,
     onLease: (e) => emit('lease', e),

@@ -1,11 +1,10 @@
 import { parseArgs } from 'node:util';
-import { consentClient } from './consent.js';
+import { LocalTrust, PolicyFileError, describePending, normalizeCode } from '@kramahq/runner-core';
 import { EXIT_ATTACH_AGAIN, EXIT_FAILED, EXIT_USAGE } from './exit.js';
 import type { Host } from './host.js';
 import { createLoginItem, type LoginItem } from './login/index.js';
 import { createPrinter, table, type Printer } from './output.js';
 import { files } from './paths.js';
-import { readPolicyFile } from './policy-file.js';
 import { runRunner } from './runner-run.js';
 import { readSettings } from './settings.js';
 import { readState } from './state.js';
@@ -137,7 +136,8 @@ export async function statusCommand(argv: readonly string[], host: Host): Promis
     );
 
   if (p.verbose) {
-    const policy = await readPolicyFile(paths.policy).catch(() => undefined);
+    const trust = openTrust(host, p);
+    const policy = trust?.readPolicy();
     p.say();
     for (const l of table([
       ['Server', identity.issuer],
@@ -159,10 +159,11 @@ export async function statusCommand(argv: readonly string[], host: Host): Promis
       ['Start at login', atLogin ? `${item.description} (${item.location})` : 'no'],
       ['Proxy', state?.proxy ?? 'none'],
       ['CA file', state?.caFile ?? 'none'],
-      ['Policy file', paths.policy],
-      ['Unattended runs', policy ? (policy.acceptUnattended ? 'yes' : 'no') : 'no policy written'],
-      ['Folders', policy ? policy.workspaceRoots.join(', ') : '-'],
-      ['Keep awake', policy ? (policy.keepAwake ? 'yes' : 'no') : '-'],
+      ['Policy file', trust?.policy.path ?? '-'],
+      ['Unattended runs', policy ? (policy.policy.acceptUnattended ? 'yes' : 'no') : '-'],
+      ['Folders', policy?.policy.workspaceRoots?.join(', ') ?? 'anywhere'],
+      ['Keep awake', policy?.policy.keepAwake ?? '-'],
+      ['Approved here', trust ? `${trust.listApproved().length} digests` : '-'],
       ['Log', paths.log],
     ]))
       p.say(l);
@@ -172,11 +173,24 @@ export async function statusCommand(argv: readonly string[], host: Host): Promis
 
 // ---- pending, approve, deny ------------------------------------------------------------------------------------------
 
+function openTrust(host: Host, p: Printer): LocalTrust | undefined {
+  try {
+    return LocalTrust.open(host.dirs.config);
+  } catch (e) {
+    if (e instanceof PolicyFileError) {
+      p.problem(e.message);
+      return undefined;
+    }
+    throw e;
+  }
+}
+
 const CONSENT_USAGE = `krama runner pending
 krama runner approve <code> [--yes]
 krama runner deny <code>
 
-Decide here what may run on this computer. The code is the one 'pending' shows.
+Decide here what may run on this computer. The code is the one 'pending' shows (a digest works too).
+Add --verbose to see the digest, the source and everything the agent asks for.
 `;
 
 export async function consentCommand(
@@ -188,18 +202,13 @@ export async function consentCommand(
   if (!a) return EXIT_USAGE;
   if (a.values.help) return (host.out(CONSENT_USAGE), 0);
   const p = createPrinter(host, a.values.verbose === true);
-  const client = consentClient(host);
-  if (!client) {
-    p.say('Approving from the terminal is not available in this version of the runner.');
-    return EXIT_FAILED;
-  }
+  const trust = openTrust(host, p);
+  if (!trust) return EXIT_FAILED;
+  const detail = p.verbose ? 'full' : 'plain';
   if (sub === 'pending') {
-    const list = await client.pending();
+    const list = trust.listPending();
     if (!list.length) p.say('Nothing is waiting for your approval.');
-    for (const x of list) {
-      p.say(`${x.id}  ${x.summary}`);
-      if (x.digest) p.detail(`digest ${x.digest}${x.source ? `, from ${x.source}` : ''}`);
-    }
+    p.say(list.map((x) => describePending(x, detail)).join('\n\n'));
     return 0;
   }
   const id = a.positionals[0];
@@ -207,22 +216,31 @@ export async function consentCommand(
     p.problem(`Say which one: krama runner ${sub} <code>`);
     return EXIT_USAGE;
   }
+  const found = trust.find(id);
+  if (!found) {
+    p.problem(
+      `Nothing is waiting under "${id}"${normalizeCode(id) ? '' : ' (a code looks like 7KQ-2PD)'}. See what is: krama runner pending`,
+    );
+    return EXIT_FAILED;
+  }
   if (sub === 'approve') {
-    const match = (await client.pending()).find((x) => x.id === id);
-    if (match) p.say(`${match.summary}${match.digest ? `\n  digest ${match.digest}` : ''}`);
-    if (
-      !a.values.yes &&
-      host.interactive &&
-      !(await host.prompter.confirm('Allow this to run on this computer?', false))
-    ) {
-      p.say('Not approved.');
-      return 1;
+    // What is shown comes from this runner's own record of the request, never from the server's words at this moment.
+    p.say(describePending(found, 'full'));
+    if (!a.values.yes) {
+      if (!host.interactive) {
+        p.problem('Not approving without a terminal: add --yes to go ahead.');
+        return EXIT_USAGE;
+      }
+      if (!(await host.prompter.confirm('Allow this to run on this computer?', false))) {
+        p.say('Not approved.');
+        return 1;
+      }
     }
-    await client.approve(id);
-    p.say('Approved.');
+    trust.approve(id);
+    p.say('Approved. It can run on this computer now.');
   } else {
-    await client.deny(id);
-    p.say('Denied.');
+    trust.deny(id);
+    p.say('Refused. It will not run on this computer.');
   }
   return 0;
 }

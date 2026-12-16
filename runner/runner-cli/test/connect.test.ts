@@ -1,9 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runnerMain } from '../src/cli.js';
 import { fakeAuthServer, ISSUER } from './fake-server.js';
 import { fakeOs, scriptedPrompter, testHost } from './helpers.js';
 import { files } from '../src/paths.js';
+import { LocalTrust } from '@kramahq/runner-core';
+
+const policyOf = (host: { dirs: { config: string } }) =>
+  LocalTrust.open(host.dirs.config).readPolicy().policy;
 
 const realFetch = globalThis.fetch;
 /** What the person's browser does after they approve: follow the redirect back to the runner's loopback listener. */
@@ -40,10 +45,9 @@ describe('krama runner connect', () => {
     // Three questions, on this machine.
     expect(prompter.asked).toHaveLength(3);
     const paths = files(t.host.dirs);
-    const policy = JSON.parse(readFileSync(paths.policy, 'utf8'));
-    expect(policy).toMatchObject({
+    expect(policyOf(t.host)).toMatchObject({
       acceptUnattended: true,
-      keepAwake: false,
+      keepAwake: 'never',
       workspaceRoots: [t.home],
     });
     expect(JSON.parse(readFileSync(paths.settings, 'utf8'))).toMatchObject({ server: ISSUER });
@@ -79,10 +83,7 @@ describe('krama runner connect', () => {
       t.host,
     );
     expect(code).toBe(0);
-    expect(JSON.parse(readFileSync(files(t.host.dirs).policy, 'utf8'))).toMatchObject({
-      acceptUnattended: true,
-      keepAwake: false,
-    });
+    expect(policyOf(t.host)).toMatchObject({ acceptUnattended: true, keepAwake: 'never' });
   });
 
   it('shows a device code when asked, or when there is no screen', async () => {
@@ -162,9 +163,9 @@ describe('the other commands', () => {
 
     // uninstall without a terminal and without --yes does nothing.
     expect(await runnerMain(['uninstall'], t.host)).toBe(2);
-    expect(readFileSync(files(t.host.dirs).policy, 'utf8')).toContain('version');
+    expect(existsSync(join(t.host.dirs.config, 'runner.yaml'))).toBe(true);
     expect(await runnerMain(['uninstall', '--yes'], t.host)).toBe(0);
-    expect(() => readFileSync(files(t.host.dirs).policy)).toThrow();
+    expect(existsSync(join(t.host.dirs.config, 'runner.yaml'))).toBe(false);
   });
 
   it('declined uninstall changes nothing', async () => {
@@ -173,11 +174,31 @@ describe('the other commands', () => {
     expect(t.text()).toContain('Nothing was removed');
   });
 
-  it('approve, deny and pending say so while the consent API is not wired', async () => {
+  it('pending, approve and deny work on this machine record, and show it in full before approving', async () => {
     const t = testHost();
-    for (const c of ['pending', 'approve', 'deny'])
-      expect(await runnerMain([c, 'abc'], t.host)).toBe(1);
-    expect(t.text()).toContain('not available in this version');
+    const trust = LocalTrust.open(t.host.dirs.config);
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const waiting = trust.consent.addPending({
+      digest,
+      name: 'reviewer',
+      kind: 'agent',
+      asks: { backend: 'a2a-codex', mcpServers: ['github'], tools: [], secrets: ['GH_TOKEN'] },
+    });
+    expect(await runnerMain(['pending'], t.host)).toBe(0);
+    expect(t.text()).toContain(waiting.code);
+    expect(t.text()).not.toContain(digest);
+    t.out.length = 0;
+    await runnerMain(['pending', '--verbose'], t.host);
+    expect(t.text()).toContain(digest);
+    // Without a terminal, approving needs --yes.
+    t.out.length = 0;
+    expect(await runnerMain(['approve', waiting.code], t.host)).toBe(2);
+    expect(trust.listApproved()).toHaveLength(0);
+    expect(await runnerMain(['approve', waiting.code, '--yes'], t.host)).toBe(0);
+    expect(t.text()).toContain(digest); // shown in full first
+    expect(LocalTrust.open(t.host.dirs.config).listApproved()).toHaveLength(1);
+    expect(await runnerMain(['deny', waiting.code], t.host)).toBe(1);
+    expect(t.errText()).toContain('Nothing is waiting');
   });
 
   it('prints help and rejects unknown commands', async () => {

@@ -6,5 +6,4 @@ export * from './dev-runner.js';
 export { parseDevArgs, USAGE, type DevCommand } from './args.js';
 export { runnerMain, RUNNER_HELP } from './cli.js';
 export { systemHost, type Host } from './host.js';
-export { setConsentClientFactory, type ConsentClient, type PendingApproval } from './consent.js';
 export { runnerProgram } from './launcher.js';
