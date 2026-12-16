@@ -12,6 +12,8 @@ import type {
   MemoryScope,
   Operation,
   QuotaOverrides,
+  RunnerSettingsView,
+  RunnerSummary,
   Pack,
   Project,
   Run,
@@ -59,6 +61,22 @@ export interface MockState {
   streamPaused: boolean;
   /** The limits set for the one organisation the mock holds. */
   quotas: QuotaOverrides;
+  /** The machines attached to the organisation, with the settings and enrolment tokens that go with them. */
+  runners: RunnerSummary[];
+  runnerSettings: RunnerSettingsView;
+  enrolments: EnrolmentRecord[];
+}
+
+export interface EnrolmentRecord {
+  id: string;
+  label?: string;
+  createdBy: string;
+  createdByName?: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt?: string;
+  runnerId?: string;
+  state: 'unused' | 'used' | 'expired';
 }
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -112,5 +130,8 @@ export function createState(): MockState {
     seq: 1,
     streamPaused: false,
     quotas: {},
+    runners: [],
+    runnerSettings: { enrolmentEnabled: false, attachRole: 'operator' },
+    enrolments: [],
   };
 }

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   ORG_LOCAL,
   type ActivityItem,
@@ -806,6 +806,61 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     setOrgQuotas: (req) => {
       s.quotas = req.body.limits;
       return orgUsage(s, req.params.orgId!);
+    },
+    listRunners: (req) =>
+      page(
+        s.runners.filter((r) => !req.query.status || r.status === req.query.status),
+        req.query,
+      ),
+    getRunner: (req) => find(s.runners, req.params.id!, 'Runner'),
+    revokeRunner: (req) => {
+      const r = find(s.runners, req.params.id!, 'Runner');
+      if (r.status !== 'revoked') {
+        r.status = 'revoked';
+        r.connected = false;
+        r.revokedAt = new Date().toISOString();
+        r.revokedBy = 'u_priya';
+      }
+      return r;
+    },
+    getRunnerSettings: () => s.runnerSettings,
+    updateRunnerSettings: (req) => {
+      s.runnerSettings = {
+        ...s.runnerSettings,
+        ...req.body,
+        updatedAt: new Date().toISOString(),
+        updatedBy: 'u_priya',
+      };
+      return s.runnerSettings;
+    },
+    listEnrolmentTokens: (req) => page(s.enrolments, req.query),
+    createEnrolmentToken: (req, reply) => {
+      if (!s.runnerSettings.enrolmentEnabled)
+        throw new ProblemError(
+          'conflict',
+          'Enrolment is turned off',
+          'Turn on enrolment tokens in the runner settings first.',
+        );
+      const now = Date.now();
+      const id = `ret_${randomUUID().replace(/-/g, '').slice(0, 26).toUpperCase()}`;
+      const rec = {
+        id,
+        ...(req.body?.label ? { label: req.body.label as string } : {}),
+        createdBy: 'u_priya',
+        createdByName: 'Priya',
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + 3_600_000).toISOString(),
+        state: 'unused' as const,
+      };
+      s.enrolments.unshift(rec);
+      reply.code(201);
+      return {
+        id,
+        token: `kre_${randomUUID().replace(/-/g, '')}`,
+        ...(rec.label ? { label: rec.label } : {}),
+        createdAt: rec.createdAt,
+        expiresAt: rec.expiresAt,
+      };
     },
     listAudit: (req) => page(s.audit, req.query),
     listAllowedBackends: () => ({

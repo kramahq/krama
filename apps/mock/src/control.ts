@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { eventEnvelope, type ActivityItem, type EventEnvelope } from '@kramahq/contract';
 import type { FastifyInstance } from 'fastify';
 import type { EventBus } from './bus.js';
@@ -127,6 +128,35 @@ export function registerMockControl(app: FastifyInstance, ctx: ControlCtx): void
     ctx.handle.state.streamPaused = Boolean(req.body?.paused);
     return { paused: ctx.handle.state.streamPaused };
   });
+  // Stands in for a machine attaching through the browser: it shows up in the list as the person approves it.
+  app.post<{ Body: { name?: string; os?: string; connected?: boolean } | undefined }>(
+    '/__mock/runners',
+    (req) => {
+      const now = new Date().toISOString();
+      const n = ctx.handle.state.runners.length + 1;
+      const thumb = randomBytes(32).toString('base64url');
+      const runner = {
+        id: `rnr_${randomBytes(13).toString('hex').slice(0, 26).toUpperCase()}`,
+        orgId: 'org_local',
+        name: req.body?.name ?? `Machine ${n}`,
+        kind: 'client' as const,
+        status: 'active' as const,
+        attachedVia: 'browser' as const,
+        ownerId: 'u_priya',
+        ownerName: 'Priya',
+        os: req.body?.os ?? 'macOS 15',
+        version: '0.9.0',
+        connected: req.body?.connected ?? true,
+        keyThumbprint: thumb,
+        keyAlg: 'EdDSA' as const,
+        createdAt: now,
+        attachedAt: now,
+        lastTokenAt: now,
+      };
+      ctx.handle.state.runners.push(runner as never);
+      return runner;
+    },
+  );
   app.post('/__mock/reset', () => {
     stop();
     ctx.reset();
