@@ -99,7 +99,11 @@ beforeAll(async () => {
           : send(404);
       if (req.method === 'POST')
         return (
-          vaultStore.set(key, (JSON.parse(Buffer.concat(chunks).toString()) as any).data.value),
+          vaultStore.set(
+            key,
+            (JSON.parse(Buffer.concat(chunks).toString()) as { data: { value: string } }).data
+              .value,
+          ),
           send(200, {})
         );
       if (req.method === 'DELETE') return (vaultStore.delete(key), send(204));

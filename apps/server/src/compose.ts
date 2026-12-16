@@ -312,7 +312,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // Agents fetch an attached file by a one-use link on this server; through a runner that call goes via its stand-in.
   const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
   // What the runners need from the engine's ports, which exist only after them.
-  const late: { forOrg?: (orgId: OrgId) => Ports; delivery?: AttachmentDelivery } = {};
+  const late: {
+    forOrg?: (orgId: OrgId) => Ports;
+    delivery?: AttachmentDelivery;
+    secretStore?: OrgSecretStore;
+  } = {};
   // A runner names a run and nothing else, so the run says which organisation it is in: the one whose store holds it.
   const attachedTo = async (runId: string) => {
     for (const orgId of orgs.list()) {
@@ -322,9 +326,6 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     }
     return undefined;
   };
-  // Late-bound: the secret service needs the control recorder, which needs the runners' ledger below.
-  const brokerStore: OrgSecretStore = (orgId, ref) => lateBrokerStore!(orgId, ref);
-  let lateBrokerStore: OrgSecretStore | undefined;
   const runners = createAgentRunners({
     orgId: ORG_LOCAL,
     backends,
@@ -367,7 +368,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     events: ({ orgId, ...e }) => db.events.forOrg(orgId as OrgId).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
     // Every organisation's values come from its own secret store; the built-in organisation's environment comes first.
-    secretStore: (orgId, ref) => brokerStore(orgId, ref),
+    // Late-bound: the secret service needs the control recorder, which is made after the runners.
+    secretStore: (orgId, ref) => late.secretStore!(orgId, ref),
     onSecretsIssued: (r) => {
       void orgSecrets
         .used(r.orgId as OrgId, r.issued, r)
@@ -467,7 +469,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     mask: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
-  lateBrokerStore = brokerSecretStore({
+  late.secretStore = brokerSecretStore({
     secrets: orgSecrets,
     localOrg: ORG_LOCAL,
     env: envSecrets,
