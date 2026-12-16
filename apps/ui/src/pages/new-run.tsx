@@ -91,7 +91,6 @@ export function NewRunPage() {
           ...(attach?.enabled && files.ids.length ? { attachments: files.ids as never } : {}),
           ...(Object.keys(inputs.params).length ? { params: inputs.params } : {}),
         },
-        title: text.trim().split('\n')[0]!.slice(0, 80),
         mode,
         orchestrator: { delegation: effectiveDelegation },
         ...(placementRequest(target) ? { placement: placementRequest(target)! } : {}),

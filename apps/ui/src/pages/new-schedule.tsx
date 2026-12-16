@@ -68,21 +68,28 @@ const useDebounced = <T,>(value: T, ms: number): T => {
 function Field({
   id,
   label,
+  required,
   error,
   hint,
   children,
 }: {
   id: string;
   label: string;
+  required?: boolean;
   error: string | undefined;
   hint?: string;
   children: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
+      <div className="flex gap-1 text-sm font-medium">
+        <label htmlFor={id}>{label}</label>
+        {required && (
+          <span className="text-bad" aria-hidden>
+            *
+          </span>
+        )}
+      </div>
       {children}
       {hint && !error && <span className="text-xs text-ink3">{hint}</span>}
       {error && (
@@ -181,7 +188,8 @@ export function NewSchedulePage() {
   const [overlap, setOverlap] = useState<'skip' | 'allow'>('skip');
   const [missed, setMissed] = useState<'catch_up' | 'drop'>('catch_up');
   const [runOn, setRunOn] = useState<RunOnValue>(RUN_ON_DEFAULT);
-  const [budget, setBudget] = useState('');
+  // A real value, not a placeholder: what is shown is what is sent.
+  const [budget, setBudget] = useState('5');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const kind = offered.includes(chosenKind) ? chosenKind : (offered[0] ?? 'cron');
@@ -222,6 +230,16 @@ export function NewSchedulePage() {
     budgetOk &&
     hoursOk &&
     !create.isPending;
+
+  // Why Create is off, in the order of the form, so a disabled button is never a puzzle.
+  const missing = [
+    name.trim() === '' && 'a name',
+    text.trim() === '' && 'what the team should do',
+    !pack && !packs.isLoading && 'a pack',
+    !trigger && 'when it runs',
+    !hoursOk && 'how long to wait for the machine',
+    !budgetOk && 'a budget per run above 0',
+  ].filter((m): m is string => !!m);
 
   // An error belongs to what was typed when it came back; typing again clears that field's.
   const touch = (key: string) =>
@@ -288,7 +306,7 @@ export function NewSchedulePage() {
         }}
         noValidate
       >
-        <Field id="sch-name" label="Name" error={errors.name}>
+        <Field id="sch-name" label="Name" required error={errors.name}>
           <input
             id="sch-name"
             value={name}
@@ -303,7 +321,7 @@ export function NewSchedulePage() {
           />
         </Field>
 
-        <Field id="sch-text" label="What should the team do?" error={errors.text}>
+        <Field id="sch-text" label="What should the team do?" required error={errors.text}>
           <textarea
             id="sch-text"
             value={text}
@@ -553,8 +571,11 @@ export function NewSchedulePage() {
           <Field
             id="sch-budget"
             label="Budget per run (USD)"
-            error={errors.budget}
-            hint="Each run stops at this cap."
+            required
+            error={
+              errors.budget || (budgetOk ? undefined : 'Enter the most one run may spend, above 0.')
+            }
+            hint="Required. Each run pauses when the spend reported for it reaches this cap."
           >
             <input
               id="sch-budget"
@@ -564,12 +585,12 @@ export function NewSchedulePage() {
                 setBudget(e.target.value);
                 touch('budget');
               }}
-              placeholder="5"
-              className={cn(
-                control,
-                errors.budget || (budget !== '' && !budgetOk) ? 'border-bad' : 'border-line2',
+              required
+              className={cn(control, errors.budget || !budgetOk ? 'border-bad' : 'border-line2')}
+              {...described(
+                'sch-budget',
+                errors.budget || (budgetOk ? undefined : 'Enter the most one run may spend.'),
               )}
-              {...described('sch-budget', errors.budget)}
             />
           </Field>
         </div>
@@ -585,6 +606,7 @@ export function NewSchedulePage() {
             variant="primary"
             size="lg"
             disabled={!ready}
+            aria-describedby={missing.length ? 'sch-missing' : undefined}
             busy={create.isPending}
           >
             Create schedule
@@ -594,6 +616,11 @@ export function NewSchedulePage() {
               Cancel
             </Button>
           </Link>
+          {missing.length > 0 && (
+            <p id="sch-missing" className="m-0 basis-full text-sm text-ink2">
+              To create the schedule, add {new Intl.ListFormat('en-GB').format(missing)}.
+            </p>
+          )}
         </div>
       </form>
     </div>

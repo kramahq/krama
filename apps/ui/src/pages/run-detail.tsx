@@ -34,7 +34,11 @@ import {
 } from '@/api/queries';
 import { ActivityFeed } from '@/components/activity-feed';
 import { AttachedFiles } from '@/components/run-attachments';
+import { RunArtifacts } from '@/components/run-artifacts';
 import { RunChanges } from '@/components/run-changes';
+import { RunCost } from '@/components/run-cost';
+import { RunDeliverables } from '@/components/run-deliverables';
+import { RunWorkspace } from '@/components/run-workspace';
 import { LiveView } from '@/components/live/live-view';
 import { RunStatusBadge } from '@/components/run-bits';
 import { TeamPanel } from '@/components/team-panel';
@@ -43,7 +47,6 @@ import {
   Badge,
   Button,
   Card,
-  EmptyState,
   Fact,
   Gauge,
   RoleChip,
@@ -394,6 +397,7 @@ function Overview({ run }: { run: Run }) {
             </ul>
           </Card>
         )}
+        <RunDeliverables runId={run.id} />
         {run.summary && (
           <Card className="p-4">
             <div className="mb-1 text-[11px] tracking-wide text-ink3 uppercase">
@@ -435,17 +439,9 @@ function Overview({ run }: { run: Run }) {
   );
 }
 
-function Later({ title, children }: { title: string; children: string }) {
-  return (
-    <EmptyState title={title} icon={<Loader2 className="size-8" aria-hidden />}>
-      {children}
-    </EmptyState>
-  );
-}
-
 export function RunDetailPage() {
   const { runId } = useParams({ from: '/runs/$runId' });
-  const { tab: tabParam } = useSearch({ from: '/runs/$runId' });
+  const { tab: tabParam, file: fileParam } = useSearch({ from: '/runs/$runId' });
   const navigate = useNavigate({ from: '/runs/$runId' });
   const run = useRun(runId);
   const pack = usePack(run.data?.pack.id);
@@ -469,6 +465,7 @@ export function RunDetailPage() {
   const r = run.data!;
   const project = projects.data?.items.find((p) => p.id === r.projectId);
   const pct = percentUsed(r.budget.max, r.budget.spent);
+  const overCap = pct !== undefined && pct > 100;
   const notice = runnerNotice(r);
   const byItself = unattendedNote(r);
   const asleep = hibernationNotice(r);
@@ -515,8 +512,9 @@ export function RunDetailPage() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between text-sm">
               <span className="font-mono">{formatSpend(r.budget.spent)}</span>
-              <span className="text-xs text-ink3">
+              <span className={cn('text-xs', overCap ? 'font-medium text-bad' : 'text-ink3')}>
                 of ${r.budget.max.amount} cap{pct !== undefined && ` · ${pct}%`}
+                {overCap && ' · over cap'}
               </span>
             </div>
             <Gauge percent={pct} label="Budget used" />
@@ -683,24 +681,9 @@ export function RunDetailPage() {
             {tab === 'overview' && <Overview run={r} />}
             {tab === 'activity' && <ActivityFeed runId={r.id} />}
             {tab === 'changes' && <RunChanges runId={r.id} />}
-            {tab === 'artifacts' && (
-              <Later title="Artifacts">
-                Documents, code, diffs, images and media this run produced, with their version
-                chain. Next in this preview.
-              </Later>
-            )}
-            {tab === 'workspace' && (
-              <Later title="Workspace">
-                The files the agents are working on: tree, file viewer, git status and diff. Next in
-                this preview.
-              </Later>
-            )}
-            {tab === 'cost' && (
-              <Later title="Cost">
-                Spend by phase, agent, backend and tool, in the unit each provider reports, with
-                &quot;not reported&quot; shown plainly. Next in this preview.
-              </Later>
-            )}
+            {tab === 'artifacts' && <RunArtifacts runId={r.id} selected={fileParam} />}
+            {tab === 'workspace' && <RunWorkspace runId={r.id} />}
+            {tab === 'cost' && <RunCost run={r} />}
           </div>
         </>
       )}

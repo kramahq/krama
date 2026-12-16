@@ -363,7 +363,7 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       const queued = max !== null && openRuns(s) >= max;
       const r: Run = {
         id: id as Run['id'],
-        title: b.title ?? b.input.text?.slice(0, 60) ?? pack.name,
+        title: b.title ?? titleFromText(b.input.text) ?? pack.name,
         input: b.input,
         pack: { id: pack.id, version: pack.version, sha: pack.source.sha },
         ...(b.projectId ? { projectId: b.projectId } : {}),
@@ -966,4 +966,16 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     }),
     ...mockCatalog(s, pendingOp, emitAudit),
   };
+}
+
+/** A run's title from its request, cut at a word like the server does. */
+function titleFromText(text: string | undefined, max = 80): string | undefined {
+  const line = text
+    ?.split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .find(Boolean);
+  if (!line || line.length <= max) return line;
+  const head = line.slice(0, max);
+  const at = head.lastIndexOf(' ');
+  return `${(at > max / 2 ? head.slice(0, at) : head.slice(0, max - 1)).trimEnd()}…`;
 }

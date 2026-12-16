@@ -33,7 +33,10 @@ describe('what the UI says about money and units', () => {
   it('computes the share of the cap, and nothing when nothing was reported', () => {
     const max = { amount: 40, currency: 'USD' as const };
     expect(percentUsed(max, { amount: 10, currency: 'USD' })).toBe(25);
-    expect(percentUsed(max, { amount: 99, currency: 'USD' })).toBe(100);
+    expect(percentUsed(max, { amount: 99, currency: 'USD' })).toBe(248);
+    expect(percentUsed(max, { amount: 40, currency: 'USD' })).toBe(100);
+    expect(percentUsed(max, { amount: 40.01, currency: 'USD' })).toBe(101);
+    expect(percentUsed(max, { amount: 39.99, currency: 'USD' })).toBe(99);
     expect(percentUsed(max, null)).toBeUndefined();
   });
 

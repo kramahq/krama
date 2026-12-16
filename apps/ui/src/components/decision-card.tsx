@@ -8,6 +8,7 @@ import { answerBody } from '@/lib/decision-answer';
 import { cn } from '@/lib/cn';
 import { Button, Card } from './ui/primitives';
 import { useToast } from './ui/toast';
+import { RunDeliverables } from './run-deliverables';
 import { RichText } from './text';
 
 /**
@@ -53,7 +54,9 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
       <div className="mb-1 flex items-center gap-2 font-medium">
         <CircleDot className="size-4 text-warn" aria-hidden /> {d.title}
       </div>
-      <RichText text={d.question} className="line-clamp-3 text-sm text-ink2" />
+      {/* The whole question: it is what the person is about to approve, so none of it is clipped. */}
+      <RichText text={d.question} className="text-sm break-words text-ink2" />
+      {d.runId && <RunDeliverables runId={d.runId} className="mt-3" />}
       {mine ? (
         <p className="m-0 mt-3 text-sm text-ink2">
           You already answered this. It waits for the other approvers.
