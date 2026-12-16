@@ -1,6 +1,7 @@
 import { ORG_LOCAL } from '@kramahq/contract';
 import { jobsAcrossOrgs } from '@kramahq/engine';
 import {
+  leaderLeaseStoreContract,
   replicaBusContract,
   replicaDirectoryContract,
   runLeaseStoreContract,
@@ -26,6 +27,7 @@ const settle = () => new Promise<void>((r) => setTimeout(r, 40));
 
 describe('PGlite (in-memory)', () => {
   runLeaseStoreContract(h, async () => (await track(openFresh())).leases);
+  leaderLeaseStoreContract(h, async () => (await track(openFresh())).leader);
   replicaDirectoryContract(h, async () => {
     const s = await track(openFresh());
     await s.db.execute(sql`truncate replicas`);
@@ -153,6 +155,11 @@ describe.skipIf(!pgUrl)('Postgres (KRAMA_TEST_POSTGRES_URL)', () => {
     const s = await store();
     await s.db.execute(sql`delete from run_leases`);
     return s.leases;
+  });
+  leaderLeaseStoreContract(h, async () => {
+    const s = await store();
+    await s.db.execute(sql`delete from deployment_settings where key like 'leader:%'`);
+    return s.leader;
   });
   replicaDirectoryContract(h, async () => {
     const s = await store();
