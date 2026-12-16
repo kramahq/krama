@@ -42,6 +42,14 @@ import {
   updateRunnerSettings,
 } from './schemas/runners.js';
 import {
+  createOrgSecret,
+  orgSecret,
+  orgSecretSettings,
+  orgSecretTestResult,
+  updateOrgSecret,
+  updateOrgSecretSettings,
+} from './schemas/secrets.js';
+import {
   authSession,
   createIdentityConnection,
   identityConnection,
@@ -353,6 +361,77 @@ const asyncOp: Opts = { status: 202, response: operation };
       status: 201,
       description:
         "For unattended machines and fleets. Single use, valid for about an hour, and usable only together with the registering runner's new public key. Refused (`409`) until enrolment is turned on in the runner settings. The value is shown once.",
+    },
+  );
+}
+
+// ---- Secrets (ADR-0036, ADR-0035) ---------------------------------------------
+{
+  // The organisation's own credentials for hosted agents. Operators may see names and whether they are set; only
+  // administrators write. No operation returns a value.
+  const d0 = def('Secrets');
+  const d: typeof d0 = (method, path, operationId, summary, perm, o = {}) =>
+    d0(method, path, operationId, summary, perm, later(o));
+  d(
+    'GET',
+    '/secrets',
+    'listOrgSecrets',
+    "The organisation's secrets (names, never values)",
+    'operator',
+    {
+      response: page(orgSecret),
+      description:
+        'Who set each, when, and when a hosted agent last used it. A value is write-only: it is never returned.',
+    },
+  );
+  d('POST', '/secrets', 'createOrgSecret', 'Add a secret', 'admin', {
+    body: createOrgSecret,
+    response: orgSecret,
+    status: 201,
+    description:
+      'The value is stored sealed (or in the external manager the organisation chose) and is shown to no one afterwards. A name that exists is `409`.',
+  });
+  d('GET', '/secrets/{name}', 'getOrgSecret', 'One secret (never its value)', 'operator', {
+    response: orgSecret,
+  });
+  d(
+    'PUT',
+    '/secrets/{name}',
+    'updateOrgSecret',
+    "Replace a secret's value or change its notes",
+    'admin',
+    {
+      body: updateOrgSecret,
+      response: orgSecret,
+    },
+  );
+  d('DELETE', '/secrets/{name}', 'deleteOrgSecret', 'Delete a secret', 'admin', { status: 204 });
+  d('POST', '/secrets/{name}/test', 'testOrgSecret', 'Check that a secret has a value', 'admin', {
+    response: orgSecretTestResult,
+    description:
+      'Says whether a value is stored where the secret is kept (inside Krama, or in the external manager). It does not say whether the provider accepts it, and it shows nothing of it.',
+  });
+  d(
+    'GET',
+    '/secret-settings',
+    'getOrgSecretSettings',
+    'Where the organisation keeps its secrets',
+    'admin',
+    {
+      response: orgSecretSettings,
+    },
+  );
+  d(
+    'PUT',
+    '/secret-settings',
+    'updateOrgSecretSettings',
+    'Choose where secrets are kept',
+    'admin',
+    {
+      body: updateOrgSecretSettings,
+      response: orgSecretSettings,
+      description:
+        "Inside Krama (sealed in its database) or an external manager (HashiCorp Vault KV v2). The manager's token is write-only.",
     },
   );
 }
