@@ -10,6 +10,7 @@ import {
   type RunnerEvent,
   type RunnerMethod,
   type ServerMethod,
+  type UpdateNotice,
   type Welcome,
 } from '@kramahq/runner-protocol';
 import type { z } from 'zod';
@@ -76,6 +77,8 @@ export interface SessionInfo {
   reason?: string;
   protocol: number;
   features: readonly string[];
+  /** The version policy the control plane sent in `welcome` (feature `update.policy`). */
+  update?: UpdateNotice;
 }
 
 interface RunnerLinkEvents extends Record<string, unknown> {
@@ -348,6 +351,7 @@ export class RunnerLink {
       ...(r.status === 'reset' ? { reason: r.reason } : {}),
       protocol: w.protocol,
       features: w.features,
+      ...(w.update ? { update: w.update } : {}),
     };
     this.settleFirst?.resolve(info);
     this.listeners.emit('session', info);

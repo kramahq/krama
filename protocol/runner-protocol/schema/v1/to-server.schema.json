@@ -127,6 +127,27 @@
                   "detail": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "cli": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "version": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "minimum": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
                   }
                 },
                 "required": [
@@ -1421,6 +1442,61 @@
             "method",
             "result"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "update.available"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "accepted",
+                    "current",
+                    "declined"
+                  ]
+                },
+                "detail": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": [
+                "state"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
         }
       ]
     },
@@ -1838,6 +1914,27 @@
                           "detail": {
                             "type": "string",
                             "maxLength": 500
+                          },
+                          "cli": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "version": {
+                                "type": "string",
+                                "maxLength": 64
+                              },
+                              "minimum": {
+                                "type": "string",
+                                "maxLength": 64
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ]
                           }
                         },
                         "required": [
@@ -1938,6 +2035,73 @@
               },
               "required": [
                 "capabilities",
+                "at"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "event",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "evt"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "runner.update"
+            },
+            "data": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "downloading",
+                    "draining",
+                    "updated",
+                    "rolled_back",
+                    "failed"
+                  ]
+                },
+                "version": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$"
+                },
+                "other": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$"
+                },
+                "detail": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "state",
                 "at"
               ]
             }

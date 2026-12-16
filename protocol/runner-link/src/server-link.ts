@@ -1,6 +1,7 @@
 import {
   DEFAULT_LINK_LIMITS,
   RUNNER_PROTOCOL_SUPPORTED,
+  UPDATE_POLICY_FEATURE,
   checkFrame,
   negotiateFeatures,
   negotiateProtocol,
@@ -16,6 +17,7 @@ import {
   type RunnerMethod,
   type ServerMethod,
   type SessionResume,
+  type UpdateNotice,
   type Welcome,
 } from '@kramahq/runner-protocol';
 
@@ -71,6 +73,11 @@ export interface LinkServerOptions {
   protocol?: ProtocolRange;
   /** Optional features this control plane knows; the ones a runner offers too are turned on. */
   features?: string[];
+  /**
+   * The version policy to put in `welcome` for a runner (feature `update.policy`). Called only when the runner turned the
+   * feature on; it must not wait on anything.
+   */
+  update?: (identity: RunnerIdentity, hello: Hello) => UpdateNotice | undefined;
   limits?: LinkLimits;
   heartbeat?: { intervalMs: number; timeoutMs: number };
   /** How long a session is kept after its connection drops, for the runner to resume. Default 5 minutes. */
@@ -241,6 +248,10 @@ export class LinkServer {
       heartbeat: session.link.heartbeat,
       serverTime: (this.options.now ?? (() => new Date().toISOString()))(),
     };
+    if (session.link.features.includes(UPDATE_POLICY_FEATURE)) {
+      const update = this.options.update?.(identity, hello);
+      if (update) welcome.update = update;
+    }
     const w = checkFrame(welcome, { direction: 'toRunner', runnerKind: identity.kind });
     if (!w.ok) {
       transport.close('invalid welcome');

@@ -1,0 +1,95 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "handshake-update-policy",
+  "title": "The version policy travels in welcome only when update.policy is on",
+  "description": "Both ends know update.policy, so welcome carries the version policy of the runner: minimum, recommended, channel and mode. The runner never builds an address from it.",
+  "runnerKind": "client",
+  "subjects": ["runner", "server"],
+  "config": {
+    "server": {
+      "features": ["update.policy"],
+      "update": {
+        "channel": "stable",
+        "mode": "auto",
+        "minimum": "1.2.0",
+        "recommended": "1.4.0"
+      }
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["update.policy"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": ["update.policy"],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z",
+        "update": {
+          "channel": "stable",
+          "mode": "auto",
+          "minimum": "1.2.0",
+          "recommended": "1.4.0",
+          "belowMinimum": false
+        }
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    }
+  ]
+}

@@ -7,6 +7,8 @@ import {
   controlErrorCode,
   humanMessage,
   orgId,
+  releaseChannel,
+  releaseVersion,
   runId,
   sha256Hex,
   workspacePath,
@@ -304,6 +306,23 @@ export const SERVER_METHODS = {
       truncated: z.boolean().default(false),
     }),
   },
+  /**
+   * Feature `update.policy`: a newer version is wanted. It names a version and nothing else: the runner builds the address
+   * itself, from the fixed release host, and checks the signature and checksum before it uses anything. Answered at once
+   * (`accepted`: it will fetch it and restart; `current`: it already is that version or newer; `declined`: it will not).
+   */
+  'update.available': {
+    params: z.object({
+      version: releaseVersion,
+      channel: releaseChannel,
+      /** Why now: `minimum` (the runner is too old to work), `recommended`, `approved` (an administrator approved it). */
+      reason: z.enum(['minimum', 'recommended', 'approved']),
+    }),
+    result: z.object({
+      state: z.enum(['accepted', 'current', 'declined']),
+      detail: humanMessage.optional(),
+    }),
+  },
 } as const;
 
 /** Requests a runner sends to the control plane. */
@@ -343,6 +362,19 @@ export const RUNNER_EVENTS = {
   'agent.status': z.object({ agent: runnerAgent, at: iso }),
   /** What the runner can do changed (a sign-in, a new backend, capacity). Replaces what `hello` said. */
   'runner.capabilities': z.object({ capabilities: runnerCapabilities, at: iso }),
+  /**
+   * Feature `update.policy`: where an update stands. `draining`: no new runs are taken and the runner will restart;
+   * `updated`: the new version connected and passed its health check; `rolled_back`: it did not, and the launcher went
+   * back to `version` (the one that failed is `failed`).
+   */
+  'runner.update': z.object({
+    state: z.enum(['downloading', 'draining', 'updated', 'rolled_back', 'failed']),
+    version: releaseVersion.optional(),
+    /** With `updated`: the version it replaced. With `rolled_back`: the version that failed. */
+    other: releaseVersion.optional(),
+    detail: humanMessage.optional(),
+    at: iso,
+  }),
   /** A person on the machine approved or refused a digest. A spawn that got `consent_required` may be tried again. */
   'consent.updated': z.object({
     digest: bundleDigest,

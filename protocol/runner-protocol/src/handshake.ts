@@ -8,6 +8,8 @@ import {
   humanMessage,
   linkLimits,
   orgId,
+  releaseChannel,
+  releaseVersion,
   protocolRange,
   runnerId,
   runnerKind,
@@ -39,6 +41,18 @@ export const runnerBackend = z.object({
   authModes: z.array(backendAuthMode).default([]),
   /** Why it is not usable, for a person. */
   detail: z.string().max(500).optional(),
+  /**
+   * The provider's own command line tool, which stays the user's (`codex`, `claude`): what the runner found, so the web
+   * app can warn when a pack needs a newer one. Behind nothing: an old control plane ignores it.
+   */
+  cli: z
+    .object({
+      name: z.string().min(1).max(64),
+      version: z.string().max(64).optional(),
+      /** The oldest version the backend or pack says it works with. */
+      minimum: z.string().max(64).optional(),
+    })
+    .optional(),
 });
 export type RunnerBackend = z.infer<typeof runnerBackend>;
 
@@ -129,6 +143,21 @@ export const sessionResume = z.discriminatedUnion('status', [
 ]);
 export type SessionResume = z.infer<typeof sessionResume>;
 
+/**
+ * The version policy the control plane holds for one runner (feature `update.policy`). `minimum`: below it the runner
+ * may stay connected only to update. `recommended`: what it is steered towards on its `channel`. `mode`: how an update
+ * starts (the organisation's setting). It names versions, never places: the runner builds every address itself.
+ */
+export const updateNotice = z.object({
+  channel: releaseChannel,
+  mode: z.enum(['auto', 'approve', 'pinned']),
+  minimum: releaseVersion.optional(),
+  recommended: releaseVersion.optional(),
+  /** The runner is older than `minimum`: it is admitted only to update and is given no work. */
+  belowMinimum: z.boolean().default(false),
+});
+export type UpdateNotice = z.infer<typeof updateNotice>;
+
 export const welcome = z.object({
   t: z.literal('welcome'),
   /** The version both ends will speak. */
@@ -147,6 +176,8 @@ export const welcome = z.object({
     timeoutMs: z.int().positive(),
   }),
   serverTime: iso,
+  /** Present when the feature `update.policy` is on. */
+  update: updateNotice.optional(),
 });
 export type Welcome = z.infer<typeof welcome>;
 

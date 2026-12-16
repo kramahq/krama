@@ -82,6 +82,14 @@ export interface KitExchange {
       protocol?: { min: number; max: number };
       /** The features the control plane knows. */
       features?: string[];
+      /** The version policy put in `welcome` when the runner turned `update.policy` on. */
+      update?: {
+        channel: 'stable' | 'beta';
+        mode: 'auto' | 'approve' | 'pinned';
+        minimum?: string;
+        recommended?: string;
+        belowMinimum?: boolean;
+      };
       /** The kind in the control plane's own records, when it differs from the exchange's `runnerKind`. */
       identityKind?: 'inprocess' | 'client' | 'hosted';
       /** The runner id the credential names, when it differs from the one in `hello`. */
@@ -241,6 +249,7 @@ export const linkServer: SubjectFactory = (ctx) => {
     clock: ctx.clock,
     ...(cfg.protocol ? { protocol: cfg.protocol } : {}),
     features: cfg.features ?? [],
+    ...(cfg.update ? { update: () => ({ belowMinimum: false, ...cfg.update! }) as never } : {}),
     ...(welcome.limits ? { limits: welcome.limits } : {}),
     ...(welcome.heartbeat ? { heartbeat: welcome.heartbeat } : {}),
     ...(cfg.sessionTtlMs ? { sessionTtlMs: cfg.sessionTtlMs } : {}),
