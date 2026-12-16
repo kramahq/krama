@@ -30,6 +30,8 @@ import {
   installPack,
   pack,
   packPreviewRequest,
+  packSandbox,
+  setPackSandbox,
   skill,
 } from './schemas/catalog.js';
 import { orgSandboxes, orgUsage, setOrgSandboxes, setQuotas } from './schemas/quotas.js';
@@ -822,6 +824,27 @@ const asyncOp: Opts = { status: 202, response: operation };
   });
   d('POST', '/packs/{id}/enable', 'enablePack', 'Enable', 'admin', { response: pack, ...later() });
   d('DELETE', '/packs/{id}', 'uninstallPack', 'Uninstall', 'admin', { status: 204, ...later() });
+  d(
+    'GET',
+    '/packs/{id}/sandbox',
+    'getPackSandbox',
+    'Whether the pack`s agents are sandboxed',
+    'viewer',
+    {
+      response: packSandbox,
+    },
+  );
+  d(
+    'PUT',
+    '/packs/{id}/sandbox',
+    'setPackSandbox',
+    'Choose whether the pack`s agents are sandboxed',
+    'admin',
+    {
+      body: setPackSandbox,
+      response: packSandbox,
+    },
+  );
   d('GET', '/packs/{id}/manifest', 'getPackManifest', 'Raw manifest', 'viewer', {
     response: generic,
   });

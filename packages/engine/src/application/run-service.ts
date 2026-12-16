@@ -137,6 +137,8 @@ export class RunService {
     // Where each agent will run is decided before the run exists, so a run that cannot be placed is refused with the
     // reason instead of failing at its first agent.
     const placement = await this.placeAgents(cmd, actor, pack, orch, opts);
+    // What the organisation's setting for the pack says now is what the run keeps: a later change is for later runs.
+    const sandboxSetting = await c.p.packSandbox?.(c.p.orgId, pack);
 
     const created = await c.p.store.transaction(async (tx) => {
       if (opts.idempotencyKey) {
@@ -170,6 +172,7 @@ export class RunService {
           onExceed: 'pause',
         },
         ...(placement ? { placement } : {}),
+        ...(sandboxSetting ? { sandbox: { setting: sandboxSetting, agents: {} } } : {}),
         currentPhaseIds: [],
         pendingDecisions: 0,
         trigger: opts.trigger ?? { type: 'manual' },
@@ -581,6 +584,28 @@ export class RunService {
       ],
       SYSTEM,
     );
+  }
+
+  /**
+   * Records how an agent of the run was started: sandboxed or not, and why, as its runner reported it. Quiet for a run
+   * that is over, and when nothing changed. Publishes `run.updated`.
+   */
+  async noteSandbox(
+    runId: string,
+    agentKey: string,
+    did: { enabled: boolean; reason: string },
+  ): Promise<Run | undefined> {
+    const cur = await this.c.p.store.runs.get(runId);
+    if (!cur || isTerminalRun(cur.value.run.status)) return undefined;
+    const known = cur.value.run.sandbox?.agents[agentKey];
+    if (known && known.enabled === did.enabled && known.reason === did.reason) return cur.value.run;
+    return this.mutate(runId, SYSTEM, (rec) => {
+      rec.run.sandbox = {
+        setting: rec.run.sandbox?.setting ?? 'on',
+        agents: { ...rec.run.sandbox?.agents, [agentKey]: { ...did } },
+      };
+      return [runEvent(rec.run, 'run.updated', { sandbox: rec.run.sandbox })];
+    });
   }
 
   /**

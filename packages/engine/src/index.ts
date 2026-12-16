@@ -19,6 +19,7 @@ export * from './domain/quotas.js';
 export * from './domain/identity.js';
 export * from './domain/credential-placement.js';
 export * from './domain/placement.js';
+export * from './domain/sandbox.js';
 export * from './domain/runner-presence.js';
 export * from './domain/hibernation.js';
 export * from './ports/index.js';

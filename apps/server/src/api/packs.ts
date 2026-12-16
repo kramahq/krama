@@ -1,11 +1,12 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
-import type { ActorRef, PackPreview } from '@kramahq/contract';
+import type { ActorRef, PackPreview, SetPackSandbox } from '@kramahq/contract';
 import type { PackVersion } from '../packs/manager.js';
 import { PackError } from '../packs/manager.js';
 import type { ApiRequest, Handlers } from './context.js';
 import { ApiProblem, toProblem } from './problems.js';
 import { actorOf } from './work.js';
+import { isOrgAdmin } from './quotas.js';
 
 interface Consent {
   granted: string[];
@@ -54,8 +55,29 @@ async function inside(root: string, rel: string): Promise<string> {
 export function packHandlers(): Handlers {
   const manager = (req: ApiRequest) => req.ctx.krama.packsFor(req.orgId);
   const actor = (req: ApiRequest): ActorRef => actorOf(req.principal, req.orgId);
+  const packOf = async (req: ApiRequest) => {
+    const id = req.params['id']!;
+    const pack = await (await manager(req)).get(id);
+    if (!pack) throw new ApiProblem('not_found', `Pack ${id} not found`);
+    return pack;
+  };
+  const sandboxView = async (req: ApiRequest) =>
+    req.ctx.krama.packSandboxes.view(req.orgId, await packOf(req), {
+      admin: isOrgAdmin(req.principal, req.orgId),
+    });
 
   return {
+    getPackSandbox: sandboxView,
+    // Only an administrator gets here: the route table gives this the `admin` role.
+    setPackSandbox: async (req) => {
+      await req.ctx.krama.packSandboxes.set(
+        req.orgId,
+        await packOf(req),
+        (req.body as SetPackSandbox).setting,
+        actor(req),
+      );
+      return sandboxView(req);
+    },
     // The preview fetches and validates, which can take a while on a first fetch: it is an operation, as the contract says.
     previewPack: (req) => {
       const { source } = req.body as { source: { url: string; ref?: string; path?: string } };
@@ -113,6 +135,7 @@ export function packHandlers(): Handlers {
     enablePack: async (req) => (await manager(req)).setEnabled(req.params['id']!, true, actor(req)),
     uninstallPack: async (req, reply) => {
       await (await manager(req)).uninstall(req.params['id']!, actor(req));
+      await req.ctx.krama.packSandboxes.forget(req.orgId, req.params['id']!);
       reply.code(204);
       return undefined;
     },

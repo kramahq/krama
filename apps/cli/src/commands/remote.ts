@@ -183,6 +183,13 @@ const printRun = (r: Run) =>
     ['Summary', r.summary ? oneLine(r.summary) : undefined],
   ]);
 
+const SANDBOX_PLACES: Record<string, string> = {
+  this_server: 'on this computer / the server',
+  hosted_run: 'in a hosted sandbox of their own',
+  hosted_shared: 'in a shared hosted sandbox',
+  remote_runner: "on somebody's attached computer",
+};
+
 const COMMANDS: Record<string, Command> = {
   status: {
     usage: 'krama status',
@@ -226,6 +233,40 @@ const COMMANDS: Record<string, Command> = {
             page.items.map((p) => [p.id, p.name, p.version]),
           )}\n`,
         );
+      return 0;
+    },
+  },
+  sandbox: {
+    usage: 'krama sandbox <pack> [auto|on|off]',
+    summary: "Show or choose whether a pack's agents are sandboxed (auto, on, off)",
+    async exec({ client, positionals, io, json }) {
+      const [packId, setting] = positionals;
+      if (!packId || positionals.length > 2)
+        throw new UsageError('Give a pack id, and auto, on or off to change its setting');
+      if (setting !== undefined && setting !== 'auto' && setting !== 'on' && setting !== 'off')
+        throw new UsageError(`The setting is auto, on or off, got "${setting}"`);
+      const view = setting
+        ? await client.api.setPackSandbox({ params: { id: packId }, body: { setting } })
+        : await client.api.getPackSandbox({ params: { id: packId } });
+      if (json) {
+        io.out(`${JSON.stringify(view, null, 2)}\n`);
+        return 0;
+      }
+      io.out(
+        `Sandbox of ${packId}: ${view.setting === 'auto' ? 'automatic' : view.setting}\n\n${table(
+          ['AGENTS RUNNING', 'SANDBOXED', 'WHY'],
+          view.resolves.map((r) => [
+            SANDBOX_PLACES[r.where] ?? r.where,
+            r.sandboxed ? 'yes' : 'no',
+            r.reason,
+          ]),
+        )}\n`,
+      );
+      if (view.setting === 'off')
+        io.out(
+          '\nWarning: agents of this pack can use this computer and your logins like you can.\n',
+        );
+      if (setting) io.out('\nThis applies to runs started from now on.\n');
       return 0;
     },
   },

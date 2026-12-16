@@ -16,6 +16,7 @@ import type {
   OrgId,
   Organization,
   Pack,
+  PackSandboxSetting,
   PlacementRequest,
   Project,
   QuotaOverrides,
@@ -1156,6 +1157,11 @@ export interface Ports {
   graphs?: GraphResolver;
   /** Decides where agents run. Absent: nothing is decided, and the runtime places each agent by its own default. */
   placement?: PlacementPlanner;
+  /**
+   * The sandbox setting an organisation has for a pack, read once when a run of it is created and recorded on the run.
+   * Absent: runs record none, and their agents are sandboxed.
+   */
+  packSandbox?: (orgId: OrgId, pack: Pack) => Promise<PackSandboxSetting>;
   agents?: AgentRuntime;
   /** Where the runners are: connected, away or reset. Absent when agents never run under a runner. */
   runners?: RunnerWatch;

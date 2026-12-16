@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { decisionKind } from './work.js';
 import { backendAuthMode } from './backends.js';
 import { placementRequest } from './placement.js';
+import { packSandboxSetting } from './work.js';
 import { id, iso, jsonSchema, links, money, spend } from './common.js';
 
 export const memoryScopeType = z.enum(['agent', 'role', 'project', 'pack', 'org', 'orchestrator']);
@@ -346,6 +347,26 @@ export const skill = z.object({
 export type Skill = z.infer<typeof skill>;
 
 // ---- Pack preview / install ------------------------------------------------
+
+/** A pack's sandbox setting, and what it comes to in each place agents can run. */
+export const packSandbox = z.object({
+  packId: id('pack'),
+  setting: packSandboxSetting,
+  /** Whether the caller may change it: administrators of the organisation. */
+  canChange: z.boolean(),
+  resolves: z.array(
+    z.object({
+      where: z.enum(['this_server', 'hosted_run', 'hosted_shared', 'remote_runner']),
+      sandboxed: z.boolean(),
+      reason: z.string(),
+    }),
+  ),
+  updatedAt: iso.optional(),
+  updatedBy: z.string().optional(),
+});
+export type PackSandbox = z.infer<typeof packSandbox>;
+export const setPackSandbox = z.object({ setting: packSandboxSetting });
+export type SetPackSandbox = z.infer<typeof setPackSandbox>;
 
 export const packPreviewRequest = z.object({
   source: z.object({ url: z.string(), ref: z.string().optional(), path: z.string().optional() }),

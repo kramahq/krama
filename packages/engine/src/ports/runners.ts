@@ -1,4 +1,4 @@
-import type { OrgId, OrgRole } from '@kramahq/contract';
+import type { OrgId, OrgRole, PackSandboxSetting } from '@kramahq/contract';
 
 // ---- Runner identity (ADR-0038, ADR-0035) -----------------------------------------
 //
@@ -86,6 +86,15 @@ export interface RunnerSettings {
     updatedAt?: string;
     updatedBy?: string;
   };
+  /**
+   * The sandbox setting of each pack an administrator chose one for, by pack id. `source` is where the pack came from
+   * when the choice was made: a different pack that takes the same id later does not inherit it. A pack that is not
+   * here is on `auto`.
+   */
+  packSandbox?: Record<
+    string,
+    { setting: PackSandboxSetting; source: string; updatedAt: string; updatedBy: string }
+  >;
   updatedAt?: string;
   updatedBy?: string;
 }

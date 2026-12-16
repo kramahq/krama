@@ -10,6 +10,7 @@ import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
 import { DEMO_BACKEND, DEMO_DEFINITIONS, DEMO_PACK } from '../src/demo/pack.js';
 import { artifactHandlers } from '../src/api/artifacts.js';
 import { catalogHandlers } from '../src/api/catalog.js';
+import { packHandlers } from '../src/api/packs.js';
 import { workHandlers } from '../src/api/work.js';
 import { parseGitStatus, workspaceHandlers } from '../src/api/workspaces.js';
 
@@ -954,6 +955,7 @@ describe('coverage of the work routes', () => {
         ...workspaceHandlers(),
         ...artifactHandlers(),
         ...catalogHandlers(),
+        ...packHandlers(),
       }),
     );
     // Events are served by the stream handlers (M5.3).
