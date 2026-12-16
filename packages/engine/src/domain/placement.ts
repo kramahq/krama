@@ -26,8 +26,9 @@ export interface PlacementAgent {
   /** What was asked for after the run's, the pack's and the server's wishes were put together. */
   target: PlacementTarget;
   /**
-   * The agents it calls directly, from its own process (native delegation). Such a call needs both on one runner until
-   * calls across runners are relayed (M13.5b). A call through Krama's own tools (relay mode) is not listed here.
+   * The agents it calls directly, from its own process (native delegation). Such a call stays on one runner when one
+   * can take both; otherwise the control plane relays it between the two runners, if the caller's runner can ask for
+   * that (`relay`). A call through Krama's own tools (relay mode) is not listed here.
    */
   calls: readonly string[];
 }
@@ -47,6 +48,11 @@ export interface PlacementRunner {
   /** The one run it exists for (a sandbox). Another run never uses it. */
   runId?: string | undefined;
   capacity?: { maxAgents: number; runningAgents: number } | undefined;
+  /**
+   * Its agents can call agents on other runners: the control plane relays such a call (the runner's link has
+   * `relay.agent` on). Absent or false: an older runner, whose agents reach only agents beside them.
+   */
+  relay?: boolean | undefined;
 }
 
 export interface PlacementPolicy {
@@ -57,6 +63,8 @@ export interface PlacementPolicy {
     auto: boolean;
     /** Why it is not available, when it is not (no provisioner, the sandbox quota is used up). */
     refusal?: string | undefined;
+    /** Whether an agent in a sandbox can call agents on other runners (the sandbox's runner asks for the relay). */
+    relay?: boolean | undefined;
   };
   /** The runners the organisation allows. Absent: every one of its own. */
   allowedRunners?: readonly string[] | undefined;
@@ -76,7 +84,10 @@ export interface PlacementInput {
 export type PlacementRefusalReason =
   /** Nothing can run the agent. */
   | 'no_place'
-  /** Agents that call each other must share a runner, and no runner takes them all. */
+  /**
+   * Agents that call each other have no runner that takes them all, and their calls cannot be relayed between runners
+   * (the caller's runner does not support it).
+   */
   | 'cannot_share';
 
 export interface PlacementRefusal {
@@ -355,12 +366,28 @@ function refusalFor(
   };
 }
 
-/** Why an agent is where it is, in one sentence. */
+/** A call between two agents that are placed on different runners, which the control plane relays. */
+interface Relayed {
+  /** The other agent, as a person knows it. */
+  name: string;
+  /** Where the other agent runs. */
+  where: string;
+}
+
+const whereText = (p: Place): string =>
+  p.where.type === 'hosted' ? 'in a hosted sandbox' : `on ${p.label}`;
+
+/** Whether an agent placed here can call an agent on another runner. */
+const canRelayFrom = (p: Place, i: PlacementInput): boolean =>
+  p.where.type === 'hosted' ? i.policy.hosted.relay === true : p.runner?.relay === true;
+
+/** Why an agent is where it is, in one sentence (and one more for each call that is relayed). */
 function reasonFor(
   a: PlacementAgent,
   c: Choice,
   i: PlacementInput,
   together?: readonly string[],
+  relayed?: { calls: readonly Relayed[]; calledBy: readonly Relayed[] },
 ): string {
   const where = c.place.where.type === 'hosted' ? 'in a hosted sandbox' : `on ${c.place.label}`;
   const mode = effectiveMode(a);
@@ -374,9 +401,21 @@ function reasonFor(
         : i.policy.preferClient
           ? `Runs ${where}, the machine preferred for this install.`
           : `Runs ${where}, the machine that is available.`;
-  return together?.length
-    ? `${base} Kept together with ${together.join(', ')}, which it calls or is called by directly.`
-    : base;
+  const list = (r: readonly Relayed[]) => r.map((x) => `${x.name} (${x.where})`).join(', ');
+  return [
+    base,
+    together?.length
+      ? `Kept together with ${together.join(', ')}, which it calls or is called by directly.`
+      : '',
+    relayed?.calls.length
+      ? `Its calls to ${list(relayed.calls)} are relayed through Krama, because no one runner can run them all.`
+      : '',
+    relayed?.calledBy.length
+      ? `It is called by ${list(relayed.calledBy)} through Krama's relay.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** Agents that call each other, as groups of ids. An agent that calls nobody and is called by nobody is a group of one. */
@@ -400,8 +439,10 @@ function groups(agents: readonly PlacementAgent[]): string[][] {
  * a personal runner only takes its owner's runs (unless shared), a runner must have the backend installed and signed in
  * (`unknown` is allowed with a warning), a disconnected runner is never chosen, and `auto` puts a subscription agent on
  * the owner's connected machine and an agent with an organisation credential hosted (when the organisation lets it).
- * Across agents: those that call each other directly stay on one runner, or the run is refused naming them, until calls
- * across runners are relayed (M13.5b).
+ * Across agents: those that call each other directly stay on one runner when one can take them all. When none can, each
+ * goes where it runs best and the calls between runners are relayed by the control plane (ADR-0035), which the placement
+ * reasons say; that needs the calling agent's runner to support the relay, and when it does not the run is refused,
+ * naming the agents and the runner to update.
  */
 export function decidePlacement(input: PlacementInput): PlacementOutcome {
   const r = decideNow(input);
@@ -426,7 +467,10 @@ function decideNow(input: PlacementInput): PlacementOutcome {
   }
   if (refusals.length) return { ok: false, refusals, runnerOffline: false };
 
-  const chosen = new Map<string, { choice: Choice; together: string[] }>();
+  const chosen = new Map<
+    string,
+    { choice: Choice; together: string[]; calls?: Relayed[]; calledBy?: Relayed[] }
+  >();
   for (const group of groups(input.agents)) {
     if (group.length === 1) {
       const id = group[0]!;
@@ -441,6 +485,36 @@ function decideNow(input: PlacementInput): PlacementOutcome {
         group.every((id) => evaluated.get(id)!.choices.some((c) => c.place.key === k)),
       );
     if (common.length === 0) {
+      // No runner takes them all: each goes where it runs best, and what crosses runners is relayed by the control plane.
+      const own = new Map(group.map((id) => [id, evaluated.get(id)!.choices[0]!]));
+      const crossing = group.flatMap((id) =>
+        byId
+          .get(id)!
+          .calls.filter((c) => own.has(c) && own.get(c)!.place.key !== own.get(id)!.place.key)
+          .map((c) => ({ from: id, to: c })),
+      );
+      const stuck = crossing.filter((e) => !canRelayFrom(own.get(e.from)!.place, input));
+      if (stuck.length === 0) {
+        for (const id of group) {
+          const here = own.get(id)!.place.key;
+          const other = (x: string): Relayed => ({
+            name: byId.get(x)!.name,
+            where: whereText(own.get(x)!.place),
+          });
+          chosen.set(id, {
+            choice: own.get(id)!,
+            // Those that landed on the same runner are still beside each other.
+            together: group
+              .filter((g) => g !== id && own.get(g)!.place.key === here)
+              .filter((g) => byId.get(id)!.calls.includes(g) || byId.get(g)!.calls.includes(id))
+              .map((g) => byId.get(g)!.name),
+            calls: crossing.filter((e) => e.from === id).map((e) => other(e.to)),
+            calledBy: crossing.filter((e) => e.to === id).map((e) => other(e.from)),
+          });
+        }
+        continue;
+      }
+      const cannot = [...new Set(stuck.map((e) => own.get(e.from)!.place.label))];
       const names = group.map((id) => byId.get(id)!.name);
       const where = group
         .map((id) => {
@@ -451,16 +525,20 @@ function decideNow(input: PlacementInput): PlacementOutcome {
       refusals.push({
         reason: 'cannot_share',
         agents: group,
-        message: `${names.slice(0, -1).join(', ')} and ${names.at(-1)} call each other directly, so they must run on the same runner, and no runner can run all of them (${where}). Place them together, or use Krama relay delegation.`,
-        detail: group
-          .map(
+        message: `${names.slice(0, -1).join(', ')} and ${names.at(-1)} call each other directly, so they must run on the same runner, and no runner can run all of them (${where}). Place them together, or use Krama relay delegation. Their calls could be relayed between runners, but ${cannot.join(' and ')} cannot ask for that yet and ${cannot.length === 1 ? 'needs' : 'need'} an update.`,
+        detail: [
+          ...stuck.map(
+            (e) =>
+              `${byId.get(e.from)!.name} would call ${byId.get(e.to)!.name} from ${own.get(e.from)!.place.label}, which does not relay calls to other runners (relay.agent).`,
+          ),
+          ...group.map(
             (id) =>
               `${id}:\n${evaluated
                 .get(id)!
                 .considered.map((c) => `  ${c.place}: ${c.why}`)
                 .join('\n')}`,
-          )
-          .join('\n'),
+          ),
+        ].join('\n'),
       });
       continue;
     }
@@ -480,14 +558,17 @@ function decideNow(input: PlacementInput): PlacementOutcome {
   const agents: Record<string, AgentPlacement> = {};
   const warnings = new Set<string>();
   for (const a of input.agents) {
-    const { choice, together } = chosen.get(a.id)!;
+    const { choice, together, calls, calledBy } = chosen.get(a.id)!;
     const mode = effectiveMode(a);
     for (const w of choice.warnings) warnings.add(w);
     agents[a.id] = {
       agentId: a.id,
       requested: a.target,
       where: choice.place.where,
-      reason: reasonFor(a, choice, input, together),
+      reason: reasonFor(a, choice, input, together, {
+        calls: calls ?? [],
+        calledBy: calledBy ?? [],
+      }),
       ...(mode ? { mode } : {}),
       considered: evaluated.get(a.id)!.considered,
       warnings: choice.warnings,

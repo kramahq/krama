@@ -235,6 +235,80 @@ describe('agents that call each other', () => {
     expect(r!.agents).toEqual(['lead', 'coder']);
     expect(r!.message).toContain('lead and coder call each other directly');
   });
+  describe('when calls between runners are relayed', () => {
+    const relaying = { hosted: { allowed: true, auto: true, relay: true } };
+    const lead = agent('lead', { calls: ['coder'], target: 'hosted', mode: 'apiKey' });
+
+    it('places each where it runs best and says the call is relayed, on both ends', () => {
+      const r = decidePlacement(input({ agents: [lead, agent('coder')], policy: relaying }));
+      if (!r.ok) throw new Error(JSON.stringify(r.refusals));
+      expect(r.agents['lead']!.where).toEqual({ type: 'hosted' });
+      expect(r.agents['coder']!.where).toMatchObject({ runnerId: 'laptop' });
+      expect(r.agents['lead']!.reason).toContain(
+        'Its calls to coder (on laptop) are relayed through Krama',
+      );
+      expect(r.agents['coder']!.reason).toContain(
+        "It is called by lead (in a hosted sandbox) through Krama's relay",
+      );
+    });
+
+    it('needs the relay on the caller’s side only: an older runner can still be called', () => {
+      const old = runner('laptop', { relay: false });
+      const r = decidePlacement(
+        input({ agents: [lead, agent('coder')], runners: [old], policy: relaying }),
+      );
+      expect(r.ok).toBe(true);
+    });
+
+    it('keeps the refusal when the caller’s runner cannot ask for the relay, and names it', () => {
+      // The caller is on the laptop, the callee is hosted, and the laptop's runner is an older one.
+      const caller = agent('lead', { calls: ['writer'], target: { runner: 'laptop' } });
+      const writer = agent('writer', {
+        target: 'hosted',
+        backend: { id: 'a2a-gemini', auth: geminiAuth },
+      });
+      const [r] = refused({ agents: [caller, writer], policy: relaying });
+      expect(r!.reason).toBe('cannot_share');
+      expect(r!.message).toContain('laptop cannot ask for that yet and needs an update');
+      expect(r!.detail).toContain('lead would call writer from laptop');
+      // The same run on a runner that relays is placed.
+      const ok = decidePlacement(
+        input({
+          agents: [caller, writer],
+          runners: [runner('laptop', { relay: true })],
+          policy: relaying,
+        }),
+      );
+      expect(ok.ok && ok.agents['lead']!.reason).toContain('relayed through Krama');
+    });
+
+    it('still keeps agents on one runner when one can take them all', () => {
+      const r = decidePlacement(
+        input({
+          agents: [agent('lead', { calls: ['coder'], mode: 'apiKey' }), agent('coder')],
+          runners: [runner('laptop', { relay: true })],
+          policy: relaying,
+        }),
+      );
+      if (!r.ok) throw new Error('refused');
+      expect(r.agents['lead']!.where).toMatchObject({ runnerId: 'laptop' });
+      expect(r.agents['lead']!.reason).toContain('Kept together with coder');
+      expect(r.agents['lead']!.reason).not.toContain('relayed');
+    });
+
+    it('relays only what crosses: two agents on the laptop stay beside each other', () => {
+      const three = [
+        agent('lead', { calls: ['coder', 'reviewer'], target: 'hosted', mode: 'apiKey' }),
+        agent('coder', { calls: ['reviewer'] }),
+        agent('reviewer'),
+      ];
+      const r = decidePlacement(input({ agents: three, policy: relaying }));
+      if (!r.ok) throw new Error(JSON.stringify(r.refusals));
+      expect(r.agents['lead']!.reason).toContain('coder (on laptop), reviewer (on laptop)');
+      expect(r.agents['coder']!.reason).toContain('Kept together with reviewer');
+      expect(r.agents['coder']!.reason).not.toContain('Its calls to');
+    });
+  });
   it('moves an automatic caller to where its callee must be', () => {
     const lead = agent('lead', { calls: ['coder'], mode: 'apiKey' });
     const r = decidePlacement(input({ agents: [lead, agent('coder')] }));
