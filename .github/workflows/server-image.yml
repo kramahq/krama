@@ -11,7 +11,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      REVISION: bbd0cb167a433840a2c270e6921d3b66da192785
+      REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
