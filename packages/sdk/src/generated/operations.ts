@@ -2468,6 +2468,23 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2597,6 +2614,23 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        consent?: {
+          runnerId: string;
+          machine?: string;
+          code: string;
+          name: string;
+          kind: 'agent' | 'pack';
+          digest: string;
+          source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+          asks: {
+            backend: string;
+            model?: string;
+            mcpServers: string[];
+            tools: string[];
+            secrets: string[];
+          };
+          since: string;
+        };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
@@ -2714,6 +2748,23 @@ export interface OperationTypes {
         graceEndsAt?: string;
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
+      };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -2835,6 +2886,23 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2949,6 +3017,23 @@ export interface OperationTypes {
         graceEndsAt?: string;
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
+      };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3065,6 +3150,23 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -3179,6 +3281,23 @@ export interface OperationTypes {
         graceEndsAt?: string;
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
+      };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3295,6 +3414,23 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -3409,6 +3545,23 @@ export interface OperationTypes {
         graceEndsAt?: string;
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
+      };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -5949,6 +6102,23 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        consent?: {
+          runnerId: string;
+          machine?: string;
+          code: string;
+          name: string;
+          kind: 'agent' | 'pack';
+          digest: string;
+          source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+          asks: {
+            backend: string;
+            model?: string;
+            mcpServers: string[];
+            tools: string[];
+            secrets: string[];
+          };
+          since: string;
+        };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
@@ -7888,6 +8058,23 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -8003,6 +8190,23 @@ export interface OperationTypes {
           graceEndsAt?: string;
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
+        };
+        consent?: {
+          runnerId: string;
+          machine?: string;
+          code: string;
+          name: string;
+          kind: 'agent' | 'pack';
+          digest: string;
+          source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+          asks: {
+            backend: string;
+            model?: string;
+            mcpServers: string[];
+            tools: string[];
+            secrets: string[];
+          };
+          since: string;
         };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';

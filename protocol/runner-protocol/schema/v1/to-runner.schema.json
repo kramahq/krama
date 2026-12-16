@@ -1434,6 +1434,111 @@
               "type": "string",
               "pattern": "^sha256:[0-9a-f]{64}$"
             },
+            "consent": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "pattern": "^[A-Z0-9]{3}-[A-Z0-9]{3}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "pack"
+                  ]
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "git",
+                        "pack",
+                        "local"
+                      ]
+                    },
+                    "url": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "ref": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "asks": {
+                  "type": "object",
+                  "properties": {
+                    "backend": {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    "model": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "mcpServers": {
+                      "default": [],
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 512
+                      }
+                    },
+                    "tools": {
+                      "default": [],
+                      "maxItems": 256,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 256
+                      }
+                    },
+                    "secrets": {
+                      "default": [],
+                      "maxItems": 128,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    }
+                  },
+                  "required": [
+                    "backend"
+                  ]
+                },
+                "machine": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "unattended": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "code",
+                "name",
+                "kind",
+                "asks"
+              ]
+            },
             "actualSha256": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"

@@ -307,3 +307,24 @@ describe('leases of ended runs', () => {
     expect(t.ended).toEqual([t.run.id]);
   });
 });
+
+describe('an agent waiting for approval on the runner’s machine', () => {
+  const consent = {
+    runnerId: RUNNER,
+    machine: 'Ana’s laptop',
+    code: '7KQ-2PD',
+    name: 'Reviewer',
+    kind: 'agent' as const,
+    digest: `sha256:${'a'.repeat(64)}`,
+    asks: { backend: 'a2a-claude', mcpServers: [], tools: [], secrets: [] },
+    since: '2026-12-16T09:00:00.000Z',
+  };
+
+  it('is recorded on the run while it waits and removed when it is answered', async () => {
+    const t = await startedWith();
+    await t.h.engine.runs.noteConsent(t.run.id, consent);
+    expect((await t.runNow()).consent).toEqual(consent);
+    await t.h.engine.runs.noteConsent(t.run.id, undefined);
+    expect((await t.runNow()).consent).toBeUndefined();
+  });
+});

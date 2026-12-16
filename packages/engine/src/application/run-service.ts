@@ -4,6 +4,7 @@ import type {
   CreateRun,
   PhaseOutcome,
   Run,
+  RunConsent,
   RunRunner,
 } from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
@@ -462,6 +463,21 @@ export class RunService {
       if (runner) rec.run.runner = runner;
       else delete rec.run.runner;
       return [runEvent(rec.run, 'run.updated', { runner: runner ?? null })];
+    });
+  }
+
+  /**
+   * Records that an agent of the run waits for its owner to approve it on the runner's machine (`undefined`: it was
+   * answered, or the wait ended, and the record goes). Quiet for a run that is over. Publishes `run.updated`.
+   */
+  async noteConsent(runId: string, consent: RunConsent | undefined): Promise<Run | undefined> {
+    const cur = await this.c.p.store.runs.get(runId);
+    if (!cur || isTerminalRun(cur.value.run.status)) return undefined;
+    if (!consent && !cur.value.run.consent) return cur.value.run;
+    return this.mutate(runId, SYSTEM, (rec) => {
+      if (consent) rec.run.consent = consent;
+      else delete rec.run.consent;
+      return [runEvent(rec.run, 'run.updated', { consent: consent ?? null })];
     });
   }
 

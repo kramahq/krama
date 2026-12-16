@@ -50,6 +50,41 @@ export const runRunner = z.object({
 });
 export type RunRunner = z.infer<typeof runRunner>;
 
+/**
+ * A run's agent is waiting for its owner to approve it on the machine it will run on (ADR-0035: consent is local and by
+ * digest). End users get one sentence with the command to run there; admins get the digest, the source and what the agent
+ * asks for. Everything here is what the runner said; it is shown to people and never acted on.
+ */
+export const runConsent = z.object({
+  /** The runner's machine. */
+  runnerId: z.string(),
+  /** What the machine is called, for the sentence. */
+  machine: z.string().optional(),
+  /** The short code the person types there: `krama runner approve 7KQ-2PD`. */
+  code: z.string(),
+  /** The agent or pack waiting. */
+  name: z.string(),
+  kind: z.enum(['agent', 'pack']),
+  digest: z.string(),
+  source: z
+    .object({
+      type: z.enum(['git', 'pack', 'local']),
+      url: z.string().optional(),
+      ref: z.string().optional(),
+      name: z.string().optional(),
+    })
+    .optional(),
+  asks: z.object({
+    backend: z.string(),
+    model: z.string().optional(),
+    mcpServers: z.array(z.string()),
+    tools: z.array(z.string()),
+    secrets: z.array(z.string()),
+  }),
+  since: iso,
+});
+export type RunConsent = z.infer<typeof runConsent>;
+
 export const runStatus = z.enum([
   /** Waiting for a free slot: the organisation is at its limit of open runs (ADR-0036). Starts on its own. */
   'queued',
@@ -187,6 +222,8 @@ export const run = z.object({
   statusReason: z.string().optional(),
   /** The runner this run's agents are on, while it is away or the run was paused for it (ADR-0035). */
   runner: runRunner.optional(),
+  /** Set while an agent of this run waits for its owner to approve it on the runner's machine. */
+  consent: runConsent.optional(),
   /** Set while `waiting`: when the run wakes and the note its orchestrator left for itself. */
   wake: z.object({ at: iso, note: z.string().optional(), count: z.number().int() }).optional(),
   mode: z.enum(['autopilot', 'review']),

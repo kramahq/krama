@@ -342,6 +342,35 @@ export const RUNNER_EVENTS = {
 export type RunnerEvent = keyof typeof RUNNER_EVENTS;
 export const RUNNER_EVENT_NAMES = Object.keys(RUNNER_EVENTS) as RunnerEvent[];
 
+/**
+ * What a machine tells the control plane when it holds a spawn for consent (`consent_required`), so the web UI can say
+ * "Approve on your machine: `krama runner approve <code>`". It describes what was asked, from the runner's own reading
+ * of the bundle; it is shown to people and never acted on.
+ */
+export const consentRequest = z.object({
+  /** The short code the person types on the machine: `7KQ-2PD`. */
+  code: z.string().regex(/^[A-Z0-9]{3}-[A-Z0-9]{3}$/),
+  /** The agent or pack, as its bundle names it. */
+  name: z.string().min(1).max(256),
+  kind: z.enum(['agent', 'pack']),
+  source: bundleRef.shape.source,
+  /** What running it asks of the machine. */
+  asks: z.object({
+    backend: z.string().max(128),
+    model: z.string().max(256).optional(),
+    /** MCP servers, as `name` or `name: command` (a server that starts a process on the machine). */
+    mcpServers: z.array(z.string().max(512)).max(64).default([]),
+    tools: z.array(z.string().max(256)).max(256).default([]),
+    /** Names of the environment variables it wants secrets for. Never values. */
+    secrets: z.array(z.string().max(128)).max(128).default([]),
+  }),
+  /** The machine's own name for itself, for the message. */
+  machine: z.string().max(256).optional(),
+  /** The run was not started by a person at the machine: nothing runs until the digest is approved beforehand. */
+  unattended: z.boolean().optional(),
+});
+export type ConsentRequest = z.infer<typeof consentRequest>;
+
 export const controlError = z.object({
   code: controlErrorCode,
   message: humanMessage,
@@ -349,6 +378,8 @@ export const controlError = z.object({
   retryable: z.boolean().default(false),
   /** With `consent_required` and `digest_mismatch`: the digest in question. */
   digest: bundleDigest.optional(),
+  /** With `consent_required`: what is waiting for approval on the machine. */
+  consent: consentRequest.optional(),
   /** With `digest_mismatch`: what the bytes hashed to. */
   actualSha256: sha256Hex.optional(),
 });

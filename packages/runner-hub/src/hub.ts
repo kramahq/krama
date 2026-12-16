@@ -146,6 +146,8 @@ export interface HubEvents {
   session: { runnerId: string; status: SessionStatus };
   /** A runner reported an agent's state. */
   'agent.status': { runnerId: string; agent: ProtocolAgent; at: string };
+  /** A person on a runner's machine approved or declined a bundle digest the runner held a spawn for. */
+  'consent.updated': { runnerId: string; digest: string; state: 'approved' | 'denied'; at: string };
 }
 
 /** Thrown when a runner is needed and is not connected (nor waiting to resume). */
@@ -225,6 +227,8 @@ export class RunnerHub {
           this.registry.touch(session.runnerId);
           if (evt.event === 'agent.status')
             this.emit('agent.status', { runnerId: session.runnerId, ...evt.data });
+          else if (evt.event === 'consent.updated')
+            this.emit('consent.updated', { runnerId: session.runnerId, ...evt.data });
           else if (evt.event === 'runner.capabilities') {
             const info = this.infos.get(session.runnerId);
             if (info) info.capabilities = evt.data.capabilities;

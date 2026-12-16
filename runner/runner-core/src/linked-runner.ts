@@ -21,6 +21,10 @@ import {
   type SpawnParams,
 } from '@kramahq/runner-protocol';
 import { RunnerError } from './errors.js';
+import { ConsentGate, type BundleFacts } from './consent-gate.js';
+import type { ConsentStore } from './consent.js';
+import { toLocalPolicy, type PolicyFile, type PolicyStore } from './local-policy.js';
+import type { LocalPolicy } from './policy.js';
 import { publishAsIs } from './publish.js';
 import { LeaseKeeper } from './leases.js';
 import { WorkspaceFiles, workspaceIdOf } from './workspaces.js';
@@ -133,6 +137,13 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
    * of dangerous keys is applied whatever this says; this list can only narrow what the control plane may set.
    */
   overlayAllow?: readonly string[];
+  /**
+   * What this machine decides for itself: its policy file and its consent store. Give both for a runner on a person's
+   * machine (kind `client`): backends, folders, MCP servers, the overlay allow-list and unattended runs then come from
+   * the policy, and a bundle runs only once its digest is approved here or its source is trusted. The control plane has
+   * no way to read or change either. Without them (the in-process runner of a local install) nothing is asked.
+   */
+  local?: { policy: PolicyStore; consent: ConsentStore; machine?: string };
   /** Waits between attempts to connect. */
   backoff?: RunnerLinkOptions['backoff'];
   /** A run's lease was renewed, lapsed or released by the control plane. */
@@ -168,8 +179,26 @@ export class LinkedRunner {
   readonly mask = new SecretMask();
   private readonly leases: LeaseKeeper;
   private readonly files: WorkspaceFiles;
+  private readonly local: LinkedRunnerOptions['local'];
+  private readonly consentGate: ConsentGate | undefined;
+  private capabilities: RunnerLinkOptions['capabilities'];
+  /** Digests this runner held a spawn for and has not yet told the control plane the answer to. */
+  private readonly held = new Set<string>();
+  private readonly stops: (() => void)[] = [];
+  private localPolicyOf: PolicyFile | undefined;
+  private localPolicy: LocalPolicy = {};
 
   constructor(o: LinkedRunnerOptions) {
+    this.local = o.local;
+    if (o.local)
+      this.consentGate = new ConsentGate({
+        policy: o.local.policy,
+        consent: o.local.consent,
+        ...(o.local.machine ? { machine: o.local.machine } : {}),
+      });
+    this.capabilities = o.local
+      ? { ...o.capabilities, acceptsUnattended: o.local.policy.policy.acceptUnattended }
+      : o.capabilities;
     this.overlayAllow = narrowOverlayAllow(o.overlayAllow ?? OVERLAY_ALLOW_ALL);
     this.hosted = o.runner.kind === 'hosted';
     this.upstream = new LinkUpstream((e) => this.describeEvent(e));
@@ -185,6 +214,7 @@ export class LinkedRunner {
     };
     this.core = new RunnerCore({
       ...o,
+      ...(o.local ? { policy: () => this.currentLocalPolicy() } : {}),
       runtime: { ...o.runtime, secrets },
       publish: maskingPublish(this.mask, o.publish ?? publishAsIs),
       upstream: this.upstream,
@@ -212,7 +242,7 @@ export class LinkedRunner {
     this.link = new RunnerLink({
       connect: o.connect,
       runner: o.runner,
-      capabilities: o.capabilities,
+      capabilities: this.capabilities,
       features: [SPAWN_INPUTS_FEATURE],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
@@ -224,18 +254,79 @@ export class LinkedRunner {
     this.upstream.attach(this.link);
     // After a drop, or a long sleep, the control plane is asked at once whether the runs are still this runner's.
     this.link.on('state', (st) => {
-      if (st === 'connected') void this.leases.renewNow();
+      if (st === 'connected') {
+        void this.leases.renewNow();
+        void this.announceConsent();
+      }
     });
+    if (o.local) this.watchLocal(o.local);
+  }
+
+  /** The policy file as `LocalPolicy`, the same object while the file is the same (its folders are resolved once). */
+  private currentLocalPolicy(): LocalPolicy {
+    const p = this.local!.policy.policy;
+    if (p !== this.localPolicyOf) {
+      this.localPolicyOf = p;
+      this.localPolicy = toLocalPolicy(p);
+    }
+    return this.local!.policy.state().error ? { allowedBackends: [] } : this.localPolicy;
+  }
+
+  /**
+   * An approval or refusal made on this machine (by `krama runner approve`, in another process) is told to the control
+   * plane so it can start the spawn that was held; a change to the policy that decides unattended runs is told too.
+   */
+  private watchLocal(local: NonNullable<LinkedRunnerOptions['local']>): void {
+    this.stops.push(
+      local.consent.onChange(({ digest }) => {
+        if (this.held.has(digest)) void this.announceConsent();
+      }),
+      local.policy.onChange(() => {
+        const accepts = local.policy.policy.acceptUnattended;
+        if (accepts === this.capabilities.acceptsUnattended) return;
+        this.capabilities = { ...this.capabilities, acceptsUnattended: accepts };
+        void this.link
+          .emit('runner.capabilities', {
+            capabilities: this.capabilities as never,
+            at: new Date().toISOString(),
+          })
+          .catch(() => undefined);
+      }),
+    );
+  }
+
+  /** Tells the control plane what was decided about the digests it was told to wait for. */
+  private async announceConsent(): Promise<void> {
+    const c = this.local?.consent;
+    if (!c) return;
+    for (const digest of [...this.held]) {
+      const state = c.isApproved(digest) ? 'approved' : c.isDenied(digest) ? 'denied' : undefined;
+      if (!state) continue;
+      try {
+        await this.link.emit('consent.updated', {
+          digest: digest as `sha256:${string}`,
+          state,
+          at: new Date().toISOString(),
+        });
+        this.held.delete(digest);
+      } catch {
+        return; // not connected: it is sent again when the link is back
+      }
+    }
   }
 
   /** Reaps agents a previous runner left behind, then connects. Resolves with the first session. */
   async start(): Promise<{ reaped: string[] }> {
+    if (this.local) {
+      this.stops.push(this.local.consent.watch(), this.local.policy.watch());
+    }
     const r = await this.core.start();
     await this.link.start();
     return r;
   }
 
   async shutdown(): Promise<void> {
+    for (const stop of this.stops.splice(0)) stop();
     this.leases.close();
     await this.core.shutdown();
     this.link.close();
@@ -336,7 +427,10 @@ export class LinkedRunner {
 
   private async spawn(p: SpawnParams): Promise<unknown> {
     const config = p.overlay.config;
-    const refused = overlayConfigViolations(config ?? {}, this.overlayAllow);
+    const allow = this.local
+      ? narrowOverlayAllow(this.overlayAllow, this.local.policy.policy.overlayAllow)
+      : this.overlayAllow;
+    const refused = overlayConfigViolations(config ?? {}, allow);
     if (refused.length)
       throw new RunnerError(
         refused.some((v) => v.rule === 'no_generic_exec') ? 'forbidden' : 'policy_denied',
@@ -360,6 +454,7 @@ export class LinkedRunner {
         'invalid_params',
         `The bundle uses ${bundle.definition.backend.wrapper}, not ${p.backend}.`,
       );
+    this.checkLocal(p, bundle);
     const { mcp, ...overrides } = (config ?? {}) as Record<string, unknown>;
     const secrets = {
       ...(bundle.definition.backend.secrets ?? {}),
@@ -407,6 +502,47 @@ export class LinkedRunner {
     });
     this.leases.grant(p.runId, p.lease.ttlMs);
     return { agent: this.toProtocol(agent), alreadyRunning: false };
+  }
+
+  /**
+   * This machine's own say, after the bundle's digest has been checked and before anything is started: the policy
+   * file, then consent by digest. A spawn that is not approved is held: nothing starts, the digest is remembered as
+   * waiting, and the control plane hears `consent_required` with what to tell the person. The digest is the only thing
+   * in the spawn that selects what runs; the names, the source and `unattended` only say which local rule applies.
+   */
+  private checkLocal(p: SpawnParams, bundle: AgentBundle): void {
+    const gate = this.consentGate;
+    if (!gate) return;
+    const baseJson =
+      bundle.baseConfig && 'json' in bundle.baseConfig ? bundle.baseConfig.json : undefined;
+    const facts: BundleFacts = {
+      digest: p.bundle.digest,
+      kind: p.bundle.kind,
+      name: bundle.definition.name || p.bundle.source?.name || p.role,
+      backend: bundle.definition.backend.wrapper,
+      ...(bundle.definition.backend.model ? { model: bundle.definition.backend.model } : {}),
+      secrets: [
+        ...Object.keys(bundle.definition.backend.secrets ?? {}),
+        ...p.secrets.map((s) => s.env),
+      ],
+      config: baseJson,
+      overlayConfig: p.overlay.config,
+      ...(p.overlay.allowedTools ? { allowedTools: p.overlay.allowedTools } : {}),
+      ...(p.bundle.source ? { source: p.bundle.source } : {}),
+    };
+    const v = gate.check(facts, p.unattended);
+    if (v.ok) return;
+    if (v.code === 'consent_required') {
+      this.held.add(v.digest);
+      throw new ControlFailure({
+        code: 'consent_required',
+        message: v.message.slice(0, 2000),
+        retryable: false,
+        digest: v.digest as `sha256:${string}`,
+        consent: v.consent,
+      });
+    }
+    throw new RunnerError('policy_denied', v.message);
   }
 
   /**

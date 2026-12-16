@@ -47,6 +47,8 @@ export interface SpawnMappingContext {
   agentOfHost: (host: string) => string | undefined;
   /** The overlay keys this organisation lets a spawn set (default `*`). The deny-list applies whatever this says. */
   overlayAllow?: readonly string[];
+  /** Nobody started this run at the machine (scheduled, webhook): the runner starts it only for a digest approved beforehand. */
+  unattended?: boolean;
 }
 
 export interface SpawnMapping {
@@ -242,7 +244,7 @@ export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnM
     secrets: secretRefs.map(([name, ref]) => ({ env: name, ref })),
     ...(inputs.length ? { inputs } : {}),
     env,
-    unattended: false,
+    unattended: ctx.unattended === true,
     lease: { ttlMs: ctx.leaseTtlMs },
   };
 
