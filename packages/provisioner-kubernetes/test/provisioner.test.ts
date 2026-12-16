@@ -436,8 +436,21 @@ describe('agent-sandbox mode', () => {
     const orgPolicy = (id: string) =>
       id === 'org_a' ? { warmPoolSize: 3, concurrentRuns: 4 } : {};
     const { kube, p, lines } = setup({ mode: 'agent-sandbox', org: orgPolicy });
+    await p.ensureOrg('org_a');
+    // The pool has started one sandbox: only then is there something to claim.
+    kube.put({
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: {
+        name: 'warm-0',
+        namespace: NS_A,
+        labels: { 'krama.dev/managed': 'true', 'app.kubernetes.io/managed-by': 'krama' },
+      },
+      status: { phase: 'Running' },
+    });
     const lease = await p.acquire(request);
     expect(lease.handle).toMatch(new RegExp(`^${NS_A}/claim/`));
+    expect(lease.warm).toBe(true);
     const pool = kube.one('SandboxWarmPool', NS_A);
     expect(pool.spec).toMatchObject({ replicas: 3, sandboxTemplateRef: { name: 'krama-runner' } });
     expect((kube.one('ResourceQuota', NS_A).spec as { hard: { pods: string } }).hard.pods).toBe(
@@ -475,7 +488,16 @@ describe('agent-sandbox mode', () => {
     await p.release(lease);
     expect(kube.all('SandboxClaim', NS_A)).toHaveLength(0);
     expect(kube.all('Sandbox', NS_A)).toHaveLength(0);
-    expect(kube.all('Pod', NS_A)).toHaveLength(0);
+    // Only the pool's own warm sandbox is left.
+    expect(kube.all('Pod', NS_A).map((x) => x.metadata?.name)).toEqual(['warm-0']);
+  });
+
+  it('does not wait on a pool that has nothing warm yet: the run gets a sandbox of its own', async () => {
+    const { kube, p } = setup({ mode: 'agent-sandbox', org: () => ({ warmPoolSize: 3 }) });
+    const lease = await p.acquire(request);
+    expect(lease.handle).toMatch(/\/sandbox\//);
+    expect(lease.warm).toBeUndefined();
+    expect(kube.all('SandboxClaim', NS_A)).toHaveLength(0);
   });
 
   it('stops a warm pool when the organisation no longer wants one', async () => {

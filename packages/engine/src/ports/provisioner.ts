@@ -60,6 +60,8 @@ export interface RunnerLease {
   expiresAt?: string;
   /** `dense`: the runner is shared by several runs of the organisation, so releasing the run must not remove it. Absent: `run`. */
   tier?: SandboxTier;
+  /** The sandbox was claimed from the organisation's warm pool (it was started before the run asked for it). */
+  warm?: boolean;
 }
 
 /** What an adapter asks of the runner registry to know a runner has connected. The hub implements it. */

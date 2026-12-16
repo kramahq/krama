@@ -2,27 +2,42 @@ import { randomBytes } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import {
+  DENSE_JOIN_SCOPE,
   ProvisioningError,
+  placeInDense,
+  type DensePodLoad,
   type JoinTokenMinter,
+  type PoolObservation,
   type RecoveryReport,
   type RunnerConnections,
   type RunnerLease,
   type RunnerProvisioner,
   type RunnerRequest,
+  type RunnerResources,
+  type SandboxPools,
 } from '@kramahq/engine';
 import { createKubeApi, loadKubeConfig, type ClientOptions } from './client.js';
 import {
+  ANN_CREATED,
+  ANN_DENSE_RUNS,
   ANN_EXPIRES,
   ANN_ORG_ID,
   ANN_RUN_ID,
   ANN_SPEC_HASH,
   CONTAINER,
   JOIN_FILE,
+  LABEL_DENSE,
   LABEL_MANAGED,
   LABEL_OWNER,
+  LABEL_RUN,
   LABEL_RUNNER,
   WARM_POOL_NAME,
   claimManifest,
+  claimedBudgetManifest,
+  densePodManifest,
+  densePodName,
+  denseRunnerId,
+  denseRunsOf,
   joinSecretManifest,
   joinSecretName,
   labelValue,
@@ -42,6 +57,7 @@ import {
   type EgressInput,
   type PodPeer,
   type RunIdentity,
+  type Toleration,
 } from './manifests.js';
 import {
   KubeError,
@@ -64,6 +80,33 @@ export interface OrgSandboxPolicy {
   warmPoolSize?: number | undefined;
   /** Addresses this organisation's sandboxes may reach, on top of the deployment's. */
   egress?: { cidr: string; ports?: number[] }[] | undefined;
+  /**
+   * The organisation's sandbox class: what its sandboxes get when a run asks for nothing (still held to the deployment's
+   * ceilings). Absent: the deployment's defaults.
+   */
+  resources?: RunnerResources | undefined;
+}
+
+/**
+ * The dense tier of this deployment (ADR-0035, M13.6c): one long-lived pod per organisation (or a small fixed set) that hosts
+ * many of that organisation's runs. A run asks for it with `RunnerRequest.tier: 'dense'`; without this option the request is
+ * answered with a sandbox of the run's own.
+ */
+export interface DenseOptions {
+  /** Runs one dense pod holds at once. Default 8. */
+  runsPerPod: number;
+  /** Dense pods one organisation may have. Default 1. */
+  maxPods: number;
+  /** What one dense pod may use. Default: four times a run's ceiling in CPU and memory, and the workspace of ten runs. */
+  resources?: RunnerResources;
+  /** How long a dense pod lives before it is replaced (it takes no new run in its last `drainMs`). Default 24 h. */
+  lifetimeSec?: number;
+  /** A pod this close to its end takes no new run. Default 30 minutes. */
+  drainMs?: number;
+  /** A dense pod with no run for this long is removed. Default 10 minutes. */
+  idleMs?: number;
+  /** Agents one run may start, to size the runner's agent limit (`runsPerPod` times this). Default 4. */
+  agentsPerRun?: number;
 }
 
 export interface EgressOptions {
@@ -110,6 +153,24 @@ export interface KubernetesProvisionerOptions {
   imagePullPolicy?: 'Always' | 'IfNotPresent' | 'Never';
   imagePullSecrets?: string[];
   nodeSelector?: Record<string, string>;
+  /** Taints the dedicated sandbox node pool carries, which sandbox pods tolerate (so nothing else lands there). */
+  tolerations?: Toleration[];
+  /**
+   * PriorityClasses (M13.6c): `active` for a pod that holds a run (and a dense pod), `warm` for the pods of a warm pool, which
+   * any other pod may displace. They must exist in the cluster (the chart makes them); absent: the cluster's default.
+   */
+  priorityClass?: { active?: string; warm?: string };
+  /**
+   * An autoscaler (the pool controller) sizes the warm pools, so setting up a namespace leaves the size of a pool that exists
+   * alone instead of putting the configured one back.
+   */
+  autoscaledWarmPools?: boolean;
+  /**
+   * A PodDisruptionBudget that stops the scheduler's preemption and node drains from taking a pod that holds a run (a pod
+   * claimed from a warm pool keeps its warm, low priority). Needs `policy/v1` PodDisruptionBudget rights.
+   */
+  protectClaimed?: boolean;
+  dense?: DenseOptions;
   resources?: ResourcePolicy;
   /** Sandboxes an organisation may have at once when its quota sets none. Default 10. */
   defaultConcurrentRuns?: number;
@@ -141,6 +202,7 @@ export interface KubernetesProvisionerOptions {
 export interface OrgSetup {
   namespace: string;
   warmPoolSize: number;
+  resources?: RunnerResources | undefined;
 }
 
 interface Held {
@@ -148,7 +210,16 @@ interface Held {
   namespace: string;
 }
 
-type Kind = 'pod' | 'sandbox' | 'claim';
+type Kind = 'pod' | 'sandbox' | 'claim' | 'dense';
+
+const DENSE_DEFAULTS = {
+  runsPerPod: 8,
+  maxPods: 1,
+  lifetimeSec: 24 * 3600,
+  drainMs: 30 * 60_000,
+  idleMs: 10 * 60_000,
+  agentsPerRun: 4,
+};
 
 /** Waiting reasons of a container that no amount of waiting will start. */
 const FATAL_WAITING = new Set([
@@ -166,7 +237,7 @@ const FATAL_WAITING = new Set([
  * from the organisation's warm pool). The join token travels in a Secret the pod mounts as a file (or, for a warm sandbox,
  * through the exec stream), never in a label, an annotation, the pod's environment or a log line.
  */
-export class KubernetesProvisioner implements RunnerProvisioner {
+export class KubernetesProvisioner implements RunnerProvisioner, SandboxPools {
   readonly kind = 'kubernetes';
   private readonly api: KubeApi;
   private readonly kinds: SandboxKinds;
@@ -179,6 +250,9 @@ export class KubernetesProvisioner implements RunnerProvisioner {
   /** Runs whose sandbox is being made right now: the reaper must not take them for orphans. */
   private readonly starting = new Set<string>();
   private reaper: NodeJS.Timeout | undefined;
+  private readonly dense: (Required<Omit<DenseOptions, 'resources'>> & DenseOptions) | undefined;
+  /** The namespaces this process has made dense pods in, so a clean stop can remove the ones it leaves empty. */
+  private readonly denseNamespaces = new Set<string>();
 
   constructor(private readonly o: KubernetesProvisionerOptions) {
     const client: ClientOptions = {
@@ -193,6 +267,21 @@ export class KubernetesProvisioner implements RunnerProvisioner {
     this.policy = o.resources ?? DEFAULT_RESOURCE_POLICY;
     this.runtimeClassName =
       o.runtimeClassName === undefined ? 'gvisor' : o.runtimeClassName || undefined;
+    this.dense = o.dense ? { ...DENSE_DEFAULTS, ...o.dense } : undefined;
+  }
+
+  /** What one dense pod may use: the runs it holds at the deployment's defaults, memory and disk in full, CPU shared two to one. */
+  private denseResources(): Required<RunnerResources> {
+    const d = this.dense!;
+    const base = this.policy.defaults;
+    const given = d.resources ?? {};
+    return {
+      cpus: given.cpus ?? Math.max(base.cpus, (base.cpus * d.runsPerPod) / 2),
+      memoryMb: Math.floor(given.memoryMb ?? base.memoryMb * d.runsPerPod),
+      pids: Math.floor(given.pids ?? base.pids * d.runsPerPod),
+      workspaceMb: Math.floor(given.workspaceMb ?? base.workspaceMb * d.runsPerPod),
+      lifetimeSec: Math.floor(given.lifetimeSec ?? d.lifetimeSec),
+    };
   }
 
   private now(): number {
@@ -219,6 +308,15 @@ export class KubernetesProvisioner implements RunnerProvisioner {
     const signal = options.signal;
     if (signal?.aborted)
       throw new ProvisioningError('canceled', 'Starting the sandbox was canceled');
+    // The dense tier (M13.6c): a place in the organisation's own long-lived sandbox, or, when it has none to give, the run's own.
+    if (request.tier === 'dense' && this.dense) {
+      const lease = await this.acquireDense(request, signal);
+      if (lease) return lease;
+      this.log(
+        `dense sandboxes of ${request.orgId} are full: ${request.runId} gets one of its own`,
+      );
+    }
+    const setup = await this.ensureOrg(request.orgId);
     const runnerId = `rnr_h_${randomBytes(8).toString('hex')}`;
     const id: RunIdentity = {
       owner: this.owner,
@@ -226,7 +324,11 @@ export class KubernetesProvisioner implements RunnerProvisioner {
       runId: request.runId,
       runnerId,
     };
-    const resources = resolveResources(request.resources, this.policy);
+    // What the run asked for, over what the organisation's sandbox class gives, over the deployment's defaults.
+    const resources = resolveResources(
+      withoutUndefined(setup.resources, request.resources),
+      this.policy,
+    );
     const expiresAt = new Date(this.now() + resources.lifetimeSec * 1000).toISOString();
     // The token exists in this scope only: it goes into one Secret (or one exec stream) and nowhere else.
     const token = this.o.tokens.mint(
@@ -239,10 +341,11 @@ export class KubernetesProvisioner implements RunnerProvisioner {
     const marker = `${request.runId}/${runnerId}`;
     this.starting.add(marker);
     try {
-      const setup = await this.ensureOrg(request.orgId);
       const ns = setup.namespace;
       namespace = ns;
-      const warm = this.mode === 'agent-sandbox' && setup.warmPoolSize > 0;
+      // A pool that was just grown has nothing warm yet: the run does not wait for it, it takes a sandbox of its own.
+      const warm =
+        this.mode === 'agent-sandbox' && setup.warmPoolSize > 0 && (await this.warmReady(ns)) > 0;
       const env = runnerEnv({ controlUrl: this.o.controlUrl, backends: request.backends });
       const deadline = this.now() + (this.o.connectTimeoutMs ?? 120_000);
       const name = workloadName(runnerId);
@@ -271,6 +374,8 @@ export class KubernetesProvisioner implements RunnerProvisioner {
           runtimeClassName: this.runtimeClassName,
           resources,
           nodeSelector: this.o.nodeSelector,
+          tolerations: this.o.tolerations,
+          priorityClassName: this.o.priorityClass?.active,
           // The sandbox controller enforces the lifetime of a Sandbox; for a Pod, Kubernetes does.
           deadlineSec: this.mode === 'pod' ? resources.lifetimeSec : undefined,
           env: {
@@ -302,6 +407,7 @@ export class KubernetesProvisioner implements RunnerProvisioner {
         handle,
         acquiredAt: new Date(this.now()).toISOString(),
         expiresAt,
+        ...(warm ? { warm: true } : {}),
       };
       this.held.set(handle, { lease, namespace: ns });
       this.log(`sandbox ${runnerId} requested for ${request.runId} (${handle})`);
@@ -320,7 +426,9 @@ export class KubernetesProvisioner implements RunnerProvisioner {
 
   async release(lease: RunnerLease, reason?: string): Promise<void> {
     const ref = parseHandle(lease.handle);
-    if (ref) await this.removeRun(ref.namespace, lease.runnerId);
+    // A run in a dense pod gives up its place; the pod stays for the organisation's other runs.
+    if (ref?.kind === 'dense') await this.releaseSlot(ref.namespace, ref.name, ref.runId);
+    else if (ref) await this.removeRun(ref.namespace, lease.runnerId);
     this.held.delete(lease.handle);
     this.log(`sandbox ${lease.runnerId} removed${reason ? ` (${reason.slice(0, 80)})` : ''}`);
   }
@@ -366,6 +474,10 @@ export class KubernetesProvisioner implements RunnerProvisioner {
           if (!name) continue;
           // A pod a Sandbox made goes with its Sandbox.
           if (w.kind === 'pod' && obj.metadata?.ownerReferences?.length) continue;
+          if (w.kind === 'pod' && obj.metadata?.labels?.[LABEL_DENSE] === 'true') {
+            await this.recoverDense(namespace, obj, isHeld, report, keptRunners);
+            continue;
+          }
           const handle = `${namespace}/${w.kind}/${name}`;
           const runId = obj.metadata?.annotations?.[ANN_RUN_ID];
           const runner = obj.metadata?.labels?.[LABEL_RUNNER];
@@ -435,6 +547,9 @@ export class KubernetesProvisioner implements RunnerProvisioner {
     await Promise.allSettled(
       [...this.held.values()].map((h) => this.release(h.lease, 'server stopping')),
     );
+    // A dense pod this server leaves with no run in it is of no use to anyone: it goes too.
+    for (const ns of this.denseNamespaces)
+      await this.sweepDense(ns, (pod) => this.liveSlots(pod).length === 0).catch(() => undefined);
   }
 
   // ---- the namespace of an organisation ----------------------------------------------------------------------------
@@ -458,12 +573,23 @@ export class KubernetesProvisioner implements RunnerProvisioner {
     const policy = (await this.o.org?.(orgId)) ?? {};
     const namespace = namespaceFor(this.o.namespacePrefix ?? 'krama', orgId);
     const concurrent = policy.concurrentRuns ?? this.o.defaultConcurrentRuns ?? 10;
-    const warmPoolSize =
+    let warmPoolSize =
       this.mode === 'agent-sandbox'
         ? Math.max(0, policy.warmPoolSize ?? this.o.warmPoolSize ?? 0)
         : 0;
+    const dense = this.dense
+      ? { pods: this.dense.maxPods, limits: this.denseResources() }
+      : undefined;
     try {
       await this.ensureNamespace(namespace, orgId);
+      if (this.o.autoscaledWarmPools && this.mode === 'agent-sandbox') {
+        // The pool controller owns the size of a pool that exists; setting up again must not undo what it set.
+        const held = await this.api
+          .get(this.kinds.warmPool, namespace, WARM_POOL_NAME)
+          .catch(() => undefined);
+        const replicas = Number((held?.spec as { replicas?: number } | undefined)?.replicas);
+        if (Number.isFinite(replicas) && replicas >= 0) warmPoolSize = replicas;
+      }
       if (this.o.bindClusterRole)
         await this.apply(
           roleBindingManifest(
@@ -478,9 +604,11 @@ export class KubernetesProvisioner implements RunnerProvisioner {
           pods: concurrent + warmPoolSize,
           ceilings: this.policy.ceilings,
           sandboxes: this.mode === 'agent-sandbox' ? this.kinds : undefined,
+          dense,
         }),
       );
-      await this.apply(limitRangeManifest(namespace, this.policy));
+      await this.apply(limitRangeManifest(namespace, this.policy, dense?.limits));
+      if (this.o.protectClaimed) await this.apply(claimedBudgetManifest(namespace));
       for (const p of networkPolicyManifests(await this.egressFor(namespace, policy)))
         await this.apply(p);
       if (this.mode === 'agent-sandbox') {
@@ -492,6 +620,9 @@ export class KubernetesProvisioner implements RunnerProvisioner {
           runtimeClassName: this.runtimeClassName,
           resources,
           nodeSelector: this.o.nodeSelector,
+          tolerations: this.o.tolerations,
+          // The pods of a pool are the first a busy node gives up; a run that claims one keeps this class (see `protectClaimed`).
+          priorityClassName: this.o.priorityClass?.warm,
           env: runnerEnv({ controlUrl: this.o.controlUrl }),
           join: { kind: 'file' },
         });
@@ -505,7 +636,7 @@ export class KubernetesProvisioner implements RunnerProvisioner {
       throw this.failure(e, `setting up the namespace ${namespace}`);
     }
     this.log(`namespace ${namespace} ready for ${orgId}`);
-    return { namespace, warmPoolSize };
+    return { namespace, warmPoolSize, resources: policy.resources };
   }
 
   private async ensureNamespace(name: string, orgId: string): Promise<void> {
@@ -598,6 +729,405 @@ export class KubernetesProvisioner implements RunnerProvisioner {
       cidrs,
       ...(e.internetPorts?.length ? { internet: { ports: e.internetPorts } } : {}),
     };
+  }
+
+  // ---- warm pools: what the pool controller sees and sets -----------------------------------------------------------
+
+  /** Warm sandboxes that are running and unclaimed (they carry no run label). */
+  private async warmReady(namespace: string): Promise<number> {
+    const pods = await this.api.list(V1.pod, namespace, `${LABEL_MANAGED}=true`);
+    return pods.filter((p) => isWarm(p) && p.status?.['phase'] === 'Running').length;
+  }
+
+  /**
+   * One count per organisation namespace this owner made: warm, claimed, pending, and the dense pods. Counts only. The
+   * listing is per namespace (a server holds rights in each, never cluster-wide), so a round costs a few calls an
+   * organisation; the pool controller's interval keeps that gentle.
+   */
+  async observe(): Promise<PoolObservation[]> {
+    let namespaces: KubeObject[];
+    try {
+      namespaces = await this.api.list(
+        V1.namespace,
+        undefined,
+        `${LABEL_MANAGED}=true,${LABEL_OWNER}=${labelValue(this.owner)}`,
+      );
+    } catch (e) {
+      throw this.failure(e, 'listing the organisation namespaces');
+    }
+    const out: PoolObservation[] = [];
+    for (const ns of namespaces) {
+      const namespace = ns.metadata?.name;
+      const orgId = ns.metadata?.annotations?.[ANN_ORG_ID];
+      if (!namespace || !orgId) continue;
+      const pods = await this.api.list(V1.pod, namespace, `${LABEL_MANAGED}=true`);
+      const dense = pods.filter((p) => p.metadata?.labels?.[LABEL_DENSE] === 'true');
+      const rest = pods.filter((p) => p.metadata?.labels?.[LABEL_DENSE] !== 'true');
+      const phase = (p: KubeObject) => String(p.status?.['phase'] ?? 'Pending');
+      let target = 0;
+      if (this.mode === 'agent-sandbox') {
+        const pool = await this.api
+          .get(this.kinds.warmPool, namespace, WARM_POOL_NAME)
+          .catch(() => undefined);
+        target = Math.max(
+          0,
+          Number((pool?.spec as { replicas?: number } | undefined)?.replicas) || 0,
+        );
+      }
+      out.push({
+        orgId,
+        warmSupported: this.mode === 'agent-sandbox',
+        warm: rest.filter((p) => isWarm(p) && phase(p) === 'Running').length,
+        warmTarget: target,
+        active: rest.filter((p) => !isWarm(p) && ['Pending', 'Running'].includes(phase(p))).length,
+        pending: pods.filter((p) => phase(p) === 'Pending').length,
+        ...(this.dense
+          ? {
+              dense: {
+                pods: dense.length,
+                ready: dense.filter((p) => phase(p) === 'Running').length,
+                runs: dense.reduce((n, p) => n + this.liveSlots(p).length, 0),
+                runsPerPod: this.dense.runsPerPod,
+                maxPods: this.dense.maxPods,
+              },
+            }
+          : {}),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Sets how many warm sandboxes the organisation's pool keeps, and the namespace's quota with it (a warm sandbox is a pod).
+   * The same size again changes nothing. Only the agent-sandbox mode has a pool.
+   */
+  async resizeWarmPool(orgId: string, size: number): Promise<void> {
+    if (this.mode !== 'agent-sandbox') return;
+    const wanted = Math.max(0, Math.floor(size));
+    const setup = await this.ensureOrg(orgId);
+    const policy = (await this.o.org?.(orgId)) ?? {};
+    const concurrent = policy.concurrentRuns ?? this.o.defaultConcurrentRuns ?? 10;
+    try {
+      await this.apply(warmPoolManifest(this.kinds, setup.namespace, wanted));
+      await this.apply(
+        resourceQuotaManifest({
+          namespace: setup.namespace,
+          pods: concurrent + wanted,
+          ceilings: this.policy.ceilings,
+          sandboxes: this.kinds,
+          dense: this.dense
+            ? { pods: this.dense.maxPods, limits: this.denseResources() }
+            : undefined,
+        }),
+      );
+    } catch (e) {
+      throw this.failure(e, `resizing the warm pool of ${setup.namespace}`);
+    }
+    const cached = this.setups.get(orgId);
+    if (cached) cached.ready = cached.ready.then((s) => ({ ...s, warmPoolSize: wanted }));
+    this.log(`warm pool of ${orgId} set to ${wanted}`);
+  }
+
+  // ---- the dense tier -----------------------------------------------------------------------------------------------
+
+  /** The runs a dense pod holds whose place has not lapsed. */
+  private liveSlots(pod: KubeObject): string[] {
+    const now = this.now();
+    return Object.entries(denseRunsOf(pod))
+      .filter(([, until]) => Date.parse(until) > now)
+      .map(([runId]) => runId);
+  }
+
+  private denseLoad(pod: KubeObject): (DensePodLoad & { obj: KubeObject }) | undefined {
+    const name = pod.metadata?.name ?? '';
+    const index = Number(/^krama-dense-(\d+)$/.exec(name)?.[1]);
+    if (!Number.isInteger(index)) return undefined;
+    const phase = String(pod.status?.['phase'] ?? 'Pending');
+    const expires = Date.parse(pod.metadata?.annotations?.[ANN_EXPIRES] ?? '');
+    const draining =
+      phase === 'Failed' ||
+      phase === 'Succeeded' ||
+      !!pod.metadata?.deletionTimestamp ||
+      (Number.isFinite(expires) && expires - this.now() < this.dense!.drainMs) ||
+      !!podState(pod).problem;
+    return {
+      name,
+      index,
+      runs: this.liveSlots(pod).length,
+      state: draining ? 'draining' : phase === 'Running' ? 'ready' : 'starting',
+      obj: pod,
+    };
+  }
+
+  /**
+   * A place for the run in one of the organisation's dense pods, starting a pod when none has room and the organisation may
+   * have another. `undefined` when every pod is full: the caller falls back to a sandbox of the run's own. Several servers
+   * may do this at once: a place is taken by a compare-and-set on the pod, and a pod's creation by its name.
+   */
+  private async acquireDense(
+    request: RunnerRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<RunnerLease | undefined> {
+    const dense = this.dense!;
+    const setup = await this.ensureOrg(request.orgId);
+    const ns = setup.namespace;
+    const resources = resolveResources(
+      withoutUndefined(setup.resources, request.resources),
+      this.policy,
+    );
+    const slotUntil = new Date(this.now() + resources.lifetimeSec * 1000).toISOString();
+    const marker = `${request.runId}/dense`;
+    this.starting.add(marker);
+    let taken: { pod: string; runnerId: string } | undefined;
+    try {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (signal?.aborted)
+          throw new ProvisioningError('canceled', 'Starting the sandbox was canceled');
+        const pods = await this.guard(() =>
+          this.api.list(V1.pod, ns, `${LABEL_DENSE}=true,${LABEL_OWNER}=${labelValue(this.owner)}`),
+        );
+        const loads: (DensePodLoad & { obj: KubeObject })[] = [];
+        for (const p of pods) {
+          const load = this.denseLoad(p);
+          if (!load) continue;
+          // A pod that ended is of no use and holds a name: it goes, and the organisation may start another.
+          if (['Failed', 'Succeeded'].includes(String(p.status?.['phase']))) {
+            await this.api.delete(V1.pod, ns, load.name).catch(() => undefined);
+            continue;
+          }
+          loads.push(load);
+        }
+        const plan = placeInDense(loads, dense);
+        if (plan.action === 'full') return undefined;
+        let podName: string;
+        if (plan.action === 'create') {
+          const made = await this.createDensePod(request.orgId, ns, plan.index);
+          if (!made) continue; // another server made it first: look again
+          podName = made;
+        } else podName = plan.pod;
+        const runnerId = denseRunnerId(request.orgId, Number(/(\d+)$/.exec(podName)?.[1]));
+        const got = await this.claimSlot(ns, podName, request.runId, slotUntil);
+        if (got === 'full' || got === 'gone') continue;
+        taken = { pod: podName, runnerId };
+        const handle = `${ns}/dense/${podName}/${request.runId}`;
+        const lease: RunnerLease = {
+          runnerId,
+          orgId: request.orgId,
+          runId: request.runId,
+          placement: 'hosted',
+          provisioner: this.kind,
+          handle,
+          acquiredAt: new Date(this.now()).toISOString(),
+          expiresAt: slotUntil,
+          tier: 'dense',
+        };
+        this.held.set(handle, { lease, namespace: ns });
+        this.denseNamespaces.add(ns);
+        this.log(`run ${request.runId} placed in dense sandbox ${podName} (${runnerId})`);
+        const deadline = this.now() + (this.o.connectTimeoutMs ?? 120_000);
+        await this.untilConnected(
+          runnerId,
+          () => this.api.get(V1.pod, ns, podName),
+          deadline,
+          signal,
+          (t) => t,
+        );
+        return lease;
+      }
+      // Several servers kept taking the last place from each other: the run does not wait on them.
+      return undefined;
+    } catch (e) {
+      if (taken) {
+        this.held.delete(`${ns}/dense/${taken.pod}/${request.runId}`);
+        await this.releaseSlot(ns, taken.pod, request.runId).catch(() => undefined);
+      }
+      if (e instanceof ProvisioningError) throw e;
+      throw this.failure(e, 'placing the run in the dense sandbox');
+    } finally {
+      this.starting.delete(marker);
+    }
+  }
+
+  /** Makes dense pod `index` and returns its name; `undefined` when it exists already (another server made it first). */
+  private async createDensePod(
+    orgId: string,
+    ns: string,
+    index: number,
+  ): Promise<string | undefined> {
+    const dense = this.dense!;
+    const runnerId = denseRunnerId(orgId, index);
+    const resources = this.denseResources();
+    const expiresAt = new Date(this.now() + resources.lifetimeSec * 1000).toISOString();
+    const token = this.o.tokens.mint(
+      { orgId, runId: DENSE_JOIN_SCOPE, runnerId },
+      this.o.tokenTtlMs ?? 300_000,
+    );
+    const scrub = (text: string): string => text.split(token).join('[join-token]');
+    const id: RunIdentity = { owner: this.owner, orgId, runId: DENSE_JOIN_SCOPE, runnerId };
+    const podSpec = sandboxPodSpec({
+      image: this.o.image,
+      imagePullPolicy: this.o.imagePullPolicy,
+      imagePullSecrets: this.o.imagePullSecrets,
+      runtimeClassName: this.runtimeClassName,
+      resources,
+      nodeSelector: this.o.nodeSelector,
+      tolerations: this.o.tolerations,
+      priorityClassName: this.o.priorityClass?.active,
+      deadlineSec: resources.lifetimeSec,
+      env: {
+        ...runnerEnv({ controlUrl: this.o.controlUrl }),
+        KRAMA_RUNNER_ID: runnerId,
+        KRAMA_ORG_ID: orgId,
+        // No run id: this runner serves the organisation's runs, each with its own processes and workspace.
+        KRAMA_MAX_AGENTS: String(Math.min(256, dense.runsPerPod * dense.agentsPerRun)),
+      },
+      join: { kind: 'secret', secretName: joinSecretName(runnerId) },
+    });
+    try {
+      // The secret first, and removed again if the pod is not made: it holds a live token.
+      await this.api.create(joinSecretManifest(ns, id, token, expiresAt));
+    } catch (e) {
+      if (e instanceof KubeError && e.conflict) return undefined;
+      throw this.failure(e, 'starting the dense sandbox', scrub);
+    }
+    try {
+      const made = await this.api.create(
+        densePodManifest({
+          namespace: ns,
+          index,
+          owner: this.owner,
+          orgId,
+          runnerId,
+          expiresAt,
+          createdAt: new Date(this.now()).toISOString(),
+          podSpec,
+        }),
+      );
+      await this.adoptSecret(ns, joinSecretName(runnerId), made).catch(() => undefined);
+      this.log(`dense sandbox ${densePodName(index)} started for ${orgId}`);
+      return densePodName(index);
+    } catch (e) {
+      await this.api.delete(V1.secret, ns, joinSecretName(runnerId)).catch(() => undefined);
+      if (e instanceof KubeError && e.conflict) return undefined;
+      throw this.failure(e, 'starting the dense sandbox', scrub);
+    }
+  }
+
+  /** Takes a place for the run in the pod, by compare-and-set on the pod's note of who it holds. */
+  private async claimSlot(
+    ns: string,
+    podName: string,
+    runId: string,
+    until: string,
+  ): Promise<'ok' | 'full' | 'gone'> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const pod = await this.api.get(V1.pod, ns, podName);
+      if (!pod) return 'gone';
+      const now = this.now();
+      const slots = Object.fromEntries(
+        Object.entries(denseRunsOf(pod)).filter(([, u]) => Date.parse(u) > now),
+      );
+      if (slots[runId]) return 'ok';
+      if (Object.keys(slots).length >= this.dense!.runsPerPod) return 'full';
+      slots[runId] = until;
+      try {
+        await this.api.replace(withSlots(pod, slots));
+        return 'ok';
+      } catch (e) {
+        if (!(e instanceof KubeError && (e.conflict || e.notFound))) throw e;
+        if (e.notFound) return 'gone';
+      }
+    }
+    return 'full';
+  }
+
+  /** Gives the run's place back. A pod or a place that is gone is not an error. */
+  private async releaseSlot(ns: string, podName: string, runId: string): Promise<void> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const pod = await this.api.get(V1.pod, ns, podName);
+      if (!pod) return;
+      const slots = denseRunsOf(pod);
+      if (!(runId in slots)) return;
+      delete slots[runId];
+      try {
+        await this.api.replace(withSlots(pod, slots));
+        return;
+      } catch (e) {
+        if (!(e instanceof KubeError && (e.conflict || e.notFound))) throw e;
+        if (e.notFound) return;
+      }
+    }
+  }
+
+  /** Removes the organisation's dense pods that `when` says to. */
+  private async sweepDense(ns: string, when: (pod: KubeObject) => boolean): Promise<void> {
+    const pods = await this.api.list(
+      V1.pod,
+      ns,
+      `${LABEL_DENSE}=true,${LABEL_OWNER}=${labelValue(this.owner)}`,
+    );
+    for (const p of pods)
+      if (p.metadata?.name && when(p)) await this.api.delete(V1.pod, ns, p.metadata.name);
+  }
+
+  /**
+   * A dense pod found while recovering. It stays while a place in it is held (and says what it keeps), loses the places
+   * nobody holds, and goes when it has none, is past its time, or has ended; a pod that is young and has no run yet is given
+   * `idleMs` to get its first.
+   */
+  private async recoverDense(
+    namespace: string,
+    pod: KubeObject,
+    isHeld: ((runId: string, handle: string) => boolean) | undefined,
+    report: RecoveryReport,
+    keptRunners: Set<string>,
+  ): Promise<void> {
+    const name = pod.metadata?.name ?? '';
+    const handle = `${namespace}/dense/${name}`;
+    const runner = pod.metadata?.labels?.[LABEL_RUNNER];
+    const expires = Date.parse(pod.metadata?.annotations?.[ANN_EXPIRES] ?? '');
+    const expired = Number.isFinite(expires) && expires <= this.now();
+    const live = this.liveSlots(pod);
+    const held = live.filter((runId) => {
+      const h = `${handle}/${runId}`;
+      return this.held.has(h) || isHeld?.(runId, h) === true;
+    });
+    const created = Date.parse(pod.metadata?.annotations?.[ANN_CREATED] ?? '');
+    const young =
+      isHeld !== undefined && Number.isFinite(created) && this.now() - created < this.dense!.idleMs;
+    if (!expired && !podEnded(pod) && (held.length > 0 || young)) {
+      if (held.length !== live.length)
+        await this.pruneSlots(namespace, name, new Set(held)).catch(() => undefined);
+      report.kept.push(handle);
+      if (runner) keptRunners.add(runner);
+      return;
+    }
+    try {
+      await this.api.delete(V1.pod, namespace, name);
+      report.removed.push({
+        handle,
+        reason: expired ? 'expired' : podEnded(pod) ? 'exited' : 'orphaned',
+      });
+    } catch (e) {
+      report.failed.push({ handle, message: errorText(e) });
+    }
+  }
+
+  /** Keeps only these runs' places in the pod. */
+  private async pruneSlots(ns: string, podName: string, keep: Set<string>): Promise<void> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const pod = await this.api.get(V1.pod, ns, podName);
+      if (!pod) return;
+      const slots = Object.fromEntries(
+        Object.entries(denseRunsOf(pod)).filter(([runId]) => keep.has(runId)),
+      );
+      try {
+        await this.api.replace(withSlots(pod, slots));
+        return;
+      } catch (e) {
+        if (!(e instanceof KubeError && e.conflict)) throw e;
+      }
+    }
   }
 
   // ---- the objects of one run ------------------------------------------------------------------------------------
@@ -845,11 +1375,29 @@ export class KubernetesProvisioner implements RunnerProvisioner {
 // ---- pure helpers --------------------------------------------------------------------------------------------------
 
 /** `ns/pod/name`. Not secret. */
-function parseHandle(handle: string): { namespace: string; kind: Kind; name: string } | undefined {
-  const [namespace, kind, name] = handle.split('/');
-  if (!namespace || !name || (kind !== 'pod' && kind !== 'sandbox' && kind !== 'claim'))
+function parseHandle(
+  handle: string,
+): { namespace: string; kind: Kind; name: string; runId: string } | undefined {
+  const [namespace, kind, name, ...rest] = handle.split('/');
+  if (
+    !namespace ||
+    !name ||
+    (kind !== 'pod' && kind !== 'sandbox' && kind !== 'claim' && kind !== 'dense')
+  )
     return undefined;
-  return { namespace, kind, name };
+  // A place in a dense pod is `<namespace>/dense/<pod>/<run>`: the run is part of what names it.
+  return { namespace, kind, name, runId: rest.join('/') };
+}
+
+/** `base` with what `over` sets on top: a field `over` leaves undefined does not hide the base's. */
+function withoutUndefined(
+  base: RunnerResources | undefined,
+  over: RunnerResources | undefined,
+): RunnerResources {
+  const out: Record<string, number> = {};
+  for (const src of [base, over])
+    for (const [k, v] of Object.entries(src ?? {})) if (typeof v === 'number') out[k] = v;
+  return out as RunnerResources;
 }
 
 /** The name of the Sandbox a claim was given, under the field names the project has used. */
@@ -907,6 +1455,23 @@ export function podState(pod: KubeObject): PodState {
     };
   const waiting = status.containerStatuses?.find((c) => c.state?.waiting)?.state?.waiting;
   return { note: waiting?.reason ?? status.phase ?? 'pending' };
+}
+
+/** A pod of a warm pool: managed, and holding no run. */
+const isWarm = (pod: KubeObject): boolean =>
+  pod.metadata?.labels?.[LABEL_MANAGED] === 'true' &&
+  pod.metadata.labels[LABEL_RUN] === undefined &&
+  pod.metadata.labels[LABEL_DENSE] !== 'true';
+
+/** The pod with this note of the runs it holds. */
+function withSlots(pod: KubeObject, slots: Record<string, string>): KubeObject {
+  return {
+    ...pod,
+    metadata: {
+      ...pod.metadata,
+      annotations: { ...pod.metadata?.annotations, [ANN_DENSE_RUNS]: JSON.stringify(slots) },
+    },
+  };
 }
 
 const podEnded = (obj: KubeObject): boolean =>
