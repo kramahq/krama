@@ -598,6 +598,80 @@
             "method",
             "params"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "req"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "snapshot.fetch"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "runId": {
+                  "type": "string",
+                  "pattern": "^run_[\\s\\S]{0,}$"
+                },
+                "snapshotId": {
+                  "type": "string",
+                  "pattern": "^snap_[A-Za-z0-9]{1,64}$"
+                },
+                "part": {
+                  "type": "string",
+                  "pattern": "^(workspace\\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|session\\.backend\\.[a-z][a-z0-9-]{0,63}|session\\.agent\\.agt_[A-Za-z0-9]{1,64})$"
+                },
+                "offset": {
+                  "default": 0,
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxBytes": {
+                  "default": 262144,
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 524288
+                }
+              },
+              "required": [
+                "runId",
+                "snapshotId",
+                "part"
+              ]
+            },
+            "deadlineMs": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "params"
+          ]
         }
       ]
     },
@@ -1084,6 +1158,214 @@
               },
               "required": [
                 "stopped"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "run.snapshot"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "snapshotId": {
+                  "type": "string",
+                  "pattern": "^snap_[A-Za-z0-9]{1,64}$"
+                },
+                "parts": {
+                  "maxItems": 2048,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^(workspace\\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|session\\.backend\\.[a-z][a-z0-9-]{0,63}|session\\.agent\\.agt_[A-Za-z0-9]{1,64})$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "workspace",
+                          "session"
+                        ]
+                      },
+                      "sizeBytes": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "files": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind",
+                      "sizeBytes",
+                      "sha256",
+                      "files"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "snapshotId",
+                "parts"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "snapshot.read"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "data": {
+                  "type": "string",
+                  "format": "base64",
+                  "contentEncoding": "base64",
+                  "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                },
+                "eof": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "sizeBytes",
+                "offset",
+                "data",
+                "eof"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "run.restore"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "restored": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(workspace\\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|session\\.backend\\.[a-z][a-z0-9-]{0,63}|session\\.agent\\.agt_[A-Za-z0-9]{1,64})$"
+                  }
+                },
+                "alreadyRestored": {
+                  "default": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "restored"
               ]
             }
           },

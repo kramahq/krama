@@ -1,9 +1,35 @@
 import { readFileSync } from 'node:fs';
 import { delegationMode, quotaOverrides, type DelegationMode } from '@kramahq/contract';
-import type { Policy } from '@kramahq/engine';
+import type { HibernationPolicy, Policy } from '@kramahq/engine';
 import { z } from 'zod';
 
 const backendId = z.string().regex(/^[a-z][a-z0-9-]*$/);
+
+/**
+ * Hibernating runs that wait (ADR-0035), as an operator writes it: minutes and mebibytes. `nonResumable` says what
+ * happens to a run with an agent whose backend cannot continue a conversation in a new process: `keep` its sandbox (the
+ * default), or hibernate it anyway and `restart` that agent, which is then told so.
+ */
+const hibernationSettings = z
+  .object({
+    enabled: z.boolean().optional(),
+    /** How long a run waits for a person before it is hibernated. Default 30. */
+    afterMinutes: z.number().min(1).optional(),
+    nonResumable: z.enum(['keep', 'restart']).optional(),
+    /** A run whose snapshot would be larger keeps its sandbox. Default 2048. */
+    maxSnapshotMb: z.number().positive().optional(),
+  })
+  .strict();
+type HibernationSettings = z.infer<typeof hibernationSettings>;
+
+const toHibernation = (h: HibernationSettings): Partial<HibernationPolicy> => ({
+  ...(h.enabled !== undefined ? { enabled: h.enabled } : {}),
+  ...(h.afterMinutes !== undefined ? { afterMs: Math.round(h.afterMinutes * 60_000) } : {}),
+  ...(h.nonResumable ? { nonResumable: h.nonResumable } : {}),
+  ...(h.maxSnapshotMb !== undefined
+    ? { maxSnapshotBytes: Math.round(h.maxSnapshotMb * 1024 * 1024) }
+    : {}),
+});
 
 /** The platform policy file (`policy.json`): what the operator allows, whatever a pack or a run asks for. */
 export const policyFile = z
@@ -32,6 +58,16 @@ export const policyFile = z
      * unlimited whatever this says. Absent: no limits.
      */
     quotas: quotaOverrides.strict().optional(),
+    /**
+     * Hibernating runs that wait, for every organisation, and under `orgs` what single organisations (by id) set
+     * differently. It only ever acts on runs that hold a hosted sandbox.
+     */
+    hibernation: hibernationSettings
+      .extend({
+        orgs: z.record(z.string().regex(/^org_[A-Za-z0-9]+$/), hibernationSettings).optional(),
+      })
+      .strict()
+      .optional(),
     /** People (their id or email) who may set organisations' limits. The local token always may. */
     platformAdmins: z.array(z.string().min(1)).optional(),
   })
@@ -150,6 +186,20 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
     ...(m.defaultBudgetUsd !== undefined ? { defaultBudgetUsd: m.defaultBudgetUsd } : {}),
     ...(m.raiseFactor !== undefined ? { raiseFactor: m.raiseFactor } : {}),
     ...(m.quotas && Object.keys(m.quotas).length ? { quotas: { defaults: m.quotas } } : {}),
+    ...(m.hibernation
+      ? {
+          hibernation: {
+            ...toHibernation(m.hibernation),
+            ...(m.hibernation.orgs
+              ? {
+                  orgs: Object.fromEntries(
+                    Object.entries(m.hibernation.orgs).map(([id, h]) => [id, toHibernation(h)]),
+                  ),
+                }
+              : {}),
+          },
+        }
+      : {}),
     defaultDelegation: delegation.mode ?? 'native',
   };
   return {

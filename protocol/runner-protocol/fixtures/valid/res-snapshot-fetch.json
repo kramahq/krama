@@ -1,0 +1,12 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "res",
+    "seq": 6,
+    "stream": 0,
+    "id": "r-4",
+    "method": "snapshot.fetch",
+    "result": { "sizeBytes": 4, "offset": 0, "data": "dGVzdA==", "eof": true }
+  }
+}

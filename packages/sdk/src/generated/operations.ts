@@ -2970,6 +2970,31 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -3145,6 +3170,31 @@ export interface OperationTypes {
           };
           decidedAt: string;
         };
+        hibernation?: {
+          state: 'hibernating' | 'hibernated' | 'restoring';
+          since: string;
+          waitingSince: string;
+          mode: 'resume' | 'restart';
+          agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+          snapshot?: {
+            id: string;
+            takenAt: string;
+            bytes: number;
+            files: number;
+            location: string;
+            encrypted: boolean;
+            parts: {
+              id: string;
+              kind: 'workspace' | 'session';
+              bytes: number;
+              files: number;
+              sha256: string;
+            }[];
+          };
+          sandbox?: { runnerId: string; provisioner: string };
+          attempts?: number;
+          error?: string;
+        };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
@@ -3308,6 +3358,31 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3475,6 +3550,31 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -3635,6 +3735,31 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3797,6 +3922,31 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -3957,6 +4107,31 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -4119,6 +4294,31 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -4279,6 +4479,31 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -6907,6 +7132,31 @@ export interface OperationTypes {
           };
           decidedAt: string;
         };
+        hibernation?: {
+          state: 'hibernating' | 'hibernated' | 'restoring';
+          since: string;
+          waitingSince: string;
+          mode: 'resume' | 'restart';
+          agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+          snapshot?: {
+            id: string;
+            takenAt: string;
+            bytes: number;
+            files: number;
+            location: string;
+            encrypted: boolean;
+            parts: {
+              id: string;
+              kind: 'workspace' | 'session';
+              bytes: number;
+              files: number;
+              sha256: string;
+            }[];
+          };
+          sandbox?: { runnerId: string; provisioner: string };
+          attempts?: number;
+          error?: string;
+        };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
@@ -7580,6 +7830,7 @@ export interface OperationTypes {
             confirmed: boolean;
           }[];
         };
+        sessionState?: { paths: string[]; restorable: boolean };
         models: string[];
         origin?: 'builtin' | 'user' | 'pack';
       }[];
@@ -7657,6 +7908,7 @@ export interface OperationTypes {
           confirmed: boolean;
         }[];
       };
+      sessionState?: { paths: string[]; restorable: boolean };
       models: string[];
       origin?: 'builtin' | 'user' | 'pack';
     };
@@ -8964,6 +9216,31 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -9125,6 +9402,31 @@ export interface OperationTypes {
             };
           };
           decidedAt: string;
+        };
+        hibernation?: {
+          state: 'hibernating' | 'hibernated' | 'restoring';
+          since: string;
+          waitingSince: string;
+          mode: 'resume' | 'restart';
+          agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+          snapshot?: {
+            id: string;
+            takenAt: string;
+            bytes: number;
+            files: number;
+            location: string;
+            encrypted: boolean;
+            parts: {
+              id: string;
+              kind: 'workspace' | 'session';
+              bytes: number;
+              files: number;
+              sha256: string;
+            }[];
+          };
+          sandbox?: { runnerId: string; provisioner: string };
+          attempts?: number;
+          error?: string;
         };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';

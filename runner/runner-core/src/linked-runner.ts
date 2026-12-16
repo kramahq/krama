@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { RuntimeDefinition, RuntimeSpawnSpec, SecretSource } from '@kramahq/agent-runtime';
 import {
   ControlFailure,
@@ -16,6 +18,7 @@ import {
 import {
   OVERLAY_ALLOW_ALL,
   RELAY_AGENT_FEATURE,
+  RUN_SNAPSHOT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   UPDATE_POLICY_FEATURE,
   WORKSPACE_CHANGES_FEATURE,
@@ -25,6 +28,7 @@ import {
   type ControlErrorCode,
   type ReleaseChannel,
   type RunnerAgent as ProtocolAgent,
+  type SnapshotPart,
   type SpawnParams,
   type UpdateNotice,
   type UploadNotice,
@@ -47,6 +51,7 @@ import { publishAsIs } from './publish.js';
 import { LeaseKeeper } from './leases.js';
 import { KeepAwake } from './keep-awake.js';
 import { WorkspaceFiles, workspaceIdOf } from './workspaces.js';
+import { RunSnapshots } from './snapshots.js';
 import { RunnerCore, type RunnerAgent, type RunnerCoreOptions } from './runner-core.js';
 import { BrokeredSecrets, SecretMask, maskingPublish } from './secrets.js';
 import {
@@ -282,9 +287,17 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
   updates?: UpdateHooks;
   /** A run's lease was renewed, lapsed or released by the control plane. */
   onLease?: (e: { runId: string; state: 'renewed' | 'lapsed' | 'released' }) => void;
+  /**
+   * The home directory of the account the wrappers run as, where a backend's session folders are looked for when a run
+   * is saved (`run.snapshot`). Default: this process's.
+   */
+  home?: string;
 }
 
 interface Placed {
+  /** The run it was started for and the backend it runs, kept after it stops (a snapshot asks for them). */
+  runId: string;
+  backend: string;
   digest: string;
   /** The references its spawn named, asked of the broker again when it restarts (hosted runners). */
   secretRefs: string[];
@@ -313,6 +326,7 @@ export class LinkedRunner {
   readonly mask = new SecretMask();
   private readonly leases: LeaseKeeper;
   private readonly files: WorkspaceFiles;
+  private readonly snapshots: RunSnapshots;
   private readonly local: LinkedRunnerOptions['local'];
   private readonly consentGate: ConsentGate | undefined;
   private capabilities: RunnerLinkOptions['capabilities'];
@@ -401,6 +415,13 @@ export class LinkedRunner {
           .filter((a) => a.runId === runId)
           .map((a) => ({ id: a.id, workspacePath: a.workspace?.path })),
     });
+    this.snapshots = new RunSnapshots({
+      stagingDir: join(o.runtime.dataDir, 'snapshots'),
+      workspaceRoot: this.core.runtime.workspaceRoot,
+      agentsDir: join(o.runtime.dataDir, 'agents'),
+      home: o.home ?? homedir(),
+      sessionPaths: (backend) => o.runtime.catalog.get(backend)?.sessionState?.paths,
+    });
     this.leases = new LeaseKeeper({
       ...(o.clock ? { clock: o.clock } : {}),
       renew: async (runIds, deadlineMs) =>
@@ -417,11 +438,14 @@ export class LinkedRunner {
       connect: o.connect,
       runner: o.runner,
       capabilities: this.capabilities,
+      // Saving a run hands its files to the control plane: only a sandbox the service runs offers it, never a
+      // person's own machine.
       features: [
         SPAWN_INPUTS_FEATURE,
         RELAY_AGENT_FEATURE,
         ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
         ...(this.core.changeLimits ? [WORKSPACE_CHANGES_FEATURE] : []),
+        ...(this.hosted ? [RUN_SNAPSHOT_FEATURE] : []),
       ],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
@@ -657,8 +681,68 @@ export class LinkedRunner {
           const { runId } = params as { runId: string };
           const stopped = await this.core.releaseRun(runId);
           for (const id of stopped) this.placed.delete(id);
+          for (const [id, a] of [...this.placed]) if (a.runId === runId) this.placed.delete(id);
           this.leases.forget(runId);
+          await this.snapshots.forget(runId);
           return { stopped };
+        }
+        case 'run.snapshot': {
+          const p = params as {
+            runId: string;
+            snapshotId: string;
+            sessions: string[];
+            maxBytes: number;
+          };
+          this.snapshotsOnly();
+          // Nothing is saved under a running process: its files may change while they are read.
+          if (this.core.list().some((a) => a.runId === p.runId && a.status !== 'stopped'))
+            throw new RunnerError('conflict', 'Stop the agents of the run before it is saved.');
+          // An agent this runner never started for the run has no session here: saying so is better than a snapshot
+          // that silently lacks it.
+          const sessions = p.sessions.map((id) => {
+            const a = this.placed.get(id);
+            if (!a || a.runId !== p.runId)
+              throw new RunnerError('not_found', `This runner has no agent ${id} of the run.`);
+            return { id, backend: a.backend };
+          });
+          return {
+            snapshotId: p.snapshotId,
+            parts: await this.snapshots.take(p.runId, p.snapshotId, sessions, p.maxBytes),
+          };
+        }
+        case 'snapshot.read': {
+          const p = params as {
+            runId: string;
+            snapshotId: string;
+            part: string;
+            offset: number;
+            maxBytes: number;
+          };
+          this.snapshotsOnly();
+          return await this.snapshots.read(p.runId, p.snapshotId, p.part, p.offset, p.maxBytes);
+        }
+        case 'run.restore': {
+          const p = params as { runId: string; snapshotId: string; parts: SnapshotPart[] };
+          this.snapshotsOnly();
+          const ids = p.parts.map((x) => x.id);
+          if (await this.snapshots.wasRestored(p.runId, p.snapshotId))
+            return { restored: ids, alreadyRestored: true };
+          if (this.core.list().some((a) => a.runId === p.runId && a.status !== 'stopped'))
+            throw new RunnerError('conflict', 'The run has agents running here already.');
+          return await this.snapshots.restore(
+            p.runId,
+            p.snapshotId,
+            p.parts,
+            async (part, offset) => {
+              const r = await this.link.request('snapshot.fetch', {
+                runId: p.runId as never,
+                snapshotId: p.snapshotId,
+                part: part.id,
+                offset,
+              });
+              return { data: Buffer.from(r.data, 'base64'), eof: r.eof };
+            },
+          );
         }
         case 'workspace.list': {
           const { runId } = params as { runId: string };
@@ -702,6 +786,15 @@ export class LinkedRunner {
     } catch (e) {
       throw asFailure(e);
     }
+  }
+
+  /** A run is saved and put back only on a sandbox the service runs. */
+  private snapshotsOnly(): void {
+    if (!this.hosted)
+      throw new RunnerError(
+        'forbidden',
+        "This runner does not hand a run's files to the control plane.",
+      );
   }
 
   private async spawn(p: SpawnParams): Promise<unknown> {
@@ -790,6 +883,8 @@ export class LinkedRunner {
       release();
     }
     this.placed.set(p.agentInstanceId, {
+      runId: p.runId,
+      backend: p.backend,
       digest: p.bundle.digest,
       secretRefs,
       restarts: existing?.restarts ?? 0,

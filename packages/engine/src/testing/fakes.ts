@@ -854,6 +854,16 @@ export class RecordingExecutor implements RunExecutor {
   async onDecisionResolved(s: Parameters<RunExecutor['onDecisionResolved']>[0]) {
     this.signals.push(s);
   }
+  /** Runs a test says have an orchestrator turn in flight. */
+  readonly turns = new Set<string>();
+  turnInFlight(runId: string): boolean {
+    return this.turns.has(runId);
+  }
+  /** The orchestrator's agent and context, by run, as a test sets them. */
+  readonly conversations = new Map<string, { agentId?: string; contextId?: string }>();
+  conversation(runId: string) {
+    return this.conversations.get(runId);
+  }
 }
 
 export class InMemoryMemoryStore implements MemoryStore {

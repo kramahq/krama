@@ -72,6 +72,13 @@ export const releaseVersion = z
   .regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$/);
 export type ReleaseVersion = z.infer<typeof releaseVersion>;
 
+/**
+ * `run.snapshot`: the runner saves a run's workspaces and its agents' session files into parts the control plane reads
+ * (`run.snapshot`, `snapshot.read`), and puts such parts back into a new sandbox (`run.restore`, `snapshot.fetch`). A
+ * runner offers it only where the control plane may hold those files: never a runner on a person's own machine.
+ */
+export const RUN_SNAPSHOT_FEATURE = 'run.snapshot' as const;
+
 // ---- Identifiers -----------------------------------------------------------
 
 export const orgId = id('org');

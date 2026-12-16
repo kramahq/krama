@@ -238,6 +238,42 @@ const rangeParams = {
     .default(256 * 1024),
 };
 
+// ---- Snapshots (feature `run.snapshot`) ---------------------------------------
+
+/** Chosen by the control plane before it asks, so asking again names the same snapshot. */
+export const snapshotId = z.string().regex(/^snap_[A-Za-z0-9]{1,64}$/);
+
+/**
+ * The name of one part of a snapshot. It says what the part is and, with the runner's own records, where it goes:
+ * `workspace.shared` or `workspace.<agent directory>` (a workspace of the run, as `workspace.list` names it),
+ * `session.backend.<backend id>` (session files under the home directory, shared by the agents of that backend) or
+ * `session.agent.<agent instance id>` (session files under one agent's own directory). Never a path.
+ */
+export const snapshotPartId = z
+  .string()
+  .regex(
+    /^(workspace\.[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|session\.backend\.[a-z][a-z0-9-]{0,63}|session\.agent\.agt_[A-Za-z0-9]{1,64})$/,
+  );
+
+/** One part: an archive the runner wrote and only a runner reads. The control plane keeps the bytes by their hash. */
+export const snapshotPart = z.object({
+  id: snapshotPartId,
+  kind: z.enum(['workspace', 'session']),
+  /** The size of the archive. */
+  sizeBytes: z.int().nonnegative(),
+  sha256: sha256Hex,
+  /** How many files it holds. */
+  files: z.int().nonnegative(),
+});
+export type SnapshotPart = z.infer<typeof snapshotPart>;
+
+const snapshotRange = {
+  runId,
+  snapshotId,
+  part: snapshotPartId,
+  ...rangeParams,
+};
+
 // ---- The catalogue ---------------------------------------------------------
 
 /** Requests the control plane sends to a runner. */
@@ -270,6 +306,40 @@ export const SERVER_METHODS = {
       reason: z.string().max(500).optional(),
     }),
     result: z.object({ stopped: z.array(agentInstanceId) }),
+  },
+  /**
+   * Feature `run.snapshot`. Saves the run's workspaces, and the session files of the named agents' backends, as parts
+   * the control plane then reads with `snapshot.read`. The run's agents must be stopped first (`conflict` otherwise):
+   * nothing is saved under a running process. Which folders hold a backend's session files is the runner's own
+   * knowledge (its backend descriptors); the request cannot name a path. Asked again with the same `snapshotId`, it
+   * answers with the parts it already made. `too_large` when the parts would pass `maxBytes`.
+   */
+  'run.snapshot': {
+    params: z.object({
+      runId,
+      snapshotId,
+      /** The agents whose session files are wanted. */
+      sessions: z.array(agentInstanceId).max(1024).default([]),
+      maxBytes: z.int().positive(),
+    }),
+    result: z.object({ snapshotId, parts: z.array(snapshotPart).max(2048) }),
+  },
+  /** Feature `run.snapshot`. A piece of a part made by `run.snapshot`. */
+  'snapshot.read': {
+    params: z.object(snapshotRange),
+    result: byteRangeResult,
+  },
+  /**
+   * Feature `run.snapshot`. Puts parts back: the runner fetches each with `snapshot.fetch`, checks its size and hash,
+   * and unpacks it where its name says. The run must have no running agent here (`conflict` otherwise). Asked again
+   * for a snapshot it has already put back, it changes nothing.
+   */
+  'run.restore': {
+    params: z.object({ runId, snapshotId, parts: z.array(snapshotPart).max(2048) }),
+    result: z.object({
+      restored: z.array(snapshotPartId),
+      alreadyRestored: z.boolean().default(false),
+    }),
   },
   'workspace.list': {
     params: z.object({ runId }),
@@ -349,6 +419,14 @@ export const RUNNER_METHODS = {
   'lease.renew': {
     params: z.object({ runIds: z.array(runId).min(1).max(256) }),
     result: z.object({ leases: z.array(lease) }),
+  },
+  /**
+   * Feature `run.snapshot`. A piece of a part named in a `run.restore` this runner is serving. The control plane
+   * answers only the runner it asked to restore that run, and only for that snapshot.
+   */
+  'snapshot.fetch': {
+    params: z.object(snapshotRange),
+    result: byteRangeResult,
   },
 } as const;
 

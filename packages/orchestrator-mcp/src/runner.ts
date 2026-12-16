@@ -22,7 +22,13 @@ import {
 import { resolverOf, type OrgAccess, type OrgContext, type OrgResolver } from './orgs.js';
 import type { AgentEventCollector } from './collector.js';
 import { attachedFiles } from './attachments.js';
-import { firstMessage, renderOrchestratorPrompt, renderRunPrompt, wakeMessage } from './prompt.js';
+import {
+  firstMessage,
+  hibernationMessage,
+  renderOrchestratorPrompt,
+  renderRunPrompt,
+  wakeMessage,
+} from './prompt.js';
 import type { OrchestratorMcp } from './server.js';
 import type { SubAgentsOptions } from './subagents.js';
 import { mcpEntryFor } from './tokens.js';
@@ -82,6 +88,11 @@ interface Drive {
   afterRestart?: boolean;
   /** Ends the turn of an orchestrator that kept working after it was put to sleep. */
   grace?: ReturnType<typeof setTimeout>;
+  /**
+   * A turn is about to start or is running. Set before the run is asked to be awake, so a hibernation that begins at
+   * the same moment sees it and gives way (`turnInFlight`).
+   */
+  busy?: boolean;
 }
 
 /** What the engine's `run.woken` event carries. */
@@ -207,6 +218,24 @@ export class OrchestratorRunner implements RunExecutor {
 
   async shutdown(): Promise<void> {
     await Promise.allSettled([...this.drives.keys()].map((id) => this.stop(id)));
+  }
+
+  // ---- RunExecutor: what hibernation asks ----------------------------------------
+
+  /** Whether the run's orchestrator is in a turn or about to start one: a run is hibernated only when it is not. */
+  turnInFlight(runId: string): boolean {
+    const d = this.drives.get(runId);
+    return d !== undefined && !d.ended && (d.busy === true || d.turn !== undefined);
+  }
+
+  /** The orchestrator's agent and the context of its conversation, which a hibernated run carries over. */
+  conversation(runId: string): { agentId?: string; contextId?: string } | undefined {
+    const d = this.drives.get(runId);
+    if (!d || d.ended) return undefined;
+    return {
+      ...(d.agentId ? { agentId: d.agentId } : {}),
+      ...(d.contextId ? { contextId: d.contextId } : {}),
+    };
   }
 
   // ---- RunExecutor: always told when a decision settles -------------------------
@@ -394,7 +423,18 @@ export class OrchestratorRunner implements RunExecutor {
           continue;
         }
         message = undefined;
-        const turn = await this.turn(d, run, text);
+        // A run that was hibernated while it waited gets its sandbox and its files back before anything of it starts.
+        // `busy` is set first: a hibernation that begins now sees a turn coming and gives way.
+        d.busy = true;
+        let turn: Awaited<ReturnType<OrchestratorRunner['turn']>>;
+        try {
+          turn = await d.org.engine.hibernation.ensureAwake(d.runId).then(
+            () => this.turn(d, run, text),
+            (e: unknown) => ({ state: 'failed' as const, text: (e as Error).message }),
+          );
+        } finally {
+          d.busy = false;
+        }
         if (d.abort.signal.aborted) return;
         if (turn.state === 'input_required') {
           await d.org.engine.decisions.request({
@@ -500,6 +540,9 @@ export class OrchestratorRunner implements RunExecutor {
       d.restarted = false;
       text = `${firstMessage('resume')}\n\n${text}`;
     }
+    // A run that was hibernated says so once, and names the agents that came back with no memory of their conversations.
+    const back = await d.org.engine.hibernation.takeResumeNote(run.id).catch(() => undefined);
+    if (back) text = `${hibernationMessage(back, agent.id)}\n\n${text}`;
     d.turn = new AbortController();
     const onStop = () => d.turn?.abort();
     // Stopped while the agent was being started: the listener below would never fire.
@@ -612,6 +655,9 @@ export class OrchestratorRunner implements RunExecutor {
         `Orchestrator definition "${run.orchestrator.definitionId}" not found`,
       );
 
+    // An agent that takes the place of one stopped for a snapshot takes its instance id too.
+    const carried = (runId: string, def: { id: string; role: string }) =>
+      d.org.engine.hibernation.claimInstance(runId, { definitionId: def.id, role: def.role });
     let spec: SpawnSpec;
     if (declared && mode !== 'native') {
       // The relay over a graph pack: the orchestrator delegates to its direct agents by name, through Krama, and Krama
@@ -623,6 +669,7 @@ export class OrchestratorRunner implements RunExecutor {
         events: undefined,
         workerAccess: (r: Run, b: string) => mcp.workerAccess(r, b, d.org.orgId),
         attachments: mcp.attachments,
+        carried,
       };
       const roles = graphRoles(relayEnv, pack) ?? [];
       mcp.tokens.revokeRun(run.id, 'orchestrator');
@@ -666,6 +713,7 @@ export class OrchestratorRunner implements RunExecutor {
           : undefined,
         workerAccess: (r, b) => mcp.workerAccess(r, b, d.org.orgId),
         attachments: mcp.attachments,
+        carried,
       };
       const { agents, stale } = await startWorkers(env, run, pack, plan, graph);
       if (existing) {
@@ -717,12 +765,19 @@ export class OrchestratorRunner implements RunExecutor {
         env: entry.env,
       };
     }
-    // A replacement process remembers nothing of the conversation, whatever the reason it is a replacement.
-    if (d.agentId) {
+    const replaced = d.agentId !== undefined;
+    const spawned = await runtime.spawn({ orgId: ports.orgId, ...spec });
+    // An agent started in the place of one that was stopped for a snapshot continues its conversation when its backend
+    // can and the context is known. Any other replacement remembers nothing, whatever the reason it is a replacement.
+    const session = await d.org.engine.hibernation
+      .sessionOf(run.id, spawned.id)
+      .catch(() => undefined);
+    if (session?.session === 'resume' && session.contextId) {
+      d.contextId = session.contextId;
+    } else if (replaced || session) {
       d.contextId = undefined;
       d.restarted = true;
     }
-    const spawned = await runtime.spawn({ orgId: ports.orgId, ...spec });
     d.agentId = spawned.id;
     const ref = runtime.ref(spawned.id);
     if (!ref) throw new Error('The orchestrator agent stopped right after starting');

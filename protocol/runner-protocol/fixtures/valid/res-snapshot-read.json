@@ -1,0 +1,12 @@
+{
+  "direction": "toServer",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "res",
+    "seq": 13,
+    "stream": 0,
+    "id": "s-10",
+    "method": "snapshot.read",
+    "result": { "sizeBytes": 4, "offset": 0, "data": "dGVzdA==", "eof": true }
+  }
+}

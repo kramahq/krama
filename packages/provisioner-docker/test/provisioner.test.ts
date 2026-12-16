@@ -96,6 +96,30 @@ describe('acquire and release', () => {
   });
 });
 
+describe('a run that gives its sandbox back and takes one again (hibernation)', () => {
+  it('gets a new runner id, a new container and an empty workspace of its own, and holds one sandbox at a time', async () => {
+    const { engine, p } = setup();
+    const first = await p.acquire(request);
+    const firstVolume = [...engine.volumes.keys()][0];
+    await p.release(first, 'hibernated');
+    expect(engine.containers.size).toBe(0);
+    expect(engine.volumes.size).toBe(0);
+
+    const second = await p.acquire(request);
+    expect(second.runId).toBe(first.runId);
+    expect(second.runnerId).not.toBe(first.runnerId);
+    expect(second.handle).not.toBe(first.handle);
+    expect(engine.containers.size).toBe(1);
+    // Not the old workspace: what the run had is put back from its snapshot, never found lying around.
+    expect([...engine.volumes.keys()]).not.toContain(firstVolume);
+    // The first sandbox stays gone however often it is released again.
+    await p.release(first, 'hibernated');
+    expect(engine.containers.size).toBe(1);
+    await p.release(second);
+    expect(engine.containers.size).toBe(0);
+  });
+});
+
 describe('the sandbox is locked down', () => {
   it('sets every security option', async () => {
     const { engine, p } = setup({ runtime: 'runsc' });

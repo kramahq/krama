@@ -6,6 +6,12 @@ import { QuotaService } from './quota-service.js';
 import { RunService } from './run-service.js';
 import { ScheduleService } from './schedule-service.js';
 import { RunnerAwayService } from './runner-away.js';
+import {
+  HIBERNATE_JOB,
+  HibernationService,
+  type HibernationOptions,
+} from './hibernation-service.js';
+import type { HibernationPolicy } from '../domain/hibernation.js';
 import { StepService, type DeliveryPolicy } from './step-service.js';
 import { requireOrgId } from '../domain/organization.js';
 import type { Job, Ports, TenantPorts } from '../ports/index.js';
@@ -40,6 +46,13 @@ export {
   watched,
 } from './runner-away.js';
 export {
+  HIBERNATE_JOB,
+  HibernationService,
+  LocalHibernationQueue,
+  type HibernationOptions,
+  type HibernationQueue,
+} from './hibernation-service.js';
+export {
   RunnerRegistry,
   systemRunnerClock,
   type RunnerClock,
@@ -72,6 +85,11 @@ export interface Engine {
    * until `start()`; needs `ports.runners`.
    */
   away: RunnerAwayService;
+  /**
+   * Hibernates the organisation's runs that wait and puts them back when they carry on (ADR-0035). Does nothing without
+   * `ports.sandboxes`. Idle until `start()`.
+   */
+  hibernation: HibernationService;
   /** The one entry for agent activity and usage, from both the A2A stream and the HTTP event sink. */
   ingest: IngestService;
   /**
@@ -89,6 +107,8 @@ export function createEngine(
     delivery?: Partial<DeliveryPolicy>;
     /** Starts the orchestrator of a run a schedule created (the server's runner); the engine only creates the run. */
     startRun?: (run: Run) => Promise<void>;
+    /** How hibernation waits between attempts, and where it reports (tests). The policy comes from `policy.hibernation`. */
+    hibernation?: Omit<HibernationOptions, 'policy'>;
   } = {},
 ): Engine {
   const ctx: Ctx = { p: ports, policy };
@@ -111,9 +131,19 @@ export function createEngine(
     const s = ctx.p.runners?.get(runnerId);
     if (s) await away.pauseRun(runId, s);
   };
+  const hibernation = new HibernationService(ctx, {
+    ...(options.hibernation ?? {}),
+    policy: (): Partial<HibernationPolicy> => {
+      const { orgs, ...all } = policy.hibernation ?? {};
+      return { ...all, ...(orgs?.[ports.orgId] ?? {}) };
+    },
+  });
+  steps.hooks.sessionLost = (runId, agentId, contextId) =>
+    hibernation.sessionLost(runId, agentId, contextId);
   return {
     orgId: ports.orgId,
     ports,
+    hibernation,
     runs,
     quotas,
     decisions,
@@ -127,6 +157,7 @@ export function createEngine(
       'schedule.fire.retry': (job) => schedules.handleRetryJob(job),
       'run.wake': (job) => runs.handleWakeJob(job),
       'decision.expire': (job) => decisions.handleExpireJob(job),
+      [HIBERNATE_JOB]: (job) => hibernation.handleJob(job),
     }),
   };
 }
@@ -153,6 +184,7 @@ export function createTenantEngine(
     delivery?: Partial<DeliveryPolicy>;
     /** Starts the orchestrator of a run a schedule created, in that run's organisation. */
     startRun?: (run: Run, orgId: OrgId) => Promise<void>;
+    hibernation?: Omit<HibernationOptions, 'policy'>;
   } = {},
 ): TenantEngine {
   const engines = new Map<OrgId, Engine>();
@@ -164,14 +196,23 @@ export function createTenantEngine(
       engine = createEngine(portsForOrg(root, id), policy, {
         ...(options.delivery ? { delivery: options.delivery } : {}),
         ...(startRun ? { startRun: (run: Run) => startRun(run, id) } : {}),
+        ...(options.hibernation ? { hibernation: options.hibernation } : {}),
       });
       engines.set(id, engine);
       // Runners coming and going are this organisation's business as soon as it has an engine.
       engine.away.start();
+      // So are its runs that begin to wait.
+      engine.hibernation.start();
     }
     return engine;
   };
-  const KINDS = ['schedule.fire', 'schedule.fire.retry', 'run.wake', 'decision.expire'] as const;
+  const KINDS = [
+    'schedule.fire',
+    'schedule.fire.retry',
+    'run.wake',
+    'decision.expire',
+    HIBERNATE_JOB,
+  ] as const;
   return {
     forOrg,
     jobHandlers: () =>

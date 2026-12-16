@@ -30,6 +30,7 @@ import type {
 } from '@kramahq/contract';
 import type { DecisionRecord } from '../domain/decision.js';
 import type { PlacementOutcome } from '../domain/placement.js';
+import type { RunSandboxes } from './hibernation.js';
 
 // ---- Cross-cutting ---------------------------------------------------------
 
@@ -85,6 +86,54 @@ export interface RunRecord {
   idempotencyKey?: string;
   /** Times this run was woken by a trigger; capped by platform policy so a run cannot sleep and wake for ever. */
   wakes?: number;
+  /** The engine's own bookkeeping of hibernation (ADR-0035); what people see is `run.hibernation`. */
+  hibernation?: HibernationBookkeeping;
+}
+
+/** What the engine remembers of hibernating a run, beside what the run shows. */
+export interface HibernationBookkeeping {
+  /**
+   * How far saving the run got: `begun` (nothing touched), `quiesced` (its agents were stopped), `captured` (every part
+   * is in storage and on record). Present only while `run.hibernation.state` is `hibernating`.
+   */
+  phase?: 'begun' | 'quiesced' | 'captured';
+  /** The id the snapshot is asked for by, fixed before it is asked, so asking again is the same snapshot. */
+  snapshotId?: string;
+  /**
+   * The agents that were stopped for a snapshot, until each is started again: the next agent started for the run with
+   * the same definition and role takes the same instance id (so its files are its own again), and is told whether its
+   * conversation continues.
+   */
+  carried?: CarriedAgent[];
+  /** The last time hibernating was tried and given up, so it is not tried again at once. */
+  lastAttempt?: { at: string; reason: string; failures: number };
+  /** Set when the run was put back, until its orchestrator has been told. */
+  resumed?: ResumeNote;
+}
+
+/** What a run that was put back tells its orchestrator, once. */
+export interface ResumeNote {
+  /** When the run was put back. */
+  at: string;
+  /** How long its sandbox was gone, in milliseconds. */
+  awayMs: number;
+  /** The agents that start afresh and remember nothing of their earlier conversations. */
+  restarted: { id: string; role: string }[];
+}
+
+export interface CarriedAgent {
+  id: string;
+  definitionId: string;
+  role: string;
+  backend: string;
+  /** `resume`: its backend continues its session. `restart`: it starts afresh and must be told. */
+  session: 'resume' | 'restart';
+  /** The A2A context its conversation was in, when the engine knows it. */
+  contextId?: string;
+  /** Every context it was spoken to in before it was stopped (the most recent fifty), from the run's steps. */
+  contexts?: string[];
+  /** Set once an agent was started in its place. */
+  claimed?: boolean;
 }
 
 export interface Page<T> {
@@ -1031,6 +1080,13 @@ export interface RunExecutor {
     optionId: string;
     input?: string;
   }): Promise<void>;
+  /**
+   * Whether the run's orchestrator is in a turn, or about to start one. A run is hibernated only when this is false. An
+   * executor that starts turns answers; one that does not leaves it out.
+   */
+  turnInFlight?(runId: string): boolean;
+  /** The orchestrator's agent and the A2A context of its conversation, so a hibernated run can carry them over. */
+  conversation?(runId: string): { agentId?: string; contextId?: string } | undefined;
 }
 
 // ---- Catalog and sources ---------------------------------------------------
@@ -1103,13 +1159,23 @@ export interface Ports {
     pack: Pack,
     orgId: OrgId,
   ) => Promise<{ ok: true } | { ok: false; message: string }>;
+  /** The sandboxes of runs, for hibernating the ones that wait (ADR-0035). Absent: runs are never hibernated. */
+  sandboxes?: RunSandboxes;
   /** Fire times of time triggers. Required by the schedule service for cron, interval and once schedules. */
   fireTimes?: FireTimes;
 }
 
 /** The ports that hold tenant data. In `TenantPorts` each is a root that only hands out one organisation's view. */
 export type TenantDataPort =
-  'store' | 'events' | 'artifacts' | 'packs' | 'memory' | 'ledger' | 'auditBlobs' | 'transcript';
+  | 'store'
+  | 'events'
+  | 'artifacts'
+  | 'packs'
+  | 'memory'
+  | 'ledger'
+  | 'auditBlobs'
+  | 'transcript'
+  | 'sandboxes';
 
 /**
  * The ports at the top of a deployment: every port that holds tenant data is a root (`OrgScoped`) with no data methods of
@@ -1125,6 +1191,9 @@ export interface TenantPorts extends Omit<Ports, 'orgId' | TenantDataPort> {
   ledger?: OrgScoped<AuditLedger>;
   auditBlobs?: OrgScoped<AuditBlobs>;
   transcript?: OrgScoped<Transcript>;
+  /** Each organisation's sandboxes and what was saved of its hibernated runs. */
+  sandboxes?: OrgScoped<RunSandboxes>;
 }
 
 export * from './provisioner.js';
+export * from './hibernation.js';

@@ -2,8 +2,8 @@
 //   node fake-agent.mjs --config <file> --port <n> ...
 // It answers its agent card, shows its config, and on request calls the endpoints its config names, as an agent does.
 import { createServer } from 'node:http';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const arg = (name) => {
   const i = process.argv.indexOf(name);
@@ -11,6 +11,9 @@ const arg = (name) => {
 };
 const config = JSON.parse(readFileSync(arg('--config'), 'utf8'));
 const port = Number(arg('--port'));
+// Its "session": what it was told, kept beside its config as a wrapper keeps a conversation, so it is still there for a
+// new process that is given the same folder.
+const sessionFile = join(dirname(arg('--config')), 'session', 'history.txt');
 const host = arg('--hostname') ?? '127.0.0.1';
 
 /** The A2A messages this agent was sent. */
@@ -126,6 +129,21 @@ const server = createServer(async (req, res) => {
     });
   }
   if (url.pathname === '/debug/received') return json(200, { received });
+  if (url.pathname === '/debug/remember') {
+    const text = url.searchParams.get('text') ?? '';
+    mkdirSync(dirname(sessionFile), { recursive: true });
+    appendFileSync(sessionFile, `${text}\n`);
+    // And something in its workspace, as an agent that works leaves files behind.
+    if (config.fake?.cwd) writeFileSync(join(config.fake.cwd, 'remembered.txt'), text);
+    return json(200, { ok: true });
+  }
+  if (url.pathname === '/debug/recall')
+    return json(200, {
+      history: existsSync(sessionFile)
+        ? readFileSync(sessionFile, 'utf8').split('\n').filter(Boolean)
+        : [],
+      pid: process.pid,
+    });
   if (req.method === 'POST' && url.pathname === '/') {
     // A2A: a message is a turn. The agent writes a file in its workspace and answers with a finished task (or a stream).
     const chunks = [];

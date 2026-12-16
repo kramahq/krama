@@ -1,0 +1,20 @@
+{
+  "why": "A part of a snapshot is named, never addressed by a path: the control plane cannot ask a runner for an arbitrary file.",
+  "direction": "toRunner",
+  "runnerKind": "hosted",
+  "expect": ["schema"],
+  "frame": {
+    "t": "req",
+    "seq": 2,
+    "stream": 0,
+    "id": "s-2",
+    "method": "snapshot.read",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "snapshotId": "snap_01J9SNAP",
+      "part": "workspace.../../etc/passwd",
+      "offset": 0,
+      "maxBytes": 262144
+    }
+  }
+}

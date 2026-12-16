@@ -20,3 +20,4 @@ export * from './leases.js';
 export * from './keep-awake.js';
 export * from './workspaces.js';
 export * from './inputs.js';
+export * from './snapshots.js';

@@ -122,6 +122,29 @@ export const backendAuth = z
   });
 export type BackendAuth = z.infer<typeof backendAuth>;
 
+/**
+ * A backend's session files. `paths` are folders or files, each starting with `{home}` (the home directory of the
+ * account the wrapper runs as), `{agentDir}` (the wrapper's own directory for one agent) or `{workspace}`; nothing else
+ * is accepted, so a descriptor cannot name an arbitrary place. They are read and written by the runner only.
+ */
+export const backendSessionState = z.object({
+  paths: z
+    .array(
+      z
+        .string()
+        .regex(/^\{(home|agentDir|workspace)\}(\/[A-Za-z0-9._-]+)+$/)
+        .refine((p) => !p.split('/').includes('..'), { message: 'no ".." segments' }),
+    )
+    .max(16)
+    .default([]),
+  /**
+   * A new wrapper process that finds these files continues a conversation when it is sent the same `contextId`. `false`
+   * (the default): not shown to be so; the backend is then treated as one that cannot resume after a restore.
+   */
+  restorable: z.boolean().default(false),
+});
+export type BackendSessionState = z.infer<typeof backendSessionState>;
+
 export const backendDescriptor = z.object({
   $schema: z.string().optional(),
   /** Wrapper id; this is `AgentDefinition.backend.wrapper`. */
@@ -170,6 +193,11 @@ export const backendDescriptor = z.object({
   capabilities: backendCapabilities,
   /** The ways this backend can authenticate. Absent: not declared, so a hosted placement is refused. */
   auth: backendAuth.optional(),
+  /**
+   * Where the backend keeps a conversation on disk, so a run can be hibernated and restored in another sandbox
+   * (ADR-0035). Absent: nothing is saved for it, and its agents start afresh after a restore.
+   */
+  sessionState: backendSessionState.optional(),
   /** Suggested models for pickers. Any model string the wrapper accepts still works. */
   models: z.array(z.string()).default([]),
   /** Where this descriptor came from. Set by the loader, not by authors. */

@@ -1,0 +1,17 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "req",
+    "seq": 9,
+    "stream": 0,
+    "id": "s-9",
+    "method": "run.snapshot",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "snapshotId": "snap_01J9SNAP",
+      "sessions": ["agt_01J9ORCH"],
+      "maxBytes": 2147483648
+    }
+  }
+}

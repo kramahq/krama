@@ -1,0 +1,20 @@
+{
+  "why": "Only a runner fetches the parts of a snapshot it was asked to put back; the control plane reads parts with snapshot.read.",
+  "direction": "toRunner",
+  "runnerKind": "hosted",
+  "expect": ["schema"],
+  "frame": {
+    "t": "req",
+    "seq": 2,
+    "stream": 0,
+    "id": "s-2",
+    "method": "snapshot.fetch",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "snapshotId": "snap_01J9SNAP",
+      "part": "workspace.shared",
+      "offset": 0,
+      "maxBytes": 262144
+    }
+  }
+}

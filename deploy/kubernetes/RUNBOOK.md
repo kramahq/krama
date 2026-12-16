@@ -201,6 +201,24 @@ Hosted placement refuses an agent whose credential is a subscription login, so g
 4. End the run, then check that the sandbox is gone: `kubectl -n <ns> get pods,secrets` is empty. Stop the server in the middle of
    a run and start it again: the leftover pod and Secret are removed at start (matched by the owner label).
 
+## 7. Runs that wait give their sandbox back
+
+A hosted run that has waited for a person longer than a threshold (30 minutes by default) is hibernated: its workspace is
+saved and its pod removed, and a new pod is filled from the snapshot when the run carries on. What to know when you run it:
+
+- **Where snapshots are.** Under the server's home, `orgs/<organisation>/snapshots/<run>/`, until the run is back or over.
+  Size the server's volume for them (a run's snapshot is at most `maxSnapshotMb`, 2048 by default); they are not encrypted
+  by the server, so put the volume on encrypted storage if you need that.
+- **Policy.** In the policy file: `"hibernation": { "enabled": true, "afterMinutes": 30, "nonResumable": "keep",
+"maxSnapshotMb": 2048, "orgs": { "<org id>": { ... } } }`.
+- **Today it changes little by default.** The wrappers keep the link between a conversation and its session in memory, so
+  no backend is marked as able to resume in a new process, and with `nonResumable: "keep"` such a run keeps its pod. Set
+  `"nonResumable": "restart"` to hibernate anyway: the agents then start afresh when the run is back and are told so, and
+  the orchestrator reads the run's state as it does after a server restart.
+- **Check it.** Pause a hosted run, wait past the threshold, and `kubectl -n <ns> get pods` is empty while the run's page
+  says "Paused to save resources". Resume it: a new pod appears and the workspace is as it was. The run's details show the
+  snapshot's size and place.
+
 ## RBAC (the Helm chart creates all of this)
 
 The server's identity can create and read namespaces (never change or delete one), and nothing else cluster-wide except

@@ -8,6 +8,7 @@ import {
   Circle,
   CircleDot,
   Hourglass,
+  Leaf,
   Loader2,
   MinusCircle,
   Moon,
@@ -55,6 +56,7 @@ import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
 import { useRunView, type RunView } from '@/lib/run-view';
 import { runnerDetails, runnerNotice, unattendedNote } from '@/lib/runner-status';
 import { RunPlacement } from '@/components/run-placement';
+import { hibernationDetails, hibernationNotice } from '@/lib/hibernation';
 import { RUN_STATUS } from '@/lib/status';
 import { LoadError } from './errors';
 
@@ -223,6 +225,27 @@ function RunnerDetails({ run }: { run: Run }) {
       <div className="mt-2">
         <MachineLink runner={run.runner!} />
       </div>
+    </section>
+  );
+}
+
+/** What an administrator can see of a hibernated run: the snapshot, where it is, and what each agent does afterwards. */
+function HibernationDetails({ run }: { run: Run }) {
+  const rows = hibernationDetails(run);
+  if (rows.length === 0) return null;
+  return (
+    <section aria-label="Hibernation details" className="mt-3 max-w-3xl">
+      <h2 className="m-0 mb-1.5 text-[11px] font-normal tracking-wide text-ink3 uppercase">
+        Paused to save resources
+      </h2>
+      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-ink3">{label}</dt>
+            <dd className="m-0 break-words text-ink2">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
@@ -448,6 +471,7 @@ export function RunDetailPage() {
   const pct = percentUsed(r.budget.max, r.budget.spent);
   const notice = runnerNotice(r);
   const byItself = unattendedNote(r);
+  const asleep = hibernationNotice(r);
 
   return (
     <div className="flex min-h-full flex-col">
@@ -506,6 +530,7 @@ export function RunDetailPage() {
           <Guardrails run={r} />
           <RunPlacement run={r} />
           <RunnerDetails run={r} />
+          <HibernationDetails run={r} />
         </div>
       )}
 
@@ -545,6 +570,21 @@ export function RunDetailPage() {
           action={r.runner && <MachineLink runner={r.runner} />}
         >
           {notice.detail}
+        </Banner>
+      )}
+      {asleep && (
+        <Banner
+          tone="info"
+          icon={
+            asleep.busy ? (
+              <Loader2 className="size-5 animate-spin text-info" aria-hidden />
+            ) : (
+              <Leaf className="size-5 text-info" aria-hidden />
+            )
+          }
+          title={asleep.title}
+        >
+          {asleep.detail}
         </Banner>
       )}
       {r.status === 'interrupted' && (

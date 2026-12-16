@@ -323,6 +323,24 @@
       },
       "required": ["default", "modes"]
     },
+    "sessionState": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "default": [],
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\{(home|agentDir|workspace)\\}(\\/[A-Za-z0-9._-]+)+$"
+          }
+        },
+        "restorable": {
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    },
     "models": {
       "default": [],
       "type": "array",

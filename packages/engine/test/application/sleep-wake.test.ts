@@ -369,6 +369,7 @@ describe('the handlers the server hands to the timer loop', () => {
     const { engine } = setup();
     expect(Object.keys(engine.jobHandlers()).sort()).toEqual([
       'decision.expire',
+      'run.hibernate',
       'run.wake',
       'schedule.fire',
       'schedule.fire.retry',
