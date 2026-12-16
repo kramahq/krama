@@ -1742,6 +1742,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: true,
   },
+  getOrgUsage: {
+    method: 'GET',
+    path: '/orgs/{orgId}/usage',
+    tag: 'Governance',
+    perm: 'any',
+    kind: 'json',
+    status: 200,
+    params: ['orgId'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
+  setOrgQuotas: {
+    method: 'PUT',
+    path: '/orgs/{orgId}/quotas',
+    tag: 'Governance',
+    perm: 'any',
+    kind: 'json',
+    status: 200,
+    params: ['orgId'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
   listAudit: {
     method: 'GET',
     path: '/audit',
@@ -2419,6 +2443,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -2547,6 +2572,7 @@ export interface OperationTypes {
         projectId?: string;
         workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -2664,6 +2690,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -2783,6 +2810,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -2897,6 +2925,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -3011,6 +3040,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -3125,6 +3155,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -3239,6 +3270,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -3353,6 +3385,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -5891,6 +5924,7 @@ export interface OperationTypes {
         projectId?: string;
         workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -7457,6 +7491,7 @@ export interface OperationTypes {
         lastRun?: {
           runId: string;
           status:
+            | 'queued'
             | 'planning'
             | 'running'
             | 'paused'
@@ -7524,6 +7559,7 @@ export interface OperationTypes {
       lastRun?: {
         runId: string;
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -7588,6 +7624,7 @@ export interface OperationTypes {
       lastRun?: {
         runId: string;
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -7652,6 +7689,7 @@ export interface OperationTypes {
       lastRun?: {
         runId: string;
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -7718,6 +7756,7 @@ export interface OperationTypes {
       lastRun?: {
         runId: string;
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -7782,6 +7821,7 @@ export interface OperationTypes {
       lastRun?: {
         runId: string;
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -7823,6 +7863,7 @@ export interface OperationTypes {
       projectId?: string;
       workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
       status:
+        | 'queued'
         | 'planning'
         | 'running'
         | 'paused'
@@ -7938,6 +7979,7 @@ export interface OperationTypes {
         projectId?: string;
         workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
         status:
+          | 'queued'
           | 'planning'
           | 'running'
           | 'paused'
@@ -8146,6 +8188,84 @@ export interface OperationTypes {
         cost: { amount: number; currency: 'USD' } | null;
         usage: { unit: string; quantity: number }[];
       }[];
+    };
+  };
+  /** GET /orgs/{orgId}/usage: An organisation's usage against its limits */
+  getOrgUsage: {
+    params: { orgId: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      orgId: string;
+      limits: {
+        concurrentRuns: number | null;
+        runsPerDay: number | null;
+        sandboxMinutesPerMonth: number | null;
+        storageBytes: number | null;
+        runners: number | null;
+      };
+      overrides: {
+        concurrentRuns?: number | null;
+        runsPerDay?: number | null;
+        sandboxMinutesPerMonth?: number | null;
+        storageBytes?: number | null;
+        runners?: number | null;
+      };
+      usage: {
+        concurrentRuns: number;
+        runsPerDay: number;
+        sandboxMinutesPerMonth: number;
+        storageBytes: number;
+        runners: number;
+      };
+      queuedRuns: number;
+      period: { day: string; month: string };
+      storageCovers: string[];
+      canEdit: boolean;
+      updatedAt?: string;
+    };
+  };
+  /** PUT /orgs/{orgId}/quotas: Set an organisation's limits */
+  setOrgQuotas: {
+    params: { orgId: string };
+    query: undefined;
+    body: {
+      limits: {
+        concurrentRuns?: number | null;
+        runsPerDay?: number | null;
+        sandboxMinutesPerMonth?: number | null;
+        storageBytes?: number | null;
+        runners?: number | null;
+      };
+    };
+    response: {
+      orgId: string;
+      limits: {
+        concurrentRuns: number | null;
+        runsPerDay: number | null;
+        sandboxMinutesPerMonth: number | null;
+        storageBytes: number | null;
+        runners: number | null;
+      };
+      overrides: {
+        concurrentRuns?: number | null;
+        runsPerDay?: number | null;
+        sandboxMinutesPerMonth?: number | null;
+        storageBytes?: number | null;
+        runners?: number | null;
+      };
+      usage: {
+        concurrentRuns: number;
+        runsPerDay: number;
+        sandboxMinutesPerMonth: number;
+        storageBytes: number;
+        runners: number;
+      };
+      queuedRuns: number;
+      period: { day: string; month: string };
+      storageCovers: string[];
+      canEdit: boolean;
+      updatedAt?: string;
     };
   };
   /** GET /audit: Audit log */
