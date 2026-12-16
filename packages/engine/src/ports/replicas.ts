@@ -58,6 +58,17 @@ export interface RunLeaseStore {
   }): Promise<{ orgId: OrgId; runId: string; token: number }[]>;
   /** Gives the run up, when `token` is still the lease's. Safe when it is not. */
   release(q: { orgId: OrgId; runId: string; replicaId: string; token: number }): Promise<void>;
+  /**
+   * This replica is stopping with the run unfinished: the lease is over now, not at its expiry, and the run shows in
+   * `lapsed` at once so another replica takes it over. Safe when `token` is no longer the lease's.
+   */
+  abandon(q: {
+    orgId: OrgId;
+    runId: string;
+    replicaId: string;
+    token: number;
+    now: Date;
+  }): Promise<void>;
   /** The lease of a run, live or lapsed; `undefined` when it has none. */
   get(orgId: OrgId, runId: string): Promise<RunLease | undefined>;
   /** Leases of every organisation that lapsed before `now`: runs whose replica died. Oldest first. */

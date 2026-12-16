@@ -52,11 +52,20 @@ export class RunOwnership {
     this.timer.unref();
   }
 
-  /** Stops renewing and gives every lease back (a graceful stop: the others take the runs over at once). */
+  /**
+   * Stops renewing and abandons every lease still held (a graceful stop with runs unfinished): they show as lapsed at once,
+   * so another replica takes them over without waiting for the lease to run out.
+   */
   async stop(): Promise<void> {
     clearInterval(this.timer);
     this.timer = undefined;
-    for (const runId of [...this.held.keys()]) await this.release(runId).catch(() => undefined);
+    const now = this.clock();
+    for (const [runId, h] of [...this.held]) {
+      this.held.delete(runId);
+      await this.o.store
+        .abandon({ orgId: h.orgId, runId, replicaId: this.o.replicaId, token: h.token, now })
+        .catch((e) => this.o.onError?.(e, 'lease-abandon'));
+    }
   }
 
   /** Takes the run, or says who has it. Asking again for a run this replica holds extends the lease. */

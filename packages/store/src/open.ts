@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import { sql } from 'drizzle-orm';
 import type { Db } from './db.js';
 import { schema } from './db.js';
 import { migrate } from './migrate.js';
@@ -34,6 +35,8 @@ export interface OpenedStore {
   leases: PgRunLeases;
   /** Which replicas are alive, on the same database (M13.6b). */
   replicas: PgReplicaDirectory;
+  /** Asks the database a trivial question: rejects when it does not answer (readiness). */
+  ping(): Promise<void>;
   /** `LISTEN/NOTIFY` on this database: the replica bus runs on it. */
   notifier(): PgNotifier;
   /** Migrations applied by this call (empty when already up to date). */
@@ -61,6 +64,9 @@ export async function openOn(
     ledger,
     db,
     rls,
+    ping: async () => {
+      await db.execute(sql`select 1`);
+    },
     leases: new PgRunLeases(db, rls),
     replicas: new PgReplicaDirectory(db),
     notifier: () => {

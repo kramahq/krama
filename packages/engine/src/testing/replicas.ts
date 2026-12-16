@@ -59,6 +59,12 @@ export class MemoryRunLeaseStore implements RunLeaseStore {
     if (row && row.replicaId === q.replicaId && row.token === q.token) row.released = true;
   }
 
+  async abandon(q: { orgId: OrgId; runId: string; replicaId: string; token: number; now: Date }) {
+    const row = this.rows.get(`${q.orgId}/${q.runId}`);
+    if (row && row.replicaId === q.replicaId && row.token === q.token && !row.released)
+      row.expiresAt = q.now.toISOString();
+  }
+
   async get(orgId: OrgId, runId: string): Promise<RunLease | undefined> {
     const row = this.rows.get(`${orgId}/${runId}`);
     return row && !row.released ? { ...row } : undefined;
@@ -188,6 +194,34 @@ export function runLeaseStoreContract(
       await s.release({ orgId: ORG, runId: 'run_l8', replicaId: 'a', token: l8!.token });
       const lapsed = await s.lapsed(after(3000), 10);
       expect(lapsed.map((l) => l.runId)).toEqual(['run_l5', 'run_l6']);
+    });
+
+    it('lets a replica that is stopping abandon a run, so it shows as lapsed at once and the next holder has a larger token', async () => {
+      const s = await make();
+      const a = await s.acquire({
+        orgId: ORG,
+        runId: 'run_la',
+        replicaId: 'a',
+        now: T0,
+        ttlMs: 60_000,
+      });
+      await s.abandon({
+        orgId: ORG,
+        runId: 'run_la',
+        replicaId: 'a',
+        token: a!.token,
+        now: after(10),
+      });
+      expect((await s.lapsed(after(10), 10)).map((l) => l.runId)).toEqual(['run_la']);
+      expect(
+        await s.acquire({
+          orgId: ORG,
+          runId: 'run_la',
+          replicaId: 'b',
+          now: after(20),
+          ttlMs: 1000,
+        }),
+      ).toMatchObject({ replicaId: 'b', token: 2 });
     });
 
     it('frees a released run for anyone, and its token keeps growing', async () => {

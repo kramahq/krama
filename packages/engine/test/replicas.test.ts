@@ -197,13 +197,14 @@ describe('RunOwnership', () => {
     expect(b.holds('run_1')).toBe(true);
   });
 
-  it('gives its leases back on a graceful stop, so another replica takes the runs at once', async () => {
+  it('abandons its leases on a graceful stop, so another replica takes the runs at once', async () => {
     const store = new MemoryRunLeaseStore();
     const now = new Date('2026-12-16T10:00:00.000Z');
     const a = new RunOwnership({ store, replicaId: 'a', clock: () => now, renewEveryMs: 0 });
     const b = new RunOwnership({ store, replicaId: 'b', clock: () => now, renewEveryMs: 0 });
     await a.acquire('org_local', 'run_1');
     await a.stop();
-    expect(await b.acquire('org_local', 'run_1')).toMatchObject({ mine: true });
+    expect((await b.lapsed()).map((l) => l.runId)).toEqual(['run_1']);
+    expect(await b.acquire('org_local', 'run_1')).toMatchObject({ mine: true, token: 2 });
   });
 });

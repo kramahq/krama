@@ -89,6 +89,21 @@ export class PgRunLeases implements RunLeaseStore {
     );
   }
 
+  async abandon(q: {
+    orgId: OrgId;
+    runId: string;
+    replicaId: string;
+    token: number;
+    now: Date;
+  }): Promise<void> {
+    await new OrgDb(this.db, q.orgId, this.access).run((db) =>
+      db.execute(sql`
+        update run_leases set expires_at = ${iso(q.now)}
+        where org_id = ${q.orgId} and run_id = ${q.runId} and replica_id = ${q.replicaId}
+          and token = ${q.token} and not released and expires_at > ${iso(q.now)}`),
+    );
+  }
+
   async get(orgId: OrgId, runId: string): Promise<RunLease | undefined> {
     const res = await new OrgDb(this.db, orgId, this.access).run((db) =>
       db.execute(sql`
