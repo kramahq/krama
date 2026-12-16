@@ -69,6 +69,7 @@ import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import { ServerPlacementPlanner, agentPlacer } from './agents/placement.js';
 import { FileRolloutStore, RunnerUpdateService } from './runner-auth/updates.js';
+import { workspaceChangesSink } from './changes.js';
 import type { HostedConfig } from './agents/hosted-config.js';
 import { DockerProvisioner } from '@kramahq/provisioner-docker';
 import { KubernetesProvisioner } from '@kramahq/provisioner-kubernetes';
@@ -406,6 +407,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         read: async (range) => (await ports.artifacts.read(artifactId as never, range))?.bytes,
       };
     },
+    // What each agent turn changed in its workspace, as a runner uploads it, is recorded in the run's transcript.
+    changes: workspaceChangesSink({
+      portsOf: (orgId) => late.forOrg?.(orgId as OrgId),
+      ...(o.onError ? { onError: (e, where) => o.onError!(e, where) } : {}),
+    }),
     // Each agent's events are recorded in the log of the organisation it works for.
     events: ({ orgId, ...e }) => db.events.forOrg(orgId as OrgId).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.

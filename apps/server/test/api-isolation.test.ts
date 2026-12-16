@@ -378,6 +378,9 @@ const CLASSIFIED: Record<string, Entry> = {
   listTranscript: S(),
   getTranscriptBlob: S(),
   verifyTranscript: S(),
+  // Workspace changes
+  listRunChanges: S(),
+  getRunChangeContent: S(),
 };
 
 /** The route of an operation id. */

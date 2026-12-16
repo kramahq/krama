@@ -19,6 +19,7 @@ import {
   type OrgSecretStore,
   RunnerWorkspaceBrowser,
   forwardToHttp,
+  serveChangeBodies,
   serveRunArtifacts,
   type RemoteAgentEvent,
   type RelayOptions,
@@ -29,6 +30,7 @@ import {
 import type { SpawnInput } from '@kramahq/runner-protocol';
 import { memoryConnector } from '@kramahq/runner-link';
 import { LinkedRunner } from '@kramahq/runner-core';
+import type { WorkspaceChangesSink } from '../changes.js';
 import { HostedRunners } from './hosted.js';
 
 /** The in-process runner's identity. It is the built-in organisation's, and its kind is fixed (PROTOCOL.md 1). */
@@ -87,6 +89,11 @@ export function createAgentRunners(o: {
   inputs?: (runId: string) => Promise<readonly SpawnInput[]>;
   /** An attachment of a run, which a runner fetches for itself by the stream binding (no ticket). */
   runArtifact?: (runId: string, artifactId: string) => Promise<RunArtifact | undefined>;
+  /**
+   * Where what runners upload of each agent turn's workspace changes is kept (the `changes` endpoint and the
+   * `workspace.changes` event). Without it the feature is offered and its uploads are refused.
+   */
+  changes?: WorkspaceChangesSink;
   /** Where `agent.*` events are recorded. */
   events: (e: RemoteAgentEvent) => unknown;
   /** A spawn held for approval on the runner's machine: the run shows it while it waits (M13.3c). */
@@ -153,12 +160,23 @@ export function createAgentRunners(o: {
             ticketed: forwardToHttp(() => o.endpoints().artifacts),
           })
         : forwardToHttp(() => o.endpoints().artifacts),
+      ...(o.changes
+        ? {
+            changes: serveChangeBodies({
+              store: (b) => o.changes!.store(b),
+            }),
+          }
+        : {}),
     },
     ...(o.admit ? { admit: o.admit } : {}),
     ...(o.relay ? { relay: o.relay } : {}),
     ...(o.updates ? { updates: o.updates } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
+  if (o.changes)
+    hub.on('workspace.changes', (e) => {
+      void o.changes!.record(e);
+    });
   const hosted = o.hosted
     ? new HostedRunners({
         provisioner: o.hosted.provisioner({ tokens: joinTokens, connections: hub }),

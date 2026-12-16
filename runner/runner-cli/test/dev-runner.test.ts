@@ -95,7 +95,11 @@ describe('a runner that is turned away', () => {
       log: (l) => lines.push(l),
     });
     void runner.start().catch(() => undefined);
-    for (let i = 0; i < 200 && lines.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    const said = () =>
+      lines.some((l) =>
+        /accept the token|admin role|dev-runner-connect|turned the runner away/.test(l),
+      );
+    for (let i = 0; i < 200 && !said(); i++) await new Promise((r) => setTimeout(r, 5));
     await runner.stop();
     return lines;
   };
@@ -108,6 +112,18 @@ describe('a runner that is turned away', () => {
     const lines = await refuse(status);
     expect(lines.filter((l) => text.test(l))).toHaveLength(1);
     expect(lines.join('\n')).not.toContain('secret-token-value');
+  });
+
+  it('says what it uploads and what it never does, before it connects', async () => {
+    const lines = await refuse(401);
+    const text = lines.join('\n');
+    expect(text).toContain('Krama receives:');
+    expect(text).toContain('Krama never receives:');
+    expect(text).toContain('up to 1 MiB each');
+    expect(text).toContain('Secret values');
+    expect(lines.findIndex((l) => /Krama receives/.test(l))).toBeLessThan(
+      lines.findIndex((l) => /^Connecting/.test(l)),
+    );
   });
 
   it('rejects an id that is not a runner id', () => {

@@ -30,6 +30,7 @@ import {
   type UploadNotice,
   type WorkspaceChangesInput,
   uploadNotice,
+  uploadNoticeText,
 } from '@kramahq/runner-protocol';
 import {
   StateScanner,
@@ -556,6 +557,11 @@ export class LinkedRunner {
   get uploadNotice(): UploadNotice {
     const limit = this.core.changeLimits?.maxFileBytes;
     return uploadNotice(limit === undefined ? {} : { maxFileBytes: limit });
+  }
+
+  /** `uploadNotice` as plain lines, for the connect command to print before it connects. */
+  get uploadNoticeLines(): string[] {
+    return uploadNoticeText(this.uploadNotice);
   }
 
   /** Reaps agents a previous runner left behind, then connects. Resolves with the first session. */

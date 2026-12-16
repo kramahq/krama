@@ -197,6 +197,8 @@ export function createDevRunner(o: DevRunnerOptions): DevRunner {
     runner,
     runnerId,
     async start() {
+      // Before anything is sent, what the runner uploads and what it never does, in the words of the attach page.
+      for (const line of runner.uploadNoticeLines) log(line);
       log(`Connecting to ${url.origin}${url.pathname} as ${runnerId}...`);
       await runner.start();
     },

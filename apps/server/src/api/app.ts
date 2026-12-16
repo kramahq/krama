@@ -35,6 +35,7 @@ import { auditHandlers } from './audit.js';
 import { packHandlers } from './packs.js';
 import { agentPoolHandlers } from './agent-pool.js';
 import { transcriptHandlers } from './transcript.js';
+import { changeHandlers } from './changes.js';
 import { catalogHandlers } from './catalog.js';
 import { ApiProblem, toProblem, validationProblem } from './problems.js';
 import { registerRunnerConnect, type RunnerConnectLimits } from './runner-connect.js';
@@ -212,6 +213,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...workspaceHandlers(),
     ...artifactHandlers(),
     ...transcriptHandlers(),
+    ...changeHandlers(),
     ...auditHandlers(),
     ...catalogHandlers(),
     // After the catalogue's, so the manifest is the installed one's.

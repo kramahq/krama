@@ -445,6 +445,19 @@ describe('attaching through the browser', () => {
     // The plain answers first: what Krama does, what it receives, what stays on the computer.
     expect(page.indexOf('What Krama will do')).toBeLessThan(page.indexOf('<details>'));
     expect(page).toContain('What stays on the computer');
+    // What is uploaded and what never is, from the one text the runner's own connect command prints too.
+    expect(page).toContain('What Krama receives');
+    for (const want of [
+      'The transcript',
+      'Tool calls and their results',
+      'Usage',
+      'Changes to the files the agents work in',
+      'up to 1 MiB each',
+      'Secret values',
+      'Your sign-ins to command-line tools',
+      'outside the agents',
+    ])
+      expect(page).toContain(want);
     expect(page).toContain('Attach this computer');
     // The details are folded away, and carry what an administrator needs.
     const details = page.slice(page.indexOf('<details>'));

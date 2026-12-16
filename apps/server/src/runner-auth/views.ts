@@ -3,6 +3,8 @@
  * tricked into running. People see the short version; administrators open "Details" for the rest.
  */
 
+import { uploadNotice, type UploadNoticeItem } from '@kramahq/runner-protocol';
+
 /** Escapes text for an HTML body or a double-quoted attribute. */
 export const esc = (s: unknown): string =>
   String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -82,17 +84,22 @@ export interface ApprovalView {
  */
 export function approvalPage(v: ApprovalView): string {
   const machine = esc(v.machineName || 'this computer');
+  // One text for this page and the runner's own connect command: it is written in the protocol package.
+  const notice = uploadNotice();
+  const item = (i: UploadNoticeItem) =>
+    `<li><strong>${esc(i.title)}.</strong> ${esc(i.detail)}</li>`;
   return page(
     `Attach ${v.machineName || 'a computer'} to ${v.orgName}`,
     `<h1>Attach <strong>${machine}</strong> to <strong>${esc(v.orgName)}</strong>?</h1>
 <p>You are signed in as <strong>${esc(v.person)}</strong>. Approve only if you started this on your own computer just now.</p>
 <div class="card"><h2>What Krama will do</h2>
 <ul><li>Run agents on that computer when you or your team send work to it.</li>
-<li>Receive what those agents say and do: messages, tool calls, results and the files they change (up to limits you will see on the computer).</li></ul></div>
+<li>${esc(notice.summary)}</li></ul></div>
+<div class="card"><h2>What Krama receives</h2>
+<ul>${notice.uploaded.map(item).join('')}</ul></div>
 <div class="card"><h2>What stays on the computer</h2>
 <ul><li>Its private key, which never leaves it.</li>
-<li>Your CLI logins and subscriptions.</li>
-<li>Everything outside the folders you allow there.</li></ul></div>
+${notice.neverUploaded.map(item).join('')}</ul></div>
 <form method="post" action="${esc(v.action)}">
 <input type="hidden" name="csrf" value="${esc(v.csrf)}">
 <div class="row"><button class="primary" type="submit" name="decision" value="approve">Attach this computer</button>
