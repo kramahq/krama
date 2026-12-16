@@ -29,6 +29,7 @@ import {
   type RunnerStatus,
 } from '@kramahq/engine';
 import { SecretBroker, type OrgSecretStore } from './broker.js';
+import { JoinTokenError, type JoinTokens } from './join-tokens.js';
 import { RunReplayGuard } from './replay.js';
 
 /** A runner the hub knows: who it is (from its credential), what it said it can do, and whether it is connected. */
@@ -40,6 +41,11 @@ export interface RunnerInfo {
   connected: boolean;
   /** The current session, connected or waiting to be resumed. */
   sessionId: string;
+  /**
+   * The one run this runner exists for (a hosted sandbox joined with a token scoped to it). Such a runner is never given
+   * another run's agents. Absent: a runner that serves any run of its organisation.
+   */
+  runId?: string;
 }
 
 /**
@@ -127,6 +133,8 @@ export interface RunnerHubOptions {
     identity: RunnerIdentity,
     connectedOthers: number,
   ) => string | undefined | Promise<string | undefined>;
+  /** Checks the join tokens hosted sandboxes dial in with (`acceptJoin`). Without it, `acceptJoin` refuses everything. */
+  joinTokens?: JoinTokens;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -188,6 +196,8 @@ export class RunnerHub {
   private readonly released = new Set<string>();
   /** The registry of runner states the engine reads. */
   readonly registry: RunnerRegistry;
+  /** The run a runner was admitted for, by runner id. */
+  private readonly scopes = new Map<string, string>();
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
@@ -240,6 +250,7 @@ export class RunnerHub {
         capabilities: session.hello.capabilities,
         connected: true,
         sessionId: session.id,
+        ...(this.scopes.has(session.runnerId) ? { runId: this.scopes.get(session.runnerId)! } : {}),
       });
       this.emit('session', { runnerId: session.runnerId, status });
     });
@@ -314,6 +325,73 @@ export class RunnerHub {
     if (!s) return false;
     s.close('revoked', message);
     return true;
+  }
+
+  /**
+   * Takes a connection from a hosted sandbox that presents a join token. The token names the organisation, run and
+   * runner; the runner is admitted as `hosted`, for that run only. A token that does not check closes the transport and
+   * throws `JoinTokenError`.
+   */
+  acceptJoin(transport: Transport, token: string): RunnerIdentity & { runId: string } {
+    try {
+      if (!this.o.joinTokens) throw new JoinTokenError('malformed');
+      const scope = this.o.joinTokens.redeem(token);
+      const identity: RunnerIdentity = {
+        orgId: scope.orgId,
+        runnerId: scope.runnerId,
+        kind: 'hosted',
+      };
+      this.scopes.set(scope.runnerId, scope.runId);
+      this.accept(transport, identity);
+      return { ...identity, runId: scope.runId };
+    } catch (e) {
+      transport.close('join refused');
+      throw e;
+    }
+  }
+
+  /** Who a join token is for, without using it up (`undefined` when it does not check). */
+  peekJoin(token: string): { orgId: string; runId: string; runnerId: string } | undefined {
+    try {
+      return this.o.joinTokens?.peek(token);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Resolves when the runner is connected. A runner already connected resolves at once. */
+  whenConnected(
+    runnerId: string,
+    options: { timeoutMs: number; signal?: AbortSignal },
+  ): Promise<void> {
+    if (this.runner(runnerId)?.connected) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const done = (fn: () => void) => {
+        clearTimeout(timer);
+        off();
+        options.signal?.removeEventListener('abort', onAbort);
+        fn();
+      };
+      const off = this.on('session', (e) => {
+        if (e.runnerId === runnerId) done(resolve);
+      });
+      const timer = setTimeout(
+        () => done(() => reject(new RunnerUnavailableError(`Runner ${runnerId} did not connect`))),
+        options.timeoutMs,
+      );
+      const onAbort = () => done(() => reject(new RunnerUnavailableError('Waiting was canceled')));
+      if (options.signal?.aborted) onAbort();
+      else options.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  /** Forgets what a released sandbox was admitted for, and its place in the registry of runner states. */
+  forgetRunner(runnerId: string): void {
+    this.scopes.delete(runnerId);
+    // A released sandbox does not come back: its session ends (it may not resume) and the engine has no grace period to
+    // wait out for it.
+    this.revoke(runnerId, 'released');
+    this.registry.forget(runnerId);
   }
 
   /** The runners the hub knows, connected or not. */

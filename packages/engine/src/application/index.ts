@@ -15,6 +15,7 @@ import { portsForOrg } from './tenancy.js';
 export * from './context.js';
 export * from './tenancy.js';
 export { QuotaService, STORAGE_COVERS, quotaError } from './quota-service.js';
+export * from './inprocess-provisioner.js';
 export { RunService, type RunPatch, type CreateRunOptions } from './run-service.js';
 export {
   ScheduleService,

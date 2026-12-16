@@ -24,6 +24,7 @@ import {
   DomainError,
   createGatewayTap,
   createTenantEngine,
+  isTerminalRun,
   jobsAcrossOrgs,
   perOrg,
   type Clock,
@@ -58,6 +59,8 @@ import { localPrincipal, type Principal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
+import type { HostedConfig } from './agents/hosted-config.js';
+import { DockerProvisioner } from '@kramahq/provisioner-docker';
 import type { RemoteAgentRuntime } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
@@ -142,6 +145,8 @@ export interface KramaOptions {
    * first start. Replicas sharing a database must share it.
    */
   identityKey?: Uint8Array;
+  /** Hosted placement (M13.4a): a sandbox container per run for the packs it names. Absent: in-process runner only. */
+  hosted?: HostedConfig;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -339,6 +344,38 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     events: ({ orgId, ...e }) => db.events.forOrg(orgId as OrgId).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
     secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),
+    ...(o.hosted
+      ? {
+          hosted: {
+            provisioner: ({ tokens, connections }) =>
+              new DockerProvisioner({
+                image: o.hosted!.image,
+                controlUrl: o.hosted!.controlUrl,
+                tokens,
+                connections,
+                ...(o.hosted!.host ? { host: o.hosted!.host } : {}),
+                ...(o.hosted!.network ? { network: o.hosted!.network } : {}),
+                ...(o.hosted!.owner ? { owner: o.hosted!.owner } : {}),
+                ...(o.hosted!.runtime ? { runtime: o.hosted!.runtime } : {}),
+                ...(o.hosted!.pull ? { pull: o.hosted!.pull } : {}),
+                ...(o.hosted!.workspace ? { workspace: o.hosted!.workspace } : {}),
+                log: (line) => o.onError?.(new Error(line), 'sandbox'),
+              }),
+            // A run is hosted when its pack is one of the hosted packs; read from the run's own record.
+            isHosted: async (runId) => {
+              const hostedPacks = o.hosted!.hostedPacks;
+              if (hostedPacks === '*') return true;
+              const rec = await engine.ports.store.runs.get(runId as Run['id']);
+              return !!rec && hostedPacks.includes(rec.value.run.pack.id);
+            },
+            isRunOver: async (runId) => {
+              const rec = await engine.ports.store.runs.get(runId as Run['id']);
+              return !rec || isTerminalRun(rec.value.run.status);
+            },
+            request: { resources: o.hosted.resources },
+          },
+        }
+      : {}),
     maskSecret: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     // A runner over its organisation's limit is refused before it says anything (the server's own runner is not counted).
     admit: async (identity, connectedOthers) => {

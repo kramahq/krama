@@ -60,7 +60,15 @@ export interface RunnerConnectOptions {
    * `X-Krama-Runner-Id` and counts as a `client` runner.
    */
   authorize?: (req: FastifyRequest) => Promise<{ orgId: OrgId }>;
+  /**
+   * Accept the one-time join token of a hosted sandbox (`Authorization: Bearer krj1.…`, minted by the provisioner) as a
+   * third credential beside `verify` and `authorize`. The hub checks it and admits the runner as `hosted` for its one run;
+   * the organisation and runner id come from the token.
+   */
+  joinTokens?: boolean;
 }
+
+const JOIN_PREFIX = 'krj1.';
 
 /**
  * `GET /api/v1/runners/connect`, upgraded to a WebSocket, hands the socket to the runner hub as a link transport (ADR-0035).
@@ -83,7 +91,7 @@ export async function registerRunnerConnect(
   let total = 0;
   const identities = new WeakMap<
     object,
-    { orgId: OrgId; runnerId: string; kind: 'client' | 'hosted' }
+    { orgId: OrgId; runnerId: string; kind: 'client' | 'hosted'; joinToken?: string }
   >();
 
   await app.register(websocket, {
@@ -104,14 +112,31 @@ export async function registerRunnerConnect(
         if (origin !== undefined && !limits.allowedOrigins.includes(origin))
           throw new ApiProblem('forbidden', 'Runners do not connect from a browser origin');
         const authorization = req.headers.authorization;
+        const bearer = /^Bearer (.+)$/i.exec(authorization ?? '')?.[1];
+        const isJoin = o.joinTokens === true && bearer?.startsWith(JOIN_PREFIX) === true;
+        const challenges = [
+          ...(o.verify ? ['DPoP algs="EdDSA ES256"'] : []),
+          ...(o.authorize || o.joinTokens ? ['Bearer'] : []),
+        ];
+        const challenge = challenges.join(', ') || 'Bearer';
         if (authorization === undefined)
           throw new ApiProblem('unauthenticated', 'A credential is required to connect a runner', {
-            headers: { 'www-authenticate': o.verify ? 'DPoP algs="EdDSA ES256"' : 'Bearer' },
+            headers: { 'www-authenticate': challenge },
           });
         let orgId: OrgId;
         let runnerId: string;
         let kind: 'client' | 'hosted' = 'client';
-        if (o.verify && /^dpop /i.test(authorization)) {
+        if (isJoin) {
+          // Checked here, answered as an ordinary refusal; used up only when the connection is handed to the hub.
+          const scope = o.hub.peekJoin(bearer!);
+          if (!scope)
+            throw new ApiProblem('unauthenticated', 'The join token is not valid', {
+              headers: { 'www-authenticate': challenge },
+            });
+          orgId = scope.orgId as OrgId;
+          runnerId = scope.runnerId;
+          kind = 'hosted';
+        } else if (o.verify && /^dpop /i.test(authorization)) {
           try {
             const who = await o.verify(req);
             orgId = who.orgId as OrgId;
@@ -134,8 +159,8 @@ export async function registerRunnerConnect(
             );
           runnerId = named;
         } else {
-          throw new ApiProblem('unauthenticated', 'A DPoP-bound runner credential is required', {
-            headers: { 'www-authenticate': 'DPoP algs="EdDSA ES256"' },
+          throw new ApiProblem('unauthenticated', 'This credential is not accepted here', {
+            headers: { 'www-authenticate': challenge },
           });
         }
         // The hub keys runners by id alone: an id in use by another organisation's runner is not available.
@@ -147,7 +172,12 @@ export async function registerRunnerConnect(
           throw new ApiProblem('rate_limited', 'Too many runner connections', {
             headers: { 'retry-after': '5' },
           });
-        identities.set(req.raw, { orgId, runnerId, kind });
+        identities.set(req.raw, {
+          orgId,
+          runnerId,
+          kind,
+          ...(isJoin ? { joinToken: bearer! } : {}),
+        });
       },
     },
     (socket, req) => {
@@ -168,6 +198,14 @@ export async function registerRunnerConnect(
         if (n <= 0) open.delete(key);
         else open.set(key, n);
       });
+      if (who.joinToken) {
+        try {
+          o.hub.acceptJoin(transport, who.joinToken);
+        } catch {
+          // The hub closed the transport; the token is not echoed anywhere.
+        }
+        return;
+      }
       o.hub.accept(transport, { orgId: who.orgId, runnerId: who.runnerId, kind: who.kind });
     },
   );

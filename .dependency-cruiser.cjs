@@ -13,6 +13,8 @@ const adapters = [
   'gateway',
   // The runner hub imports contract and engine, plus protocol/* (allowed to every package): no other package.
   'runner-hub',
+  // Creates sandbox containers for the engine's RunnerProvisioner port: engine only, plain HTTP to the Docker socket.
+  'provisioner-docker',
 ];
 const deepAdapters = ['orchestrator-mcp', 'memory', 'testing'];
 // Everything internal a package may not import, by zone (ADR-0037). protocol/ is allowed to every package.

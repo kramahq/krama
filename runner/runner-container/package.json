@@ -1,0 +1,40 @@
+{
+  "name": "@kramahq/runner-container",
+  "version": "0.0.0",
+  "description": "The runner as a container's main program: a hosted runner that dials the control plane with a join token and stops on SIGTERM (ADR-0035).",
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "krama-runner-container": "./dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@kramahq/agent-runtime": "workspace:*",
+    "@kramahq/runner-core": "workspace:*",
+    "@kramahq/runner-link": "workspace:*",
+    "@kramahq/runner-protocol": "workspace:*",
+    "@kramahq/runner-ws": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1",
+    "ws": "^8.18.3"
+  }
+}
