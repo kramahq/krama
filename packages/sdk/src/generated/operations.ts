@@ -1946,6 +1946,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  listRunChanges: {
+    method: 'GET',
+    path: '/runs/{id}/changes',
+    tag: 'Workspaces',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getRunChangeContent: {
+    method: 'GET',
+    path: '/runs/{id}/changes/content/{sha256}',
+    tag: 'Workspaces',
+    perm: 'viewer',
+    kind: 'raw',
+    status: 200,
+    params: ['id', 'sha256'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
 } as const;
 
 /** The request and response shapes of every operation. */
@@ -9474,5 +9498,58 @@ export interface OperationTypes {
         detail?: string;
       };
     };
+  };
+  /** GET /runs/{id}/changes: What each agent turn changed in its workspace, oldest first */
+  listRunChanges: {
+    params: { id: string };
+    query: { step?: string; agent?: string; after?: string; limit?: number };
+    body: undefined;
+    response: {
+      items: {
+        id: string;
+        seq: number;
+        at: string;
+        runId: string;
+        stepId?: string;
+        phaseId?: string;
+        agent: { id: string; role?: string };
+        runnerId?: string;
+        workspaceId: string;
+        turn: {
+          turnId: string;
+          startedAt: string;
+          endedAt: string;
+          messageId?: string;
+          taskId?: string;
+          state?: string;
+          endedBy: 'task_state' | 'response_end' | 'next_turn' | 'agent_stopped';
+        };
+        method: 'git' | 'snapshot';
+        git?: { before?: string; after?: string };
+        files: {
+          path: string;
+          change: 'added' | 'modified' | 'deleted' | 'renamed';
+          from?: string;
+          size?: number;
+          sha256?: string;
+          previousSize?: number;
+          previousSha256?: string;
+          binary: boolean;
+          body?: { sha256: string; size: number };
+          omitted?: 'too_large' | 'binary' | 'turn_limit' | 'spool_full' | 'policy' | 'unreadable';
+        }[];
+        omittedFiles: number;
+        patch?: { sha256: string; size: number; truncated: boolean };
+        limits: { maxFileBytes: number };
+      }[];
+      nextCursor?: string;
+    };
+  };
+  /** GET /runs/{id}/changes/content/{sha256}: The content of a changed file, or the diff of a turn, by its hash */
+  getRunChangeContent: {
+    params: { id: string; sha256: string };
+    query: undefined;
+    body: undefined;
+    response: Response;
   };
 }
