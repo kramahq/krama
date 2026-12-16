@@ -465,7 +465,7 @@ describe('SecretBox', () => {
     expect(b.open(s, 'ctx')).toBe('value');
     expect(() => b.open(s, 'other')).toThrow();
     expect(() => new SecretBox(SecretBox.generateKey()).open(s, 'ctx')).toThrow(/another key/);
-    const tampered = s.slice(0, -2) + (s.endsWith('A') ? 'B' : 'A') + s.slice(-1);
+    const tampered = s.slice(0, -2) + (s.at(-2) === 'A' ? 'B' : 'A') + s.slice(-1);
     expect(() => b.open(tampered, 'ctx')).toThrow();
   });
 
