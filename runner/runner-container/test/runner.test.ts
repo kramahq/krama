@@ -149,3 +149,55 @@ describe('a hosted runner', () => {
     server.close();
   });
 });
+
+describe('join file (a warm sandbox)', () => {
+  it('waits for the file, reads the identity from it, deletes it, and leaves other environments alone', async () => {
+    const { mkdtempSync, writeFileSync, existsSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { applyJoinFile } = await import('../src/index.js');
+    const dir = mkdtempSync(join(tmpdir(), 'krama-join-'));
+    const file = join(dir, 'join.json');
+    try {
+      expect(await applyJoinFile({ A: '1' })).toEqual({ A: '1' });
+      let looks = 0;
+      const out = await applyJoinFile(
+        { KRAMA_JOIN_FILE: file, KRAMA_JOIN_FILE_WAIT_SEC: '5', KRAMA_CONTROL_URL: 'wss://x' },
+        {
+          pollMs: 1,
+          sleep: async () => {
+            if (++looks === 2)
+              writeFileSync(
+                file,
+                JSON.stringify({
+                  runnerId: 'rnr_h_1',
+                  token: SECRET,
+                  orgId: 'org_a',
+                  runId: 'run_1',
+                }),
+              );
+          },
+        },
+      );
+      expect(looks).toBe(2);
+      expect(out).toMatchObject({
+        KRAMA_RUNNER_ID: 'rnr_h_1',
+        KRAMA_JOIN_TOKEN: SECRET,
+        KRAMA_ORG_ID: 'org_a',
+        KRAMA_RUN_ID: 'run_1',
+        KRAMA_CONTROL_URL: 'wss://x',
+      });
+      expect(out['KRAMA_JOIN_FILE']).toBeUndefined();
+      expect(existsSync(file)).toBe(false);
+      // Nobody claims it: it gives up with a message that holds no token.
+      await expect(
+        applyJoinFile(
+          { KRAMA_JOIN_FILE: join(dir, 'never.json'), KRAMA_JOIN_FILE_WAIT_SEC: '0' },
+          { pollMs: 1 },
+        ),
+      ).rejects.toThrow(/nobody claimed/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

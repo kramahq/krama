@@ -15,6 +15,8 @@ const adapters = [
   'runner-hub',
   // Creates sandbox containers for the engine's RunnerProvisioner port: engine only, plain HTTP to the Docker socket.
   'provisioner-docker',
+  // Creates sandboxes on Kubernetes for the same port: engine only, plus the Kubernetes client library.
+  'provisioner-kubernetes',
 ];
 const deepAdapters = ['orchestrator-mcp', 'memory', 'testing'];
 // Everything internal a package may not import, by zone (ADR-0037). protocol/ is allowed to every package.

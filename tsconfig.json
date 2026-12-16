@@ -17,6 +17,7 @@
     { "path": "packages/gateway" },
     { "path": "packages/runner-hub" },
     { "path": "packages/provisioner-docker" },
+    { "path": "packages/provisioner-kubernetes" },
     { "path": "packages/orchestrator-mcp" },
     { "path": "packages/pack" },
     { "path": "packages/skills" },

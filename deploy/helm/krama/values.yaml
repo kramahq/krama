@@ -1,0 +1,107 @@
+# One control-plane replica: runner sockets are held by the process that accepted them until M13.6b.
+image:
+  repository: ghcr.io/kramahq/server
+  # Defaults to the chart's appVersion. Pin a version or a digest.
+  tag: ''
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+fullnameOverride: ''
+
+# The address people and sandboxes use to reach the server from outside (https, no trailing slash). Used for links the
+# server hands out. Leave empty on a test cluster that is reached through a port-forward or the node address.
+publicUrl: ''
+
+service:
+  type: ClusterIP
+  port: 4747
+  # For type NodePort: the node port (30000-32767). Lets a server outside the cluster reach this one, and the other way round.
+  nodePort: null
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: ''
+  existingClaim: ''
+
+# Where the server keeps its data. Absent: an embedded database in /data.
+databaseUrl:
+  existingSecret: ''
+  key: url
+
+# The key that encrypts identity secrets in the database (32 bytes as base64). Absent: a key file in /data.
+identityKey:
+  existingSecret: ''
+  key: key
+
+# Extra environment: plain values, and a Secret whose keys become variables (for API keys: KRAMA_SECRET_<NAME>).
+env: {}
+envFromSecrets: []
+
+serviceAccount:
+  create: true
+  name: ''
+
+# Sandboxes for hosted runs (--provisioner kubernetes).
+provisioner:
+  enabled: true
+  # `pod`: one Pod per run, nothing else to install. `agent-sandbox`: a Sandbox, or a claim on a warm pool (needs the
+  # agent-sandbox controller and CRDs: see deploy/kubernetes/RUNBOOK.md).
+  mode: pod
+  # The runner image. Pin a version or a digest. Required.
+  runnerImage: ''
+  runnerImagePullPolicy: IfNotPresent
+  runnerImagePullSecrets: []
+  # `gvisor` or `kata`; `none` is for a throwaway test only (no kernel isolation).
+  runtimeClassName: gvisor
+  # Where sandboxes dial the control plane. Default: this release's Service.
+  controlUrl: ''
+  # `*` or a comma list of pack ids whose runs are hosted.
+  hostedPacks: '*'
+  namespacePrefix: krama
+  defaultConcurrentRuns: 10
+  warmPoolSize: 0
+  nodeSelector: {}
+  # What each sandbox may reach, beyond DNS and this server. Everything else is denied; the cloud metadata address
+  # (169.254.169.254) is never allowed.
+  egress:
+    # 443 lets sandboxes reach the model APIs and git hosts on the public internet, but never the private ranges, the node,
+    # the pods or the cluster. Narrow it to named addresses or hosts for a stricter policy and leave this empty.
+    internetPorts: '443'
+    # Comma lists: `203.0.113.0/24@443+22` and `api.anthropic.com@443`. A host is resolved to addresses when a namespace is
+    # set up (and every ten minutes), because a NetworkPolicy knows only addresses.
+    cidrs: ''
+    hosts: ''
+    # When cluster DNS is not CoreDNS in kube-system (a node-local cache, for example).
+    dnsCidrs: ''
+  sandbox:
+    cpus: ''
+    memoryMb: ''
+    pids: ''
+    lifetimeSec: ''
+
+rbac:
+  create: true
+  # `perNamespace` (default): the server can create namespaces and a RoleBinding in each namespace it made, and holds its
+  # pod and secret rights only there. `cluster`: one ClusterRoleBinding with those rights everywhere (simpler, and it lets
+  # the server read every Secret in the cluster: for a throwaway cluster only).
+  scope: perNamespace
+
+# Keeps `perNamespace` honest: the server may create only namespaces named <prefix>-* that carry the Krama labels, and
+# only the one RoleBinding in them (kubernetes 1.30+, ValidatingAdmissionPolicy).
+admissionPolicy:
+  enabled: true
+
+# Creates the RuntimeClass. Leave it off when the cluster already has one (mars does: `gvisor`, handler `runsc`).
+runtimeClass:
+  create: false
+  name: gvisor
+  handler: runsc
+
+resources:
+  requests: { cpu: 250m, memory: 512Mi }
+  limits: { memory: 2Gi }
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

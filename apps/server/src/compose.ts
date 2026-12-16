@@ -67,6 +67,7 @@ import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import type { HostedConfig } from './agents/hosted-config.js';
 import { DockerProvisioner } from '@kramahq/provisioner-docker';
+import { KubernetesProvisioner } from '@kramahq/provisioner-kubernetes';
 import { runConsentOf, type OrgSecretStore, type RemoteAgentRuntime } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
@@ -378,20 +379,64 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.hosted
       ? {
           hosted: {
-            provisioner: ({ tokens, connections }) =>
-              new DockerProvisioner({
-                image: o.hosted!.image,
-                controlUrl: o.hosted!.controlUrl,
+            provisioner: ({ tokens, connections }) => {
+              const hosted = o.hosted!;
+              const log = (line: string) => o.onError?.(new Error(line), 'sandbox');
+              if (hosted.kind === 'kubernetes' && hosted.kubernetes) {
+                const k = hosted.kubernetes;
+                const provisioner = new KubernetesProvisioner({
+                  image: hosted.image,
+                  controlUrl: hosted.controlUrl,
+                  tokens,
+                  connections,
+                  mode: k.mode,
+                  runtimeClassName: k.runtimeClassName,
+                  ...(k.kubeconfig ? { kubeconfig: k.kubeconfig } : {}),
+                  ...(k.context ? { context: k.context } : {}),
+                  ...(k.inCluster ? { inCluster: true } : {}),
+                  ...(k.owner ? { owner: k.owner } : {}),
+                  ...(k.namespacePrefix ? { namespacePrefix: k.namespacePrefix } : {}),
+                  ...(k.imagePullPolicy ? { imagePullPolicy: k.imagePullPolicy } : {}),
+                  ...(k.imagePullSecrets ? { imagePullSecrets: k.imagePullSecrets } : {}),
+                  ...(k.nodeSelector ? { nodeSelector: k.nodeSelector } : {}),
+                  ...(k.defaultConcurrentRuns
+                    ? { defaultConcurrentRuns: k.defaultConcurrentRuns }
+                    : {}),
+                  ...(k.warmPoolSize !== undefined ? { warmPoolSize: k.warmPoolSize } : {}),
+                  ...(k.sandboxApi ? { sandboxApi: k.sandboxApi } : {}),
+                  ...(k.extensionsApi ? { extensionsApi: k.extensionsApi } : {}),
+                  ...(k.bindClusterRole ? { bindClusterRole: k.bindClusterRole } : {}),
+                  egress: {
+                    cidrs: k.egress.cidrs,
+                    hosts: k.egress.hosts,
+                    internetPorts: k.egress.internetPorts,
+                    ...(k.egress.controlPlane ? { controlPlane: k.egress.controlPlane } : {}),
+                    ...(k.egress.dnsCidrs ? { dns: { cidrs: k.egress.dnsCidrs } } : {}),
+                  },
+                  // The organisation's own quota sets how many sandboxes its namespace may hold at once.
+                  org: async (orgId) => ({
+                    concurrentRuns: (await engines.forOrg(orgId as OrgId).quotas.limits()).limits
+                      .concurrentRuns,
+                  }),
+                  log,
+                });
+                provisioner.startReaper(60_000, (e) => o.onError?.(e, 'sandbox-reaper'));
+                return provisioner;
+              }
+              return new DockerProvisioner({
+                image: hosted.image,
+                controlUrl: hosted.controlUrl,
                 tokens,
                 connections,
-                ...(o.hosted!.host ? { host: o.hosted!.host } : {}),
-                ...(o.hosted!.network ? { network: o.hosted!.network } : {}),
-                ...(o.hosted!.owner ? { owner: o.hosted!.owner } : {}),
-                ...(o.hosted!.runtime ? { runtime: o.hosted!.runtime } : {}),
-                ...(o.hosted!.pull ? { pull: o.hosted!.pull } : {}),
-                ...(o.hosted!.workspace ? { workspace: o.hosted!.workspace } : {}),
-                log: (line) => o.onError?.(new Error(line), 'sandbox'),
-              }),
+                ...(hosted.host ? { host: hosted.host } : {}),
+                ...(hosted.network ? { network: hosted.network } : {}),
+                ...(hosted.owner ? { owner: hosted.owner } : {}),
+                ...(hosted.runtime ? { runtime: hosted.runtime } : {}),
+                ...(hosted.pull ? { pull: hosted.pull } : {}),
+                ...(hosted.workspace ? { workspace: hosted.workspace } : {}),
+                log,
+              });
+            },
             // A run is hosted when its pack is one of the hosted packs; read from the run's own record.
             isHosted: async (runId) => {
               const hostedPacks = o.hosted!.hostedPacks;

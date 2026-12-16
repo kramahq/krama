@@ -6,3 +6,4 @@ src/migrations.generated.ts
 **/migrations.generated.ts
 protocol/runner-protocol/schema
 package-lock.json
+deploy/helm/*/templates
