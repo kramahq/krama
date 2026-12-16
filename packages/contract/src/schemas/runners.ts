@@ -31,6 +31,73 @@ export const runnerKeepAwakeView = z.object({
 });
 export type RunnerKeepAwakeView = z.infer<typeof runnerKeepAwakeView>;
 
+// ---- Updates (M13.3i, spec 5a.6) ----------------------------------------------------
+
+/** A runner version as releases name it: `1.4.0` or `1.5.0-beta.2`. */
+export const runnerVersion = z
+  .string()
+  .max(64)
+  .regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$/);
+export const releaseChannelName = z.enum(['stable', 'beta']);
+/** How an organisation's runners update: by themselves, when an administrator approves, or not at all. */
+export const updatePolicyMode = z.enum(['auto', 'approve', 'pinned']);
+
+/**
+ * Where a runner stands against the version policy. `current`: nothing to do. `available`: it will update by itself.
+ * `awaiting_approval`: an administrator must approve `target`. `held`: staged rollout has not reached it yet.
+ * `stopped`: the rollout was stopped. `pinned`: the organisation keeps it on its version. `below_minimum`: too old to
+ * work, admitted only to update. `updating`: it is fetching or restarting.
+ */
+export const runnerUpdateState = z.object({
+  state: z.enum([
+    'current',
+    'available',
+    'awaiting_approval',
+    'held',
+    'stopped',
+    'pinned',
+    'below_minimum',
+    'updating',
+    'unknown',
+  ]),
+  /** The version it is running. */
+  current: runnerVersion.optional(),
+  /** The version it is being steered to, when there is one. */
+  target: runnerVersion.optional(),
+  channel: releaseChannelName,
+  /** The last thing it reported about an update: for administrators. */
+  last: z
+    .object({
+      state: z.enum(['downloading', 'draining', 'updated', 'rolled_back', 'failed']),
+      version: runnerVersion.optional(),
+      other: runnerVersion.optional(),
+      detail: z.string().optional(),
+      at: iso,
+    })
+    .optional(),
+});
+export type RunnerUpdateState = z.infer<typeof runnerUpdateState>;
+
+/** One backend a runner reported, with the provider command line tool it found (which stays the user's). */
+export const runnerBackendView = z.object({
+  id: z.string(),
+  installed: z.boolean(),
+  /** The version of the wrapper the runner installed or found. */
+  version: z.string().optional(),
+  signedIn: z.union([z.boolean(), z.literal('unknown')]),
+  detail: z.string().optional(),
+  cli: z
+    .object({
+      name: z.string(),
+      version: z.string().optional(),
+      minimum: z.string().optional(),
+      /** The tool is older than the oldest version the backend or a pack works with. */
+      tooOld: z.boolean(),
+    })
+    .optional(),
+});
+export type RunnerBackendView = z.infer<typeof runnerBackendView>;
+
 export const runnerSummary = z.object({
   id: runnerRecordId,
   orgId,
@@ -53,6 +120,11 @@ export const runnerSummary = z.object({
   acceptsUnattended: z.boolean().optional(),
   /** What the runner last said about keeping the machine awake for runs. Absent: it does not say. */
   keepAwake: runnerKeepAwakeView.optional(),
+
+  /** Version policy and update state; absent while the runner has not connected. */
+  update: runnerUpdateState.optional(),
+  /** What it reported it can run, with versions; absent while it has not connected. */
+  backends: z.array(runnerBackendView).optional(),
   /** For administrators: the SHA-256 thumbprint (RFC 7638) of its public key, and the algorithm. */
   keyThumbprint: z.string().optional(),
   keyAlg: z.enum(['EdDSA', 'ES256']).optional(),
@@ -77,6 +149,14 @@ export const runnerSettings = z.object({
   enrolmentEnabled: z.boolean(),
   /** The lowest role that may approve attaching a machine. Default `operator`. */
   attachRole: orgRole,
+  /** How the organisation's runners update. Default `auto`. */
+  updatePolicy: updatePolicyMode,
+  /** With `pinned`: the version they stay on. */
+  pinnedVersion: runnerVersion.optional(),
+  /** With `approve`: the newest version an administrator approved. Runners move to it, never past it. */
+  approvedVersion: runnerVersion.optional(),
+  /** The release channel of the organisation's runners. Default `stable`. */
+  channel: releaseChannelName,
   updatedAt: iso.optional(),
   updatedBy: z.string().optional(),
 });
@@ -86,8 +166,50 @@ export const updateRunnerSettings = z
   .object({
     enrolmentEnabled: z.boolean().optional(),
     attachRole: orgRole.optional(),
+    updatePolicy: updatePolicyMode.optional(),
+    /** `null` removes the pin. */
+    pinnedVersion: runnerVersion.nullable().optional(),
+    approvedVersion: runnerVersion.nullable().optional(),
+    channel: releaseChannelName.optional(),
   })
-  .refine((v) => v.enrolmentEnabled !== undefined || v.attachRole !== undefined, {
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
+    message: 'Change at least one setting',
+  });
+
+/**
+ * The deployment's rollout of runner versions (staged rollout): a platform administrator sets what every organisation's
+ * runners are steered to. `minimum`: below it a runner may connect only to update. `recommended`: per channel, the version
+ * runners move to (subject to each organisation's policy). `percentage`: how many runners may take it now; a runner's place
+ * is fixed by its id, so raising the number only adds runners. `stopped`: nobody is moved to a recommended version until
+ * it is lifted (the minimum still applies).
+ */
+export const runnerRollout = z.object({
+  minimum: runnerVersion.optional(),
+  recommended: z.object({ stable: runnerVersion.optional(), beta: runnerVersion.optional() }),
+  percentage: z.number().int().min(0).max(100),
+  stopped: z.boolean(),
+  updatedAt: iso.optional(),
+  updatedBy: z.string().optional(),
+  /** Whether the caller may change it: platform administrators only. */
+  canEdit: z.boolean(),
+  /** For the viewer's organisation: how many of its runners are on each version, so a rollout can be watched. */
+  versions: z.array(z.object({ version: z.string(), count: z.number().int().nonnegative() })),
+});
+export type RunnerRolloutView = z.infer<typeof runnerRollout>;
+
+export const updateRunnerRollout = z
+  .object({
+    minimum: runnerVersion.nullable().optional(),
+    recommended: z
+      .object({
+        stable: runnerVersion.nullable().optional(),
+        beta: runnerVersion.nullable().optional(),
+      })
+      .optional(),
+    percentage: z.number().int().min(0).max(100).optional(),
+    stopped: z.boolean().optional(),
+  })
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
     message: 'Change at least one setting',
   });
 

@@ -37,8 +37,10 @@ import {
   enrolmentTokenCreated,
   enrolmentTokenSummary,
   listRunnersQuery,
+  runnerRollout,
   runnerSettings,
   runnerSummary,
+  updateRunnerRollout,
   updateRunnerSettings,
 } from './schemas/runners.js';
 import {
@@ -338,6 +340,24 @@ const asyncOp: Opts = { status: 202, response: operation };
     body: updateRunnerSettings,
     response: runnerSettings,
   });
+  d('GET', '/runner-rollout', 'getRunnerRollout', 'The rollout of runner versions', 'admin', {
+    response: runnerRollout,
+    description:
+      "The minimum and recommended runner versions, the staged-rollout percentage and whether it is stopped, with how many of the organisation's runners are on each version. Read-only for an organisation administrator; `canEdit` says whether the caller may change it.",
+  });
+  d(
+    'PUT',
+    '/runner-rollout',
+    'updateRunnerRollout',
+    'Change the rollout of runner versions',
+    'any',
+    {
+      body: updateRunnerRollout,
+      response: runnerRollout,
+      description:
+        'Platform administrators only. Moves runners on the next connection or at once when they are connected: raising the percentage adds runners, never takes any away; `stopped` holds everybody where they are (the minimum still applies). A version is announced only; each runner downloads it from the fixed release address and checks its signature.',
+    },
+  );
   d(
     'GET',
     '/runner-enrolments',
