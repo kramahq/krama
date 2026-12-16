@@ -373,6 +373,22 @@ export class LinkedRunner {
     this.core = new RunnerCore({
       ...o,
       ...(o.local ? { policy: () => this.currentLocalPolicy() } : {}),
+      // What this machine allows to be uploaded comes from its own policy file (`uploads.maxFileBytes`), read each time.
+      ...(o.local
+        ? {
+            changes: {
+              ...(o.changes ?? {}),
+              policy: {
+                ...(o.changes?.policy ?? {}),
+                maxFileBytes: () => {
+                  const own = o.changes?.policy?.maxFileBytes;
+                  const set = typeof own === 'function' ? own() : own;
+                  return Math.min(o.local!.policy.policy.uploads.maxFileBytes, set ?? Infinity);
+                },
+              },
+            },
+          }
+        : {}),
       runtime: { ...o.runtime, secrets },
       publish: maskingPublish(this.mask, o.publish ?? publishAsIs),
       upstream: this.upstream,

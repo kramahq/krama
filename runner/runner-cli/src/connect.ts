@@ -13,6 +13,7 @@ import { files } from './paths.js';
 import { proxiedFetch } from './net.js';
 import { createPrinter, type Printer } from './output.js';
 import { LocalTrust, PolicyFileError } from '@kramahq/runner-core';
+import { uploadNotice, uploadNoticeText } from '@kramahq/runner-protocol';
 import { askPolicy } from './questions.js';
 import { toAnswers, toPolicy } from './policy-answers.js';
 import { looksStale, CLOCK_HINT } from './problems.js';
@@ -148,6 +149,13 @@ export async function connectCommand(argv: readonly string[], host: Host): Promi
     ...(fetchOverride ? { fetch: fetchOverride } : {}),
   };
 
+  // Before anything is attached, what this computer will upload and what it never will, in the words of the approval page.
+  p.say();
+  for (const line of uploadNoticeText(
+    uploadNotice({ maxFileBytes: trust.readPolicy().policy.uploads.maxFileBytes }),
+  ))
+    p.say(line);
+  p.say();
   p.detail(`Server: ${issuer}`);
   p.detail(`Machine name: ${machineName}`);
   let identity: RunnerIdentity;

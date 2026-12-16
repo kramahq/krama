@@ -25,7 +25,7 @@ import { join } from 'node:path';
  */
 export interface ChangeUploadPolicy {
   /** The largest file whose content is uploaded. It can only lower the limit the runner was started with. */
-  maxFileBytes?: number;
+  maxFileBytes?: number | (() => number);
   /** `false`: the content of this file is not uploaded (its name, size and hash still are). Called with a `/` path. */
   allowContent?: (path: string) => boolean;
 }
@@ -72,7 +72,9 @@ export interface ChangeLimits {
 export function resolveChangeLimits(o: ChangeCaptureOptions = {}): ChangeLimits {
   const file = Math.min(
     o.maxFileBytes ?? DEFAULT_MAX_CHANGE_FILE_BYTES,
-    o.policy?.maxFileBytes ?? Number.POSITIVE_INFINITY,
+    (typeof o.policy?.maxFileBytes === 'function'
+      ? o.policy.maxFileBytes()
+      : o.policy?.maxFileBytes) ?? Number.POSITIVE_INFINITY,
     MAX_CHANGE_BODY_BYTES,
   );
   return {
@@ -133,12 +135,14 @@ const decode = (b: Uint8Array): string => new TextDecoder().decode(b);
  * runs: git is only asked which files exist and for a file's last committed content.
  */
 export class ChangeCapture {
-  readonly limits: ChangeLimits;
+  /** The limits in force now: a policy that is a function (the machine's live policy file) is read each time. */
+  get limits(): ChangeLimits {
+    return resolveChangeLimits(this.o);
+  }
   private readonly cache: ContentCache;
   private readonly last = new Map<string, Snapshot>();
 
   constructor(private readonly o: ChangeCaptureOptions = {}) {
-    this.limits = resolveChangeLimits(o);
     this.cache = new ContentCache(this.limits.cacheBytes);
   }
 

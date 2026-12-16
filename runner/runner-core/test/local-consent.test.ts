@@ -273,3 +273,14 @@ describe('a runner on a person’s machine asks that person first', () => {
     expect(ok.agent.status).toBeDefined();
   });
 });
+
+describe('what the machine lets a runner upload of workspace changes', () => {
+  it('is the limit of its own policy file, read when it changes, and the notice says so', async () => {
+    const { trust, runner } = await rig({ policy: { uploads: { maxFileBytes: 500 } } });
+    expect(runner.core.changeLimits?.maxFileBytes).toBe(500);
+    expect(runner.uploadNotice.maxFileBytes).toBe(500);
+    expect(runner.uploadNoticeLines.join('\\n')).toContain('500 bytes');
+    trust.writePolicy({ uploads: { maxFileBytes: 200 } });
+    expect(runner.core.changeLimits?.maxFileBytes).toBe(200);
+  });
+});

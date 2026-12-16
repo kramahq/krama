@@ -68,6 +68,17 @@ describe('krama runner connect', () => {
     expect(text).not.toContain('org_acme');
   });
 
+  it('says what it uploads and what it never does before it attaches, with the limit of this machine', async () => {
+    const server = fakeAuthServer();
+    const t = testHost({ interactive: false, fetch: server.fetch, openUrl: approveInBrowser([]) });
+    await runnerMain(['runner', 'connect', '--server', 'krama.example'], t.host);
+    const text = t.text();
+    expect(text).toContain('Krama receives:');
+    expect(text).toContain('Krama never receives:');
+    expect(text).toContain('up to 1 MiB each');
+    expect(text.indexOf('Krama receives:')).toBeLessThan(text.indexOf('Attached as'));
+  });
+
   it('says more with --verbose', async () => {
     const t = testHost({ fetch: fakeAuthServer().fetch, openUrl: approveInBrowser([]) });
     expect(await runnerMain(['connect', '--server', ISSUER, '--yes', '--verbose'], t.host)).toBe(0);
