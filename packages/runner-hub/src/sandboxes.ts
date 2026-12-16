@@ -108,7 +108,13 @@ class OrgRunSandboxes implements RunSandboxes {
   }
 
   async quiesce(runId: string): Promise<string[]> {
-    const agents = this.o.runtime.agentsOfRun(runId).filter((a) => a.orgId === this.orgId);
+    const at = await this.where(runId);
+    if (!at) return [];
+    // Only the agents in the sandbox: an agent of the run on another runner (a person's own machine) holds nothing
+    // that is released, and is left running.
+    const agents = this.o.runtime
+      .agentsOfRun(runId)
+      .filter((a) => a.orgId === this.orgId && a.runnerId === at.runnerId);
     for (const a of agents) await this.o.runtime.stop(a.id);
     return agents.map((a) => a.id);
   }
