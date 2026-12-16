@@ -31,11 +31,38 @@
         "docs": {
           "type": "string"
         },
+        "version": {
+          "type": "string"
+        },
+        "integrity": {
+          "type": "string"
+        },
         "minVersion": {
           "type": "string"
         }
       },
       "required": ["name", "bin", "install"]
+    },
+    "providerCli": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "bin": {
+          "type": "string"
+        },
+        "versionArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "minVersion": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "bin"]
     },
     "launch": {
       "type": "object",
@@ -250,6 +277,51 @@
         }
       },
       "required": ["canOrchestrate", "cost", "sideband", "resumableSessions"]
+    },
+    "auth": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "enum": ["apiKey", "cloudCredential", "subscriptionLogin"]
+        },
+        "modes": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": ["apiKey", "cloudCredential", "subscriptionLogin"]
+              },
+              "description": {
+                "type": "string"
+              },
+              "env": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "options": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "confirmed": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": ["mode", "description"]
+          }
+        }
+      },
+      "required": ["default", "modes"]
     },
     "models": {
       "default": [],

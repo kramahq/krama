@@ -52,6 +52,11 @@ export interface RuntimeOptions {
   ports?: PortAllocator;
   /** Override how a backend is executed (development, tests). Default: its `bin` on PATH. */
   resolveCommand?: (d: BackendDescriptor) => { command: string; args: string[] };
+  /**
+   * Called before a backend is started, so a runner can put its wrapper in place the first time it is used (M13.3i). A
+   * rejection stops the start with `spawn_failed` and that message. `resolveCommand` is asked afterwards.
+   */
+  prepareBackend?: (d: BackendDescriptor) => Promise<void>;
   ambientEnv?: Record<string, string | undefined>;
   fetch?: typeof fetch;
   killOps?: KillOps;
@@ -259,6 +264,14 @@ export class ProcessAgentRuntime {
     prior?: Entry,
   ): Promise<Entry> {
     const def = spec.definition;
+    try {
+      await this.o.prepareBackend?.(descriptor);
+    } catch (e) {
+      throw new AgentStartError(
+        'spawn_failed',
+        `Cannot prepare ${descriptor.id} for ${def.id}: ${(e as Error).message}`,
+      );
+    }
     // A restarted agent comes back where it was, so the agents that were given its address keep working.
     const port = await this.ports.allocate(spec.preferredPort ?? prior?.agent.port);
     const workDir =

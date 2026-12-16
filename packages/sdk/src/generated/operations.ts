@@ -6895,7 +6895,16 @@ export interface OperationTypes {
         id: string;
         label: string;
         description?: string;
-        package: { name: string; bin: string; install: string; docs?: string; minVersion?: string };
+        package: {
+          name: string;
+          bin: string;
+          install: string;
+          docs?: string;
+          version?: string;
+          integrity?: string;
+          minVersion?: string;
+        };
+        providerCli?: { name: string; bin: string; versionArgs?: string[]; minVersion?: string };
         launch: {
           defaultPort: number;
           readyPath: string;
@@ -6963,7 +6972,16 @@ export interface OperationTypes {
       id: string;
       label: string;
       description?: string;
-      package: { name: string; bin: string; install: string; docs?: string; minVersion?: string };
+      package: {
+        name: string;
+        bin: string;
+        install: string;
+        docs?: string;
+        version?: string;
+        integrity?: string;
+        minVersion?: string;
+      };
+      providerCli?: { name: string; bin: string; versionArgs?: string[]; minVersion?: string };
       launch: {
         defaultPort: number;
         readyPath: string;

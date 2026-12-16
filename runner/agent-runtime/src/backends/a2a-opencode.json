@@ -8,7 +8,12 @@
     "bin": "a2a-opencode",
     "install": "npm i -g a2a-opencode@2.2.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
+    "version": "2.2.0",
     "minVersion": "2.2.0"
+  },
+  "providerCli": {
+    "name": "OpenCode",
+    "bin": "opencode"
   },
   "launch": {
     "defaultPort": 3000,

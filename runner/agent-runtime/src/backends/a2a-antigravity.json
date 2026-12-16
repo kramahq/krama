@@ -8,6 +8,7 @@
     "bin": "a2a-antigravity",
     "install": "npm i -g a2a-antigravity@1.2.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
+    "version": "1.2.0",
     "minVersion": "1.2.0"
   },
   "launch": {
