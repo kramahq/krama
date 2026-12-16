@@ -505,7 +505,8 @@ export class RunnerHub {
         // What a runner held elsewhere says of its update: kept with its record, so `takesNoWork` agrees on every replica.
         if (name === 'runner.update' && runnerId) {
           const held = this.fed?.remoteRunner(runnerId);
-          const { runnerId: _id, ...report } = value as { runnerId: string } & RunnerUpdateReport;
+          const report = { ...(value as { runnerId?: string } & RunnerUpdateReport) };
+          delete report.runnerId;
           if (held) {
             held.info.lastUpdate = report;
             held.info.draining = report.state === 'draining';
