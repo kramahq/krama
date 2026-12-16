@@ -1,0 +1,34 @@
+name: server-image
+# Builds ghcr.io/kramahq/server, tagged with the commit it was built from. Deployments pin that tag.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/server-image]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      REVISION: bbd0cb167a433840a2c270e6921d3b66da192785
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVISION }}
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/images/server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/kramahq/server:sha-${{ env.REVISION }}
+          build-args: |
+            REVISION=${{ env.REVISION }}
