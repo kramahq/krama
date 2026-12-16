@@ -115,6 +115,9 @@ describe('the run page', () => {
     expect(screen.getByText('Waiting for your laptop')).toBeTruthy();
     const details = screen.getByRole('region', { name: 'Runner details' });
     expect(within(details).getByText('rnr_laptop')).toBeTruthy();
+    // The banner leads to the machine.
+    const link = screen.getAllByRole('link', { name: 'See this machine' })[0]!;
+    expect(link.getAttribute('href')).toContain('runner=rnr_laptop');
   });
 
   it('offers Resume only once the runner is back', async () => {

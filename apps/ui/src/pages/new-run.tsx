@@ -9,6 +9,7 @@ import { TeamPanel } from '@/components/team-panel';
 import { PackInputs } from '@/components/pack-inputs';
 import { AttachFiles } from '@/components/attach-files';
 import { BackendSetup } from '@/components/backend-setup';
+import { RunTarget } from '@/components/run-target';
 import { Badge, Button, Card, PageHeader, Segmented, Skeleton } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
@@ -307,6 +308,8 @@ export function NewRunPage() {
                 : 'The orchestrator asks Krama to dispatch its worker calls. Krama checks the budget before dispatch.'}
             </p>
           </div>
+
+          <RunTarget />
 
           <div className="flex flex-wrap items-center gap-3">
             <Button

@@ -13,6 +13,7 @@ import { NewSchedulePage } from '@/pages/new-schedule';
 import { Placeholder } from '@/pages/placeholder';
 import { RunDetailPage, type RunTab } from '@/pages/run-detail';
 import { RunsPage } from '@/pages/runs';
+import { ConnectRunnerPage, RunnersPage } from '@/pages/runners';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { UsagePage } from '@/pages/usage';
@@ -135,6 +136,20 @@ const usageRoute = createRoute({
   component: UsagePage,
 });
 
+export const runnersRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/runners',
+  component: RunnersPage,
+  validateSearch: (s: Record<string, unknown>): { runner?: string } => ({
+    ...given('runner', s.runner),
+  }),
+});
+const connectRunnerRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/runners/connect',
+  component: ConnectRunnerPage,
+});
+
 const tree = root.addChildren([
   index,
   inboxRoute,
@@ -149,6 +164,8 @@ const tree = root.addChildren([
   newScheduleRoute,
   scheduleRoute,
   usageRoute,
+  runnersRoute,
+  connectRunnerRoute,
   later(
     '/memory',
     'Memory',

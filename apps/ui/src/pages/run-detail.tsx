@@ -217,7 +217,24 @@ function RunnerDetails({ run }: { run: Run }) {
           </div>
         ))}
       </dl>
+      <div className="mt-2">
+        <MachineLink runner={run.runner!} />
+      </div>
     </section>
+  );
+}
+
+/** Takes you to the machine this run is on (not for the server's own runner, which is not a machine). */
+function MachineLink({ runner }: { runner: NonNullable<Run['runner']> }) {
+  if (runner.kind === 'inprocess') return null;
+  return (
+    <Link
+      to="/runners"
+      search={{ runner: runner.id }}
+      className="text-sm text-ink2 underline hover:text-ink"
+    >
+      See this machine
+    </Link>
   );
 }
 
@@ -511,6 +528,7 @@ export function RunDetailPage() {
             )
           }
           title={notice.title}
+          action={r.runner && <MachineLink runner={r.runner} />}
         >
           {notice.detail}
         </Banner>

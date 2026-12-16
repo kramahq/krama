@@ -1,0 +1,125 @@
+import type { Me } from '@kramahq/contract';
+import type { OperationTypes } from '@kramahq/sdk';
+import { API_BASE } from '@/api/client';
+
+/**
+ * How the web app talks about a machine (ADR-0035, ADR-0038). End users see a name, whose it is and whether it is
+ * online. Everything an administrator may need (ids, key thumbprint, versions) is in `runnerDetailRows`, shown only
+ * under "Details".
+ */
+
+/** A machine as the API lists it. */
+export type RunnerView = OperationTypes['listRunners']['response']['items'][number];
+
+export type RunnerOs = 'unix' | 'windows';
+
+/** The operating system the browser is on: Windows gets the PowerShell command, everything else the shell one. */
+export function detectOs(userAgent: string = globalThis.navigator?.userAgent ?? ''): RunnerOs {
+  return /windows/i.test(userAgent) ? 'windows' : 'unix';
+}
+
+/**
+ * The address the install scripts are served from: the server the web app talks to. The web app and the server are
+ * normally one origin; when the API is on an absolute address, that address wins.
+ */
+export function serverOrigin(
+  apiBase: string = API_BASE,
+  here: string = globalThis.location?.origin ?? '',
+): string {
+  try {
+    if (/^https?:\/\//i.test(apiBase)) return new URL(apiBase).origin;
+  } catch {
+    /* fall through to the page's own origin */
+  }
+  return here;
+}
+
+/** The one-line install and attach command for an OS; with an enrolment token it attaches without a browser. */
+export function installCommand(os: RunnerOs, origin: string, enrolToken?: string): string {
+  if (os === 'windows') {
+    const set = enrolToken ? `$env:KRAMA_ENROLL='${enrolToken}'; ` : '';
+    return `${set}irm ${origin}/install.ps1 | iex`;
+  }
+  const set = enrolToken ? `KRAMA_ENROLL=${enrolToken} ` : '';
+  return `curl -fsSL ${origin}/install.sh | ${set}sh`;
+}
+
+/** Where a person with no browser on the machine types the code its installer shows (RFC 8628). */
+export const deviceCodeUrl = (origin: string): string => `${origin}/oauth/device`;
+
+export const isAdmin = (me: Pick<Me, 'roles'> | undefined): boolean =>
+  !!me && me.roles.includes('admin');
+
+export type RunnerState = 'online' | 'offline' | 'revoked' | 'pending';
+
+export function runnerState(r: Pick<RunnerView, 'status' | 'connected'>): RunnerState {
+  if (r.status === 'revoked') return 'revoked';
+  if (r.status === 'pending') return 'pending';
+  return r.connected ? 'online' : 'offline';
+}
+
+/** "Online", "Offline since 3 hours ago", "Revoked 2 days ago", "Waiting for approval". */
+export function runnerStatusText(r: RunnerView, ago: (iso: string | undefined) => string): string {
+  switch (runnerState(r)) {
+    case 'online':
+      return 'Online';
+    case 'revoked':
+      return r.revokedAt ? `Revoked ${ago(r.revokedAt)}` : 'Revoked';
+    case 'pending':
+      return 'Waiting for approval';
+    case 'offline': {
+      // The API gives the last time it signed in, which is the nearest thing to "last seen" there is.
+      const since = r.lastTokenAt ?? r.attachedAt;
+      return since ? `Offline since ${ago(since)}` : 'Offline';
+    }
+  }
+}
+
+export const STATE_TONE: Record<RunnerState, 'ok' | 'neutral' | 'bad' | 'warn'> = {
+  online: 'ok',
+  offline: 'neutral',
+  revoked: 'bad',
+  pending: 'warn',
+};
+
+/** What kind of machine it is, from the point of view of the person looking: "Your laptop", "Sam's machine". */
+export function runnerKindText(r: RunnerView, meId: string | undefined): string {
+  if (r.kind === 'hosted') return 'Cloud sandbox';
+  if (r.ownerId === meId) return 'Your laptop';
+  return r.ownerName ? `${r.ownerName}'s machine` : 'A colleague’s machine';
+}
+
+const HOW: Record<RunnerView['attachedVia'], string> = {
+  browser: 'Approved in the browser',
+  device: 'Approved with a device code',
+  enrolment: 'Enrolment token',
+};
+
+const at = (iso: string): string =>
+  new Date(iso).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+/** Every field an administrator may want, as label and value. Fields the server does not send are left out. */
+export function runnerDetailRows(r: RunnerView): [label: string, value: string][] {
+  const rows: [string, string | undefined][] = [
+    ['Runner id', r.id],
+    ['Type', r.kind === 'hosted' ? 'Hosted sandbox' : 'A person’s own machine'],
+    ['Operating system', r.os],
+    ['Runner version', r.version],
+    ['Attached by', r.ownerName ? `${r.ownerName} (${r.ownerId})` : r.ownerId],
+    ['Attached', r.attachedAt ? `${at(r.attachedAt)} · ${HOW[r.attachedVia]}` : HOW[r.attachedVia]],
+    ['Key', r.keyThumbprint ? `${r.keyAlg ?? ''} ${r.keyThumbprint}`.trim() : undefined],
+    ['Key last changed', r.keyRotatedAt ? at(r.keyRotatedAt) : undefined],
+    ['Last signed in', r.lastTokenAt ? at(r.lastTokenAt) : undefined],
+    [
+      'Revoked',
+      r.revokedAt ? `${at(r.revokedAt)}${r.revokedBy ? ` by ${r.revokedBy}` : ''}` : undefined,
+    ],
+  ];
+  return rows.filter((x): x is [string, string] => x[1] !== undefined);
+}

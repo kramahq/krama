@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CreateRun, ResolveDecision, SetQuotas } from '@kramahq/contract';
+import type { CreateRun, OrgRole, ResolveDecision, SetQuotas } from '@kramahq/contract';
 import type { OrgUsage } from '@/lib/quotas';
 import type { DecisionQuery, RunQuery } from '@kramahq/sdk';
 import { api } from './client';
@@ -213,5 +213,67 @@ export function useCreateSchedule() {
   return useMutation({
     mutationFn: (body: Record<string, unknown>) => api.api.createSchedule({ body }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.schedules }),
+  });
+}
+
+// ---- Runners (machines) ------------------------------------------------------------
+
+export const runnerKeys = {
+  all: ['runners'] as const,
+  settings: ['runner-settings'] as const,
+  enrolments: ['runner-enrolments'] as const,
+};
+
+/** The machines you may see: an administrator sees the organisation's, anyone else their own (the server decides). */
+export const useRunners = (opts: { poll?: boolean } = {}) =>
+  useQuery({
+    queryKey: [...runnerKeys.all, 'list'],
+    queryFn: () => api.api.listRunners({ query: { limit: 200 } }),
+    placeholderData: keepPreviousData,
+    // The connect page watches for a machine attaching.
+    refetchInterval: opts.poll ? 3000 : false,
+  });
+
+export function useRevokeRunner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.api.revokeRunner({ params: { id } }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: runnerKeys.all });
+      void qc.invalidateQueries({ queryKey: ['usage'] });
+    },
+  });
+}
+
+export const useRunnerSettings = (enabled: boolean) =>
+  useQuery({
+    queryKey: runnerKeys.settings,
+    queryFn: () => api.api.getRunnerSettings({}),
+    enabled,
+    retry: false,
+  });
+
+export function useUpdateRunnerSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { enrolmentEnabled?: boolean; attachRole?: OrgRole }) =>
+      api.api.updateRunnerSettings({ body }),
+    onSuccess: (s) => qc.setQueryData(runnerKeys.settings, s),
+  });
+}
+
+export const useEnrolmentTokens = (enabled: boolean) =>
+  useQuery({
+    queryKey: runnerKeys.enrolments,
+    queryFn: () => api.api.listEnrolmentTokens({}),
+    enabled,
+    retry: false,
+  });
+
+export function useCreateEnrolmentToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (label?: string) => api.api.createEnrolmentToken({ body: label ? { label } : {} }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: runnerKeys.enrolments }),
   });
 }

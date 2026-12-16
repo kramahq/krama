@@ -80,6 +80,14 @@ export function resetApi(): void {
       rollbackAgentDefinition: vi.fn(),
       uninstallAgentDefinition: vi.fn(),
       getOperation: vi.fn(),
+      listRunners: vi.fn().mockResolvedValue(page([])),
+      revokeRunner: vi.fn().mockResolvedValue({}),
+      getRunnerSettings: vi
+        .fn()
+        .mockResolvedValue({ enrolmentEnabled: false, attachRole: 'operator' }),
+      updateRunnerSettings: vi.fn(),
+      listEnrolmentTokens: vi.fn().mockResolvedValue(page([])),
+      createEnrolmentToken: vi.fn(),
       getOrgUsage: vi.fn(),
       setOrgQuotas: vi.fn(),
       listSchedules: vi.fn().mockResolvedValue(page([schedule()])),
