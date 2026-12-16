@@ -142,3 +142,28 @@ export const firstMessage = (kind: 'start' | 'resume'): string =>
   kind === 'start'
     ? 'Begin. Call get_run to see the phases, then work through them.'
     : 'The run was interrupted and has been resumed. Call get_run to see exactly where things stand, then continue. Completed work is kept; do not redo it.';
+
+/**
+ * What the orchestrator of a run that was hibernated is told, once, when the run is back (ADR-0035): that it was away,
+ * that the files are as they were, and which agents came back with no memory of their conversations, so it gives them
+ * what they need again. `self` is the orchestrator's own agent: whether it is new itself is said separately.
+ */
+export function hibernationMessage(
+  note: { awayMs: number; restarted: readonly { id: string; role: string }[] },
+  self?: string,
+): string {
+  const minutes = Math.max(1, Math.round(note.awayMs / 60_000));
+  const away =
+    minutes < 120
+      ? `${minutes} minute${minutes === 1 ? '' : 's'}`
+      : `${Math.round(minutes / 60)} hours`;
+  const others = [...new Set(note.restarted.filter((a) => a.id !== self).map((a) => a.role))];
+  return [
+    `While this run waited, it was paused to save resources for ${away} and has now been brought back. The files in the workspace are as they were. Nothing that was sent before is sent again.`,
+    others.length > 0
+      ? `These agents were started afresh and remember nothing of earlier conversations: ${others.join(', ')}. When you next call one of them, tell it what it needs to know; what they finished is kept (call get_run).`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

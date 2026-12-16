@@ -126,6 +126,13 @@ export interface GraphEnv {
   workerAccess?: WorkerAccess | undefined;
   /** How attached files reach agents, to say where they are in a worker's prompt. */
   attachments?: AttachmentSettings | undefined;
+  /**
+   * The instance id of the agent this one takes the place of, when the run was hibernated (ADR-0035): an agent comes
+   * back under the id it had, so its address and its own files are its own again. `undefined`: a new id.
+   */
+  carried?:
+    | ((runId: string, definition: { id: string; role: string }) => Promise<string | undefined>)
+    | undefined;
 }
 
 /** What one agent may call: the `subAgents` entries for its config, the lines for its prompt, and the secrets those entries need. */
@@ -498,7 +505,7 @@ export function guideContextFor(
 export async function specFor(
   env: Pick<
     GraphEnv,
-    'ports' | 'directory' | 'events' | 'subAgents' | 'workerAccess' | 'attachments'
+    'ports' | 'directory' | 'events' | 'subAgents' | 'workerAccess' | 'attachments' | 'carried'
   >,
   run: Run,
   pack: Pack,
@@ -562,7 +569,10 @@ export async function specFor(
     .filter(Boolean)
     .join('\n\n');
   const hasOwnSubAgents = baseConfig !== undefined && 'subAgents' in baseConfig.json;
-  const instanceId = env.events && id !== plan.orchestrator ? env.ports.ids.next('agt') : undefined;
+  const instanceId =
+    env.events && id !== plan.orchestrator
+      ? ((await env.carried?.(run.id, definition)) ?? env.ports.ids.next('agt'))
+      : undefined;
   const callers = instanceId ? (graphOf(plan).parents[id] ?? []) : [];
   if (env.events && instanceId)
     env.ports.transcript?.expectSink(run.id, { id: instanceId, role: definition.role });
