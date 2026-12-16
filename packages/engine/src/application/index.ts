@@ -48,7 +48,9 @@ export {
 export {
   HIBERNATE_JOB,
   HibernationService,
+  LocalHibernationQueue,
   type HibernationOptions,
+  type HibernationQueue,
 } from './hibernation-service.js';
 export {
   RunnerRegistry,

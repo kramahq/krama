@@ -651,6 +651,35 @@ describe('an attempt that somebody else ended touches nothing more', () => {
   });
 });
 
+describe('the work on a run goes through one queue', () => {
+  it('a queue that refuses a run (another server owns it) leaves the run untouched', async () => {
+    const w = await waiting();
+    const asked: string[] = [];
+    const elsewhere = createEngine(
+      w.h.p,
+      { hibernation: { afterMs: 30 * MIN } },
+      {
+        hibernation: {
+          queue: {
+            run: async (runId) => {
+              asked.push(runId);
+              throw new Error('This run is driven by another server');
+            },
+            idle: async () => undefined,
+          },
+        },
+      },
+    );
+    w.h.p.clock.advance(31 * MIN);
+    await expect(elsewhere.hibernation.consider(w.run.id)).rejects.toThrow(/another server/);
+    expect(asked).toEqual([w.run.id]);
+    expect(w.boxes.calls).toEqual([]);
+    expect((await w.runNow()).hibernation).toBeUndefined();
+    // The server that owns it carries on as usual.
+    expect((await w.engine.hibernation.consider(w.run.id)).action).toBe('hibernate');
+  });
+});
+
 describe('a server that stops in the middle', () => {
   /** The first server stops inside `op`; a second one starts over the same store, with every sandbox gone. */
   async function stoppedIn(

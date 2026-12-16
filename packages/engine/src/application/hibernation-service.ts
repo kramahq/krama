@@ -40,7 +40,42 @@ const NON_TERMINAL: Run['status'][] = [
   'interrupted',
 ];
 
+/**
+ * Who works on one run's hibernation, one piece of work at a time. Everything the service does to a run (looking at it,
+ * saving it, putting it back, throwing its snapshot away) goes through `run`, so this is the one place that decides
+ * where and in what order that work happens. The default keeps a queue per run in this process. A deployment with
+ * several servers gives one that runs the work on the server that owns the run, or refuses it elsewhere (by rejecting).
+ */
+export interface HibernationQueue {
+  /** Runs `work` for the run after whatever was asked for it before, and resolves with its result. */
+  run<T>(runId: string, work: () => Promise<T>): Promise<T>;
+  /** Resolves when nothing is queued or running. */
+  idle(): Promise<void>;
+}
+
+/** A queue per run, in this process: right for one server. */
+export class LocalHibernationQueue implements HibernationQueue {
+  private readonly tails = new Map<string, Promise<unknown>>();
+
+  run<T>(runId: string, work: () => Promise<T>): Promise<T> {
+    const before = this.tails.get(runId) ?? Promise.resolve();
+    const next = before.catch(() => undefined).then(work);
+    const tail = next.catch(() => undefined);
+    this.tails.set(runId, tail);
+    void tail.then(() => {
+      if (this.tails.get(runId) === tail) this.tails.delete(runId);
+    });
+    return next;
+  }
+
+  async idle(): Promise<void> {
+    while (this.tails.size) await Promise.allSettled([...this.tails.values()]);
+  }
+}
+
 export interface HibernationOptions {
+  /** Who works on a run, one piece at a time. Default: a queue per run in this process. */
+  queue?: HibernationQueue;
   /** The organisation's policy, read each time it is needed. */
   policy?: () => Partial<HibernationPolicy> | undefined;
   /** Waits between attempts to put a run back. Tests pass one that does not wait. */
@@ -66,7 +101,7 @@ type Bookkeeping = NonNullable<RunRecord['hibernation']>;
  * stopping the agent that may be working on it.
  */
 export class HibernationService {
-  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly queue: HibernationQueue;
   /** Runs somebody wants awake now, counted: saving one is given up while it can be. */
   private readonly wanted = new Map<string, number>();
   private readonly background = new Set<Promise<unknown>>();
@@ -75,7 +110,9 @@ export class HibernationService {
   constructor(
     private readonly c: Ctx,
     private readonly o: HibernationOptions = {},
-  ) {}
+  ) {
+    this.queue = o.queue ?? new LocalHibernationQueue();
+  }
 
   get policy(): HibernationPolicy {
     return normalizeHibernation(this.o.policy?.());
@@ -108,7 +145,7 @@ export class HibernationService {
   /** Resolves when everything started in answer to an event has finished (tests). */
   async settled(): Promise<void> {
     while (this.background.size) await Promise.allSettled([...this.background]);
-    await Promise.allSettled([...this.queues.values()]);
+    await this.queue.idle();
   }
 
   private track(work: Promise<unknown>, where: string): void {
@@ -709,16 +746,9 @@ export class HibernationService {
 
   // ---- helpers ----------------------------------------------------------------------------------------------------
 
-  /** One caller at a time for one run. */
+  /** One caller at a time for one run (`HibernationQueue`). */
   private serial<T>(runId: string, work: () => Promise<T>): Promise<T> {
-    const before = this.queues.get(runId) ?? Promise.resolve();
-    const next = before.catch(() => undefined).then(work);
-    const tail = next.catch(() => undefined);
-    this.queues.set(runId, tail);
-    void tail.then(() => {
-      if (this.queues.get(runId) === tail) this.queues.delete(runId);
-    });
-    return next;
+    return this.queue.run(runId, work);
   }
 
   /**

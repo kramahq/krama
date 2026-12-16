@@ -89,10 +89,11 @@ Saving is carried on only from `captured`. Before that the sandbox is the only c
 restart it is gone (as for every hosted run today), so there is nothing to finish. A restore has no way back: once the
 sandbox is released the snapshot is the only copy, and it is kept until the record says the run is back.
 
-One run is worked on by one caller at a time (a queue per run in the process), and every write checks the version of
+One run is worked on by one caller at a time (`HibernationQueue`; by default a queue per run in the process), and every write checks the version of
 the run record. An attempt to save a run is named by its snapshot id: when the record is no longer that attempt's, the
 attempt writes nothing more and does not release the sandbox. Several servers working on the same run need more than
-that (one of them must own the attempt while it lasts); that belongs with the work on several control-plane replicas.
+that: one of them must own the attempt while it lasts. A deployment with several servers gives the service a queue that
+runs the work on the server that owns the run and refuses it elsewhere.
 
 ## Never sending twice
 
