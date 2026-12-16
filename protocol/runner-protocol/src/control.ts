@@ -150,7 +150,18 @@ export const spawnParams = z.object({
   endpoints: z.array(logicalEndpoint).max(8).default([]),
   /** The other agents of the run this agent may call. */
   peers: z
-    .array(z.object({ name: z.string().min(1).max(128), agentInstanceId }))
+    .array(
+      z.object({
+        name: z.string().min(1).max(128),
+        agentInstanceId,
+        /**
+         * The peer runs on another runner: its stand-in is a loopback listener of this runner that forwards the call over
+         * the link (a stream whose target is the peer). Sent only to a runner with the `relay.agent` feature on. Absent:
+         * the peer is on this runner and is reached on loopback.
+         */
+        relay: z.boolean().optional(),
+      }),
+    )
     .max(256)
     .default([]),
   secrets: z.array(secretBinding).max(128).default([]),

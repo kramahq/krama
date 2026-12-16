@@ -15,7 +15,7 @@ import {
   type ToRunnerFrame,
   type ToServerFrame,
 } from './frames.js';
-import type { AgentStreamOpen, EndpointStreamOpen } from './http.js';
+import type { AgentStreamOpen, EndpointStreamOpen, RelayStreamOpen } from './http.js';
 
 /**
  * The rules of the protocol that must hold however it grows, as code. `checkFrame` is the one gate: both ends pass
@@ -24,7 +24,8 @@ import type { AgentStreamOpen, EndpointStreamOpen } from './http.js';
  * 1. No generic execution. Nothing sent to a runner names a program, arguments, a shell or a script.
  * 2. No secret value towards a machine the service does not run. Only a hosted runner is ever sent one.
  * 3. No credential in a spawn. A spawn carries secret references; tokens of the control plane stay there.
- * 4. Every HTTP stream is bound to a run and an agent instance, and names its target by id or by endpoint name.
+ * 4. Every HTTP stream is bound to a run and an agent instance, and names its target by id or by endpoint name. A call
+ *    relayed between agents (`relay.agent`) is bound to the calling agent and names the called one by id.
  * 5. A spawn's configuration names addresses only through stand-ins the same spawn declares.
  */
 
@@ -236,7 +237,9 @@ function rawViolations(raw: Record<string, unknown>, ctx: FrameContext): Violati
         ? target.kind === 'agent' &&
           typeof target.agentInstanceId === 'string' &&
           typeof raw.runId === 'string'
-        : target.kind === 'endpoint' &&
+        : (target.kind === 'endpoint' ||
+            // Relayed (`relay.agent`): the target is another agent, and the caller is still stated.
+            (target.kind === 'agent' && typeof target.agentInstanceId === 'string')) &&
           isRecord(raw.binding) &&
           typeof raw.binding.runId === 'string' &&
           typeof raw.binding.agentInstanceId === 'string';
@@ -247,7 +250,7 @@ function rawViolations(raw: Record<string, unknown>, ctx: FrameContext): Violati
         message:
           ctx.direction === 'toRunner'
             ? 'A stream to a runner names one agent instance and the run it was started for'
-            : 'A stream to the control plane names an endpoint and the run and agent instance that is calling',
+            : 'A stream to the control plane names an endpoint or an agent, and the run and agent instance that is calling',
       });
   }
   return out;
@@ -376,6 +379,48 @@ export function authorizeEndpointStream(
   const agent = spawned.get(open.binding.agentInstanceId);
   if (!agent || agent.runId !== open.binding.runId) return refuse('binding_invalid');
   if (!agent.endpoints.includes(open.target.endpoint)) return refuse('not_allowed');
+  return { allowed: true };
+}
+
+/** What the control plane has on record of an agent, as the relay check reads it. */
+export interface RelayParty {
+  runnerId: string;
+  orgId: string;
+  runId: string;
+  /** The agents its spawn named as peers: the only ones it may call. */
+  peers: readonly string[];
+  /** Stopped on purpose. */
+  stopped?: boolean | undefined;
+}
+
+/**
+ * The control plane's check before it relays a call from one agent to another (`relay.agent`), from its own records
+ * only. `from` is the runner and organisation of the connection the stream arrived on; `agents` is every agent the
+ * control plane started, whichever runner holds it. The call is relayed when the caller is an agent this runner was
+ * asked to start for the run it names, the callee is an agent of the same run and the same organisation, the caller's
+ * spawn named the callee as a peer, and neither was stopped. Nothing a runner says is trusted beyond its own
+ * connection: a runner cannot name a caller it does not hold, and the callee's runner is read from the record.
+ */
+export function authorizeRelayStream(
+  open: Pick<RelayStreamOpen, 'target' | 'binding'>,
+  from: { runnerId: string; orgId: string },
+  agents: ReadonlyMap<string, RelayParty>,
+): StreamDecision {
+  const caller = agents.get(open.binding.agentInstanceId);
+  if (
+    !caller ||
+    caller.stopped ||
+    caller.runnerId !== from.runnerId ||
+    caller.orgId !== from.orgId ||
+    caller.runId !== open.binding.runId
+  )
+    return refuse('binding_invalid');
+  const callee = agents.get(open.target.agentInstanceId);
+  // An agent of another run or organisation is answered exactly like one that does not exist: nothing is learnt.
+  if (!callee || callee.runId !== caller.runId || callee.orgId !== caller.orgId)
+    return refuse('agent_not_found');
+  if (!caller.peers.includes(open.target.agentInstanceId)) return refuse('not_allowed');
+  if (callee.stopped) return refuse('agent_not_running');
   return { allowed: true };
 }
 

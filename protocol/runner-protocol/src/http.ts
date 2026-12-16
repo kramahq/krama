@@ -16,8 +16,9 @@ import { logicalEndpoint, type LogicalEndpoint } from './control.js';
 
 /**
  * HTTP streams: one HTTP exchange carried over the link. Not a tunnel. The control plane may open a stream only to an
- * agent, named by instance id; a runner may open one only to a named endpoint of the control plane. Neither frame has a
- * field for a host, a port or a URL.
+ * agent, named by instance id; a runner may open one only to a named endpoint of the control plane or, with the
+ * `relay.agent` feature, to another agent of the same run, named by instance id. No frame has a field for a host, a
+ * port or a URL.
  */
 
 // ---- Headers ---------------------------------------------------------------
@@ -167,33 +168,88 @@ export const agentStreamOpen = z.object({
 });
 export type AgentStreamOpen = z.infer<typeof agentStreamOpen>;
 
+const endpointTarget = z.object({ kind: z.literal('endpoint'), endpoint: logicalEndpoint });
+/** The agent that is called. An instance id, never an address. */
+const agentTarget = z.object({ kind: z.literal('agent'), agentInstanceId });
+/** Who is calling: the agent whose stand-in received the request, and its run. Stated by the runner, not by the agent. */
+const callerBinding = z.object({ runId, agentInstanceId });
+
+type RefineCtx = { addIssue: (issue: { code: 'custom'; path: string[]; message: string }) => void };
+
+/** The methods and paths of the endpoint a stream names. */
+function checkEndpointOpen(
+  open: { target: { endpoint: LogicalEndpoint }; method: string; path: string },
+  ctx: RefineCtx,
+): void {
+  const rule = ENDPOINT_RULES[open.target.endpoint];
+  if (!rule.methods.includes(open.method))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['method'],
+      message: `${open.method} is not allowed on the ${open.target.endpoint} endpoint`,
+    });
+  if (!rule.path.test(open.path))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['path'],
+      message: `not a path of the ${open.target.endpoint} endpoint`,
+    });
+}
+
 /** Runner to control plane: a request an agent made to a stand-in. */
 export const endpointStreamOpen = z
   .object({
     ...openCommon,
     stream: runnerStreamId,
-    target: z.object({ kind: z.literal('endpoint'), endpoint: logicalEndpoint }),
-    /** Who is calling: the agent whose stand-in received the request, and its run. Stated by the runner, not by the agent. */
-    binding: z.object({ runId, agentInstanceId }),
+    target: endpointTarget,
+    binding: callerBinding,
+    method: z.enum(['GET', 'POST', 'DELETE']),
+    path: originPath,
+  })
+  .superRefine(checkEndpointOpen);
+export type EndpointStreamOpen = z.infer<typeof endpointStreamOpen>;
+
+/**
+ * Runner to control plane, with the `relay.agent` feature: an A2A request an agent made to the stand-in of a peer that
+ * runs on another runner. The control plane relays it to the runner that holds the peer if, and only if, its own
+ * records say so (`authorizeRelayStream`): caller and callee are agents of the same run and organisation, and the
+ * caller's spawn named the callee as a peer.
+ */
+export const relayStreamOpen = z.object({
+  ...openCommon,
+  stream: runnerStreamId,
+  target: agentTarget,
+  binding: callerBinding,
+  method: z.enum(AGENT_METHODS),
+  path: originPath,
+});
+export type RelayStreamOpen = z.infer<typeof relayStreamOpen>;
+
+export type RunnerStreamOpen = EndpointStreamOpen | RelayStreamOpen;
+
+/**
+ * Either stream a runner may open, as one frame: the target says which (`endpoint`: an endpoint of the control plane;
+ * `agent`: an agent on another runner, relayed). What it parses is an `EndpointStreamOpen` or a `RelayStreamOpen`.
+ */
+export const runnerStreamOpen = z
+  .object({
+    ...openCommon,
+    stream: runnerStreamId,
+    target: z.discriminatedUnion('kind', [endpointTarget, agentTarget]),
+    binding: callerBinding,
     method: z.enum(['GET', 'POST', 'DELETE']),
     path: originPath,
   })
   .superRefine((open, ctx) => {
-    const rule = ENDPOINT_RULES[open.target.endpoint];
-    if (!rule.methods.includes(open.method))
+    if (open.target.kind === 'endpoint')
+      return checkEndpointOpen({ ...open, target: open.target }, ctx);
+    if (!(AGENT_METHODS as readonly string[]).includes(open.method))
       ctx.addIssue({
         code: 'custom',
         path: ['method'],
-        message: `${open.method} is not allowed on the ${open.target.endpoint} endpoint`,
-      });
-    if (!rule.path.test(open.path))
-      ctx.addIssue({
-        code: 'custom',
-        path: ['path'],
-        message: `not a path of the ${open.target.endpoint} endpoint`,
+        message: `${open.method} is not sent to an agent`,
       });
   });
-export type EndpointStreamOpen = z.infer<typeof endpointStreamOpen>;
 
 /** The answer's status and headers. Sent once, by the end that did not open the stream. */
 export const httpHead = z.object({

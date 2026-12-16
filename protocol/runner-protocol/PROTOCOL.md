@@ -177,6 +177,52 @@ agent may call again; that is a new request by the agent, with a new `requestId`
 not repeat it on the agent's behalf. Events are `idempotent`: after a reset the runner opens them again from its
 spool under their original `requestId`, and the event sink drops what it already has.
 
+### 5.1 A relayed call
+
+A call from an agent to an agent on another runner (feature `relay.agent`, section 8.5) crosses two links: the
+caller's runner to the control plane, and the control plane to the callee's runner. The rule above holds on each, and
+the control plane joins them so that it holds for the whole call:
+
+- The caller's runner names an A2A send by its `messageId` (the same id the control plane derives for its own sends to
+  that agent), so the same message to the same agent is opened at most once whoever opens it. The control plane opens
+  the second hop under an id derived the same way, with `replay` never weaker than what the body says.
+- Each end keeps its record of `never` requests as before: the caller's runner what it opened, the control plane what
+  it received from that runner and what it opened to the callee's runner, the callee's runner what it received.
+
+| What happened                                                          | What the caller's runner tells the calling agent                                          |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| A drop on either link, then `resumed`                                  | Nothing: the call continues.                                                              |
+| Refused by the control plane, or the callee's runner is away           | Not delivered (`dispatched: false` on its stream). May be made again.                     |
+| The callee's runner aborts with `dispatched: false`                    | The same: the control plane passes `dispatched: false` on.                                |
+| `reset` of the callee's link, or its abort without `dispatched: false` | **Uncertain.** The control plane aborts the caller's stream without `dispatched: false`.  |
+| `reset` of the caller's link (or the control plane restarted)          | **Uncertain.** The control plane cancels the second hop; the called agent keeps its task. |
+
+An uncertain call is not opened again by the runner, the control plane or the callee's runner. The calling agent is
+answered with an error that says so; it finds out with `GetTask` or `SubscribeToTask` through the same stand-in, which
+are `idempotent` and are relayed on new streams. If the agent itself sends the same message again, the caller's runner
+refuses it before anything leaves (the id was already opened).
+
+### 5.2 A relayed call when one side is away
+
+A run with agents on two runners has a failure the others do not: one runner is away while the other is busy. None
+of the cases below sends a message twice, and none fails the run by itself: the run's own rules for an absent runner
+(section 7, ADR-0035 "an absent runner") decide the run.
+
+| Case                                              | What the control plane does                                                                                                                                                                                                                                                                      | What the calling agent sees                                                                                        |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| The callee's runner is away when the call arrives | Waits a few seconds for it (it may be reconnecting), then aborts with `upstream_unreachable` and `dispatched: false`. The message says how long the run still waits for that runner (its grace period), or that the run is paused because the grace period is over. Nothing is queued for later. | `503` with `retry-after`, outcome `not_delivered`. It may call again; the same message is then a new attempt.      |
+| The callee's link drops during the call, resumes  | Nothing: the second hop continues where it stopped.                                                                                                                                                                                                                                              | A slower answer.                                                                                                   |
+| The callee's link is reset during the call        | Aborts the caller's stream with `stream_lost`, without `dispatched: false`. Records the call as broken off, delivery unknown.                                                                                                                                                                    | `502`, outcome `uncertain`, or a broken stream if the answer had begun. It reads the task; it does not send again. |
+| The callee's runner refuses (`lease_lapsed`, …)   | Passes the code and `dispatched: false` on.                                                                                                                                                                                                                                                      | `503`, outcome `not_delivered`.                                                                                    |
+| The caller's link drops during the call, resumes  | Nothing: frames wait in both sessions and arrive once.                                                                                                                                                                                                                                           | A slower answer.                                                                                                   |
+| The caller's link is reset during the call        | Cancels the second hop (`canceled`); the called agent keeps its task. Records the call as broken off.                                                                                                                                                                                            | `502`, outcome `uncertain`. The same message is refused by its own runner if it tries again (`409`).               |
+| The caller's runner is away, the agent calls      | Nothing reaches it. The runner holds the call for the control plane as it holds an MCP call (up to a minute), then gives up.                                                                                                                                                                     | `503`, outcome `not_delivered`.                                                                                    |
+| The control plane restarts                        | Every session is reset (`unknown_session`): calls in flight are lost on both hops, as in the two reset rows. Its own record of who may call whom is rebuilt as it starts the run's agents again; until then a call is refused `binding_invalid`, undelivered.                                    | `502` `uncertain` for the call in flight; `503` `not_delivered` for calls until the agents are known again.        |
+
+The control plane's record of `never` requests is in memory and does not survive its restart. The rule still holds
+across one, because each runner keeps its own: the caller's runner does not open a message it opened before, and the
+callee's runner aborts a request id it received before.
+
 Control requests follow the same idea without a flag, because each is defined to be safe to ask again: `agent.spawn`
 with an instance id that is already running the same digest returns that agent (`alreadyRunning: true`), and with
 another digest fails with `conflict`; `agent.stop` and `run.release` succeed when there is nothing left to stop;
@@ -249,6 +295,12 @@ It does not carry a command, arguments, a working directory, a port or a URL. Wh
 address the control plane cannot know, it writes a **stand-in reference**: `krama-standin://endpoint/<name>` for one of
 its own endpoints, `krama-standin://agent/<agent instance id>` for another agent of the run. The runner replaces each
 with the loopback address it serves. A reference to something the same spawn does not grant is refused.
+
+**Peers.** A peer on the same runner is reached on loopback, directly. A peer the control plane placed on another
+runner is marked `relay: true` (feature `relay.agent`): the runner gives the agent a loopback stand-in for that peer
+and forwards what the stand-in receives as a stream to the control plane (section 8.5). The address in the agent's
+configuration is the stand-in's either way, and stays the same when the peer is restarted or its runner reconnects.
+The control plane sends a `relay` peer only to a runner that has turned the feature on.
 
 **What an overlay may set** (owner decision, 2026-12-16; `overlay.ts`). The deny-list of dangerous keys (`command`,
 `args`, `env`, `cwd`, stdio transports and the other keys of `CONFIG_EXEC_KEYS`) is always enforced, by `checkFrame` and
@@ -340,6 +392,35 @@ so the agent gets a link that works on its own machine. A reference to an endpoi
 The binding is the caller's identity. The control plane derives the scope of an MCP call or an event from it; an agent
 on a runner holds no token of the control plane, and `authorization` does not cross the link.
 
+**Runner to control plane, to another agent** (feature `relay.agent`). The target is `{ kind: 'agent',
+agentInstanceId }` with the same `binding { runId, agentInstanceId }`: the agent whose stand-in for that peer
+received the request. Methods are `GET` and `POST`; the path is a path on the called agent's listener. This is how an
+agent calls an agent that runs on another runner (ADR-0035, "Placement is per agent"): the control plane **relays**.
+
+- **Who may call whom** is decided by the control plane from its own records only (`authorizeRelayStream`): the caller
+  is an agent it asked _this_ runner to start for the run the binding names; the callee is an agent of the **same run**
+  and the **same organisation**, whichever runner of that organisation holds it; the caller's spawn named the callee in
+  `peers`; neither was stopped. A caller that does not check is refused `binding_invalid`; a callee of another run or
+  organisation reads exactly like one that does not exist (`agent_not_found`); an agent of the run that is not a
+  declared peer is `not_allowed`; a stopped callee is `agent_not_running`. Every refusal is `dispatched: false`.
+- **The other hop is an ordinary agent stream.** The control plane opens `{ kind: 'agent' }` with the run's id to the
+  runner its record names for the callee, exactly as it does for its own calls, so the callee's runner needs nothing
+  new and applies `authorizeAgentStream` and the lease as always. Only the caller's runner needs the feature.
+- **Flow control holds end to end.** The control plane reads the request (A2A requests are small; over 4 MiB is
+  `too_large`, undelivered) and then hands the response on piece by piece: it takes a piece from the callee's stream
+  only when it has written the last one to the caller's, so credit on one link follows credit on the other and a slow
+  caller slows the called agent's runner.
+- **Replay is preserved** (section 5.1). The caller's runner classifies the request as the control plane does for its
+  own calls; the control plane classifies it again from the body and keeps the stricter answer.
+- **The card.** A `GET` of the called agent's card is answered with the card as that agent serves it. The caller's
+  runner replaces the agent's own address in it with the stand-in's, as the control plane does with its own address
+  for the cards it reads.
+- **The record.** The control plane writes the relayed call to the run's transcript once, where it relays it, with
+  the calling and the called agent, their runners and the organisation (ADR-0013).
+
+A session without the feature never carries this frame: the runner does not open it, and a control plane that
+receives one aborts it with `not_allowed` and `dispatched: false`.
+
 **Headers** cross only when they are on the request or response list in `http.ts`. Credentials (`authorization`,
 `cookie`, `set-cookie`, `proxy-authorization`) and anything that steers a connection (`host`, `connection`,
 `upgrade`, `transfer-encoding`, forwarding headers) are on neither. The sender drops what is not listed; the receiver
@@ -372,7 +453,9 @@ under `fixtures/invalid` that must keep failing.
 3. **No credential in a spawn.** Tokens of the control plane are not sent to runners at all; the authenticated link
    and the stream binding take their place.
 4. **Every HTTP stream is bound** to a run and an agent instance, in both directions, and is refused when the binding
-   does not match what the receiving end knows.
+   does not match what the receiving end knows. A relayed call is bound to the agent that calls and names the agent
+   that is called by instance id; the control plane relays it only between agents of one run and one organisation that
+   the caller's spawn named as peers.
 5. **No arbitrary target.** No frame has a field for a host, a port or a URL. A path cannot name another host. There
    is no generic TCP stream and no endpoint called "proxy".
 6. **Paths stay inside.** Workspace paths are relative with no `..`; the runner still resolves links and checks the
@@ -400,8 +483,10 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines one feature,
-  `spawn.inputs` (section 8.1); a control plane does not send `inputs` to a runner that has not turned it on.
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines two features:
+  `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on) and
+  `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
+  on).
 - **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
   highest version in both ranges. Features are the names both ends know.
 - **A breaking change is a new version**, and the control plane keeps the previous one for a window.
@@ -456,9 +541,10 @@ above); a runner in another language is checked the same way, by playing the kit
 1. **Tokens or binding.** Decided (owner, 2026-12-16): the binding. Agents behind a runner hold no token of the
    control plane; the control plane serves a stream only for an agent it asked that runner to start for that run, from
    its own record, and derives the caller's scope from that record.
-2. **Calls between agents on different runners.** Peers are already named by instance id. The relay needs a third
-   stream target (runner to control plane, `{ kind: 'agent' }`) and a rule for who may call whom; it is left to a
-   feature.
+2. **Calls between agents on different runners.** Built as the feature `relay.agent` (sections 5.1, 8.5). Still
+   open: a request body is read whole by the control plane before it is relayed (4 MiB), which suits A2A and would
+   not suit large uploads between agents; and the record of `never` requests the control plane keeps does not survive
+   its restart (a restart resets every session, and the runners' own records still hold).
 3. **Workspace changes per turn.** Uploading the diff and changed files of each agent turn is not in this version. It
    fits as an event plus an `idempotent` stream to a new endpoint.
 4. **Binary frames.** Bodies are text or base64 in JSON. A binary frame form would cut a third off large artifact

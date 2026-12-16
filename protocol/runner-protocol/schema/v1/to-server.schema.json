@@ -2060,24 +2060,45 @@
           "maximum": 9007199254740991
         },
         "target": {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "endpoint"
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "endpoint"
+                },
+                "endpoint": {
+                  "type": "string",
+                  "enum": [
+                    "mcp",
+                    "events",
+                    "artifacts"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "endpoint"
+              ]
             },
-            "endpoint": {
-              "type": "string",
-              "enum": [
-                "mcp",
-                "events",
-                "artifacts"
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "agent"
+                },
+                "agentInstanceId": {
+                  "type": "string",
+                  "pattern": "^agt_[\\s\\S]{0,}$"
+                }
+              },
+              "required": [
+                "kind",
+                "agentInstanceId"
               ]
             }
-          },
-          "required": [
-            "kind",
-            "endpoint"
           ]
         },
         "binding": {

@@ -556,6 +556,9 @@
                       "agentInstanceId": {
                         "type": "string",
                         "pattern": "^agt_[\\s\\S]{0,}$"
+                      },
+                      "relay": {
+                        "type": "boolean"
                       }
                     },
                     "required": [

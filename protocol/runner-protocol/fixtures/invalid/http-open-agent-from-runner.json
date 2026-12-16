@@ -1,5 +1,5 @@
 {
-  "why": "A runner cannot address an agent through the control plane in this version.",
+  "why": "A runner that calls another agent must say which of its agents is calling: a relayed stream has a binding, not a bare run.",
   "direction": "toServer",
   "runnerKind": "client",
   "expect": ["stream_binding", "schema"],

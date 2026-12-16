@@ -1,0 +1,28 @@
+{
+  "why": "An agent is asked with GET or POST only, relayed or not.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 34,
+    "stream": 4,
+    "requestId": "m_01JRELAY0001",
+    "replay": "never",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_orch1"
+    },
+    "method": "DELETE",
+    "path": "/",
+    "headers": [
+      ["content-type", "application/json"],
+      ["accept", "text/event-stream"],
+      ["a2a-version", "1.0"]
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "why": "A relayed stream names the called agent by instance id; where it runs is the control plane's own record, never an address.",
+  "direction": "toServer",
+  "runnerKind": "client",
+  "expect": ["no_arbitrary_target"],
+  "frame": {
+    "t": "http.open",
+    "seq": 34,
+    "stream": 4,
+    "requestId": "m_01JRELAY0001",
+    "replay": "never",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2",
+      "runnerId": "rnr_01JOTHER",
+      "host": "10.0.0.7"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_orch1"
+    },
+    "method": "POST",
+    "path": "/",
+    "headers": [
+      ["content-type", "application/json"],
+      ["accept", "text/event-stream"],
+      ["a2a-version", "1.0"]
+    ]
+  }
+}
