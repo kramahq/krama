@@ -6,6 +6,7 @@ import type {
   Run,
   RunConsent,
   RunRunner,
+  RunTarget,
 } from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
@@ -62,6 +63,8 @@ export interface CreateRunOptions {
    * check against the pack's input schema because the pack did not ask for it.
    */
   triggerData?: Record<string, unknown>;
+  /** Where the run's agents are asked to go (a schedule's machine, or a hosted fallback). Absent: the default placement. */
+  target?: RunTarget;
 }
 const DEFAULT_DELEGATION = 'native' as const;
 
@@ -157,6 +160,7 @@ export class RunService {
         currentPhaseIds: [],
         pendingDecisions: 0,
         trigger: opts.trigger ?? { type: 'manual' },
+        ...(opts.target ? { target: opts.target } : {}),
         labels: cmd.labels ?? [],
         createdBy: actor,
         createdAt: now,
@@ -479,6 +483,32 @@ export class RunService {
       else delete rec.run.consent;
       return [runEvent(rec.run, 'run.updated', { consent: consent ?? null })];
     });
+  }
+
+  /**
+   * An agent of a run nobody is watching needs its owner to approve it on the machine, which nobody can do while the run
+   * goes on. The run is not held for it: the agent was refused, and the owner is told through the notifier what to do
+   * (`run.approval_needed_unattended`). Quiet for a run that is over.
+   */
+  async noteUnattendedApproval(
+    runId: string,
+    info: { name: string; machine?: string; code: string; message: string },
+  ): Promise<void> {
+    const cur = await this.c.p.store.runs.get(runId as Run['id']);
+    if (!cur || isTerminalRun(cur.value.run.status)) return;
+    await publish(
+      this.c,
+      [
+        runEvent(cur.value.run, 'run.approval_needed_unattended', {
+          title: cur.value.run.title,
+          agent: info.name,
+          ...(info.machine ? { machine: info.machine } : {}),
+          code: info.code,
+          message: info.message,
+        }),
+      ],
+      SYSTEM,
+    );
   }
 
   /**

@@ -17,6 +17,20 @@ export type RunnerRecordStatus = z.infer<typeof runnerStatus>;
 
 export const runnerAttachMethod = z.enum(['browser', 'device', 'enrolment']);
 
+/** Whether the machine is being kept awake for runs, as the runner last said (ADR-0035, OD6). */
+export const runnerKeepAwakeView = z.object({
+  /** What the machine's own policy asks for. */
+  mode: z.enum(['while-running', 'always', 'never']),
+  onlyOnMains: z.boolean(),
+  /** `holding`: it will not sleep on its own now. `unavailable`: asked for, but this machine cannot do it. */
+  state: z.enum(['off', 'idle', 'holding', 'on-battery', 'unavailable']),
+  /** For administrators: how it is done on that machine. */
+  method: z.string().optional(),
+  /** Why it is `unavailable`. */
+  reason: z.string().optional(),
+});
+export type RunnerKeepAwakeView = z.infer<typeof runnerKeepAwakeView>;
+
 export const runnerSummary = z.object({
   id: runnerRecordId,
   orgId,
@@ -33,6 +47,10 @@ export const runnerSummary = z.object({
   version: z.string().optional(),
   /** Whether it is connected right now. */
   connected: z.boolean(),
+  /** What the runner last said, while it is connected: whether its policy takes runs nobody started at it. */
+  acceptsUnattended: z.boolean().optional(),
+  /** What the runner last said about keeping the machine awake for runs. Absent: it does not say. */
+  keepAwake: runnerKeepAwakeView.optional(),
   /** For administrators: the SHA-256 thumbprint (RFC 7638) of its public key, and the algorithm. */
   keyThumbprint: z.string().optional(),
   keyAlg: z.enum(['EdDSA', 'ES256']).optional(),

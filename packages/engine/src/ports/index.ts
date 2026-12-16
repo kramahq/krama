@@ -1068,6 +1068,15 @@ export interface Ports {
   runners?: RunnerWatch;
   /** How the workspaces of a run are looked into: answered by the machine that holds them. */
   workspaces?: WorkspaceBrowser;
+  /**
+   * Whether a run of this pack may be started in a hosted sandbox instead of a person's machine (a schedule's offline
+   * fallback): the organisation must allow hosted runs, and every agent's credentials must allow them (never a
+   * subscription login). Absent: hosted runs are not available, so a fallback is never taken.
+   */
+  hostedFallback?: (
+    pack: Pack,
+    orgId: OrgId,
+  ) => Promise<{ ok: true } | { ok: false; message: string }>;
   /** Fire times of time triggers. Required by the schedule service for cron, interval and once schedules. */
   fireTimes?: FireTimes;
 }

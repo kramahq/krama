@@ -124,6 +124,7 @@ export function createEngine(
     schedules,
     jobHandlers: () => ({
       'schedule.fire': (job) => schedules.handleFireJob(job),
+      'schedule.fire.retry': (job) => schedules.handleRetryJob(job),
       'run.wake': (job) => runs.handleWakeJob(job),
       'decision.expire': (job) => decisions.handleExpireJob(job),
     }),
@@ -170,7 +171,7 @@ export function createTenantEngine(
     }
     return engine;
   };
-  const KINDS = ['schedule.fire', 'run.wake', 'decision.expire'] as const;
+  const KINDS = ['schedule.fire', 'schedule.fire.retry', 'run.wake', 'decision.expire'] as const;
   return {
     forOrg,
     jobHandlers: () =>

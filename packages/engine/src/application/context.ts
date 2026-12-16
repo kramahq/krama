@@ -10,6 +10,7 @@ import type {
 import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
 import type {
+  EventDraft,
   JobQueue,
   Ports,
   RunRecord,
@@ -89,12 +90,16 @@ export async function publish(
       data: e.data,
     });
     out.push(env);
-    if (
-      e.type === 'decision.requested' ||
-      e.type === 'budget.exceeded' ||
-      e.type === 'run.paused_runner_away'
-    )
-      await c.p.notifier.notify(env);
+    if (notifies(e)) await c.p.notifier.notify(env);
+    // A run nobody started by hand has nobody watching it: its owner hears how it ended.
+    if (e.runId && RUN_END.has(e.type)) {
+      const told = await unattendedOutcome(c, e);
+      if (told) {
+        const o = await c.p.events.append(told);
+        out.push(o);
+        await c.p.notifier.notify(o);
+      }
+    }
   }
   // A run that ended frees its slot: tell whoever starts the runs waiting for one (after the events are on the log).
   if (
@@ -104,6 +109,54 @@ export async function publish(
   )
     c.afterRunEnded?.();
   return out;
+}
+
+const RUN_END = new Set(['run.completed', 'run.failed', 'run.stopped']);
+
+/** The offline reasons a schedule records when it skips a fire: a person wants to hear these (not `overlap` or `missed`). */
+const SKIP_NOTIFIED = new Set(['offline', 'not_accepting', 'unknown_runner', 'wait_expired']);
+
+/** Which events go to the notifier: what a person must act on, and what happened without anyone there. */
+function notifies(e: DomainEvent): boolean {
+  switch (e.type) {
+    case 'decision.requested':
+    case 'budget.exceeded':
+    case 'run.paused_runner_away':
+    case 'run.approval_needed_unattended':
+    case 'schedule.waiting':
+    case 'schedule.hosted_fallback':
+      return true;
+    case 'schedule.skipped':
+      return SKIP_NOTIFIED.has(String((e.data as { reason?: unknown } | undefined)?.reason));
+    default:
+      return false;
+  }
+}
+
+/**
+ * How a run that nobody started by hand ended (a schedule, a webhook, an event), as the event the notifier hears. Its owner
+ * was not there, so it says what happened in a sentence and names the schedule when there is one.
+ */
+async function unattendedOutcome(c: Ctx, e: DomainEvent): Promise<EventDraft | undefined> {
+  const rec = await c.p.store.runs.get(e.runId as Run['id']);
+  const run = rec?.value.run;
+  if (!run || run.trigger.type === 'manual' || run.trigger.type === 'api') return undefined;
+  const outcome =
+    e.type === 'run.completed' ? 'completed' : e.type === 'run.failed' ? 'failed' : 'stopped';
+  return {
+    type: 'run.unattended_outcome',
+    subject: { type: 'run', id: run.id },
+    runId: run.id,
+    data: {
+      outcome,
+      title: run.title,
+      trigger: run.trigger.type,
+      ...(run.trigger.scheduleId ? { scheduleId: run.trigger.scheduleId } : {}),
+      ...(run.statusReason ? { reason: run.statusReason } : {}),
+      ...(run.summary ? { summary: run.summary } : {}),
+      ...(run.runner?.id ? { runnerId: run.runner.id } : {}),
+    },
+  };
 }
 
 export async function audit(
