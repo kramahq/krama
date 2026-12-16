@@ -37,6 +37,7 @@
     "@kramahq/orchestrator-mcp": "workspace:*",
     "@kramahq/pack": "workspace:*",
     "@kramahq/provisioner-docker": "workspace:*",
+    "@kramahq/provisioner-kubernetes": "workspace:*",
     "@kramahq/runner-cli": "workspace:*",
     "@kramahq/runner-core": "workspace:*",
     "@kramahq/runner-hub": "workspace:*",

@@ -176,6 +176,8 @@ export class KubernetesProvisioner implements RunnerProvisioner {
   private readonly policy: ResourcePolicy;
   private readonly runtimeClassName: string | undefined;
   private readonly setups = new Map<string, { at: number; ready: Promise<OrgSetup> }>();
+  /** Runs whose sandbox is being made right now: the reaper must not take them for orphans. */
+  private readonly starting = new Set<string>();
   private reaper: NodeJS.Timeout | undefined;
 
   constructor(private readonly o: KubernetesProvisionerOptions) {
@@ -234,6 +236,8 @@ export class KubernetesProvisioner implements RunnerProvisioner {
     const scrub = (text: string): string => text.split(token).join('[join-token]');
     let namespace: string | undefined;
     let handle: string | undefined;
+    const marker = `${request.runId}/${runnerId}`;
+    this.starting.add(marker);
     try {
       const setup = await this.ensureOrg(request.orgId);
       const ns = setup.namespace;
@@ -309,6 +313,8 @@ export class KubernetesProvisioner implements RunnerProvisioner {
       if (namespace) await this.removeRun(namespace, runnerId).catch(() => undefined);
       if (e instanceof ProvisioningError) throw e;
       throw this.failure(e, 'starting the sandbox', scrub);
+    } finally {
+      this.starting.delete(marker);
     }
   }
 
@@ -410,9 +416,16 @@ export class KubernetesProvisioner implements RunnerProvisioner {
   startReaper(everyMs = 60_000, onError?: (e: unknown) => void): void {
     if (this.reaper) return;
     this.reaper = setInterval(() => {
-      this.recover((_run, handle) => this.held.has(handle)).catch(onError ?? (() => {}));
+      this.recover((_run, handle) => this.held.has(handle) || this.isStarting(handle)).catch(
+        onError ?? (() => {}),
+      );
     }, everyMs);
     this.reaper.unref();
+  }
+
+  private isStarting(handle: string): boolean {
+    const name = handle.split('/')[2] ?? '';
+    return [...this.starting].some((m) => name === workloadName(m.split('/')[1] ?? ''));
   }
 
   /** Stops the reaper and removes every sandbox this process holds. */

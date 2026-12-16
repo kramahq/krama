@@ -126,6 +126,9 @@ importers:
       '@kramahq/provisioner-docker':
         specifier: workspace:*
         version: link:../../packages/provisioner-docker
+      '@kramahq/provisioner-kubernetes':
+        specifier: workspace:*
+        version: link:../../packages/provisioner-kubernetes
       '@kramahq/runner-cli':
         specifier: workspace:*
         version: link:../../runner/runner-cli

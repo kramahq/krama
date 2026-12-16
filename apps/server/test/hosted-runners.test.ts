@@ -255,4 +255,71 @@ describe('hosted configuration', () => {
       loadConfig({ argv: ['--home', tmpdir(), '--provisioner', 'k8s'], env: {} }),
     ).toThrow(/provisioner/);
   });
+
+  it('reads the kubernetes provisioner: mode, runtime class, egress, and the address pods use', () => {
+    const base = { provisioner: 'kubernetes', 'runner-image': 'ghcr.io/x/runner:1.0.0' };
+    // Pods cannot reach this server at localhost: the address must be given.
+    expect(() => readHostedConfig(base, {}, server)).toThrow(/pods reach this server/);
+    const c = readHostedConfig(
+      { ...base, 'k8s-mode': 'agent-sandbox', 'hosted-packs': '*' },
+      {
+        KRAMA_RUNNER_CONTROL_URL: 'ws://192.168.1.10:4747/api/v1/runners/connect',
+        KRAMA_K8S_KUBECONFIG: '/home/me/.kube/config',
+        KRAMA_K8S_WARM_POOL: '2',
+        KRAMA_K8S_EGRESS: '203.0.113.0/24@443+22',
+        KRAMA_K8S_EGRESS_HOSTS: 'api.anthropic.com@443',
+        KRAMA_K8S_EGRESS_INTERNET_PORTS: '443',
+        KRAMA_K8S_NODE_SELECTOR: 'pool=sandbox',
+        KRAMA_SANDBOX_MEMORY_MB: '4096',
+      },
+      server,
+    );
+    expect(c).toMatchObject({
+      kind: 'kubernetes',
+      controlUrl: 'ws://192.168.1.10:4747/api/v1/runners/connect',
+      hostedPacks: '*',
+      resources: { memoryMb: 4096 },
+      kubernetes: {
+        mode: 'agent-sandbox',
+        runtimeClassName: 'gvisor',
+        kubeconfig: '/home/me/.kube/config',
+        warmPoolSize: 2,
+        nodeSelector: { pool: 'sandbox' },
+        egress: {
+          cidrs: [{ cidr: '203.0.113.0/24', ports: [443, 22] }],
+          hosts: [{ host: 'api.anthropic.com', ports: [443] }],
+          internetPorts: [443],
+        },
+      },
+    });
+    expect(
+      readHostedConfig(
+        base,
+        { KRAMA_RUNNER_CONTROL_URL: 'ws://x:1/y', KRAMA_K8S_RUNTIME_CLASS: 'none' },
+        server,
+      )?.kubernetes,
+    ).toMatchObject({ mode: 'pod', runtimeClassName: null });
+    expect(() =>
+      readHostedConfig(
+        { ...base, 'k8s-mode': 'job' },
+        { KRAMA_RUNNER_CONTROL_URL: 'ws://x:1/y' },
+        server,
+      ),
+    ).toThrow(/pod or agent-sandbox/);
+    expect(() =>
+      readHostedConfig(
+        base,
+        { KRAMA_RUNNER_CONTROL_URL: 'ws://x:1/y', KRAMA_K8S_BIND_CLUSTER_ROLE: 'r' },
+        server,
+      ),
+    ).toThrow(/go together/);
+    // Inside a pod with no kubeconfig named, the service account is used.
+    expect(
+      readHostedConfig(
+        base,
+        { KRAMA_RUNNER_CONTROL_URL: 'ws://x:1/y', KUBERNETES_SERVICE_HOST: '10.43.0.1' },
+        server,
+      )?.kubernetes,
+    ).toMatchObject({ inCluster: true });
+  });
 });

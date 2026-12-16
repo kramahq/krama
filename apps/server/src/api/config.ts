@@ -86,7 +86,7 @@ export interface ServerConfig {
    */
   identityKey?: Uint8Array;
   /**
-   * Hosted placement (M13.4a): runs of the chosen packs get a sandbox container each, through the Docker provisioner.
+   * Hosted placement (M13.4a): runs of the chosen packs get a sandbox each, through the Docker or Kubernetes provisioner.
    * Absent (the default): every agent runs on the in-process runner.
    */
   hosted?: HostedConfig;
@@ -157,6 +157,8 @@ const OPTIONS = {
   'runner-control-url': { type: 'string' },
   'docker-host': { type: 'string' },
   'hosted-packs': { type: 'string' },
+  kubeconfig: { type: 'string' },
+  'k8s-mode': { type: 'string' },
 } as const;
 
 /** A positive number of megabytes from a flag or variable, as bytes. */
