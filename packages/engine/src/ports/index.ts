@@ -990,6 +990,8 @@ export interface RunnerWatch {
   after(ms: number, fn: () => void): () => void;
   /** Whether the runner's lease on a run is `held`, has `lapsed` or was `released`; `undefined` when not known. */
   leaseOf?(runnerId: string, runId: string): 'held' | 'lapsed' | 'released' | undefined;
+  /** A run of some organisation ended: no runner holds it any more (its next lease renewal is told so). */
+  runEnded?(runId: string): void;
   /** What the organisation allows when a run waits too long for a runner. */
   policy(orgId: string): import('../domain/runner-presence.js').RunnerGracePolicy;
 }

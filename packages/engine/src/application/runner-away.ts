@@ -172,12 +172,24 @@ export class RunnerAwayService {
   start(): () => void {
     const watch = this.watch;
     if (!watch || this.off) return () => undefined;
-    this.off = watch.subscribe((s, prev) => {
+    // A run of this organisation that ends is no runner's any more: its lease is released (every organisation has its own engine).
+    const offEvents = this.c.p.events.subscribe((e) => {
+      if (
+        e.runId &&
+        (e.type === 'run.completed' || e.type === 'run.failed' || e.type === 'run.stopped')
+      )
+        watch.runEnded?.(e.runId);
+    });
+    const offWatch = watch.subscribe((s, prev) => {
       if (s.orgId !== this.c.p.orgId) return;
       this.chain = this.chain
         .then(() => this.onChange(s, prev))
         .catch((e: unknown) => this.onError?.(e, 'runner change'));
     });
+    this.off = () => {
+      offEvents();
+      offWatch();
+    };
     return () => this.stop();
   }
 

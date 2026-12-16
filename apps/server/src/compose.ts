@@ -566,14 +566,6 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   );
   const engine = engines.forOrg(ORG_LOCAL);
   const ports = engine.ports;
-  // A run that ended is no longer any runner's: the next lease renewal for it says `released`, and the runner stops its agents.
-  ports.events.subscribe((e) => {
-    if (
-      e.runId &&
-      (e.type === 'run.completed' || e.type === 'run.failed' || e.type === 'run.stopped')
-    )
-      runners.hub.releaseRun(e.runId);
-  });
   // Where an agent can fetch a file from: a presigned URL when the store has one, else this server, with a one-use ticket.
   const delivery =
     o.attachments?.delivery ??

@@ -199,6 +199,7 @@ export class RunnerHub {
         ...(o.gracePolicy ? { policy: o.gracePolicy } : {}),
         session: (id) => this.sessionState(id),
         lease: (runnerId, runId) => this.leaseOf(runnerId, runId),
+        runEnded: (runId) => this.releaseRun(runId),
         ...(o.onError ? { onError: o.onError } : {}),
       });
     this.server = new LinkServer({

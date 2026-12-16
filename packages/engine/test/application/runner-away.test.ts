@@ -37,7 +37,12 @@ function gate() {
 async function startedWith(grace?: { graceMs?: number; autoResume?: boolean }) {
   const h = setup();
   const clock = new ManualRunnerClock(undefined, h.p.clock);
-  const registry = new RunnerRegistry({ clock, policy: () => grace });
+  const ended: string[] = [];
+  const registry = new RunnerRegistry({
+    clock,
+    policy: () => grace,
+    runEnded: (id) => ended.push(id),
+  });
   h.p.runners = registry;
   h.p.agents.place(agent, RUNNER, undefined);
   registry.report({ runnerId: RUNNER, orgId: h.engine.orgId, signal: 'link_up' });
@@ -60,7 +65,7 @@ async function startedWith(grace?: { graceMs?: number; autoResume?: boolean }) {
   };
   const delegate = () =>
     h.engine.steps.delegate({ runId: run.id, phaseId: 'draft', agent, text: 'do it', key: 'k1' });
-  return { h, clock, registry, run, report, step, runNow, settle, delegate };
+  return { h, ended, clock, registry, run, report, step, runNow, settle, delegate };
 }
 
 describe('a runner that goes away is a state, not an error', () => {
@@ -291,5 +296,14 @@ describe('what the event log says about runners', () => {
       state: 'disconnected',
       graceMs: 900_000,
     });
+  });
+});
+
+describe('leases of ended runs', () => {
+  it('are released when a run of this organisation ends, whichever organisation it is', async () => {
+    const t = await startedWith();
+    await t.h.engine.runs.stop(t.run.id, priya);
+    await t.settle();
+    expect(t.ended).toEqual([t.run.id]);
   });
 });

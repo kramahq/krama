@@ -34,6 +34,8 @@ export interface RunnerRegistryOptions {
   session?: (runnerId: string) => RunnerStatus['session'];
   /** What the hub knows of a runner's lease on a run. */
   lease?: (runnerId: string, runId: string) => 'held' | 'lapsed' | 'released' | undefined;
+  /** A run ended: the hub releases its lease. */
+  runEnded?: (runId: string) => void;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -83,6 +85,10 @@ export class RunnerRegistry implements RunnerWatch {
     return [...this.states.keys()]
       .map((id) => this.get(id)!)
       .filter((s) => !orgId || s.orgId === orgId);
+  }
+
+  runEnded(runId: string): void {
+    this.o.runEnded?.(runId);
   }
 
   leaseOf(runnerId: string, runId: string): 'held' | 'lapsed' | 'released' | undefined {
