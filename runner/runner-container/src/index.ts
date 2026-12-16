@@ -2,3 +2,4 @@
 export * from './config.js';
 export * from './connector.js';
 export * from './runner.js';
+export * from './join-file.js';

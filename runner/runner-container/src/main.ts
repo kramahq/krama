@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { TOKEN_VARIABLES, RunnerConfigError, readContainerConfig } from './config.js';
+import { applyJoinFile } from './join-file.js';
 import { startContainerRunner } from './runner.js';
 
 const line = (text: string): void => {
@@ -9,7 +10,8 @@ const line = (text: string): void => {
 async function main(): Promise<number> {
   let config;
   try {
-    config = readContainerConfig(process.env);
+    // A warm sandbox waits here for its identity (see join-file.ts); any other starts at once.
+    config = readContainerConfig(await applyJoinFile(process.env));
   } catch (e) {
     line(e instanceof RunnerConfigError ? e.message : 'invalid configuration');
     return 2;
