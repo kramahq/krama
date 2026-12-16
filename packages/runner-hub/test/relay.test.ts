@@ -290,6 +290,31 @@ describe('a call from an agent to an agent on another runner', () => {
   });
 });
 
+describe('a run on two runners', () => {
+  it('is held by both: neither is told to release it while it holds agents of the run', async () => {
+    const { hub, a, b } = await rig();
+    // The hub remembers one last placement per run; the lease follows the agents, wherever they are.
+    for (const [link, id] of [
+      [a.link, 'rnr_hosted'],
+      [b.link, 'rnr_laptop'],
+    ] as const) {
+      const { leases } = await link.request('lease.renew', { runIds: [RUN as `run_${string}`] });
+      expect(leases).toEqual([expect.objectContaining({ runId: RUN, state: 'held' })]);
+      expect(hub.leaseOf(id, RUN)).toBe('held');
+    }
+    // A runner that holds none of the run's agents, and where the run was not placed, is told it is not its run.
+    const c = side(hub, 'rnr_other');
+    await c.start();
+    expect(
+      (await c.link.request('lease.renew', { runIds: [RUN as `run_${string}`] })).leases,
+    ).toEqual([{ runId: RUN, state: 'released' }]);
+    // Once the engine says the run is over, every runner is told so.
+    hub.releaseRun(RUN);
+    expect(hub.leaseOf('rnr_hosted', RUN)).toBe('released');
+    expect(hub.leaseOf('rnr_laptop', RUN)).toBe('released');
+  });
+});
+
 describe('who may call whom is the hub’s own record', () => {
   it('refuses an agent that is not a declared peer, another run, another organisation, a stopped callee and a caller of another runner, and nothing reaches any runner', async () => {
     const { hub, a, b, bind, taps } = await rig();

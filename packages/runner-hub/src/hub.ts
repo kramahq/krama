@@ -662,16 +662,28 @@ export class RunnerHub {
   }
 
   /**
-   * The answer to a runner asking whether it still holds a run. Ownership is the hub's own record of where the run was
-   * placed; the run is `released` only when it was placed elsewhere or the engine said it is over or moves (`releaseRun`),
-   * never because the runner was quiet.
+   * Where the hub's records say a run is, as one runner asks: on that runner while it holds agents of the run, else
+   * wherever the run was last placed. Placement is per agent (ADR-0035), so a run may be on several runners at once
+   * (an orchestrator hosted, its coding agents on a laptop), and each of them holds it.
+   */
+  private placementFor(runnerId: string, runId: string): RunPlacement | undefined {
+    for (const b of this.bindings.values())
+      if (b.runId === runId && b.runnerId === runnerId)
+        return { runnerId: b.runnerId, orgId: b.orgId };
+    return this.placements.get(runId);
+  }
+
+  /**
+   * The answer to a runner asking whether it still holds a run. Ownership is the hub's own record of where the run's
+   * agents were placed; the run is `released` only when it was placed elsewhere or the engine said it is over or moves
+   * (`releaseRun`), never because the runner was quiet.
    */
   answerLease(runnerId: string, orgId: string, runId: string): ReturnType<typeof decideLease> {
     return decideLease({
       runId,
       runnerId,
       orgId,
-      placement: this.placements.get(runId),
+      placement: this.placementFor(runnerId, runId),
       released: this.released.has(runId),
       graceMs: this.leaseTtlFor(runnerId),
     });
@@ -689,7 +701,7 @@ export class RunnerHub {
 
   /** What an admin sees of a runner's lease on a run. */
   leaseOf(runnerId: string, runId: string): LeaseView | undefined {
-    const p = this.placements.get(runId);
+    const p = this.placementFor(runnerId, runId);
     if (!p) return undefined;
     if (p.runnerId !== runnerId || this.released.has(runId)) return 'released';
     const s = this.registry.get(runnerId);
