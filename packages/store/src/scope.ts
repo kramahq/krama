@@ -26,6 +26,8 @@ export const TENANT_TABLES = [
   'runner_records',
   'runner_enrolments',
   'runner_settings',
+  'org_secrets',
+  'org_secret_settings',
 ] as const;
 
 /**

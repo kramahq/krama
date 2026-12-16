@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { buildApi, packageVersion } from './api/app.js';
 import { hasUi } from './api/ui.js';
-import { loadConfig, type ConfigInput, type ServerConfig } from './api/config.js';
+import { isLoopback, loadConfig, type ConfigInput, type ServerConfig } from './api/config.js';
 import { createKrama, type Krama, type KramaOptions } from './compose.js';
 
 export interface RunningServer {
@@ -53,6 +53,8 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
   const krama = await createKrama({
     // The version packs check their `engine` range against is the one this server reports.
     engineVersion: packageVersion(),
+    // An external secret manager on loopback is reachable only when the server itself runs on loopback.
+    externalSecrets: { allowLoopback: isLoopback(config.host) },
     ...input.krama,
     onError,
     home: config.home,

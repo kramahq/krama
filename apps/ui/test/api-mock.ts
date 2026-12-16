@@ -89,6 +89,13 @@ export function resetApi(): void {
       listEnrolmentTokens: vi.fn().mockResolvedValue(page([])),
       createEnrolmentToken: vi.fn(),
       getOrgUsage: vi.fn(),
+      listOrgSecrets: vi.fn().mockResolvedValue(page([])),
+      createOrgSecret: vi.fn(),
+      updateOrgSecret: vi.fn(),
+      deleteOrgSecret: vi.fn().mockResolvedValue(undefined),
+      testOrgSecret: vi.fn().mockResolvedValue({ present: true, location: 'internal' }),
+      getOrgSecretSettings: vi.fn().mockResolvedValue({ backend: 'internal' }),
+      updateOrgSecretSettings: vi.fn(),
       setOrgQuotas: vi.fn(),
       listSchedules: vi.fn().mockResolvedValue(page([schedule()])),
       getSchedule: vi

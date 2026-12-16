@@ -16,6 +16,7 @@ export {
   type RlsAccess,
 } from './scope.js';
 export { SecretBox } from './secret-box.js';
+export { PgOrgSecretStore, secretContext } from './org-secrets.js';
 export {
   PgIdentityDirectory,
   PgSessionStorage,

@@ -52,7 +52,13 @@ import {
 } from '@kramahq/orchestrator-mcp';
 import { endpointStandIn } from '@kramahq/runner-protocol';
 import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq/scheduler';
-import { openPglite, openPostgres, type OpenedStore } from '@kramahq/store';
+import {
+  PgOrgSecretStore,
+  SecretBox,
+  openPglite,
+  openPostgres,
+  type OpenedStore,
+} from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
 import { TicketStore } from './api/tickets.js';
 import { localPrincipal, type Principal } from './api/auth.js';
@@ -61,11 +67,15 @@ import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import type { HostedConfig } from './agents/hosted-config.js';
 import { DockerProvisioner } from '@kramahq/provisioner-docker';
-import { runConsentOf, type RemoteAgentRuntime } from '@kramahq/runner-hub';
+import { runConsentOf, type OrgSecretStore, type RemoteAgentRuntime } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
 import { migrateLocalStorage, orgStorePath } from './storage.js';
 import { openIdentity, type IdentityStorage } from './identity/storage.js';
+import { providerFetch } from './identity/egress.js';
+import { OrgSecretService } from './secrets/service.js';
+import { brokerSecretStore } from './secrets/broker-store.js';
+import { VaultKv2 } from './secrets/vault.js';
 
 /** Job kind of the record that a webhook delivery was seen (see `api/triggers.ts`). */
 export const WEBHOOK_SEEN_KIND = 'webhook.seen';
@@ -145,6 +155,12 @@ export interface KramaOptions {
    * first start. Replicas sharing a database must share it.
    */
   identityKey?: Uint8Array;
+  /**
+   * How an organisation's external secret manager is reached (ADR-0036). By default through the same guard as identity
+   * providers (no private or metadata addresses, no redirects); loopback is let through only when the server itself runs
+   * on loopback. `fetch` replaces it (tests).
+   */
+  externalSecrets?: { allowLoopback?: boolean; fetch?: typeof fetch };
   /** Hosted placement (M13.4a): a sandbox container per run for the packs it names. Absent: in-process runner only. */
   hosted?: HostedConfig;
   onError?: (e: unknown, where: string) => void;
@@ -198,6 +214,8 @@ export interface Krama {
   runners: AgentRunners;
   /** Writes what the server itself did to an organisation's control chain (never a secret). */
   control(orgId: OrgId): ControlRecorder;
+  /** Each organisation's secrets: named values that hosted agents use, write-only (ADR-0036). */
+  orgSecrets: OrgSecretService;
   /** The built-in organisation's packs: those shipped with this build, those named at start-up and those installed from git. */
   packs: PackManager;
   /** The packs of one organisation: the shipped ones (shared, read-only) and those it installed from git. */
@@ -265,9 +283,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   for (const [k, v] of Object.entries(process.env))
     if (k.startsWith('KRAMA_SECRET_')) redactor.addValue(v, 'secret');
   const envSecrets = new EnvSecretResolver();
+  // What this process resolves for itself (the built-in organisation's in-process agents and packs): the environment,
+  // as before, then the built-in organisation's own secret store when it has set one there.
   const secrets: SecretResolver = {
     resolve: async (ref) => {
-      const v = await envSecrets.resolve(ref);
+      const v = (await envSecrets.resolve(ref)) ?? (await orgSecrets.resolveLocal(ORG_LOCAL, ref));
       redactor.addValue(v, `secret:${ref}`);
       return v;
     },
@@ -292,7 +312,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // Agents fetch an attached file by a one-use link on this server; through a runner that call goes via its stand-in.
   const downloads: Krama['downloads'] = { tickets: new TicketStore(), baseUrl: o.publicUrl };
   // What the runners need from the engine's ports, which exist only after them.
-  const late: { forOrg?: (orgId: OrgId) => Ports; delivery?: AttachmentDelivery } = {};
+  const late: {
+    forOrg?: (orgId: OrgId) => Ports;
+    delivery?: AttachmentDelivery;
+    secretStore?: OrgSecretStore;
+  } = {};
   // A runner names a run and nothing else, so the run says which organisation it is in: the one whose store holds it.
   const attachedTo = async (runId: string) => {
     for (const orgId of orgs.list()) {
@@ -343,7 +367,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     // Each agent's events are recorded in the log of the organisation it works for.
     events: ({ orgId, ...e }) => db.events.forOrg(orgId as OrgId).append(e),
     // The built-in organisation's store is the environment; another organisation has none until M13.4c.
-    secretStore: async (orgId, ref) => (orgId === ORG_LOCAL ? secrets.resolve(ref) : undefined),
+    // Every organisation's values come from its own secret store; the built-in organisation's environment comes first.
+    // Late-bound: the secret service needs the control recorder, which is made after the runners.
+    secretStore: (orgId, ref) => late.secretStore!(orgId, ref),
+    onSecretsIssued: (r) => {
+      void orgSecrets
+        .used(r.orgId as OrgId, r.issued, r)
+        .catch((e: unknown) => o.onError?.(e, 'secrets'));
+    },
     ...(o.hosted
       ? {
           hosted: {
@@ -421,6 +452,29 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         payload: { subject, ...(actor.name ? { actorName: actor.name } : {}), detail },
       });
     };
+  // Each organisation's secrets are sealed under a key derived for it from the deployment's identity key (ADR-0036).
+  const secretBoxes = new Map<OrgId, SecretBox>();
+  const secretBox = (orgId: OrgId): SecretBox => {
+    let b = secretBoxes.get(orgId);
+    if (!b) secretBoxes.set(orgId, (b = new SecretBox(identity.deriveKey(`org-secrets:${orgId}`))));
+    return b;
+  };
+  const externalFetch =
+    o.externalSecrets?.fetch ??
+    providerFetch({ allowLoopback: !!o.externalSecrets?.allowLoopback });
+  const orgSecrets = new OrgSecretService({
+    store: new PgOrgSecretStore(db.db, db.rls, secretBox),
+    audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
+    external: (s) => new VaultKv2({ ...s, fetch: externalFetch }),
+    mask: (value, ref) => redactor.addValue(value, `secret:${ref}`),
+    ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
+  });
+  late.secretStore = brokerSecretStore({
+    secrets: orgSecrets,
+    localOrg: ORG_LOCAL,
+    env: envSecrets,
+    ...(o.onError ? { onError: o.onError } : {}),
+  });
   // Each organisation has mirrors, work trees and a lock file of its own: never shared, so a private repository one
   // organisation can fetch is never fetched into, or served from, another's (ADR-0015, ADR-0036).
   const orgSources = new OrgSources({
@@ -767,6 +821,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     runtime,
     runners,
     control: controlFor,
+    orgSecrets,
     ticker,
     startRun,
     packs: packManager,

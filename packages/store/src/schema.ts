@@ -529,3 +529,39 @@ export const oauthSigningKeys = pgTable('oauth_signing_keys', {
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   retireAt: bigint('retire_at', { mode: 'number' }),
 });
+
+/**
+ * An organisation's named secrets (ADR-0036, ADR-0035). Everything about a secret but its value is plain; the value is
+ * `sealed` (AES-256-GCM under a key derived for the organisation, bound to the organisation and the key) or, when the
+ * organisation keeps its secrets in an external manager, absent and read from there.
+ */
+export const orgSecrets = pgTable(
+  'org_secrets',
+  {
+    orgId: orgId(),
+    /** The name looked up by: upper case, non-alphanumerics as `_`. */
+    key: text('key').notNull(),
+    /** The name as given, for display. */
+    name: text('name').notNull(),
+    kind: text('kind').notNull(),
+    description: text('description').notNull().default(''),
+    provider: text('provider'),
+    env: text('env'),
+    location: text('location').notNull().default('internal'),
+    sealed: text('sealed'),
+    createdBy: text('created_by').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedBy: text('updated_by').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    lastUsedAt: text('last_used_at'),
+    lastUsedRunId: text('last_used_run_id'),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.key] })],
+);
+
+/** How an organisation keeps its secrets: internally, or in an external manager (its token sealed). */
+export const orgSecretSettings = pgTable('org_secret_settings', {
+  orgId: text('org_id').primaryKey(),
+  data: jsonb('data').notNull(),
+  sealedToken: text('sealed_token'),
+});

@@ -11,7 +11,7 @@ import {
 } from '@kramahq/engine/testing';
 import { ORG_LOCAL } from '@kramahq/contract';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { openPglite, openPostgres, type OpenedStore } from '../src/index.js';
+import { MIGRATIONS, openPglite, openPostgres, type OpenedStore } from '../src/index.js';
 import { openFresh } from './fast-pglite.js';
 
 /** Timing a cold start of the real database takes seconds: it runs with KRAMA_SLOW_TESTS=1, as CI and releases do. */
@@ -92,16 +92,7 @@ describe('persistence', () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama store with spaces-'));
     try {
       const a = await openPglite(dir);
-      expect(a.applied).toEqual([
-        '0000_init',
-        '0001_events',
-        '0002_audit_ledger',
-        '0003_triggers',
-        '0004_organizations',
-        '0005_identity',
-        '0006_quotas',
-        '0007_runner_identity',
-      ]);
+      expect(a.applied).toEqual(MIGRATIONS.map((m) => m.name));
       await a.store.local().runs.put(sampleRun('run_1'));
       await a.store.local().audit.append({
         id: 'aud_1',

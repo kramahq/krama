@@ -16,6 +16,7 @@ import { RunsPage } from '@/pages/runs';
 import { ConnectRunnerPage, RunnersPage } from '@/pages/runners';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
+import { CredentialsPage } from '@/pages/credentials';
 import { UsagePage } from '@/pages/usage';
 import { Shell } from './shell';
 
@@ -149,6 +150,11 @@ const connectRunnerRoute = createRoute({
   path: '/runners/connect',
   component: ConnectRunnerPage,
 });
+const credentialsRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/settings/credentials',
+  component: CredentialsPage,
+});
 
 const tree = root.addChildren([
   index,
@@ -166,6 +172,7 @@ const tree = root.addChildren([
   usageRoute,
   runnersRoute,
   connectRunnerRoute,
+  credentialsRoute,
   later(
     '/memory',
     'Memory',

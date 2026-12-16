@@ -153,6 +153,19 @@ const CLASSIFIED: Record<string, Entry> = {
   listEnrolmentTokens: LIST,
   // Off until the organisation turns enrolment on, which is the answer for its own data: 409, and nothing is made.
   createEnrolmentToken: S({ list: true, body: () => ({}), own: [409] }),
+  // Secrets (ADR-0036): names and notes of the organisation's own; a value is never in an answer.
+  listOrgSecrets: LIST,
+  createOrgSecret: S({
+    list: true,
+    body: (i) => ({ name: `fresh-${i.tag}-key`, kind: 'other', value: `v-${i.tag}-fresh` }),
+    own: [201],
+  }),
+  getOrgSecret: S(),
+  updateOrgSecret: S({ body: () => ({ description: 'renamed' }) }),
+  testOrgSecret: S({ own: [200] }),
+  deleteOrgSecret: S({ own: [204] }),
+  getOrgSecretSettings: LIST,
+  updateOrgSecretSettings: S({ list: true, body: () => ({ backend: 'internal' }) }),
   // Events
   streamEvents: BY('events: pages, topics and tickets'),
   createEventTicket: BY('events: pages, topics and tickets'),
@@ -399,6 +412,8 @@ interface Ids {
   connection: string;
   /** A runner of this organisation (ADR-0038). */
   runner: string;
+  /** A secret of this organisation (ADR-0036); its value is a mark too, and no answer may carry it. */
+  secret: string;
   previewId: string;
   manifestDigest: string;
   agentPreviewId: string;
@@ -728,6 +743,13 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
     attachedAt: '2026-12-16T00:00:00.000Z',
   });
 
+  const secret = `mark-${tag}-key`;
+  await krama.orgSecrets.create(
+    org,
+    { id: 'u_x', name: 'x', memberships: [], permissions: [] },
+    { name: secret, kind: 'apiKey', value: `sk-mark-${tag}-value` },
+  );
+
   const out: Ids = {
     org,
     tag,
@@ -746,6 +768,7 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
     abOperation: abOp.operation,
     connection: connection.id,
     runner,
+    secret,
     previewId: spare.previewId,
     manifestDigest: spare.manifestDigest,
     agentPreviewId: spareAgent.previewId,
@@ -768,6 +791,8 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
     out.schedule,
     out.connection,
     out.runner,
+    out.secret,
+    `sk-mark-${tag}-value`,
     out.operation,
     out.abOperation,
     out.blob,
@@ -881,6 +906,8 @@ function fill(r: RouteDef, i: Ids): string {
         return 'shared';
       case 'mid':
         return 'msg_x';
+      case 'name':
+        return i.secret;
       case 'sha256':
         return i.blob;
       case 'kind':
