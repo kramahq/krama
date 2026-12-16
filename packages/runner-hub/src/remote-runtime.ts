@@ -87,7 +87,7 @@ export interface RemoteAgentRuntimeOptions {
    * Whether the run was started by nobody at the machine (a schedule, a webhook). The runner then starts its agents
    * only for digests approved beforehand, and never waits for a person. Default: attended.
    */
-  unattended?: (runId: string) => boolean;
+  unattended?: (runId: string, orgId: string) => boolean | Promise<boolean>;
   /**
    * A runner holds a spawn until a person approves its bundle on the machine. Told when it starts waiting, and how it
    * ended, so a run can say "Waiting for your approval on <machine>: run `krama runner approve 7KQ-2PD`".
@@ -103,6 +103,8 @@ export interface RemoteAgentRuntimeOptions {
 /** A spawn held for approval on the runner's machine, as a run shows it. */
 export interface ConsentWait {
   state: 'waiting' | 'approved' | 'declined' | 'timed_out';
+  /** The organisation the run belongs to. */
+  orgId: string;
   runId: string;
   runnerId: string;
   agentInstanceId: string;
@@ -254,7 +256,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       ...(inputs?.length ? { inputs } : {}),
       agentOfHost: (host) => hub.agentOfHost(host)?.agentInstanceId,
       ...(this.o.overlayAllow?.() ? { overlayAllow: this.o.overlayAllow()! } : {}),
-      ...(this.o.unattended?.(runId) ? { unattended: true } : {}),
+      ...((await this.o.unattended?.(runId, orgId)) ? { unattended: true } : {}),
     });
     const digest = hub.putBundle(mapped.bundle, runnerId);
     const prior = hub.binding(id);
@@ -281,7 +283,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       } catch (e) {
         // The machine holds the spawn until its owner approves the bundle there. Wait for the answer, then ask again.
         if (!(e instanceof ControlRequestError) || e.error.code !== 'consent_required') throw e;
-        await this.awaitConsent(e, { runId, runnerId, agentInstanceId: id });
+        await this.awaitConsent(e, { orgId, runId, runnerId, agentInstanceId: id });
         result = await send();
       }
     } catch (e) {
@@ -535,7 +537,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
    */
   private async awaitConsent(
     e: ControlRequestError,
-    at: { runId: string; runnerId: string; agentInstanceId: string },
+    at: { orgId: string; runId: string; runnerId: string; agentInstanceId: string },
   ): Promise<void> {
     const digest = e.error.digest;
     const consent = e.error.consent;

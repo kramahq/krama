@@ -23,6 +23,7 @@ import {
   type RemoteAgentEvent,
   type RunArtifact,
   type RunnerHubOptions,
+  type ConsentWait,
 } from '@kramahq/runner-hub';
 import type { SpawnInput } from '@kramahq/runner-protocol';
 import { memoryConnector } from '@kramahq/runner-link';
@@ -95,6 +96,10 @@ export function createAgentRunners(o: {
   runArtifact?: (runId: string, artifactId: string) => Promise<RunArtifact | undefined>;
   /** Where `agent.*` events are recorded. */
   events: (e: RemoteAgentEvent) => unknown;
+  /** A spawn held for approval on the runner's machine: the run shows it while it waits (M13.3c). */
+  onConsent?: (e: ConsentWait) => unknown;
+  /** Whether a run was started without its owner at hand (a schedule, a webhook), so its runner must not wait for one. */
+  unattended?: (runId: string, orgId: string) => boolean | Promise<boolean>;
   /**
    * The organisations' secret stores, for the broker that answers a hosted runner's `secret.request`. Until the per-org
    * encrypted store (M13.4c) this is the server's own secret resolver.
@@ -178,6 +183,8 @@ export function createAgentRunners(o: {
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
     backendAuth: (b) => o.backends.get(b)?.auth,
     events: o.events,
+    ...(o.onConsent ? { onConsent: o.onConsent } : {}),
+    ...(o.unattended ? { unattended: o.unattended } : {}),
     ...(hosted ? { beforePlace: (_spec, runId) => hosted.ensure(runId) } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
