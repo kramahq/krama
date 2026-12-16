@@ -257,10 +257,15 @@ export function Gauge({
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        {...(percent !== undefined ? { 'aria-valuenow': percent } : {})}
+        {...(percent !== undefined
+          ? { 'aria-valuenow': Math.min(100, percent), 'aria-valuetext': `${percent}%` }
+          : {})}
       >
         {percent !== undefined && (
-          <div className={cn('h-full rounded-full', fill[t])} style={{ width: `${percent}%` }} />
+          <div
+            className={cn('h-full rounded-full', fill[t])}
+            style={{ width: `${Math.min(100, percent)}%` }}
+          />
         )}
       </div>
     </div>

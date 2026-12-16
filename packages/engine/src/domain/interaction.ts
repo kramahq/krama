@@ -1,3 +1,4 @@
+import { titleFromText } from './title.js';
 import type { DecisionKind, DecisionOption } from '@kramahq/contract';
 import type {
   AgentInteraction,
@@ -131,7 +132,7 @@ export function planInteraction(
     if (it.text) lines.push('', it.text);
     return {
       kind: 'input',
-      title: it.title ?? q.header ?? clip(q.prompt.replace(/\s+/g, ' '), 80),
+      title: it.title ?? q.header ?? titleFromText(q.prompt.replace(/\s+/g, ' ')) ?? 'Question',
       question: lines.join('\n'),
       summary: `${ctx.role} · ${clip(q.prompt.replace(/\s+/g, ' '), 160)}`,
       options,

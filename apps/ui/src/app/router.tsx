@@ -79,8 +79,10 @@ export const runRoute = createRoute({
   getParentRoute: () => root,
   path: '/runs/$runId',
   component: RunDetailPage,
-  validateSearch: (s: Record<string, unknown>): { tab?: RunTab } =>
-    (TABS as readonly unknown[]).includes(s.tab) ? { tab: s.tab as RunTab } : {},
+  validateSearch: (s: Record<string, unknown>): { tab?: RunTab; file?: string } =>
+    (TABS as readonly unknown[]).includes(s.tab)
+      ? { tab: s.tab as RunTab, ...(typeof s.file === 'string' && s.file ? { file: s.file } : {}) }
+      : {},
 });
 
 const later = (path: string, title: string, sub: string, task: string, text: string) =>

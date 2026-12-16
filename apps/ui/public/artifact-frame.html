@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Preview</title>
+  </head>
+  <body>
+    <!--
+      An empty document that shows a file an agent wrote. It is untrusted, so this page is only ever run sandboxed (by the
+      iframe attribute and by the CSP the server sends with it): an opaque origin, no network, no access to the app. The
+      app posts the file's HTML in; nothing else is accepted.
+    -->
+    <script>
+      (() => {
+        const receive = (e) => {
+          if (e.source !== parent || !e.data || typeof e.data.kramaHtml !== 'string') return;
+          removeEventListener('message', receive);
+          document.open();
+          document.write(e.data.kramaHtml);
+          document.close();
+        };
+        addEventListener('message', receive);
+        parent.postMessage('krama-frame-ready', '*');
+      })();
+    </script>
+  </body>
+</html>

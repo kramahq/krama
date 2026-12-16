@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@kramahq/sdk';
 import type {
   CreateRun,
   OrgRole,
@@ -280,14 +281,32 @@ export const runnerKeys = {
   enrolments: ['runner-enrolments'] as const,
 };
 
+type RunnerList = Awaited<ReturnType<typeof api.api.listRunners>> & {
+  /** Set when this server has no machines feature at all (it answered 501), with its own word on why. */
+  unavailable?: string;
+};
+
+async function listRunners(): Promise<RunnerList> {
+  try {
+    return await api.api.listRunners({ query: { limit: 200 } });
+  } catch (e) {
+    // Not a fault to retry: the server is telling us it does not do this. It is an answer, and is kept as one.
+    if (e instanceof ApiError && e.status === 501)
+      return { items: [], unavailable: e.message } as unknown as RunnerList;
+    throw e;
+  }
+}
+
 /** The machines you may see: an administrator sees the organisation's, anyone else their own (the server decides). */
 export const useRunners = (opts: { poll?: boolean } = {}) =>
   useQuery({
     queryKey: [...runnerKeys.all, 'list'],
-    queryFn: () => api.api.listRunners({ query: { limit: 200 } }),
+    queryFn: listRunners,
     placeholderData: keepPreviousData,
+    // What a server cannot do does not change while the page is open, so it is asked once.
+    staleTime: (q) => (q.state.data?.unavailable ? Infinity : 0),
     // The connect page watches for a machine attaching.
-    refetchInterval: opts.poll ? 3000 : false,
+    refetchInterval: (q) => (opts.poll && !q.state.data?.unavailable ? 3000 : false),
   });
 
 export function useRevokeRunner() {
