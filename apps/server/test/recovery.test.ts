@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackendRegistry, ProcessAgentRuntime } from '@kramahq/agent-runtime';
@@ -16,6 +16,7 @@ import {
   type Krama,
 } from '../src/index.js';
 import { DEMO_BACKEND, DEMO_DEFINITIONS, DEMO_PACK } from '../src/demo/pack.js';
+import { serve, type RunningServer } from '../src/serve.js';
 
 /**
  * A restart is real here: the first Krama is closed and a second one opens on the same home directory, so the embedded
@@ -40,6 +41,7 @@ class ManualClock implements Clock {
 const homes: string[] = [];
 const open: Krama[] = [];
 const apps: FastifyInstance[] = [];
+const servers: RunningServer[] = [];
 let clock: ManualClock;
 let home: string;
 let errors: [unknown, string][];
@@ -92,6 +94,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  for (const s of servers.splice(0)) await s.close().catch(() => undefined);
   for (const a of apps.splice(0)) await a.close().catch(() => undefined);
   for (const k of open.splice(0)) await k.close().catch(() => undefined);
 });
@@ -150,6 +153,60 @@ const asleepFor = async (k: Krama, id: string, ms: number, note?: string) =>
 /** Restart flows each start and stop a server twice: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
 const slow = process.env.KRAMA_SLOW_TESTS === '1';
 const slowIt = it.skipIf(!slow);
+
+describe('a run of a pack given with --pack', () => {
+  // `serve` used to add these packs after `createKrama` had already recovered the runs: "Pack ... not found".
+  slowIt('is recovered when the server starts again with the same --pack', async () => {
+    const dir = join(home, 'my-pack');
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, 'krama-pack.yaml'),
+      `name: "from-disk"
+version: "0.1.0"
+description: "A pack named on the command line"
+engine: ">=0.0.0"
+orchestrator: "lead"
+agents:
+  lead:
+    role: "orchestrator"
+    description: "Leads"
+    config:
+      agentCard:
+        name: "lead"
+        description: "Leads"
+      claude:
+        model: "claude-sonnet-5-5"
+`,
+    );
+    const start = async () => {
+      const s = await serve({
+        argv: ['--home', home, '--token', TOKEN, '--port', '0', '--no-ui', '--pack', dir],
+        env: {},
+        krama: { clock, tickMs: 3_600_000 },
+        onError: (e, where) => void errors.push([e, where]),
+      });
+      servers.push(s);
+      return s;
+    };
+
+    const first = await start();
+    const pack = (await first.krama.packs.list()).find((p) => p.id.includes('from-disk'));
+    expect(pack, JSON.stringify(errors.map(String))).toBeDefined();
+    const run = await first.krama.engine.runs.create(
+      { packId: pack!.id, input: { text: 'work' } },
+      user,
+    );
+    await first.krama.engine.runs.plan(run.id);
+    await first.close();
+
+    const second = await start();
+    await until(() => sentTo(run.id).length === 1, 'the orchestrator to be sent the brief');
+    expect(sentTo(run.id)[0]!.text).toBe(firstMessage('resume'));
+    const after = await runOf(second.krama, run.id);
+    expect(after.status).toBe('running');
+    expect(after.statusReason ?? '').not.toContain('not found');
+  });
+});
 
 describe('a run that was running when the server died', () => {
   it('is marked interrupted and restarted with the brief that says it is a new process (auto, the default)', async () => {
