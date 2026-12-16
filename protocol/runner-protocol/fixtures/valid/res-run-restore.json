@@ -1,0 +1,12 @@
+{
+  "direction": "toServer",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "res",
+    "seq": 14,
+    "stream": 0,
+    "id": "s-3",
+    "method": "run.restore",
+    "result": { "restored": ["workspace.shared"], "alreadyRestored": false }
+  }
+}

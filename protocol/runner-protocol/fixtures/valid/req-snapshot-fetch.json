@@ -1,0 +1,18 @@
+{
+  "direction": "toServer",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "req",
+    "seq": 4,
+    "stream": 0,
+    "id": "r-4",
+    "method": "snapshot.fetch",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "snapshotId": "snap_01J9SNAP",
+      "part": "session.agent.agt_01J9ORCH",
+      "offset": 262144,
+      "maxBytes": 262144
+    }
+  }
+}

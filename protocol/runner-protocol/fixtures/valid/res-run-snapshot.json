@@ -1,0 +1,23 @@
+{
+  "direction": "toServer",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "res",
+    "seq": 12,
+    "stream": 0,
+    "id": "s-9",
+    "method": "run.snapshot",
+    "result": {
+      "snapshotId": "snap_01J9SNAP",
+      "parts": [
+        {
+          "id": "workspace.shared",
+          "kind": "workspace",
+          "sizeBytes": 4096,
+          "sha256": "9f86d081884c7d659a2feae0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "files": 12
+        }
+      ]
+    }
+  }
+}

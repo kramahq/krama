@@ -290,6 +290,9 @@ for hours find out whether its run is still wanted before it carries on.
 | `workspace.gitStatus` | Branch and changed files.                                                                                  |
 | `workspace.diff`      | A unified diff against a base.                                                                             |
 | `update.available`    | Feature `update.policy`: a newer runner version is wanted (below).                                         |
+| `run.snapshot`        | Saves the run's workspaces and its agents' session files as parts (feature `run.snapshot`).                |
+| `snapshot.read`       | A range of one part made by `run.snapshot`.                                                                |
+| `run.restore`         | Puts parts back into the run's workspaces and session folders; the runner fetches them itself.             |
 
 **A spawn** carries: organisation, run and agent instance id (chosen by the control plane); `bundle` (digest, kind,
 which agent inside it, and where it came from, for the consent prompt); the backend the control plane expects; role;
@@ -343,6 +346,30 @@ the channel matches. It answers at once: `accepted` (it will fetch, stop taking 
 a window and restart), `current` (already that version or newer) or `declined` (with `detail`: for example the signature
 did not verify). It reports progress with `runner.update`.
 
+**Snapshots.** A run that waits a long time for a person may be hibernated: its sandbox is released and the run is
+put back in a new one when it carries on (ADR-0035). This is the feature `run.snapshot`. A runner offers it only where the
+control plane may hold those files: a hosted sandbox, never a runner on a person's own machine.
+
+- `run.snapshot { runId, snapshotId, sessions, maxBytes }` makes one **part** for each workspace of the run
+  (`workspace.shared`, `workspace.<agent directory>`) and, for the agents named in `sessions`, one for the session
+  files of each backend (`session.backend.<backend>`, files under the home directory) and of each agent
+  (`session.agent.<agent>`, files under the agent's own directory). Which folders hold a backend's session files is in
+  the runner's own backend descriptors (`sessionState.paths`); the request names agents and nothing else. The run's
+  agents must be stopped first, or the answer is `conflict`. The attached files under `inputs/` are left out: they are
+  placed again from the artifacts when an agent is started. `too_large` when the parts would pass `maxBytes`.
+- A part is an archive that only a runner writes and reads; the control plane stores its bytes under its `sha256` and
+  never looks inside. `snapshot.read` returns it in ranges; the control plane checks the size and hash of the whole.
+- `run.restore { runId, snapshotId, parts }` names the parts to put back, each with its size and hash. The runner fetches
+  each with `snapshot.fetch`, checks it, and unpacks it where the part's **name** says, by its own records: a workspace
+  of that run, or the session folders its descriptor of that backend lists. Nothing in an archive can name a place
+  outside those folders: an entry with an absolute path or `..` is refused, links are made last so that nothing is
+  ever written through one, and a session folder that the runner's descriptor does not list is refused. Each folder
+  is unpacked beside its place and moved there when whole. The run must have no running agent there.
+- Every one of these is safe to repeat. `run.snapshot` with the same `snapshotId` answers with the same parts;
+  `run.restore` of a snapshot already put back changes nothing and says `alreadyRestored`.
+- Neither message starts, stops or speaks to an agent. What was said to an agent before the snapshot is not said again
+  afterwards (section 5).
+
 ### 8.2 Control requests, runner to control plane
 
 | Method           | Does                                                                                                             |
@@ -350,6 +377,7 @@ did not verify). It reports progress with `runner.update`.
 | `bundle.fetch`   | A range of a bundle, by digest. The runner checks the digest of the whole before it uses any of it.              |
 | `secret.request` | The values of the references one agent's spawn named. Answered with values only for a hosted runner (section 9). |
 | `lease.renew`    | Renews the leases of the runs it holds.                                                                          |
+| `snapshot.fetch` | A range of a part named in a `run.restore` this runner is serving (feature `run.snapshot`).                      |
 
 ### 8.3 Events, runner to control plane
 
@@ -520,12 +548,13 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines four features:
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines five features:
   `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on),
   `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
   on), `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
-  without it) and `workspace.changes` (section 8.6; a runner does not send the event or the bodies unless the control
-  plane turned it on).
+  without it), `workspace.changes` (section 8.6; a runner does not send the event or the bodies unless the control
+  plane turned it on) and `run.snapshot` (section 8.1; a control plane does not hibernate a run whose runner has not
+  turned it on).
 - **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
   highest version in both ranges. Features are the names both ends know.
 - **A breaking change is a new version**, and the control plane keeps the previous one for a window.

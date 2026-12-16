@@ -1,0 +1,18 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "req",
+    "seq": 10,
+    "stream": 0,
+    "id": "s-10",
+    "method": "snapshot.read",
+    "params": {
+      "runId": "run_01J9AIDLC",
+      "snapshotId": "snap_01J9SNAP",
+      "part": "workspace.shared",
+      "offset": 0,
+      "maxBytes": 262144
+    }
+  }
+}
