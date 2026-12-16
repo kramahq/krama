@@ -2,9 +2,9 @@ import type { ActorRef, Spend, Usage } from '@kramahq/contract';
 import { addSpend, aggregateUsage } from '../domain/cost.js';
 import type { DomainEvent } from '../domain/events.js';
 import { budgetAction } from '../domain/invariants.js';
-import { openDecision } from '../domain/decision.js';
-import { isTerminalRun, transitionRun } from '../domain/run-machine.js';
-import { SYSTEM, loadRun, nowIso, publish, releaseRunJobs, runEvent, type Ctx } from './context.js';
+import { isTerminalRun } from '../domain/run-machine.js';
+import { holdForBudget } from './budget-hold.js';
+import { SYSTEM, loadRun, nowIso, publish, releaseRunJobs, type Ctx } from './context.js';
 
 export interface UsageReport {
   runId: string;
@@ -13,6 +13,11 @@ export interface UsageReport {
   /** Provider-reported cost; `null` when the backend does not report it. */
   cost: Spend;
   usage?: Usage[];
+  /**
+   * What the reporting agent's whole session has cost so far, in USD, for agents that report a running total. Only its
+   * growth since the last report of the same session is counted, and replaces `cost`.
+   */
+  session?: { series: string; total: number };
   /** Who reported it, carried on the `cost.updated` event so cost can be shown per agent. */
   agent?: { id: string; role: string; backend: string };
 }
@@ -28,12 +33,21 @@ export class BudgetService {
       const rec = structuredClone(cur.value);
       const run = rec.run;
       const at = nowIso(c);
+      let cost = r.cost;
+      if (r.session) {
+        // A total that did not grow (the same report again, or one that arrived late) adds nothing.
+        const counted = rec.sessionTotals?.[r.session.series] ?? 0;
+        const growth = Math.round((r.session.total - counted) * 1e9) / 1e9;
+        cost = growth > 0 ? { amount: growth, currency: 'USD' } : null;
+        if (growth > 0)
+          rec.sessionTotals = { ...rec.sessionTotals, [r.session.series]: r.session.total };
+      }
       await tx.usage.append({
         runId: r.runId,
         ...(r.phaseId ? { phaseId: r.phaseId } : {}),
         ...(r.stepId ? { stepId: r.stepId } : {}),
         at,
-        cost: r.cost,
+        cost,
         usage: r.usage ?? [],
         ...(r.agent ? { agent: r.agent } : {}),
       });
@@ -44,15 +58,15 @@ export class BudgetService {
           await tx.steps.put(
             {
               ...s.value,
-              cost: addSpend(s.value.cost ?? null, r.cost),
+              cost: addSpend(s.value.cost ?? null, cost),
               usage: aggregateUsage([s.value.usage ?? [], r.usage ?? []]),
             },
             s.version,
           );
       }
       const phase = r.phaseId ? run.phases?.find((p) => p.id === r.phaseId) : undefined;
-      if (phase) phase.cost = addSpend(phase.cost ?? null, r.cost);
-      run.budget.spent = addSpend(run.budget.spent, r.cost);
+      if (phase) phase.cost = addSpend(phase.cost ?? null, cost);
+      run.budget.spent = addSpend(run.budget.spent, cost);
       // Project scope is the main accumulation point (multi-project): spend rolls up, null stays "not reported".
       if (run.projectId) {
         const proj = await tx.projects.get(run.projectId);
@@ -62,7 +76,7 @@ export class BudgetService {
               ...proj.value,
               budget: {
                 ...proj.value.budget,
-                spent: addSpend(proj.value.budget.spent ?? null, r.cost),
+                spent: addSpend(proj.value.budget.spent ?? null, cost),
               },
             },
             proj.version,
@@ -98,71 +112,10 @@ export class BudgetService {
           runId: run.id,
           data: { scope: 'run', pct },
         });
-      } else if (
-        (action === 'pause' || action === 'stop') &&
-        ['running', 'planning'].includes(run.status)
-      ) {
-        events.push({
-          type: 'budget.exceeded',
-          subject: { type: 'run', id: run.id },
-          runId: run.id,
-          data: { scope: 'run', pct, action },
-        });
-        if (action === 'stop') {
-          run.status = transitionRun(run.status, 'stop');
-          run.statusReason = 'Budget cap reached';
-          run.endedAt = at;
-          events.push(runEvent(run, 'run.stopped'));
-        } else {
-          const dec = openDecision({
-            decision: {
-              id: c.p.ids.next('dec'),
-              kind: 'budget',
-              runId: run.id,
-              title: `Budget cap reached: raise it?`,
-              question: `Spend is **$${run.budget.spent?.amount.toFixed(2)}** against a **$${run.budget.max.amount.toFixed(2)}** cap.`,
-              options: [
-                {
-                  id: 'raise',
-                  label: 'Raise the cap',
-                  style: 'primary',
-                  input: { required: false, label: 'New cap (USD)', kind: 'text' },
-                  effect: 'Run continues',
-                },
-                {
-                  id: 'cap',
-                  label: 'Continue without a cap',
-                  style: 'neutral',
-                  effect: 'Budget enforcement is waived for this run',
-                },
-                {
-                  id: 'stop',
-                  label: 'Stop the run',
-                  style: 'danger',
-                  effect: 'Delivers what exists',
-                },
-              ],
-              createdAt: at,
-              links: {},
-            },
-          });
-          await tx.decisions.put(dec);
-          run.status = transitionRun(
-            run.status === 'planning' ? 'planning' : 'running',
-            run.status === 'planning' ? 'pause' : 'await_decision',
-          );
-          run.pendingDecisions += 1;
-          events.push(
-            {
-              type: 'decision.requested',
-              subject: { type: 'decision', id: dec.decision.id },
-              runId: run.id,
-              data: { kind: 'budget', title: dec.decision.title },
-            },
-            runEvent(run, 'run.updated'),
-          );
-        }
       }
+      // Whatever the run is doing now: a report usually lands after the turn that spent it, when the run may already be
+      // waiting for a person, paused or asleep.
+      events.push(...(await holdForBudget(c, tx, rec)));
       await tx.runs.put(rec, cur.version);
       if (isTerminalRun(run.status)) await releaseRunJobs(tx, run.id);
       return events;

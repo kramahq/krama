@@ -17,6 +17,8 @@ import {
 } from '../domain/interaction.js';
 import type { BudgetService } from './budget-service.js';
 import type { DecisionService } from './decision-service.js';
+import { budgetForbids } from './budget-hold.js';
+import { isTerminalRun } from '../domain/run-machine.js';
 import { findPhase, loadRun, nowIso, publish, runEvent, transcribe, type Ctx } from './context.js';
 import { recordSignal, type IngestSubject } from './ingest-service.js';
 import { aggregateUsage } from '../domain/cost.js';
@@ -392,6 +394,12 @@ export class StepService {
           error = 'The run ended while access was being decided';
           break;
         }
+        // The answer may have come while the run is over its cap: the agent is not set going again until that is settled.
+        if (!(await this.waitWithinBudget(input.runId))) {
+          status = 'canceled';
+          error = 'The run ended while it was waiting for more budget';
+          break;
+        }
         question = undefined;
         status = 'working';
         contextId = step.a2a.contextId ?? contextId;
@@ -765,7 +773,10 @@ export class StepService {
           `${input.agent.role} asked for input more than ${MAX_INTERACTIONS_PER_STEP} times in one step, so it was stopped`,
         );
       }
-      const verdict = await this.askInteraction(k, it, plan);
+      let verdict = await this.askInteraction(k, it, plan);
+      // Answering the agent sets it working again, which a run over its cap may not do until a person says so.
+      if (verdict.how !== 'run_ended' && !(await this.waitWithinBudget(input.runId)))
+        verdict = { how: 'run_ended' };
       if (verdict.how === 'run_ended') {
         await gateway.cancel(input.agent, taskId).catch(() => undefined);
         k.setStatus('canceled');
@@ -873,6 +884,38 @@ export class StepService {
       const r = d?.resolution;
       if (!r) return { how: 'canceled' };
       return { how: 'resolved', optionId: r.optionId, ...(r.input ? { input: r.input } : {}) };
+    } finally {
+      off();
+    }
+  }
+
+  /** Waits while the run's cap forbids agent work. `false`: the run ended instead. */
+  private async waitWithinBudget(runId: string): Promise<boolean> {
+    const { c } = this;
+    let wake = () => {};
+    let changed: boolean;
+    const off = c.p.events.subscribe(() => {
+      changed = true;
+      wake();
+    }, [`run:${runId}`]);
+    try {
+      for (;;) {
+        changed = false;
+        const rec = (await c.p.store.runs.get(runId))?.value;
+        if (!rec || isTerminalRun(rec.run.status)) return false;
+        if (!budgetForbids(rec)) return true;
+        if (changed) continue;
+        // Events wake this at once; the timer covers a change made by another server.
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(done, 5_000);
+          t.unref?.();
+          function done() {
+            clearTimeout(t);
+            resolve();
+          }
+          wake = done;
+        });
+      }
     } finally {
       off();
     }

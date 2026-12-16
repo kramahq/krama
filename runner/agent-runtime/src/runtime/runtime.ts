@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import spawn from 'cross-spawn';
 import type { ChildProcess } from 'node:child_process';
 import { buildLaunch, deriveLaunch, type BuildProblem } from '../config-builder.js';
+import { confinementEnabled } from '../confinement.js';
 import { Ledger, writeFileAtomic } from './ledger.js';
 import { resolveDirectLaunch } from './direct-launch.js';
 import { defaultListenerOps, type ListenerOps } from './listeners.js';
@@ -319,6 +320,9 @@ export class ProcessAgentRuntime {
       ...(spec.mcp ? { mcp: spec.mcp } : {}),
       secretValues,
       ambientEnv: this.o.ambientEnv ?? process.env,
+      tmpDir: this.workspaces.tmp(spec.workspace.key),
+      agentDir,
+      confine: confinementEnabled(this.o.ambientEnv ?? process.env),
     };
     const plan = ownConfig
       ? deriveLaunch(descriptor, ownConfig, { secrets: def.backend.secrets }, rt, spec.overrides)
@@ -341,6 +345,7 @@ export class ProcessAgentRuntime {
         { problems: plan.problems },
       );
     }
+    for (const f of plan.files) await writeFileAtomic(f.path, f.content, 0o600);
     // Owner-only: the file can hold an event-sink token.
     await writeFileAtomic(configPath, JSON.stringify(plan.config, null, 2), 0o600);
 
@@ -438,7 +443,10 @@ export class ProcessAgentRuntime {
       );
     }
     await this.ledger.add({ id, pid: child.pid, port, startedAt: now, configPath });
-    if (!prior) await this.emit('agent.spawned', agent);
+    for (const note of plan.notes)
+      entry.tail.push(`Krama: kept the agent inside its run workspace: ${note}\n`);
+    if (!prior)
+      await this.emit('agent.spawned', agent, plan.notes.length ? { confinement: plan.notes } : {});
 
     const ready = await this.waitReady(entry, descriptor, exited);
     if (ready !== 'ok') {

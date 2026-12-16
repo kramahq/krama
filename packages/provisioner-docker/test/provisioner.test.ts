@@ -283,18 +283,20 @@ describe('recovery of orphans', () => {
       connections: connected,
       transport: first.engine.transport,
       owner: 'other-server',
+      now: () => Date.parse('2026-12-16T10:00:00Z'),
       pollMs: 5,
     });
     await other.acquire({ ...request, runId: 'run_9' });
     expect(first.engine.containers.size).toBe(3);
 
-    // The server restarts: a new adapter object, nothing held.
+    // The server restarts: a new adapter object, nothing held. Same clock, or the sandboxes above count as expired.
     const restarted = new DockerProvisioner({
       image: 'krama/runner:test',
       controlUrl: 'ws://x/y',
       tokens,
       connections: connected,
       transport: first.engine.transport,
+      now: () => Date.parse('2026-12-16T10:00:00Z'),
       pollMs: 5,
     });
     const kept = await restarted.recover((runId) => runId === 'run_2');

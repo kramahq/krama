@@ -427,8 +427,8 @@ describe('New run', () => {
     await waitFor(() =>
       expect(runs().create).toHaveBeenCalledWith({
         packId: 'pack_a',
+        // No title: the server derives it from the text, cut at a word.
         input: { text: 'Ship the retry fix' },
-        title: 'Ship the retry fix',
         mode: 'autopilot',
         // The delegation mode is always sent explicitly (UI-CUT-1): native is the default.
         orchestrator: { delegation: 'native' },

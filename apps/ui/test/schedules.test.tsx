@@ -229,8 +229,25 @@ describe('New schedule', () => {
   async function fillBasics(user: ReturnType<typeof userEvent.setup>) {
     await user.type(await screen.findByLabelText('Name'), 'Weekday report');
     await user.type(screen.getByLabelText('What should the team do?'), 'Summarise yesterday');
-    await user.type(screen.getByLabelText('Budget per run (USD)'), '5');
   }
+
+  it('starts with a budget that is really there, and says what is still missing', async () => {
+    const user = userEvent.setup();
+    renderApp('/schedules/new');
+    const budget = await screen.findByLabelText('Budget per run (USD)');
+    expect(budget).toHaveProperty('value', '5');
+    expect(budget).toHaveProperty('required', true);
+    expect(
+      screen.getByText(/To create the schedule, add a name, what the team should do/),
+    ).toBeTruthy();
+    await user.clear(budget);
+    expect(screen.getByText('Enter the most one run may spend, above 0.')).toBeTruthy();
+    expect(screen.getByText(/a budget per run above 0/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create schedule' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+  });
 
   it('creates a cron schedule, previews its next times, and opens it', async () => {
     const user = userEvent.setup();
@@ -400,7 +417,6 @@ describe('Schedules that run on your own computer', () => {
     renderApp('/schedules/new');
     await user.type(await screen.findByLabelText('Name'), 'Nightly');
     await user.type(screen.getByLabelText('What should the team do?'), 'Check');
-    await user.type(screen.getByLabelText('Budget per run (USD)'), '5');
     await user.type(screen.getByLabelText('Cron expression'), '0 2 * * *');
     await user.selectOptions(await screen.findByLabelText('Run on'), 'rnr_laptop');
     expect(

@@ -94,6 +94,20 @@ export function storeContract(h: Harness, make: () => Store | Promise<Store>): v
   const { describe, it, expect } = h;
   describe('Store contract', () => {
     describe('runs', () => {
+      it('keeps what budget enforcement remembers about a run: the waiver and the session totals', async () => {
+        const s = await make();
+        const rec = {
+          ...sampleRun('run_budget'),
+          capWaived: true,
+          sessionTotals: { '7a3f0f7e-2a51-4d55-9b43-0b1f0a5e9c11': 0.42 },
+        };
+        await s.runs.put(rec);
+        expect((await s.runs.get('run_budget'))?.value).toMatchObject({
+          capWaived: true,
+          sessionTotals: rec.sessionTotals,
+        });
+      });
+
       it('creates, reads back and versions', async () => {
         const s = await make();
         const v1 = await s.runs.put(sampleRun('run_1'));

@@ -31,6 +31,24 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : und
 const num = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 
+/** A wrapper stamps its events with the A2A context id (a UUID) unless a W3C trace (32 hex digits) was propagated to it. */
+const CONTEXT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The session total an `agent_finished` event of a2a-claude carries (`totalCostUsd` is the whole session's cost so far),
+ * with the session it belongs to. Only when the event's trace id is the A2A context id, which names exactly one session:
+ * a propagated trace can span several, and a total that cannot be told apart from another's is not counted at all.
+ */
+function sessionTotal(
+  w: AgentEventWire,
+  data: Json,
+): { series: string; total: number } | undefined {
+  const total = num(data.totalCostUsd);
+  if (data.backend !== 'claude' || total === undefined || total < 0) return undefined;
+  if (!w.traceId || !CONTEXT_ID.test(w.traceId)) return undefined;
+  return { series: w.traceId, total };
+}
+
 /** The activity event type and payload for a sideband signal. The one mapping for every channel. */
 export function sidebandActivity(e: Sideband): { type: EventType; data: Record<string, unknown> } {
   const type: EventType =
@@ -143,9 +161,12 @@ export function signalsOfAgentEvent(w: AgentEventWire): AgentSignal[] {
           raw: { eventType: type, ...data },
         },
       ];
-      // Cost is a provider-reported billing weight (`credits`); USD stays "not reported".
+      // In a usage summary, cost is a provider billing weight (`credits`), never USD. USD is only known from a session total.
       const used = mapUsageSummary(data.usage ?? (data.cost !== undefined ? data : undefined));
-      if (used && used.usage.length > 0) out.push({ kind: 'usage', usage: used.usage, cost: null });
+      const session = sessionTotal(w, data);
+      if (session) out.push({ kind: 'usage', usage: used?.usage ?? [], cost: null, session });
+      else if (used && used.usage.length > 0)
+        out.push({ kind: 'usage', usage: used.usage, cost: null });
       return out;
     }
     case 'agent_error':

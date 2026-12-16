@@ -26,10 +26,16 @@ export function formatUsage(u: Usage): string {
   return `${u.quantity.toLocaleString('en-US')} ${UNIT[u.unit]}`;
 }
 
-/** Share of the cap used, or undefined when nothing was reported. */
+/**
+ * Share of the cap used, or undefined when nothing was reported. Not capped: spend over the cap is over 100, and saying
+ * "100%" for it would hide that. A bar that draws it clamps on its own.
+ */
 export function percentUsed(max: Money, spent: Spend | undefined): number | undefined {
   if (!spent || max.amount <= 0) return undefined;
-  return Math.min(100, Math.round((spent.amount / max.amount) * 100));
+  const pct = Math.round((spent.amount / max.amount) * 100);
+  // Rounding must not move spend across the cap: a cent over is not "100%", a cent under is not either.
+  if (spent.amount > max.amount) return Math.max(pct, 101);
+  return spent.amount < max.amount ? Math.min(pct, 99) : pct;
 }
 
 const RTF = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' });

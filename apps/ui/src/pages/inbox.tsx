@@ -8,6 +8,7 @@ import { api } from '@/api/client';
 import { keys, useDecisions, useMe, useResolveDecision, useRuns } from '@/api/queries';
 import { ALL_PROJECTS, useProject } from '@/app/project';
 import { KindIcon } from '@/components/decision-kind';
+import { RunDeliverables } from '@/components/run-deliverables';
 import { RichText } from '@/components/text';
 import {
   Badge,
@@ -209,19 +210,7 @@ function Detail({ decision: d, run }: { decision: Decision; run: Run | undefined
         </div>
       )}
 
-      {!!d.context?.artifacts?.length && run && (
-        <div className="text-sm text-ink2">
-          Attached: {pluralise(d.context.artifacts.length, 'artifact')} ·{' '}
-          <Link
-            to="/runs/$runId"
-            params={{ runId: run.id }}
-            search={{ tab: 'artifacts' }}
-            className="text-ink underline decoration-line2 underline-offset-2"
-          >
-            open in the run
-          </Link>
-        </div>
-      )}
+      {d.runId && <RunDeliverables runId={d.runId} />}
 
       {d.need > 1 && (
         <Card className="flex flex-col gap-2 p-4">

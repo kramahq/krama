@@ -7,6 +7,7 @@ import { useActivity } from '@/api/live';
 import { usePack, useRunDecisionHistory } from '@/api/queries';
 import { AttachmentStrip } from '@/components/run-attachments';
 import { DecisionCard } from '@/components/decision-card';
+import { RunDeliverables } from '@/components/run-deliverables';
 import { Button, Segmented, Skeleton } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
 import { clockTime } from '@/lib/format';
@@ -258,6 +259,7 @@ function LiveStage({
       </div>
 
       {open[0] && <DecisionCard key={open[0].id} decision={open[0]} />}
+      {!open[0] && !active && <RunDeliverables runId={run.id} />}
       {open.length > 1 && (
         <p className="m-0 text-sm text-ink2">
           {open.length - 1} more {open.length === 2 ? 'question is' : 'questions are'} waiting in

@@ -45,6 +45,27 @@ import { UpdatesSection, UpdateSummary } from './runners-updates';
 
 // ---- Your machines -------------------------------------------------------------------
 
+/** What this page says on a server that has no machines feature (a local `krama serve`, for one). */
+function Unavailable({ detail, admin }: { detail: string; admin: boolean }) {
+  return (
+    <Card>
+      <EmptyState
+        icon={<Laptop className="size-8" aria-hidden />}
+        title="Machines are not available on this server"
+      >
+        Your agents run on the computer this server runs on, so there is nothing to connect. Runs
+        work as they are.
+        {admin && (
+          <details className="mt-3 text-left text-xs text-ink3">
+            <summary className="cursor-pointer text-center">Details for administrators</summary>
+            <p className="m-0 mt-2">The server says: {detail}</p>
+          </details>
+        )}
+      </EmptyState>
+    </Card>
+  );
+}
+
 /** The machines attached to the organisation: yours, or everyone's for an administrator. */
 export function RunnersPage() {
   const me = useMe();
@@ -52,6 +73,7 @@ export function RunnersPage() {
   const { runner: focus } = useSearch({ from: '/runners' });
   const admin = isAdmin(me.data);
   const items = runners.data?.items ?? [];
+  const unavailable = runners.data?.unavailable;
   // Revoked machines stay in the list for the record, after the ones that work.
   const sorted = [...items].sort(
     (a, b) => Number(runnerState(a) === 'revoked') - Number(runnerState(b) === 'revoked'),
@@ -66,18 +88,21 @@ export function RunnersPage() {
             : 'The machines your agents can run on'
         }
       >
-        <Link to="/runners/connect" className="no-underline">
-          <Button variant="primary">
-            <Plus className="size-4" aria-hidden /> Connect a machine
-          </Button>
-        </Link>
+        {runners.data && !unavailable && (
+          <Link to="/runners/connect" className="no-underline">
+            <Button variant="primary">
+              <Plus className="size-4" aria-hidden /> Connect a machine
+            </Button>
+          </Link>
+        )}
       </PageHeader>
       <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 pb-10 md:px-7">
         {runners.isPending && <Skeleton className="h-32 w-full" />}
         {runners.isError && (
           <LoadError error={runners.error} retry={() => void runners.refetch()} />
         )}
-        {runners.data && items.length === 0 && (
+        {unavailable && <Unavailable detail={unavailable} admin={admin} />}
+        {runners.data && !unavailable && items.length === 0 && (
           <Card>
             <EmptyState
               icon={<Laptop className="size-8" aria-hidden />}
@@ -102,7 +127,7 @@ export function RunnersPage() {
             admin={admin}
           />
         ))}
-        {admin && <UpdatesSection runners={items} />}
+        {admin && runners.data && !unavailable && <UpdatesSection runners={items} />}
       </div>
     </>
   );
@@ -245,6 +270,16 @@ export function ConnectRunnerPage() {
     (r) => baseline && !baseline.has(r.id) && r.status !== 'revoked',
   );
   const online = (runners.data?.items ?? []).filter((r) => runnerState(r) === 'online');
+
+  if (runners.data?.unavailable)
+    return (
+      <>
+        <PageHeader title="Connect a machine" />
+        <div className="mx-auto max-w-3xl px-4 pb-10 md:px-7">
+          <Unavailable detail={runners.data.unavailable} admin={admin} />
+        </div>
+      </>
+    );
 
   return (
     <>

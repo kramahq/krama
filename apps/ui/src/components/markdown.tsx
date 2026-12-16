@@ -1,0 +1,172 @@
+import { Fragment, type ReactNode } from 'react';
+
+/**
+ * Markdown as agents write it in the files they leave behind: headings, paragraphs, lists, tables, quotes, code, bold,
+ * italics and links. It builds React elements and never sets HTML, so markup in the file is shown as text; a link is
+ * made only for http(s), and images are not fetched.
+ */
+function inline(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let i = 0;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const [tok, code, strong, em] = m;
+    if (code)
+      out.push(
+        <code key={i++} className="rounded bg-hover px-1 py-px font-mono text-[0.92em]">
+          {code.slice(1, -1)}
+        </code>,
+      );
+    else if (strong)
+      out.push(
+        <strong key={i++} className="font-semibold">
+          {inline(strong.slice(2, -2))}
+        </strong>,
+      );
+    else if (em) out.push(<em key={i++}>{inline(em.slice(1, -1))}</em>);
+    else {
+      const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok)!;
+      out.push(
+        <a key={i++} href={link[2]} target="_blank" rel="noopener noreferrer" className="underline">
+          {link[1]}
+        </a>,
+      );
+    }
+    last = m.index + tok.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+const cells = (line: string): string[] =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map((c) => c.trim());
+
+const HEADING = /^(#{1,6})\s+(.*)$/;
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const SIZES = ['text-2xl', 'text-xl', 'text-lg', 'text-base', 'text-sm', 'text-sm'];
+
+const startsBlock = (l: string): boolean =>
+  l.startsWith('```') || HEADING.test(l) || ITEM.test(l) || RULE.test(l) || l.startsWith('>');
+
+export function Markdown({ text }: { text: string }) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const out: ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    let m: RegExpExecArray | null;
+    if (line.trim() === '') {
+      i++;
+    } else if (line.startsWith('```')) {
+      const body: string[] = [];
+      for (i++; i < lines.length && !lines[i]!.startsWith('```'); i++) body.push(lines[i]!);
+      i++;
+      out.push(
+        <pre key={key++} className="my-3 overflow-x-auto rounded-lg bg-hover p-3 font-mono text-xs">
+          {body.join('\n')}
+        </pre>,
+      );
+    } else if ((m = HEADING.exec(line))) {
+      const level = m[1]!.length;
+      const Tag = `h${Math.min(6, level + 2)}` as 'h3';
+      out.push(
+        <Tag key={key++} className={`mt-5 mb-2 font-semibold first:mt-0 ${SIZES[level - 1]}`}>
+          {inline(m[2]!)}
+        </Tag>,
+      );
+      i++;
+    } else if (RULE.test(line)) {
+      out.push(<hr key={key++} className="my-4 border-line2" />);
+      i++;
+    } else if (line.includes('|') && TABLE_SEP.test(lines[i + 1] ?? '')) {
+      const head = cells(line);
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && lines[i]!.includes('|'); i++) rows.push(cells(lines[i]!));
+      out.push(
+        <div key={key++} className="my-3 overflow-x-auto">
+          <table className="border-collapse text-sm">
+            <thead>
+              <tr>
+                {head.map((c, x) => (
+                  <th key={x} className="border border-line2 bg-hover px-2 py-1 text-left">
+                    {inline(c)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, y) => (
+                <tr key={y}>
+                  {r.map((c, x) => (
+                    <td key={x} className="border border-line2 px-2 py-1 align-top">
+                      {inline(c)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+    } else if ((m = ITEM.exec(line))) {
+      const ordered = /\d/.test(m[2]!);
+      const items: { depth: number; text: string }[] = [];
+      for (; i < lines.length; i++) {
+        const l = lines[i]!;
+        const it = ITEM.exec(l);
+        if (it) items.push({ depth: Math.min(3, it[1]!.length >> 1), text: it[3]! });
+        else if (l.trim() !== '' && /^\s+/.test(l) && items.length)
+          items[items.length - 1]!.text += ` ${l.trim()}`;
+        else break;
+      }
+      const Tag = ordered ? 'ol' : 'ul';
+      out.push(
+        <Tag
+          key={key++}
+          start={ordered ? parseInt(m[2]!, 10) : undefined}
+          className={`my-2 space-y-1 pl-6 ${ordered ? 'list-decimal' : 'list-disc'}`}
+        >
+          {items.map((it, x) => (
+            <li key={x} style={it.depth ? { marginLeft: `${it.depth * 1.25}rem` } : undefined}>
+              {inline(it.text)}
+            </li>
+          ))}
+        </Tag>,
+      );
+    } else if (line.startsWith('>')) {
+      const body: string[] = [];
+      for (; i < lines.length && lines[i]!.startsWith('>'); i++)
+        body.push(lines[i]!.replace(/^>\s?/, ''));
+      out.push(
+        <blockquote key={key++} className="my-3 border-l-2 border-line2 pl-3 text-ink2">
+          {inline(body.join(' '))}
+        </blockquote>,
+      );
+    } else {
+      const body = [line];
+      for (i++; i < lines.length && lines[i]!.trim() !== '' && !startsBlock(lines[i]!); i++)
+        body.push(lines[i]!);
+      out.push(
+        <p key={key++} className="my-2 first:mt-0">
+          {body.map((l, x) => (
+            <Fragment key={x}>
+              {x > 0 && <br />}
+              {inline(l)}
+            </Fragment>
+          ))}
+        </p>,
+      );
+    }
+  }
+  return <div className="text-sm leading-relaxed break-words">{out}</div>;
+}

@@ -420,6 +420,32 @@ describe('activity, messages and cost', () => {
   });
 });
 
+describe('a run at its budget cap', () => {
+  it('asks once over the API, refuses a cap below what was spent, and applies one above it', async () => {
+    const run = await newRun();
+    await krama.engine.runs.plan(run.id);
+    await krama.engine.budget.record({ runId: run.id, cost: { amount: 61, currency: 'USD' } });
+    await krama.engine.budget.record({ runId: run.id, cost: { amount: 1, currency: 'USD' } });
+
+    const asked = (
+      await krama.ports.store.decisions.list({ runId: run.id, status: ['pending'] })
+    ).items.map((i) => i.value.decision);
+    expect(asked.map((d) => d.kind)).toEqual(['budget']);
+    const resolve = (input: string) =>
+      call('POST', `/decisions/${asked[0]!.id}/resolve`, { body: { optionId: 'raise', input } });
+
+    const tooLow = await resolve('50');
+    expect(tooLow.statusCode).toBe(422);
+    expect(problemOf(tooLow).code).toBe('validation_failed');
+    expect(((await call('GET', `/runs/${run.id}`)).json() as Run).status).toBe('awaiting_decision');
+
+    expect((await resolve('100')).statusCode).toBe(200);
+    const after = (await call('GET', `/runs/${run.id}`)).json() as Run;
+    expect(after.status).toBe('running');
+    expect(after.budget.max.amount).toBe(100);
+  });
+});
+
 describe('decisions', () => {
   const open = async (runId: string, title = 'Approve the notes') =>
     krama.engine.decisions.request({

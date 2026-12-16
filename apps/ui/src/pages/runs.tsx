@@ -56,6 +56,9 @@ function RunRow({ run, pack, project }: { run: Run; pack: string; project: strin
         <div className="flex items-baseline justify-between text-xs">
           <span className="font-mono text-ink2">{formatSpend(run.budget.spent)}</span>
           <span className="text-ink3">of ${run.budget.max.amount}</span>
+          {pct !== undefined && pct > 100 && (
+            <span className="font-medium text-bad">{pct}% · over cap</span>
+          )}
         </div>
         <Gauge percent={pct} label="Budget used" />
       </div>

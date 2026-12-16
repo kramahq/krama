@@ -36,6 +36,8 @@ export const UI_CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self'",
   "connect-src 'self'",
+  // Only for the sandboxed preview of a file an agent wrote (see FRAME_CSP).
+  "frame-src 'self'",
   "manifest-src 'self'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -47,6 +49,32 @@ const HTML_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'x-frame-options': 'DENY',
+};
+
+/**
+ * The empty document the app shows agent-written HTML in. That HTML is untrusted, so the document is sandboxed by the
+ * response itself (an opaque origin even if it is opened on its own), may run inline script for things like a slide
+ * deck's keys, and may load nothing from anywhere, this server included.
+ */
+export const FRAME_PATH = '/artifact-frame.html';
+export const FRAME_CSP = [
+  'sandbox allow-scripts',
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'font-src data:',
+  'media-src data: blob:',
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+const FRAME_HEADERS = {
+  'content-security-policy': FRAME_CSP,
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'SAMEORIGIN',
 };
 
 const underApi = (path: string): boolean => path === '/api' || path.startsWith('/api/');
@@ -114,7 +142,8 @@ export async function serveUi(
   const type = TYPES[extname(target).toLowerCase()] ?? 'application/octet-stream';
   const size = statSync(target).size;
   reply.code(200).header('content-type', type).header('content-length', size);
-  if (type.startsWith('text/html')) reply.headers(HTML_HEADERS);
+  if (type.startsWith('text/html'))
+    reply.headers(!isIndex && path === FRAME_PATH ? FRAME_HEADERS : HTML_HEADERS);
   else reply.header('x-content-type-options', 'nosniff');
   reply.header(
     'cache-control',

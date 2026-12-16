@@ -154,6 +154,7 @@ describe('the reaper with several servers', () => {
       tokens,
       connections: connected,
       api: c.kube,
+      now: () => c.clock.t,
       resolveHost: async () => ['203.0.113.7'],
       isLive: async () => {
         throw new Error('database away');
