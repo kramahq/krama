@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual as safeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import cors from '@fastify/cors';
 import {
@@ -28,6 +28,7 @@ import { registerInstallScripts } from './install-scripts.js';
 import { scheduleHandlers } from './schedules.js';
 import { registerWebhook } from './triggers.js';
 import { quotaHandlers } from './quotas.js';
+import { sandboxHandlers } from './sandboxes.js';
 import { workHandlers } from './work.js';
 import { workspaceHandlers } from './workspaces.js';
 import { artifactHandlers, registerUpload } from './artifacts.js';
@@ -81,6 +82,10 @@ export interface ApiOptions {
    */
   runnerAuth?: RunnerAuth | undefined;
 }
+
+/** Two tokens compared without telling how much of them matched. */
+const sameToken = (a: string, b: string): boolean =>
+  safeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 
 /** The sign-in steps a browser follows; they answer with redirects and are registered on their own. */
 const SIGN_IN_ROUTES = new Set(['signIn', 'signInToOrganization', 'completeSignIn']);
@@ -221,6 +226,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...agentPoolHandlers(),
     ...identityHandlers({ identity, tokenAuth: auth, ids: krama.ports.ids }),
     ...quotaHandlers(),
+    ...sandboxHandlers(),
     ...runnerHandlers(),
     ...secretHandlers(),
     ...(o.handlers ?? {}),
@@ -371,6 +377,18 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
       .code(r.ready ? 200 : 503)
       .send({ status: r.ready ? 'ready' : 'not ready', checks: r.checks });
   });
+  // Metrics for a scraper (M13.6c), only where the operator turned them on: the route does not exist otherwise.
+  if (config.metrics) {
+    const want = config.metrics.token;
+    app.get('/metrics', async (req, reply) => {
+      const given = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
+      if (want && !(given && sameToken(given, want)))
+        return reply.code(401).header('www-authenticate', 'Bearer').send('unauthorized\n');
+      return reply
+        .header('content-type', 'text/plain; version=0.0.4; charset=utf-8')
+        .send(await krama.metrics.render());
+    });
+  }
   runnerAuth?.register(app);
   app.addHook('onClose', async () => runnerAuth?.close());
   // Runners connect with the identity they attached with (ADR-0038). Development adds an admin bearer token

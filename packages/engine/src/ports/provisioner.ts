@@ -30,7 +30,19 @@ export interface RunnerRequest {
   resources?: RunnerResources;
   /** The backends the run needs; an adapter may pick an image variant by it. */
   backends?: string[];
+  /**
+   * The sandbox class the organisation's policy chose (M13.6c). `run` (default): a sandbox of this run's own. `dense`: a
+   * place in one long-lived sandbox of the organisation that hosts several of its runs as separate processes. An adapter
+   * that has none, or whose dense sandboxes are full, answers with a sandbox of the run's own (`RunnerLease.tier`).
+   */
+  tier?: SandboxTier;
 }
+
+/** Which kind of sandbox a run has (ADR-0035). A dense sandbox never holds another organisation's run. */
+export type SandboxTier = 'run' | 'dense';
+
+/** The scope a join token carries for a runner that is not made for one run: the organisation's dense sandbox. */
+export const DENSE_JOIN_SCOPE = 'dense';
 
 /** A runner an adapter created, connected to the control plane and ready to be given agents. */
 export interface RunnerLease {
@@ -46,6 +58,10 @@ export interface RunnerLease {
   acquiredAt: string;
   /** When it will be removed even if nobody releases it. */
   expiresAt?: string;
+  /** `dense`: the runner is shared by several runs of the organisation, so releasing the run must not remove it. Absent: `run`. */
+  tier?: SandboxTier;
+  /** The sandbox was claimed from the organisation's warm pool (it was started before the run asked for it). */
+  warm?: boolean;
 }
 
 /** What an adapter asks of the runner registry to know a runner has connected. The hub implements it. */

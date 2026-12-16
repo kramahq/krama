@@ -38,7 +38,7 @@ import {
   type RunnerGracePolicy,
   type RunnerStatus,
 } from '@kramahq/engine';
-import { RelayError } from '@kramahq/engine';
+import { DENSE_JOIN_SCOPE, RelayError } from '@kramahq/engine';
 import { SecretBroker, type OrgSecretStore } from './broker.js';
 import {
   HubFederation,
@@ -198,6 +198,20 @@ export interface RunnerHubOptions {
 }
 
 /** A runner that is connected but takes no new work: older than the minimum version, or restarting to update. One rule for every placement. */
+/**
+ * Whether a runner may be given an agent of this run: one that is not made for a run, or that is made for this one, or the
+ * organisation's dense sandbox once the run was placed on it (M13.6c). A dense sandbox serves the runs placed on it and no
+ * others, so a run that was never given a place there never reaches it by the default choice of runner.
+ */
+export function servesRun(
+  hub: Pick<RunnerHub, 'placementOf'>,
+  r: Pick<RunnerInfo, 'runId' | 'runnerId'>,
+  runId: string,
+): boolean {
+  if (!r.runId || r.runId === runId) return true;
+  return r.runId === DENSE_JOIN_SCOPE && hub.placementOf(runId)?.runnerId === r.runnerId;
+}
+
 export const takesNoWork = (r: Pick<RunnerInfo, 'updateRequired' | 'draining'>): boolean =>
   r.updateRequired || r.draining;
 

@@ -103,6 +103,12 @@ export interface ServerConfig {
    * Absent (the default): every agent runs on the in-process runner.
    */
   hosted?: HostedConfig;
+  /**
+   * Prometheus metrics at `GET /metrics` (`--metrics`, `KRAMA_METRICS=1`; M13.6c): the sandbox queue, warm and active
+   * sandboxes per organisation, and the time to a sandbox. Absent (the default): the route does not exist. Beyond loopback
+   * it needs a bearer token (`KRAMA_METRICS_TOKEN`), because the figures name organisations.
+   */
+  metrics?: { token?: string };
 }
 
 export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
@@ -174,6 +180,7 @@ const OPTIONS = {
   kubeconfig: { type: 'string' },
   'k8s-mode': { type: 'string' },
   'hosted-auto': { type: 'boolean' },
+  metrics: { type: 'boolean' },
 } as const;
 
 /** A positive number of megabytes from a flag or variable, as bytes. */
@@ -370,11 +377,22 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     throw e;
   }
 
+  let metrics: ServerConfig['metrics'];
+  if (args.metrics === true || /^(1|true|yes)$/i.test(env['KRAMA_METRICS']?.trim() ?? '')) {
+    const mtoken = env['KRAMA_METRICS_TOKEN']?.trim();
+    if (!mtoken && !isLoopback(host))
+      throw new ConfigError(
+        'Metrics name organisations: set KRAMA_METRICS_TOKEN (a bearer token for the scraper) when the server is not on loopback',
+      );
+    metrics = mtoken ? { token: mtoken } : {};
+  }
+
   return {
     home,
     host,
     packs,
     ...(hosted ? { hosted } : {}),
+    ...(metrics ? { metrics } : {}),
     ...(replicas ? { replicas } : {}),
     ...(identity ? { identity } : {}),
     ...(identityKey ? { identityKey } : {}),

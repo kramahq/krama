@@ -20,7 +20,7 @@ export function isPlatformAdmin(p: Principal, named: readonly string[]): boolean
   return named.includes(p.id) || (p.email !== undefined && named.includes(p.email));
 }
 
-const isOrgAdmin = (p: Principal, orgId: OrgId): boolean =>
+export const isOrgAdmin = (p: Principal, orgId: OrgId): boolean =>
   rolesIn(p, orgId).some((r) => roleIncludes(r, 'admin'));
 
 /** The organisation a path names: one this server holds, or a plain not-found (so it cannot be probed for). */

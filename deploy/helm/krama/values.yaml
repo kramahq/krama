@@ -89,7 +89,56 @@ provisioner:
   namespacePrefix: krama
   defaultConcurrentRuns: 10
   warmPoolSize: 0
+  # The sandbox node pool (M13.6c). Krama owns no nodes: a cluster autoscaler (or Karpenter) adds and removes them when sandbox
+  # pods are pending or a node is empty. A sandbox goes ONLY on nodes that can run it under gVisor (runsc installed, RuntimeClass
+  # handler present), so label those nodes, taint them so nothing else lands there, and say so here:
+  #   nodeSelector: the label the sandbox nodes carry, for example { krama.dev/pool: sandbox }.
+  #   tolerations:  the taints they carry, `key=value:Effect,key:Effect`, for example `krama.dev/sandbox=true:NoSchedule`.
+  # Also set runtimeClass.scheduling below so the cluster itself refuses to put a sandboxed pod on a node without the runtime.
+  # See deploy/kubernetes/RUNBOOK.md, "Autoscaling the sandbox nodes".
   nodeSelector: {}
+  tolerations: ''
+  # PriorityClasses (cluster-scoped, made by this chart when `create` is true). A pod that holds a run outranks everything
+  # else on the sandbox nodes; the pods of a warm pool are the first to give way, and never preempt anything themselves. Keep
+  # `warm.value` above the autoscaler's expendable-pods cutoff (cluster-autoscaler default -10), or warm pods will not make the
+  # node pool grow ahead of demand.
+  priorityClasses:
+    create: true
+    active: { name: krama-sandbox-active, value: 1000 }
+    warm: { name: krama-sandbox-warm, value: -5 }
+  # Sizing warm pools from demand (needs mode: agent-sandbox for there to be pools; in pod mode it only reports). One replica
+  # does it at a time. A pool follows the runs started in `windowMinutes`, keeps `leadMinutes` of them ready, never more than
+  # the organisation's concurrent-runs quota leaves room for or `cap`, and shrinks only after demand stayed low for
+  # `scaleDownMinutes`.
+  autoscaling:
+    enabled: true
+    windowMinutes: 10
+    leadMinutes: 3
+    cap: 10
+    scaleDownMinutes: 5
+    intervalSeconds: 15
+    # A PodDisruptionBudget in each organisation namespace so a pod claimed from a warm pool (which keeps its low priority)
+    # is not preempted or drained. It also holds up a drain of a node with a run on it, until the run ends (at most its lifetime).
+    protectClaimed: true
+  # Named resource sets an organisation's sandboxes get when a run asks for nothing, `name:cpus:memoryMb[:workspaceMb]`
+  # comma separated. A platform administrator gives an organisation one; `defaultClass` is for the rest. Empty: the sandbox.*
+  # defaults below.
+  classes: ''
+  defaultClass: ''
+  # The dense tier (optional, off by default): one long-lived sandbox per organisation (or a small fixed set) that hosts many of
+  # that organisation's runs as separate processes and workspaces. It trades isolation between the organisation's own runs for
+  # start-up time and cost; it never holds another organisation's run and stays inside the organisation's namespace and network
+  # policy. An organisation's administrator opts in; when its pods are full, a run gets a sandbox of its own.
+  dense:
+    enabled: false
+    runsPerPod: 8
+    # Pods one organisation may have, at most 8.
+    pods: 1
+    # `*`, or a comma list of organisation ids that may choose it.
+    orgs: '*'
+    # What one dense pod may use. Empty: the sandbox defaults times runsPerPod (memory, disk) and half that in CPU.
+    cpus: ''
+    memoryMb: ''
   # What each sandbox may reach, beyond DNS and this server. Everything else is denied; the cloud metadata address
   # (169.254.169.254) is never allowed.
   egress:
@@ -125,6 +174,19 @@ runtimeClass:
   create: false
   name: gvisor
   handler: runsc
+  # Where the runtime exists. The cluster adds this selector (and these tolerations) to every pod that names the class, so a
+  # sandbox can never be scheduled on a node without gVisor, whatever else is set. Example:
+  #   scheduling:
+  #     nodeSelector: { krama.dev/pool: sandbox }
+  #     tolerations: [{ key: krama.dev/sandbox, operator: Exists, effect: NoSchedule }]
+  scheduling: {}
+
+# Prometheus metrics at /metrics (M13.6c): the sandbox queue, warm, active and pending sandboxes and the dense tier per
+# organisation, and the time to a sandbox. Off by default. The figures name organisations, so a scraper needs the token.
+metrics:
+  enabled: false
+  # A Secret that holds the bearer token the scraper sends (required when enabled).
+  tokenSecret: { existingSecret: '', key: token }
 
 resources:
   requests: { cpu: 250m, memory: 512Mi }

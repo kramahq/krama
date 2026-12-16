@@ -63,6 +63,8 @@ export const COUNTER = {
   runsDay: (day: string) => `runs.day:${day}`,
   sandboxMonth: (month: string) => `sandbox.ms:${month}`,
   storage: 'storage.bytes',
+  /** Per-run sandboxes started, ever (M13.6c): the pool controller reads its rate, never a day's total. */
+  sandboxStarts: 'sandbox.starts',
 } as const;
 
 export type QuotaRefusal = {

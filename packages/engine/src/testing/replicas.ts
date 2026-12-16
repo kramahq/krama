@@ -6,6 +6,7 @@ import type {
   RunLease,
   RunLeaseStore,
 } from '../ports/replicas.js';
+import type { LeaderLease, LeaderLeaseStore } from '../ports/leader.js';
 import type { Harness } from './contracts.js';
 
 /** Run leases in memory: the fake of `RunLeaseStore`, with the same rules as the SQL. */
@@ -323,6 +324,83 @@ export function replicaBusContract(
       await a!.publish('one', 2);
       await settle();
       expect(got.sort()).toEqual(['one', 'two']);
+    });
+  });
+}
+
+/** Named leader leases in memory: the fake of `LeaderLeaseStore`, with the same rules as the SQL. */
+export class MemoryLeaderLeaseStore implements LeaderLeaseStore {
+  private readonly rows = new Map<string, LeaderLease & { released: boolean }>();
+
+  async acquire(q: { name: string; replicaId: string; now: Date; ttlMs: number }) {
+    const at = q.now.toISOString();
+    const expiresAt = new Date(q.now.getTime() + q.ttlMs).toISOString();
+    const row = this.rows.get(q.name);
+    if (!row) {
+      const made = { name: q.name, replicaId: q.replicaId, token: 1, expiresAt, released: false };
+      this.rows.set(q.name, made);
+      return { ...made };
+    }
+    const live = !row.released && row.expiresAt > at;
+    if (live && row.replicaId !== q.replicaId) return undefined;
+    const token = live ? row.token : row.token + 1;
+    Object.assign(row, { replicaId: q.replicaId, token, expiresAt, released: false });
+    return { ...row };
+  }
+
+  async release(q: { name: string; replicaId: string; token: number }) {
+    const row = this.rows.get(q.name);
+    if (row && row.replicaId === q.replicaId && row.token === q.token) row.released = true;
+  }
+
+  async get(name: string) {
+    const row = this.rows.get(name);
+    return row && !row.released ? { ...row } : undefined;
+  }
+}
+
+/** What every `LeaderLeaseStore` must do: one leader at a time, a token that only grows, a lease that lapses. */
+export function leaderLeaseStoreContract(
+  h: Harness,
+  make: () => LeaderLeaseStore | Promise<LeaderLeaseStore>,
+): void {
+  const { describe, it, expect } = h;
+  describe('Leader leases', () => {
+    it('gives the lease to the first replica, keeps the others out while it lives, and passes it on when it lapses', async () => {
+      const s = await make();
+      expect(
+        await s.acquire({ name: 'pools', replicaId: 'a', now: T0, ttlMs: 1000 }),
+      ).toMatchObject({ replicaId: 'a', token: 1 });
+      expect(
+        await s.acquire({ name: 'pools', replicaId: 'b', now: after(500), ttlMs: 1000 }),
+      ).toBeUndefined();
+      // The holder asking again extends the lease and keeps its token.
+      expect(
+        await s.acquire({ name: 'pools', replicaId: 'a', now: after(800), ttlMs: 1000 }),
+      ).toMatchObject({ replicaId: 'a', token: 1, expiresAt: after(1800).toISOString() });
+      expect(
+        await s.acquire({ name: 'pools', replicaId: 'b', now: after(1700), ttlMs: 1000 }),
+      ).toBeUndefined();
+      // Lapsed: another replica takes it, with a larger token.
+      const b = await s.acquire({ name: 'pools', replicaId: 'b', now: after(1900), ttlMs: 1000 });
+      expect(b).toMatchObject({ replicaId: 'b', token: 2 });
+      // The old holder's release is for a lease that is no longer its own: nothing happens.
+      await s.release({ name: 'pools', replicaId: 'a', token: 1 });
+      expect((await s.get('pools'))?.replicaId).toBe('b');
+    });
+
+    it('lets another replica lead at once when the leader gives the lease up, and keeps names apart', async () => {
+      const s = await make();
+      const a = await s.acquire({ name: 'x', replicaId: 'a', now: T0, ttlMs: 10_000 });
+      expect(await s.acquire({ name: 'y', replicaId: 'b', now: T0, ttlMs: 10_000 })).toMatchObject({
+        replicaId: 'b',
+        token: 1,
+      });
+      await s.release({ name: 'x', replicaId: 'a', token: a!.token });
+      expect(await s.get('x')).toBeUndefined();
+      expect(
+        await s.acquire({ name: 'x', replicaId: 'b', now: after(1), ttlMs: 10_000 }),
+      ).toMatchObject({ replicaId: 'b', token: 2 });
     });
   });
 }

@@ -92,6 +92,7 @@ export const V1 = {
   limitRange: { apiVersion: 'v1', kind: 'LimitRange' },
   networkPolicy: { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' },
   roleBinding: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'RoleBinding' },
+  podDisruptionBudget: { apiVersion: 'policy/v1', kind: 'PodDisruptionBudget' },
 } as const satisfies Record<string, KubeKind>;
 
 /** The agent-sandbox kinds. The API versions are options of the adapter, because the project is still moving. */

@@ -5,4 +5,7 @@ metadata:
   name: {{ .Values.runtimeClass.name }}
   labels: {{- include "krama.labels" . | nindent 4 }}
 handler: {{ .Values.runtimeClass.handler }}
+{{- with .Values.runtimeClass.scheduling }}
+scheduling: {{- toYaml . | nindent 2 }}
+{{- end }}
 {{- end }}

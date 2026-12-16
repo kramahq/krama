@@ -119,6 +119,12 @@ const CLASSIFIED: Record<string, Entry> = {
   setOrgQuotas: BY(
     'quotas-api.test.ts: only a platform administrator sets limits, for any organisation',
   ),
+  getOrgSandboxes: BY(
+    'sandbox-pools.test.ts: an administrator reads only its own organisation`s sandboxes, and counts only',
+  ),
+  setOrgSandboxes: BY(
+    'sandbox-pools.test.ts: an administrator changes only its own organisation, and only to what the platform offers it',
+  ),
   // Identity
   signIn: PUBLIC(BROWSER_FLOW),
   signInToOrganization: PUBLIC(BROWSER_FLOW),

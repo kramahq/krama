@@ -10,7 +10,7 @@ import { PgAuditLedgers } from './audit.js';
 import { PgEventLogs, type PgEventLogOptions } from './events.js';
 import { prepareRls, type RlsAccess } from './scope.js';
 import { PgMemories, PgTenantStore } from './store.js';
-import { PgReplicaDirectory, PgRolloutStore, PgRunLeases } from './replicas.js';
+import { PgLeaderLeases, PgReplicaDirectory, PgRolloutStore, PgRunLeases } from './replicas.js';
 import { pgNotifier, pgliteNotifier, type ListenClient, type PgNotifier } from './replica-bus.js';
 
 /**
@@ -33,6 +33,8 @@ export interface OpenedStore {
   rls: RlsAccess;
   /** Run leases (which replica drives which run) on the same database (M13.6b). */
   leases: PgRunLeases;
+  /** Named leases for work one replica does at a time, such as sizing the sandbox pools (M13.6c). */
+  leader: PgLeaderLeases;
   /** The runner-version rollout, one document for the deployment, on the same database (M13.6b). */
   rollout: PgRolloutStore;
   /** Which replicas are alive, on the same database (M13.6b). */
@@ -70,6 +72,7 @@ export async function openOn(
       await db.execute(sql`select 1`);
     },
     leases: new PgRunLeases(db, rls),
+    leader: new PgLeaderLeases(db),
     rollout: new PgRolloutStore(db),
     replicas: new PgReplicaDirectory(db),
     notifier: () => {

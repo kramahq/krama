@@ -5,6 +5,7 @@ import {
   type Agent,
   type Artifact,
   type Decision,
+  type OrgSandboxes,
   type OrgUsage,
   type Pack,
   type QuotaLimits,
@@ -93,6 +94,24 @@ const OPEN: Run['status'][] = [
 const openRuns = (s: MockState): number => s.runs.filter((r) => OPEN.includes(r.status)).length;
 
 /** The mock holds one organisation and leaves it unlimited until a limit is set, like a local install. */
+function noSandboxes(orgId: string): OrgSandboxes {
+  if (orgId !== ORG_LOCAL) throw notFound('Organisation', orgId);
+  return {
+    orgId: ORG_LOCAL,
+    hosted: false,
+    tier: 'run',
+    effectiveTier: 'run',
+    denseAllowed: false,
+    classes: [],
+    warm: { supported: false, count: 0, target: 0 },
+    active: 0,
+    pending: 0,
+    queuedRuns: 0,
+    canChooseTier: false,
+    canEditClass: false,
+  };
+}
+
 function orgUsage(s: MockState, orgId: string): OrgUsage {
   if (orgId !== ORG_LOCAL) throw notFound('Organisation', orgId);
   const limits: QuotaLimits = {
@@ -863,6 +882,9 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       return { groupBy, rows };
     },
     getOrgUsage: (req) => orgUsage(s, req.params.orgId!),
+    // The mock makes no sandboxes: a local install runs agents on this machine.
+    getOrgSandboxes: (req) => noSandboxes(req.params.orgId!),
+    setOrgSandboxes: (req) => noSandboxes(req.params.orgId!),
     setOrgQuotas: (req) => {
       s.quotas = req.body.limits;
       return orgUsage(s, req.params.orgId!);

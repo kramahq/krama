@@ -32,7 +32,7 @@ import {
   packPreviewRequest,
   skill,
 } from './schemas/catalog.js';
-import { orgUsage, setQuotas } from './schemas/quotas.js';
+import { orgSandboxes, orgUsage, setOrgSandboxes, setQuotas } from './schemas/quotas.js';
 import {
   createEnrolmentToken,
   enrolmentTokenCreated,
@@ -1265,6 +1265,31 @@ const asyncOp: Opts = { status: 202, response: operation };
     description:
       'Platform administrators only. Replaces what was set for the organisation: a quota left out follows the default, `null` is no limit. Raising the concurrent-runs limit starts queued runs at once.',
   });
+  d(
+    'GET',
+    '/orgs/{orgId}/sandboxes',
+    'getOrgSandboxes',
+    "An organisation's sandboxes and warm pool",
+    'any',
+    {
+      response: orgSandboxes,
+      description:
+        'Open to an administrator of the organisation and to a platform administrator. Says which sandbox tier the organisation chose and whether the platform offers the dense tier, and where the pool stands: warm, active and pending sandboxes and the target the pool is sized to. Counts only; no run and no pod is named.',
+    },
+  );
+  d(
+    'PUT',
+    '/orgs/{orgId}/sandboxes',
+    'setOrgSandboxes',
+    "Choose an organisation's sandbox tier or class",
+    'any',
+    {
+      body: setOrgSandboxes,
+      response: orgSandboxes,
+      description:
+        'An administrator of the organisation may choose the tier (`dense` only where the platform offers it for the organisation; it never mixes organisations). Only a platform administrator sets the class. The choice applies to runs that start afterwards; a run keeps the sandbox it has.',
+    },
+  );
   d('GET', '/audit', 'listAudit', 'Audit log', 'admin', {
     query: q({ actor: str, action: str, from: str, to: str }),
     response: page(auditEntry),
