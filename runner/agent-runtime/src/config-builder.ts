@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { confine } from './confinement.js';
+import { confine, unconfine } from './confinement.js';
 import { COMMON_CONFIG_SECTIONS, type BackendDescriptor } from './types.js';
 import { validateOptions, type OptionIssue } from './options.js';
 
@@ -36,7 +36,7 @@ export interface RuntimeContext {
   agentDir?: string;
   /**
    * The agent may write only inside its workspace, whatever its config asks for (see `confinement.ts`). On unless the
-   * machine's operator switched it off; nothing that comes from a pack sets this.
+   * machine's operator or the pack's sandbox setting switched it off; nothing that comes from a pack's files sets this.
    */
   confine?: boolean;
 }
@@ -179,7 +179,8 @@ function finish(
   const section = config[descriptor.providerKey];
   // A run's workspace is not a Git repository, and Codex refuses to start outside one unless told otherwise.
   if (descriptor.providerKey === 'codex' && isPlain(section)) section.skipGitRepoCheck ??= true;
-  if (rt.confine === false) return { config, env, notes: [], files: [] };
+  if (rt.confine === false)
+    return { config: unconfine(descriptor.providerKey, config), env, notes: [], files: [] };
   return confine(
     descriptor.providerKey,
     { config, env, reserved: { [WORKSPACE_VAR]: rt.workspace } },

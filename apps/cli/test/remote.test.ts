@@ -57,6 +57,43 @@ describe('connection', () => {
   });
 });
 
+describe('krama sandbox', () => {
+  const view = (setting: string) => ({
+    packId: 'pack_sdlc',
+    setting,
+    canChange: true,
+    resolves: [{ where: 'this_server', sandboxed: setting !== 'off', reason: 'Because.' }],
+  });
+
+  it('shows the setting of a pack and what it comes to', async () => {
+    const { fetch } = fakeFetch(() => ({ body: view('auto') }));
+    const r = await cli(['sandbox', 'pack_sdlc'], { env, fetch });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Sandbox of pack_sdlc: automatic');
+    expect(r.out).toContain('Because.');
+  });
+  it('changes it, and warns in plain words when it is off', async () => {
+    const calls: Call[] = [];
+    const { fetch } = fakeFetch((c) => {
+      calls.push(c);
+      return { body: view('off') };
+    });
+    const r = await cli(['sandbox', 'pack_sdlc', 'off'], { env, fetch });
+    expect(r.code).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls[0])).toContain('/packs/pack_sdlc/sandbox');
+    expect(JSON.stringify(calls[0])).toContain('PUT');
+    expect(r.out).toContain('can use this computer and your logins like you can');
+  });
+  it('refuses a setting that does not exist without calling the server', async () => {
+    const { fetch } = fakeFetch(() => {
+      throw new Error('not called');
+    });
+    expect((await cli(['sandbox', 'pack_sdlc', 'maybe'], { env, fetch })).code).toBe(2);
+    expect((await cli(['sandbox'], { env, fetch })).code).toBe(2);
+  });
+});
+
 describe('help and usage', () => {
   it('prints help with no command and lists every command', async () => {
     const r = await cli([]);

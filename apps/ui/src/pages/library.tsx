@@ -17,6 +17,7 @@ import { GitReview } from '@/components/catalog/review';
 import { Permissions } from '@/components/catalog/permissions';
 import { VersionHistory } from '@/components/catalog/history';
 import { TeamPanel } from '@/components/team-panel';
+import { PackSandboxCard } from '@/components/pack-sandbox';
 import {
   Badge,
   Button,
@@ -461,6 +462,7 @@ export function PackDetailPage() {
             />
           )}
           <TeamPanel pack={pack} />
+          <PackSandboxCard packId={pack.id} />
           <Card className="p-4">
             <h2 className="mb-3 font-serif text-xl font-normal">Declared access</h2>
             <Permissions permissions={pack.permissions} />

@@ -54,6 +54,8 @@ export interface SpawnMappingContext {
   overlayAllow?: readonly string[];
   /** Nobody started this run at the machine (scheduled, webhook): the runner starts it only for a digest approved beforehand. */
   unattended?: boolean;
+  /** Whether the agent is to be started inside the runner's sandbox. Absent: inside. */
+  sandbox?: SpawnParamsInput['sandbox'];
 }
 
 export interface SpawnMapping {
@@ -251,6 +253,7 @@ export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnM
     ...(inputs.length ? { inputs } : {}),
     env,
     unattended: ctx.unattended === true,
+    ...(ctx.sandbox ? { sandbox: ctx.sandbox } : {}),
     lease: { ttlMs: ctx.leaseTtlMs },
   };
 

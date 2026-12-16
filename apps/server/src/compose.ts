@@ -50,6 +50,7 @@ import {
   type TenantEngine,
   type TenantPorts,
 } from '@kramahq/engine';
+import { PackSandboxService } from './packs/sandbox.js';
 import { SandboxService } from './sandboxes.js';
 import { SandboxMetrics } from './metrics.js';
 import { sandboxLiveness } from './agents/liveness.js';
@@ -275,6 +276,8 @@ export interface Krama {
   control(orgId: OrgId): ControlRecorder;
   /** Each organisation's sandbox tier and warm pool: what it chose, what the platform offers, where the pool stands (M13.6c). */
   sandboxes: SandboxService;
+  /** Whether each pack's agents are confined to their run workspace, as the organisation's administrators chose. */
+  packSandboxes: PackSandboxService;
   /** Prometheus text for `GET /metrics`, when the operator turned that route on. */
   metrics: SandboxMetrics;
   /** The controller that sizes warm pools from demand, on the replica that holds its lease; absent unless turned on. */
@@ -715,6 +718,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           message: e.message,
         });
     },
+    // What the run's pack setting was when the run was created; a run from before the setting keeps the sandbox.
+    sandboxSetting: async (runId, orgId) =>
+      (await engines.forOrg(orgId as OrgId).ports.store.runs.get(runId as Run['id']))?.value.run
+        .sandbox?.setting ?? 'on',
+    onSandboxed: (e) =>
+      engines
+        .forOrg(e.orgId as OrgId)
+        .runs.noteSandbox(e.runId, e.agentKey ?? e.agentId, e.sandbox),
     // A run a schedule or a webhook started has nobody at the machine to approve anything.
     unattended: async (runId, orgId) => {
       const rec = await engines.forOrg(orgId as OrgId).ports.store.runs.get(runId);
@@ -830,6 +841,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
   sandboxLate.service = sandboxes;
+  const packSandboxes = new PackSandboxService({
+    store: identity.runners,
+    record: (orgId, kind, actor, subject, detail) =>
+      controlFor(orgId)(kind, actor, subject, detail),
+    ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
+  });
   // Each organisation's secrets are sealed under a key derived for it from the deployment's identity key (ADR-0036).
   const secretBoxes = new Map<OrgId, SecretBox>();
   const secretBox = (orgId: OrgId): SecretBox => {
@@ -1182,6 +1199,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.preferClientRunner ? { preferClient: true } : {}),
   });
   ports.placement = placement;
+  ports.packSandbox = (orgId, pack) => packSandboxes.settingFor(orgId, pack);
   late.place = agentPlacer({
     planner: placement,
     hub: runners.hub,
@@ -1347,6 +1365,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     runnerUpdates,
     control: controlFor,
     sandboxes,
+    packSandboxes,
     metrics: sandboxMetrics,
     poolController,
     orgSecrets,

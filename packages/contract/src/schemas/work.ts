@@ -271,6 +271,22 @@ export const step = z.object({
 export type Step = z.infer<typeof step>;
 
 /**
+ * Whether the agents of a pack are confined to their run's workspace by Krama. `auto`: yes on a person's machine or on
+ * the server itself, no in a hosted sandbox made for one run (that already is the sandbox). `on`, `off`: everywhere,
+ * except that a person's own machine runs agents unsandboxed only when its owner allows that there.
+ */
+export const packSandboxSetting = z.enum(['auto', 'on', 'off']);
+export type PackSandboxSetting = z.infer<typeof packSandboxSetting>;
+
+/** Whether a run's agents are sandboxed: the pack's setting as it was when the run was created, and what each got. */
+export const runSandbox = z.object({
+  setting: packSandboxSetting,
+  /** How each agent was actually started, by its id in the run's placement, with the reason in plain words. */
+  agents: z.record(z.string(), z.object({ enabled: z.boolean(), reason: z.string() })),
+});
+export type RunSandbox = z.infer<typeof runSandbox>;
+
+/**
  * How the orchestrator reaches its workers. `native`: its own A2A sub-agent tools, configured by Krama from the roster.
  * `krama`: through Krama's `delegate_to_agent` tool, which relays over the agent gateway.
  */
@@ -301,6 +317,8 @@ export const run = z.object({
   consent: runConsent.optional(),
   /** Where each agent of the run runs, and why (ADR-0035). Absent on runs created before placement was decided per agent. */
   placement: runPlacement.optional(),
+  /** Whether this run's agents are sandboxed. Fixed when the run is created. Absent on older runs: sandboxed. */
+  sandbox: runSandbox.optional(),
   /** Set while the run's sandbox is released, or on its way out or back (ADR-0035). */
   hibernation: runHibernation.optional(),
   /** Set while `waiting`: when the run wakes and the note its orchestrator left for itself. */

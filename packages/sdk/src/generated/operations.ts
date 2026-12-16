@@ -1070,6 +1070,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  getPackSandbox: {
+    method: 'GET',
+    path: '/packs/{id}/sandbox',
+    tag: 'Packs',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
+  setPackSandbox: {
+    method: 'PUT',
+    path: '/packs/{id}/sandbox',
+    tag: 'Packs',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
   getPackManifest: {
     method: 'GET',
     path: '/packs/{id}/manifest',
@@ -2994,6 +3018,10 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
+      };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
         since: string;
@@ -3194,6 +3222,10 @@ export interface OperationTypes {
           };
           decidedAt: string;
         };
+        sandbox?: {
+          setting: 'auto' | 'on' | 'off';
+          agents: { [key: string]: { enabled: boolean; reason: string } };
+        };
         hibernation?: {
           state: 'hibernating' | 'hibernated' | 'restoring';
           since: string;
@@ -3382,6 +3414,10 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
       };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
@@ -3574,6 +3610,10 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
+      };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
         since: string;
@@ -3759,6 +3799,10 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
       };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
@@ -3946,6 +3990,10 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
+      };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
         since: string;
@@ -4131,6 +4179,10 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
       };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
@@ -4318,6 +4370,10 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
+      };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
         since: string;
@@ -4503,6 +4559,10 @@ export interface OperationTypes {
           };
         };
         decidedAt: string;
+      };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
       };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
@@ -7050,6 +7110,42 @@ export interface OperationTypes {
   };
   /** DELETE /packs/{id}: Uninstall */
   uninstallPack: { params: { id: string }; query: undefined; body: undefined; response: void };
+  /** GET /packs/{id}/sandbox: Whether the pack`s agents are sandboxed */
+  getPackSandbox: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      packId: string;
+      setting: 'auto' | 'on' | 'off';
+      canChange: boolean;
+      resolves: {
+        where: 'this_server' | 'hosted_run' | 'hosted_shared' | 'remote_runner';
+        sandboxed: boolean;
+        reason: string;
+      }[];
+      updatedAt?: string;
+      updatedBy?: string;
+    };
+  };
+  /** PUT /packs/{id}/sandbox: Choose whether the pack`s agents are sandboxed */
+  setPackSandbox: {
+    params: { id: string };
+    query: undefined;
+    body: { setting: 'auto' | 'on' | 'off' };
+    response: {
+      packId: string;
+      setting: 'auto' | 'on' | 'off';
+      canChange: boolean;
+      resolves: {
+        where: 'this_server' | 'hosted_run' | 'hosted_shared' | 'remote_runner';
+        sandboxed: boolean;
+        reason: string;
+      }[];
+      updatedAt?: string;
+      updatedBy?: string;
+    };
+  };
   /** GET /packs/{id}/manifest: Raw manifest */
   getPackManifest: {
     params: { id: string };
@@ -7155,6 +7251,10 @@ export interface OperationTypes {
             };
           };
           decidedAt: string;
+        };
+        sandbox?: {
+          setting: 'auto' | 'on' | 'off';
+          agents: { [key: string]: { enabled: boolean; reason: string } };
         };
         hibernation?: {
           state: 'hibernating' | 'hibernated' | 'restoring';
@@ -9240,6 +9340,10 @@ export interface OperationTypes {
         };
         decidedAt: string;
       };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
+      };
       hibernation?: {
         state: 'hibernating' | 'hibernated' | 'restoring';
         since: string;
@@ -9426,6 +9530,10 @@ export interface OperationTypes {
             };
           };
           decidedAt: string;
+        };
+        sandbox?: {
+          setting: 'auto' | 'on' | 'off';
+          agents: { [key: string]: { enabled: boolean; reason: string } };
         };
         hibernation?: {
           state: 'hibernating' | 'hibernated' | 'restoring';

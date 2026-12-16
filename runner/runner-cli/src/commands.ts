@@ -169,6 +169,14 @@ export async function statusCommand(argv: readonly string[], host: Host): Promis
       ['Policy file', trust?.policy.path ?? '-'],
       ['Unattended runs', policy ? (policy.policy.acceptUnattended ? 'yes' : 'no') : '-'],
       ['Folders', policy?.policy.workspaceRoots?.join(', ') ?? 'anywhere'],
+      [
+        'Sandbox',
+        policy
+          ? policy.policy.allowUnsandboxed
+            ? 'a server may start agents without it (allowUnsandboxed)'
+            : 'agents always run sandboxed here'
+          : '-',
+      ],
       ['Keep awake', policy?.policy.keepAwake ?? '-'],
       ['Approved here', trust ? `${trust.listApproved().length} digests` : '-'],
       ['Log', paths.log],

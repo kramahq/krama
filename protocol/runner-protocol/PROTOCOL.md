@@ -298,7 +298,10 @@ for hours find out whether its run is still wanted before it carries on.
 which agent inside it, and where it came from, for the consent prompt); the backend the control plane expects; role;
 workspace mode and key; the `inputs` (files the run was given, below); an `overlay` (model, system prompt, allowed tools, and a JSON overlay for the wrapper
 configuration); the `endpoints` the agent may call; its `peers`; `secrets` as variable name and **reference**; `env`
-limited to `KRAMA_*` names; whether the run is `unattended`; and the lease.
+limited to `KRAMA_*` names; whether the run is `unattended`; optionally `sandbox` (whether to confine the agent to its
+run workspace, with the reason; absent means confine); and the lease. A runner of kind `client` confines the agent
+whatever `sandbox` says unless its own policy file allows otherwise. The runner reports what it did as `sandbox` of the
+agent in its answer.
 
 It does not carry a command, arguments, a working directory, a port or a URL. Where the configuration must name an
 address the control plane cannot know, it writes a **stand-in reference**: `krama-standin://endpoint/<name>` for one of

@@ -683,6 +683,22 @@
                   "default": false,
                   "type": "boolean"
                 },
+                "sandbox": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "maxLength": 500
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "reason"
+                  ]
+                },
                 "lease": {
                   "type": "object",
                   "properties": {

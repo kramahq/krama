@@ -72,6 +72,13 @@ export function resetApi(): void {
       disablePack: vi.fn(),
       enablePack: vi.fn(),
       uninstallPack: vi.fn(),
+      getPackSandbox: vi.fn().mockResolvedValue({
+        packId: 'pack_demo',
+        setting: 'auto',
+        canChange: false,
+        resolves: [],
+      }),
+      setPackSandbox: vi.fn(),
       previewAgentDefinition: vi.fn(),
       previewAgentDefinitionUpdate: vi.fn(),
       installAgentDefinition: vi.fn(),

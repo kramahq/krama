@@ -269,6 +269,8 @@ const CLASSIFIED: Record<string, Entry> = {
   disablePack: S(),
   enablePack: S(),
   uninstallPack: S(),
+  getPackSandbox: S(),
+  setPackSandbox: S({ body: () => ({ setting: 'on' }) }),
   getPackManifest: S(),
   getPackFiles: S(),
   listPackVersions: S(),

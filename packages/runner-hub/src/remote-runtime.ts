@@ -105,6 +105,23 @@ export interface RemoteAgentRuntimeOptions {
    */
   unattended?: (runId: string, orgId: string) => boolean | Promise<boolean>;
   /**
+   * Whether an agent of the run is to be sandboxed on the runner it was placed on: what the run's pack setting comes to
+   * there. Asked at every spawn. Without it nothing is said, and runners sandbox their agents.
+   */
+  sandbox?: (at: {
+    runId: string;
+    orgId: string;
+    runner: RunnerInfo;
+  }) => SandboxDecision | undefined | Promise<SandboxDecision | undefined>;
+  /** Told how an agent was actually started (what its runner reported), so the run can record it. */
+  onSandboxed?: (e: {
+    runId: string;
+    orgId: string;
+    agentId: string;
+    agentKey: string | undefined;
+    sandbox: SandboxDecision;
+  }) => unknown;
+  /**
    * A runner holds a spawn until a person approves its bundle on the machine. Told when it starts waiting, and how it
    * ended, so a run can say "Waiting for your approval on <machine>: run `krama runner approve 7KQ-2PD`".
    */
@@ -114,6 +131,12 @@ export interface RemoteAgentRuntimeOptions {
   /** How long other control requests may take. Default 30 s. */
   requestTimeoutMs?: number;
   onError?: (e: unknown, where: string) => void;
+}
+
+/** Whether an agent is confined to its run workspace, with a sentence that says why. */
+export interface SandboxDecision {
+  enabled: boolean;
+  reason: string;
 }
 
 /** A spawn held for approval on the runner's machine, as a run shows it. */
@@ -276,7 +299,9 @@ export class RemoteAgentRuntime implements AgentRuntime {
         'unavailable',
         `Runner ${runnerId} cannot receive attached files (it lacks ${SPAWN_INPUTS_FEATURE}); update it.`,
       );
+    const sandbox = placed ? await this.o.sandbox?.({ runId, orgId, runner: placed }) : undefined;
     const mapped = toSpawnParams(spec, {
+      ...(sandbox ? { sandbox } : {}),
       orgId,
       runId,
       agentInstanceId: id,
@@ -361,6 +386,25 @@ export class RemoteAgentRuntime implements AgentRuntime {
       links: {},
     };
     this.agents.set(id, { agent, orgId, runnerId, restarts: result.agent.restarts, runId });
+    if (sandbox || result.agent.sandbox) {
+      // What the runner says it did; a runner too old to say anything always sandboxes.
+      const did = result.agent.sandbox ?? {
+        enabled: true,
+        reason: 'This runner is an older version, which always sandboxes its agents.',
+      };
+      this.emit('agent.spawned', this.agents.get(id)!, agent.status, undefined, { sandbox: did });
+      try {
+        await this.o.onSandboxed?.({
+          runId,
+          orgId,
+          agentId: id,
+          agentKey: spec.placementKey,
+          sandbox: did,
+        });
+      } catch (e) {
+        this.o.onError?.(e, 'sandbox');
+      }
+    }
     // The card is read through the link, as the gateway reads it, so `Agent.card` says what the agent says.
     const card = await this.readCard(agent).catch(() => undefined);
     if (card) agent.card = card;
@@ -534,7 +578,13 @@ export class RemoteAgentRuntime implements AgentRuntime {
     this.emit(STATUS_EVENT[status], m, status, detail);
   }
 
-  private emit(type: string, m: Mirror, status: Agent['status'], detail?: string): void {
+  private emit(
+    type: string,
+    m: Mirror,
+    status: Agent['status'],
+    detail?: string,
+    extra: Record<string, unknown> = {},
+  ): void {
     if (!this.o.events) return;
     try {
       const r = this.o.events({
@@ -547,6 +597,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
           role: m.agent.role,
           backend: m.agent.backend,
           ...(detail ? { reason: detail } : {}),
+          ...extra,
         },
       });
       if (r && typeof (r as Promise<unknown>).then === 'function')

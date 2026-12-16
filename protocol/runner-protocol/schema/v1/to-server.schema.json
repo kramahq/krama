@@ -780,6 +780,22 @@
                     "workspaceId": {
                       "type": "string",
                       "maxLength": 128
+                    },
+                    "sandbox": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "reason"
+                      ]
                     }
                   },
                   "required": [
@@ -960,6 +976,22 @@
                     "workspaceId": {
                       "type": "string",
                       "maxLength": 128
+                    },
+                    "sandbox": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "reason"
+                      ]
                     }
                   },
                   "required": [
@@ -1092,6 +1124,22 @@
                       "workspaceId": {
                         "type": "string",
                         "maxLength": 128
+                      },
+                      "sandbox": {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "enabled",
+                          "reason"
+                        ]
                       }
                     },
                     "required": [
@@ -2071,6 +2119,22 @@
                     "workspaceId": {
                       "type": "string",
                       "maxLength": 128
+                    },
+                    "sandbox": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "reason"
+                      ]
                     }
                   },
                   "required": [

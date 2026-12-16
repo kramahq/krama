@@ -1,6 +1,8 @@
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
 import type { BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
+import { resolveSandbox, type SandboxPlace } from '@kramahq/engine';
+import type { PackSandboxSetting } from '@kramahq/contract';
 import type {
   AgentRef,
   JoinTokenMinter,
@@ -67,6 +69,22 @@ export interface AgentRunners {
   close(): Promise<void>;
 }
 
+/**
+ * Where an agent on `runner` is, as far as the sandbox setting is concerned. A hosted runner counts as the run's own
+ * sandbox only when this server holds the run's lease on that very runner and the lease is not for a shared (dense)
+ * pod. Anything it cannot tell is treated as shared.
+ */
+export function sandboxPlaceOf(
+  runner: { runnerId: string; kind: string },
+  lease: { runnerId: string; tier?: string | undefined } | undefined,
+): SandboxPlace {
+  if (runner.kind === 'inprocess') return 'this_server';
+  if (runner.kind !== 'hosted') return 'remote_runner';
+  return lease && lease.runnerId === runner.runnerId && (lease.tier ?? 'run') === 'run'
+    ? 'hosted_run'
+    : 'hosted_shared';
+}
+
 const os = (): 'windows' | 'macos' | 'linux' =>
   platform() === 'win32' ? 'windows' : platform() === 'darwin' ? 'macos' : 'linux';
 
@@ -101,6 +119,13 @@ export function createAgentRunners(o: {
   onConsent?: (e: ConsentWait) => unknown;
   /** Whether a run was started without its owner at hand (a schedule, a webhook), so its runner must not wait for one. */
   unattended?: (runId: string, orgId: string) => boolean | Promise<boolean>;
+  /**
+   * The sandbox setting a run was created with. With it, every spawn says whether its agent is to be sandboxed: the
+   * setting resolved for the place the agent was put.
+   */
+  sandboxSetting?: (runId: string, orgId: string) => Promise<PackSandboxSetting>;
+  /** Told how each agent was actually started, so its run can show it. */
+  onSandboxed?: RemoteAgentRuntimeOptions['onSandboxed'];
   /**
    * The organisations' secret stores, for the broker that answers a hosted runner's `secret.request`. Until the per-org
    * encrypted store (M13.4c) this is the server's own secret resolver.
@@ -242,6 +267,13 @@ export function createAgentRunners(o: {
     events: o.events,
     ...(o.onConsent ? { onConsent: o.onConsent } : {}),
     ...(o.unattended ? { unattended: o.unattended } : {}),
+    ...(o.sandboxSetting
+      ? {
+          sandbox: async ({ runId, orgId, runner }) =>
+            resolveSandbox(await o.sandboxSetting!(runId, orgId), await placeOf(runner, runId)),
+        }
+      : {}),
+    ...(o.onSandboxed ? { onSandboxed: o.onSandboxed } : {}),
     ...(hosted || o.awake
       ? {
           beforePlace: async (spec, runId) => {
@@ -258,6 +290,11 @@ export function createAgentRunners(o: {
     ...(o.instanceFor ? { instanceFor: o.instanceFor } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
+  const placeOf = async (
+    runner: { runnerId: string; kind: string },
+    runId: string,
+  ): Promise<SandboxPlace> =>
+    sandboxPlaceOf(runner, runner.kind === 'hosted' ? await hosted?.leaseOf(runId) : undefined);
   const workspaces = new RunnerWorkspaceBrowser({ hub, orgId: o.orgId });
   const makeRunner = (orgId: string, runnerId: `rnr_${string}`): LinkedRunner =>
     new LinkedRunner({

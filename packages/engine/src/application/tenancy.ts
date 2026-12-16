@@ -25,6 +25,7 @@ const SHARED = [
   'backends',
   'graphs',
   'placement',
+  'packSandbox',
   'agents',
   // Where the runners are: one registry for the whole server, read by every organisation's engine (each hears only its own).
   'runners',
