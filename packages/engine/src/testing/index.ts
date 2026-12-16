@@ -9,3 +9,4 @@ export * from './identity-contract.js';
 export * from './runner-clock.js';
 export * from './runner-identity.js';
 export * from './sandboxes.js';
+export * from './replicas.js';
