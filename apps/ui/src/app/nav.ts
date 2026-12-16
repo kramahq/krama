@@ -7,6 +7,7 @@ import {
   Hammer,
   Inbox,
   Laptop,
+  KeyRound,
   Brain,
   Package,
   Play,
@@ -101,6 +102,19 @@ export const NAV: NavGroup[] = [
         icon: ShieldCheck,
         built: false,
         show: on(() => true),
+      },
+    ],
+  },
+  {
+    label: 'Settings',
+    items: [
+      {
+        to: '/settings/credentials',
+        label: 'Credentials',
+        icon: KeyRound,
+        built: true,
+        show: on(() => true),
+        admin: true,
       },
     ],
   },

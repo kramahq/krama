@@ -277,3 +277,60 @@ export function useCreateEnrolmentToken() {
     onSettled: () => void qc.invalidateQueries({ queryKey: runnerKeys.enrolments }),
   });
 }
+
+// ---- Credentials (the organisation's secrets; values are write-only) -----------
+
+const secretKeys = { list: ['org-secrets'] as const, settings: ['org-secret-settings'] as const };
+
+export const useOrgSecrets = () =>
+  useQuery({
+    queryKey: secretKeys.list,
+    queryFn: () => api.api.listOrgSecrets({}),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+export const useOrgSecretSettings = () =>
+  useQuery({
+    queryKey: secretKeys.settings,
+    queryFn: () => api.api.getOrgSecretSettings({}),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+type SecretBody = Parameters<typeof api.api.createOrgSecret>[0]['body'];
+type SecretPatch = Parameters<typeof api.api.updateOrgSecret>[0]['body'];
+type SecretSettingsBody = Parameters<typeof api.api.updateOrgSecretSettings>[0]['body'];
+
+export function useCreateSecret() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SecretBody) => api.api.createOrgSecret({ body }),
+    onSettled: () => qc.invalidateQueries({ queryKey: secretKeys.list }),
+  });
+}
+export function useUpdateSecret() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { name: string; body: SecretPatch }) =>
+      api.api.updateOrgSecret({ params: { name: v.name }, body: v.body }),
+    onSettled: () => qc.invalidateQueries({ queryKey: secretKeys.list }),
+  });
+}
+export function useDeleteSecret() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.api.deleteOrgSecret({ params: { name } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: secretKeys.list }),
+  });
+}
+export const useTestSecret = () =>
+  useMutation({ mutationFn: (name: string) => api.api.testOrgSecret({ params: { name } }) });
+export function useUpdateSecretSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SecretSettingsBody) => api.api.updateOrgSecretSettings({ body }),
+    onSuccess: (s) => qc.setQueryData(secretKeys.settings, s),
+    onSettled: () => qc.invalidateQueries({ queryKey: secretKeys.list }),
+  });
+}
