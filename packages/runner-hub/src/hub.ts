@@ -16,6 +16,7 @@ import {
 import {
   RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
+  UPDATE_POLICY_FEATURE,
   authorizeEndpointStream,
   type EndpointStreamOpen,
   type RelayStreamOpen,
@@ -36,6 +37,7 @@ import { SecretBroker, type OrgSecretStore } from './broker.js';
 import { JoinTokenError, type JoinTokens } from './join-tokens.js';
 import { AgentRelay, type RelayOptions } from './relay.js';
 import { RunReplayGuard } from './replay.js';
+import type { UpdateDecision } from './updates.js';
 
 /** A runner the hub knows: who it is (from its credential), what it said it can do, and whether it is connected. */
 export interface RunnerInfo {
@@ -46,6 +48,16 @@ export interface RunnerInfo {
   connected: boolean;
   /** The current session, connected or waiting to be resumed. */
   sessionId: string;
+  /** The version of the runner program, as it said in `hello`. */
+  version: string;
+  /** Where its version stands against the policy (M13.3i). Only a runner of a user's machine has one. */
+  update?: UpdateDecision;
+  /** The last thing it reported about an update. */
+  lastUpdate?: RunnerUpdateReport;
+  /** Older than the minimum version: connected only to update, given no work. */
+  updateRequired: boolean;
+  /** Restarting to update: takes no new work. */
+  draining: boolean;
   /**
    * The one run this runner exists for (a hosted sandbox joined with a token scoped to it). Such a runner is never given
    * another run's agents. Absent: a runner that serves any run of its organisation.
@@ -150,7 +162,32 @@ export interface RunnerHubOptions {
   relay?: RelayOptions;
   /** Checks the join tokens hosted sandboxes dial in with (`acceptJoin`). Without it, `acceptJoin` refuses everything. */
   joinTokens?: JoinTokens;
+  /** Version policy: which version each runner of a user's machine is steered to (M13.3i). */
+  updates?: RunnerUpdates;
   onError?: (e: unknown, where: string) => void;
+}
+
+/** What a runner said with `runner.update`. */
+export interface RunnerUpdateReport {
+  state: 'downloading' | 'draining' | 'updated' | 'rolled_back' | 'failed';
+  version?: string;
+  other?: string;
+  detail?: string;
+  at: string;
+}
+
+/**
+ * How the hub learns what version a runner should run (M13.3i). `prepare` loads what `decide` needs for an organisation (its
+ * policy and the deployment's rollout); `decide` must then answer at once. `undefined`: this runner is not steered.
+ */
+export interface RunnerUpdates {
+  prepare?: (orgId: string) => Promise<void>;
+  decide: (runner: {
+    orgId: string;
+    runnerId: string;
+    kind: RunnerKind;
+    version: string;
+  }) => UpdateDecision | undefined;
 }
 
 /** What the hub says of a runner's lease on a run (`lease.renew`). */
@@ -163,6 +200,8 @@ export interface HubEvents {
   'agent.status': { runnerId: string; agent: ProtocolAgent; at: string };
   /** A person on a runner's machine approved or declined a bundle digest the runner held a spawn for. */
   'consent.updated': { runnerId: string; digest: string; state: 'approved' | 'denied'; at: string };
+  /** A runner reported where its update stands. */
+  'runner.update': { runnerId: string } & RunnerUpdateReport;
 }
 
 /** Thrown when a runner is needed and is not connected (nor waiting to resume). */
@@ -217,6 +256,8 @@ export class RunnerHub {
   private readonly scopes = new Map<string, string>();
   /** Relays the calls agents make to agents on other runners. */
   private readonly relay: AgentRelay;
+  /** The version last announced to a runner, by runner id and session, so a refresh does not say it twice. */
+  private readonly announced = new Map<string, string>();
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
@@ -241,8 +282,15 @@ export class RunnerHub {
       sessionTtlMs: Math.max(5 * 60_000, this.registry.policy('').graceMs),
       ...(o.link ?? {}),
       features: [
-        ...new Set([SPAWN_INPUTS_FEATURE, RELAY_AGENT_FEATURE, ...(o.link?.features ?? [])]),
+        ...new Set([
+          SPAWN_INPUTS_FEATURE,
+          RELAY_AGENT_FEATURE,
+          ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
+          ...(o.link?.features ?? []),
+        ]),
       ],
+      update: (identity, hello) =>
+        this.decide(identity.orgId, identity.runnerId, identity.kind, hello.runner.version)?.notice,
       replayGuards: (runnerId) => this.guardsOf(runnerId),
       handlers: {
         request: (session, req) => this.serveRequest(session, req.method, req.params),
@@ -252,7 +300,15 @@ export class RunnerHub {
             this.emit('agent.status', { runnerId: session.runnerId, ...evt.data });
           else if (evt.event === 'consent.updated')
             this.emit('consent.updated', { runnerId: session.runnerId, ...evt.data });
-          else if (evt.event === 'runner.capabilities') {
+          else if (evt.event === 'runner.update') {
+            const info = this.infos.get(session.runnerId);
+            const report = evt.data as RunnerUpdateReport;
+            if (info) {
+              info.lastUpdate = report;
+              info.draining = report.state === 'draining';
+            }
+            this.emit('runner.update', { runnerId: session.runnerId, ...report });
+          } else if (evt.event === 'runner.capabilities') {
             const info = this.infos.get(session.runnerId);
             if (info) info.capabilities = evt.data.capabilities;
             this.registry.setUnattended(session.runnerId, evt.data.capabilities.acceptsUnattended);
@@ -271,6 +327,14 @@ export class RunnerHub {
         kind: session.identity.kind,
         unattended: session.hello.capabilities.acceptsUnattended,
       });
+      const version = session.hello.runner.version;
+      const update = this.decide(
+        session.identity.orgId,
+        session.runnerId,
+        session.identity.kind,
+        version,
+      );
+      const before = this.infos.get(session.runnerId);
       this.infos.set(session.runnerId, {
         runnerId: session.runnerId,
         orgId: session.identity.orgId,
@@ -278,9 +342,15 @@ export class RunnerHub {
         capabilities: session.hello.capabilities,
         connected: true,
         sessionId: session.id,
+        version,
+        updateRequired: update?.notice.belowMinimum === true,
+        draining: false,
+        ...(update ? { update } : {}),
+        ...(before?.lastUpdate ? { lastUpdate: before.lastUpdate } : {}),
         ...(this.scopes.has(session.runnerId) ? { runId: this.scopes.get(session.runnerId)! } : {}),
       });
       this.emit('session', { runnerId: session.runnerId, status });
+      this.announceUpdate(session.runnerId);
     });
     this.server.on('down', ({ session }) => {
       if (this.server.session(session.runnerId) !== session) return;
@@ -304,6 +374,22 @@ export class RunnerHub {
 
   /** Takes a connection from a runner whose identity the transport established (its credential). */
   accept(transport: Transport, identity: RunnerIdentity): void {
+    const prepare = this.o.updates?.prepare;
+    if (!prepare || identity.kind !== 'client') return this.acceptPrepared(transport, identity);
+    // What the version policy needs for this organisation is loaded before the runner's hello is read.
+    const held: string[] = [];
+    const stopHolding = transport.onMessage((text) => held.push(text));
+    const go = () => {
+      stopHolding();
+      this.acceptPrepared(replaying(transport, held), identity);
+    };
+    prepare(identity.orgId).then(go, (e: unknown) => {
+      this.o.onError?.(e, 'updates');
+      go();
+    });
+  }
+
+  private acceptPrepared(transport: Transport, identity: RunnerIdentity): void {
     const admit = this.o.admit;
     if (!admit) return this.server.accept(transport, identity);
     let verdict: ReturnType<NonNullable<RunnerHubOptions['admit']>>;
@@ -330,6 +416,63 @@ export class RunnerHub {
         transport.close('unavailable');
       },
     );
+  }
+
+  // ---- versions ------------------------------------------------------------
+
+  /** The decision for a runner of a user's machine; the server's own runner and hosted sandboxes are not steered. */
+  private decide(
+    orgId: string,
+    runnerId: string,
+    kind: RunnerKind,
+    version: string,
+  ): UpdateDecision | undefined {
+    if (!this.o.updates || kind !== 'client') return undefined;
+    try {
+      return this.o.updates.decide({ orgId, runnerId, kind, version });
+    } catch (e) {
+      this.o.onError?.(e, 'updates');
+      return undefined;
+    }
+  }
+
+  /** Tells a connected runner which version it is wanted on, once per version and session. Never throws. */
+  private announceUpdate(runnerId: string): void {
+    const info = this.infos.get(runnerId);
+    const d = info?.update;
+    if (!info || !d?.target || !d.reason || !this.supports(runnerId, UPDATE_POLICY_FEATURE)) return;
+    const key = `${info.sessionId}:${d.target}`;
+    if (this.announced.get(runnerId) === key) return;
+    this.announced.set(runnerId, key);
+    this.request(runnerId, 'update.available', {
+      version: d.target as never,
+      channel: d.notice.channel,
+      reason: d.reason,
+    }).catch((e: unknown) => {
+      this.announced.delete(runnerId);
+      this.o.onError?.(e, 'update.available');
+    });
+  }
+
+  /**
+   * Decides again for every connected runner (of one organisation, or all): a policy or a rollout changed. A runner whose
+   * target is new is told; one that became too old is restricted at once.
+   */
+  async refreshUpdates(orgId?: string): Promise<void> {
+    const updates = this.o.updates;
+    if (!updates) return;
+    const orgs = new Set(
+      [...this.infos.values()].filter((i) => !orgId || i.orgId === orgId).map((i) => i.orgId),
+    );
+    for (const id of orgs) await updates.prepare?.(id);
+    for (const info of this.infos.values()) {
+      if (!orgs.has(info.orgId)) continue;
+      const update = this.decide(info.orgId, info.runnerId, info.kind, info.version);
+      if (update) info.update = update;
+      else delete info.update;
+      info.updateRequired = update?.notice.belowMinimum === true;
+      if (this.session(info.runnerId)?.connected) this.announceUpdate(info.runnerId);
+    }
   }
 
   /** How many runners of the identity's organisation are connected, not counting itself or the server's own runner. */
@@ -594,6 +737,16 @@ export class RunnerHub {
     method: string,
     params: unknown,
   ): Promise<unknown> {
+    // A runner older than the minimum is connected only to update: it is given nothing to work with.
+    if (
+      (method === 'bundle.fetch' || method === 'secret.request') &&
+      this.infos.get(session.runnerId)?.updateRequired
+    )
+      throw new ControlFailure({
+        code: 'forbidden',
+        message: 'This runner is older than the minimum version. It must update first.',
+        retryable: false,
+      });
     switch (method) {
       case 'bundle.fetch': {
         const p = params as { digest: string; offset: number; maxBytes: number };

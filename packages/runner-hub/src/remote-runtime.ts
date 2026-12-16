@@ -228,7 +228,10 @@ export class RemoteAgentRuntime implements AgentRuntime {
     const id = spec.instanceId ?? this.o.ids.next('agt');
     if (this.o.beforePlace) await this.o.beforePlace(spec, runId);
     // A sandbox admitted for one run serves that run only: it is never offered to another.
-    const runners = this.o.hub.runners({ orgId }).filter((r) => !r.runId || r.runId === runId);
+    // A runner too old to work, or restarting to update, is given no new work.
+    const runners = this.o.hub
+      .runners({ orgId })
+      .filter((r) => (!r.runId || r.runId === runId) && !r.updateRequired && !r.draining);
     const runnerId = this.o.place
       ? await this.o.place(spec, runners, runId)
       : defaultRunner(runners, runId);

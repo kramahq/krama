@@ -500,7 +500,7 @@ be built and checked against a version is published (section 10.3).
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
   used only when turned on, so a peer never receives something it cannot parse. Version 1 defines three features:
-  `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on) and
+  `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on),
   `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
   on) and `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
   without it).
