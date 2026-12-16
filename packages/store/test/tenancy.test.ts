@@ -289,6 +289,7 @@ describe('migration to organisations', () => {
       '0006_quotas',
       '0007_runner_identity',
       '0008_org_secrets',
+      '0009_replicas',
     ]);
     const local = o.store.forOrg(ORG_LOCAL);
     expect(await local.runs.get('run_old')).toMatchObject({

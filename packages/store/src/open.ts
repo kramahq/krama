@@ -9,6 +9,8 @@ import { PgAuditLedgers } from './audit.js';
 import { PgEventLogs, type PgEventLogOptions } from './events.js';
 import { prepareRls, type RlsAccess } from './scope.js';
 import { PgMemories, PgTenantStore } from './store.js';
+import { PgReplicaDirectory, PgRunLeases } from './replicas.js';
+import { pgNotifier, pgliteNotifier, type ListenClient, type PgNotifier } from './replica-bus.js';
 
 /**
  * A database opened for Krama. Every port that holds tenant data is a root that hands out one organisation's view
@@ -28,6 +30,12 @@ export interface OpenedStore {
   db: Db;
   /** How the connection is kept under row-level security (the plain role it drops to, if it has to). */
   rls: RlsAccess;
+  /** Run leases (which replica drives which run) on the same database (M13.6b). */
+  leases: PgRunLeases;
+  /** Which replicas are alive, on the same database (M13.6b). */
+  replicas: PgReplicaDirectory;
+  /** `LISTEN/NOTIFY` on this database: the replica bus runs on it. */
+  notifier(): PgNotifier;
   /** Migrations applied by this call (empty when already up to date). */
   applied: string[];
   close(): Promise<void>;
@@ -45,6 +53,7 @@ export async function openOn(
   const applied = await migrate(db);
   const rls = await prepareRls(db);
   const ledger = new PgAuditLedgers(db, rls);
+  const client = (db as unknown as { $client?: unknown }).$client;
   return {
     store: new PgTenantStore(db, rls, ledger),
     events: new PgEventLogs(db, rls, log),
@@ -52,6 +61,16 @@ export async function openOn(
     ledger,
     db,
     rls,
+    leases: new PgRunLeases(db, rls),
+    replicas: new PgReplicaDirectory(db),
+    notifier: () => {
+      if (client instanceof pg.Pool) return pgNotifier(client);
+      if (client && typeof (client as ListenClient).listen === 'function')
+        return pgliteNotifier(client as ListenClient);
+      throw new Error(
+        'This database cannot LISTEN: it was not opened by openPglite or openPostgres',
+      );
+    },
     applied,
     close,
   };

@@ -13,6 +13,7 @@ export {
   TENANT_TABLES,
   prepareRls,
   withLookup,
+  acrossOrgs,
   type RlsAccess,
 } from './scope.js';
 export { SecretBox } from './secret-box.js';
@@ -33,3 +34,12 @@ export {
   pgRunnerIdentity,
   type PgRunnerIdentity,
 } from './runners.js';
+export { PgRunLeases, PgReplicaDirectory } from './replicas.js';
+export {
+  PgReplicaBus,
+  pgNotifier,
+  pgliteNotifier,
+  type ListenClient,
+  type PgNotifier,
+  type PgReplicaBusOptions,
+} from './replica-bus.js';

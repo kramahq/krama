@@ -317,5 +317,17 @@ export const MIGRATIONS: Migration[] = [
       "ALTER TABLE \"org_secret_settings\" FORCE ROW LEVEL SECURITY;",
       "CREATE POLICY \"org_secret_settings_org_isolation\" ON \"org_secret_settings\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));"
     ]
+  },
+  {
+    "name": "0009_replicas",
+    "statements": [
+      "CREATE TABLE \"replicas\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"started_at\" text NOT NULL,\n\t\"seen_at\" text NOT NULL,\n\t\"info\" jsonb NOT NULL\n);",
+      "CREATE TABLE \"run_leases\" (\n\t\"org_id\" text NOT NULL,\n\t\"run_id\" text NOT NULL,\n\t\"replica_id\" text NOT NULL,\n\t\"token\" bigint NOT NULL,\n\t\"expires_at\" text NOT NULL,\n\t\"released\" boolean DEFAULT false NOT NULL,\n\tCONSTRAINT \"run_leases_org_id_run_id_pk\" PRIMARY KEY(\"org_id\",\"run_id\")\n);",
+      "CREATE INDEX \"run_leases_replica_idx\" ON \"run_leases\" USING btree (\"replica_id\");",
+      "CREATE INDEX \"run_leases_expiry_idx\" ON \"run_leases\" USING btree (\"expires_at\");",
+      "-- Run leases (M13.6b): tenant data under forced row-level security like every tenant table. The takeover scan looks for the\n-- lapsed leases of every organisation in one statement; it alone sets app.all_orgs to 'run_leases', and only this table's\n-- policy honours it, so it widens nothing else.\nALTER TABLE \"run_leases\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"run_leases\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"run_leases_org_isolation\" ON \"run_leases\" USING (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'run_leases') WITH CHECK (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'run_leases');"
+    ]
   }
 ];
