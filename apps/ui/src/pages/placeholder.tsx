@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { Hourglass } from 'lucide-react';
-import { Button, EmptyState, PageHeader } from '@/components/ui/primitives';
+import { Card, EmptyState, Page, PageHeader, buttonStyle } from '@/components/ui/primitives';
 
 /** A screen that is in the design and the navigation but not built yet. It says so, and says what comes. */
 export function Placeholder({
@@ -14,19 +14,21 @@ export function Placeholder({
   children: string;
 }) {
   return (
-    <>
+    <Page>
       <PageHeader title={title} sub={sub} />
-      <EmptyState
-        icon={<Hourglass className="size-8" aria-hidden />}
-        title="Not built in this preview yet"
-        action={
-          <Link to="/runs" className="no-underline">
-            <Button>Go to Runs</Button>
-          </Link>
-        }
-      >
-        {children}
-      </EmptyState>
-    </>
+      <Card>
+        <EmptyState
+          icon={<Hourglass aria-hidden />}
+          title="Not built in this preview yet"
+          action={
+            <Link to="/" className={buttonStyle()}>
+              Go to Home
+            </Link>
+          }
+        >
+          {children}
+        </EmptyState>
+      </Card>
+    </Page>
   );
 }

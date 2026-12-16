@@ -11,8 +11,10 @@ import {
   type PackSandbox,
   type PackSandboxSetting,
   type QuotaLimits,
+  type OrgSecretView,
   type Run,
   type RunCost,
+  type Schedule,
   type Spend,
 } from '@kramahq/contract';
 import type { FastifyReply } from 'fastify';
@@ -326,7 +328,13 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       ],
     };
   };
-  return {
+  const secret = (name: string): OrgSecretView => {
+    const x = s.secrets.find((i) => i.name === name);
+    if (!x) throw notFound('Secret', name);
+    return x;
+  };
+
+  const api: Record<string, Handler> = {
     // Platform
     getCapabilities: () => s.capabilities,
     getHealth: () => ({
@@ -843,6 +851,195 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       x.status = 'active';
       return x;
     },
+    createSchedule: (req, reply) => {
+      const b = req.body ?? {};
+      const pack = find(s.packs, b.pack?.id, 'Pack');
+      if (typeof b.name !== 'string' || !b.name.trim())
+        throw new ProblemError('validation_failed', 'A schedule needs a name', 'Give it a name.');
+      if (!b.trigger?.type)
+        throw new ProblemError(
+          'validation_failed',
+          'A schedule needs a trigger',
+          'Say when it runs.',
+        );
+      const id = `sch_${Date.now().toString(36)}` as Schedule['id'];
+      // The address of a webhook is the server's to give, from the schedule's id.
+      const trigger =
+        b.trigger.type === 'webhook'
+          ? { ...b.trigger, url: `/api/v1/triggers/webhooks/${id}` }
+          : b.trigger;
+      const next = fireTimes(trigger, 1)[0];
+      const x: Schedule = {
+        id,
+        name: b.name.trim(),
+        ...(b.description ? { description: b.description } : {}),
+        pack: { id: pack.id, pin: b.pack.pin ?? 'latest' },
+        ...(b.projectId ? { projectId: b.projectId } : {}),
+        trigger,
+        input: b.input ?? {},
+        ...(b.target ? { target: b.target } : {}),
+        ...(b.offline ? { offline: b.offline } : {}),
+        policies: { overlap: 'skip', missedFire: 'catch_up', maxConcurrent: 1, ...b.policies },
+        budget: b.budget ?? { perRun: { amount: 5, currency: 'USD' } },
+        status: 'active',
+        ...(next ? { nextFireAt: next } : {}),
+        owner: { type: 'user', id: 'u_priya', name: 'Priya' },
+        createdAt: new Date().toISOString(),
+        links: {},
+      };
+      s.schedules.unshift(x);
+      reply.code(201);
+      return x;
+    },
+    fireSchedule: (req, reply) => {
+      const x = find(s.schedules, req.params.id!, 'Schedule');
+      if (x.status === 'proposed')
+        throw new ProblemError(
+          'conflict',
+          'This schedule is not confirmed yet',
+          'Confirm it in the Inbox first.',
+        );
+      // A fired schedule starts a run the way a person does, then says it came from the schedule.
+      const text = typeof x.input.text === 'string' ? x.input.text : undefined;
+      const r = api.createRun!(
+        {
+          params: {},
+          query: {},
+          headers: {},
+          body: {
+            packId: x.pack.id,
+            title: x.name,
+            input: text ? { text } : {},
+            ...(x.projectId ? { projectId: x.projectId } : {}),
+            budget: { max: x.budget.perRun.amount },
+          },
+        },
+        reply,
+      ) as Run;
+      r.trigger = { type: 'schedule', scheduleId: x.id };
+      r.createdBy = { type: 'schedule', id: x.id, name: x.name };
+      x.lastRun = { runId: r.id, status: r.status, at: r.createdAt };
+      reply.code(201);
+      return r;
+    },
+    listScheduleRuns: (req) => {
+      const x = find(s.schedules, req.params.id!, 'Schedule');
+      return page(
+        s.runs.filter(
+          (r) =>
+            (r.trigger.type === 'schedule' && r.trigger.scheduleId === x.id) ||
+            r.id === x.lastRun?.runId,
+        ),
+        req.query,
+      );
+    },
+    previewSchedule: (req) => {
+      const count = Math.min(Math.max(Number(req.body?.count ?? 5) || 5, 1), 50);
+      const t = req.body?.trigger;
+      if (!t?.type || t.type === 'webhook' || t.type === 'event')
+        throw new ProblemError(
+          'validation_failed',
+          'Only a timed trigger has fire times',
+          'Preview a cron, interval or once trigger.',
+        );
+      if (
+        t.type === 'cron' &&
+        String(t.expression ?? '')
+          .trim()
+          .split(/\s+/).length !== 5
+      )
+        throw new ProblemError(
+          'validation_failed',
+          'The cron expression needs five fields',
+          'Minute, hour, day of month, month and day of week.',
+          [{ field: 'trigger.expression', message: 'The cron expression needs five fields' }],
+        );
+      return { fireTimes: fireTimes(t, count) };
+    },
+
+    // Secrets: names and who set them, never a value
+    listOrgSecrets: (req) => page(s.secrets, req.query),
+    createOrgSecret: (req, reply) => {
+      const b = req.body;
+      if (s.secrets.some((x) => x.name === b.name))
+        throw new ProblemError(
+          'conflict',
+          'A secret with that name exists',
+          'Replace its value instead, or choose another name.',
+        );
+      const now = new Date().toISOString();
+      const x: OrgSecretView = {
+        name: b.name,
+        kind: b.kind,
+        description: b.description ?? '',
+        ...(b.provider ? { provider: b.provider } : {}),
+        ...(b.env ? { env: b.env } : {}),
+        location: s.secretSettings.backend,
+        createdBy: 'u_priya',
+        createdAt: now,
+        updatedBy: 'u_priya',
+        updatedAt: now,
+      };
+      s.secrets.push(x);
+      emitAudit('secret.created', { type: 'secret', id: x.name });
+      reply.code(201);
+      return x;
+    },
+    getOrgSecret: (req) => secret(req.params.name!),
+    updateOrgSecret: (req) => {
+      const x = secret(req.params.name!);
+      const b = req.body;
+      if (b.description !== undefined) x.description = b.description;
+      if (b.kind !== undefined) x.kind = b.kind;
+      // A new value goes where new values go now.
+      if (b.value !== undefined) x.location = s.secretSettings.backend;
+      x.updatedBy = 'u_priya';
+      x.updatedAt = new Date().toISOString();
+      emitAudit('secret.updated', { type: 'secret', id: x.name });
+      return x;
+    },
+    deleteOrgSecret: (req, reply) => {
+      const x = secret(req.params.name!);
+      s.secrets.splice(s.secrets.indexOf(x), 1);
+      emitAudit('secret.deleted', { type: 'secret', id: x.name });
+      reply.code(204);
+      return undefined;
+    },
+    testOrgSecret: (req) => {
+      const x = secret(req.params.name!);
+      return { present: true, location: x.location };
+    },
+    getOrgSecretSettings: () => s.secretSettings,
+    updateOrgSecretSettings: (req) => {
+      const b = req.body;
+      const held = s.secretSettings.vault;
+      if (b.backend === 'vault' && !b.vault?.address && !held?.address)
+        throw new ProblemError(
+          'validation_failed',
+          'Vault needs an address',
+          'Give the address of your Vault server.',
+          [{ field: 'vault.address', message: 'Give the address of your Vault server' }],
+        );
+      const vault = b.vault
+        ? {
+            address: b.vault.address || held?.address || '',
+            mount: b.vault.mount ?? held?.mount ?? 'secret',
+            pathPrefix: b.vault.pathPrefix ?? held?.pathPrefix ?? 'krama/org_local',
+            ...((b.vault.namespace ?? held?.namespace)
+              ? { namespace: b.vault.namespace ?? held?.namespace }
+              : {}),
+            tokenSet: !!b.token || !!held?.tokenSet,
+          }
+        : held;
+      s.secretSettings = {
+        backend: b.backend,
+        ...(vault ? { vault } : {}),
+        updatedAt: new Date().toISOString(),
+        updatedBy: 'u_priya',
+      };
+      emitAudit('secret_settings.changed', { type: 'organization', id: ORG_LOCAL });
+      return s.secretSettings;
+    },
 
     // Governance
     listPermissions: (req) =>
@@ -991,6 +1188,7 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     }),
     ...mockCatalog(s, pendingOp, emitAudit),
   };
+  return api;
 }
 
 /** A run's title from its request, cut at a word like the server does. */
@@ -1003,4 +1201,36 @@ function titleFromText(text: string | undefined, max = 80): string | undefined {
   const head = line.slice(0, max);
   const at = head.lastIndexOf(' ');
   return `${(at > max / 2 ? head.slice(0, at) : head.slice(0, max - 1)).trimEnd()}…`;
+}
+
+/**
+ * The next fire times of a timed trigger, for the preview and a new schedule's first run. The mock does not read cron:
+ * an interval adds its seconds; a cron fires once a day at the time it names (or at this minute when it names none);
+ * a once trigger fires once.
+ */
+function fireTimes(t: { type: string; [k: string]: unknown }, count: number): string[] {
+  const now = Date.now();
+  if (t.type === 'interval') {
+    const step = Number(t.everySeconds) * 1000;
+    if (!(step > 0)) return [];
+    return Array.from({ length: count }, (_, i) => new Date(now + step * (i + 1)).toISOString());
+  }
+  if (t.type === 'once') {
+    const at = Date.parse(String(t.at));
+    return Number.isNaN(at) || at <= now ? [] : [new Date(at).toISOString()];
+  }
+  if (t.type === 'cron') {
+    const [mi, ho] = String(t.expression ?? '')
+      .trim()
+      .split(/\s+/);
+    const first = new Date(now);
+    first.setSeconds(0, 0);
+    if (/^\d+$/.test(mi ?? '')) first.setMinutes(Number(mi));
+    if (/^\d+$/.test(ho ?? '')) first.setHours(Number(ho));
+    while (first.getTime() <= now) first.setDate(first.getDate() + 1);
+    return Array.from({ length: count }, (_, i) =>
+      new Date(first.getTime() + i * 86_400_000).toISOString(),
+    );
+  }
+  return [];
 }

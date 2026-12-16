@@ -29,6 +29,102 @@ export function describeTrigger(t: Trigger): string {
   }
 }
 
+// ---- A cron expression in words ---------------------------------------------------------------------------------
+
+const DAY_NAMES = [
+  'Sundays',
+  'Mondays',
+  'Tuesdays',
+  'Wednesdays',
+  'Thursdays',
+  'Fridays',
+  'Saturdays',
+] as const;
+
+/** A plain number in `min`..`max`, or undefined for anything else (names, ranges, steps, signs). */
+function num(field: string, min: number, max: number): number | undefined {
+  if (!/^\d{1,2}$/.test(field)) return undefined;
+  const n = Number(field);
+  return n >= min && n <= max ? n : undefined;
+}
+
+/** The N of a `*\/N` step, or undefined. */
+const DAY_SHORT = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+function step(field: string, max: number): number | undefined {
+  const m = /^\*\/(\d{1,2})$/.exec(field);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return n >= 1 && n <= max ? n : undefined;
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+/** "Mondays", "Mondays and Thursdays", "Mondays, Wednesdays and Fridays". */
+function listDays(days: number[]): string {
+  const names = days.map((d) => DAY_NAMES[d % 7]!);
+  if (names.length === 1) return names[0]!;
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/**
+ * A five-field cron expression in plain words ("Weekdays at 09:00"), for the common shapes only. Anything it does not
+ * fully understand gives undefined, so the caller falls back to the expression itself rather than saying something wrong.
+ */
+export function cronInWords(expression: string): string | undefined {
+  const f = expression.trim().split(/\s+/);
+  if (f.length !== 5) return undefined;
+  const [mi, ho, dom, mon, dowRaw] = f as [string, string, string, string, string];
+  if (mon !== '*') return undefined;
+  // A day may be written by name (MON, mon-fri): read it as its number.
+  const dow = dowRaw
+    .toUpperCase()
+    .replace(/SUN|MON|TUE|WED|THU|FRI|SAT/g, (d) => String(DAY_SHORT.indexOf(d)));
+
+  // Every N minutes: */N * * * *
+  const everyMin = step(mi, 59);
+  if (everyMin !== undefined)
+    return ho === '*' && dom === '*' && dow === '*'
+      ? everyMin === 1
+        ? 'Every minute'
+        : `Every ${everyMin} minutes`
+      : undefined;
+
+  const minute = num(mi, 0, 59);
+  if (minute === undefined) return undefined;
+
+  if (dom === '*' && dow === '*') {
+    if (ho === '*') return `Every hour at :${pad(minute)}`;
+    const everyHr = step(ho, 23);
+    if (everyHr !== undefined)
+      return everyHr === 1
+        ? `Every hour at :${pad(minute)}`
+        : `Every ${everyHr} hours at :${pad(minute)}`;
+  }
+
+  const hour = num(ho, 0, 23);
+  if (hour === undefined) return undefined;
+  const at = `${pad(hour)}:${pad(minute)}`;
+
+  if (dow === '*') {
+    if (dom === '*') return `Every day at ${at}`;
+    const day = num(dom, 1, 31);
+    return day === undefined ? undefined : `On day ${day} of every month at ${at}`;
+  }
+  if (dom !== '*') return undefined;
+  if (dow === '1-5') return `Weekdays at ${at}`;
+  if (dow === '0,6' || dow === '6,0') return `Weekends at ${at}`;
+
+  const days: number[] = [];
+  for (const part of dow.split(',')) {
+    const d = num(part, 0, 7);
+    if (d === undefined) return undefined;
+    // 0 and 7 are both Sunday; say each day once.
+    if (!days.some((x) => x % 7 === d % 7)) days.push(d);
+  }
+  return `${listDays(days)} at ${at}`;
+}
+
 export const TRIGGER_LABEL: Record<Trigger['type'], string> = {
   cron: 'Cron',
   interval: 'Interval',
@@ -115,7 +211,7 @@ export function waitMinutes(hours: string): number | undefined {
 export function describeTarget(t: Schedule['target'], machine?: string): string {
   if (!t) return 'Wherever Krama places it';
   if (t.type === 'hosted') return 'A cloud sandbox';
-  return machine ? `Your computer �${machine}�` : 'Your computer';
+  return machine ? `Your computer “${machine}”` : 'Your computer';
 }
 
 export function describeOffline(o: Schedule['offline']): string {
@@ -139,4 +235,18 @@ export function offlineDetails(s: Pick<Schedule, 'target' | 'offline'>): [string
   rows.push(['Offline policy', o?.policy ?? 'wait (default)']);
   rows.push(['Wait', `${o?.waitMinutes ?? DEFAULT_WAIT_HOURS * 60} minutes after the fire time`]);
   return rows;
+}
+
+/** An ISO 8601 duration ("PT8H", "P1DT2H") in words ("8 hours", "1 day 2 hours"); the raw text when it is another shape. */
+export function durationInWords(iso: string): string {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso);
+  if (!m || iso === 'P' || iso.endsWith('T')) return iso;
+  const units = ['day', 'hour', 'minute', 'second'];
+  const parts = m
+    .slice(1)
+    .map((v, i) =>
+      v && Number(v) > 0 ? `${Number(v)} ${units[i]}${Number(v) === 1 ? '' : 's'}` : '',
+    )
+    .filter(Boolean);
+  return parts.length ? parts.join(' ') : iso;
 }

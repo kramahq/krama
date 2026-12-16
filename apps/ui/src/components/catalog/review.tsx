@@ -1,6 +1,7 @@
 import { ApiError } from '@kramahq/sdk';
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GitBranch, ShieldCheck } from 'lucide-react';
+import type { Pack } from '@kramahq/contract';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { ArrowLeft, GitBranch, Plus, ShieldCheck, X } from 'lucide-react';
 import {
   applyPreview,
   previewSource,
@@ -10,22 +11,57 @@ import {
   type SourceDraft,
 } from '@/api/catalog';
 import { useMe } from '@/api/queries';
-import { Badge, Button, Card, Fact } from '@/components/ui/primitives';
+import {
+  Badge,
+  Button,
+  Card,
+  Disclosure,
+  Fact,
+  Field,
+  IconButton,
+} from '@/components/ui/primitives';
 import { TeamPanel } from '@/components/team-panel';
+import { canAuthor, isAdmin } from '@/lib/roles';
+import type { Tone } from '@/lib/status';
+import { cn } from '@/lib/cn';
 import { Permissions } from './permissions';
 
-export const fieldClass = 'h-9 w-full rounded-lg border border-line2 bg-raised px-2.5 text-sm';
+/** Inputs are styled once in styles.css; a field here only needs its width. */
+export const fieldClass = 'w-full';
+
+/** How far a source is trusted, in words. Never the raw value. */
+export const TRUST: Record<Pack['trust'], { label: string; tone: Tone }> = {
+  trusted: { label: 'Trusted source', tone: 'ok' },
+  verified: { label: 'Verified source', tone: 'ok' },
+  untrusted: { label: 'Unverified source', tone: 'warn' },
+  blocked: { label: 'Blocked source', tone: 'bad' },
+};
+export const trustWords = (trust: Pack['trust'] | undefined) =>
+  trust ? TRUST[trust] : { label: 'Trust not reported', tone: 'neutral' as Tone };
+
 const initialDraft: SourceDraft = { url: '', ref: 'HEAD', path: '', id: '', secrets: {} };
+const block = 'flex flex-col gap-3 border-t border-line pt-5';
+const blockTitle = 'm-0 text-sm font-medium';
+
+/**
+ * Checking a Git source before it is installed: where it is, then what it is, what it changes and what it may use.
+ * Nothing is installed until every permission has been allowed by a person.
+ */
 export function GitReview({
   kind,
   initial,
   updateId,
+  autoPreview,
+  title,
   onDone,
   onCancel,
 }: {
   kind: CatalogKind;
   initial?: Partial<SourceDraft>;
   updateId?: string;
+  /** Preview the source as soon as the card opens, when the address is already known. */
+  autoPreview?: boolean;
+  title?: string;
   onDone: (id: string) => void;
   onCancel: () => void;
 }) {
@@ -39,13 +75,15 @@ export function GitReview({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
+  // Binding mistakes show once a reference field is left or the form is sent, not while the first name is typed.
+  const [checkBindings, setCheckBindings] = useState(false);
   const [now, setNow] = useState(Date.now);
   const request = useRef<AbortController | undefined>(undefined);
+  const auto = useRef(false);
   const refresh = useRefreshLibrary();
   const me = useMe();
-  const canInstall = me.data?.roles.some((r) => r === 'admin') ?? false;
-  const canPreview =
-    me.data?.roles.some((r) => ['admin', 'operator', 'author'].includes(r)) ?? false;
+  const canInstall = isAdmin(me.data?.roles);
+  const canPreview = canAuthor(me.data?.roles);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (!result) return;
@@ -91,6 +129,17 @@ export function GitReview({
       if (request.current === controller) setBusy(false);
     }
   }
+  const startAuto = useEffectEvent(() => void inspect());
+  useEffect(() => {
+    if (!autoPreview || auto.current || !canPreview || !draft.url.trim()) return;
+    auto.current = true;
+    startAuto();
+    // Strict mode unmounts once and aborts the first request; let the second mount start it again.
+    return () => {
+      auto.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the person's roles are known
+  }, [autoPreview, canPreview]);
   async function install() {
     if (!result || !answered || invalid || expired || !canInstall || saving || conflict) return;
     setSaving(true);
@@ -106,305 +155,344 @@ export function GitReview({
       setSaving(false);
     }
   }
+  const missing = !updateId && (!draft.url.trim() || (kind === 'agent' && !draft.id.trim()));
+  const why = !canInstall
+    ? 'An administrator can install this preview.'
+    : expired
+      ? 'expired'
+      : conflict
+        ? 'The source changed. Preview it again'
+        : invalid
+          ? 'Fix the errors under Validation first'
+          : !answered
+            ? 'Allow every permission above to install'
+            : '';
+  const name =
+    result?.kind === 'pack'
+      ? result.preview.manifest.name
+      : (result?.preview.definition?.name ?? draft.id);
+  const trust = preview ? trustWords(preview.trust) : undefined;
   return (
-    <Card className="p-4 sm:p-6">
-      <div className="mb-5 flex items-center gap-3">
-        <GitBranch className="size-5 text-ink3" aria-hidden />
-        <h2 className="m-0 flex-1 font-serif text-2xl font-normal">
-          {updateId
-            ? 'Review an update'
-            : `Add ${kind === 'pack' ? 'a pack' : 'an agent'} from Git`}
+    <Card className="flex flex-col gap-5 p-4 md:p-5">
+      <div className="flex items-center gap-3">
+        <GitBranch className="size-4 shrink-0 text-ink3" aria-hidden />
+        <h2 className="m-0 flex-1 text-base font-medium">
+          {title ??
+            (updateId
+              ? 'Review an update'
+              : `Add ${kind === 'pack' ? 'a pack' : 'an agent'} from Git`)}
         </h2>
-        <Button size="sm" onClick={onCancel} disabled={saving}>
-          Close
-        </Button>
+        <IconButton label="Close" onClick={onCancel} disabled={saving} className="-mr-1">
+          <X />
+        </IconButton>
       </div>
       {!result ? (
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
+            setCheckBindings(true);
             void inspect();
           }}
         >
           {!updateId && (
-            <label className="flex flex-col gap-1.5 text-sm">
-              Repository URL
+            <Field label="Repository URL" htmlFor="review-url">
               <input
-                autoFocus
+                id="review-url"
+                autoFocus={!autoPreview}
                 required
                 value={draft.url}
                 disabled={busy}
                 onChange={(e) => setDraft({ ...draft, url: e.target.value })}
-                placeholder="https://github.com/your-team/agents.git"
+                placeholder={`https://github.com/your-team/${kind === 'pack' ? 'packs' : 'agents'}.git`}
                 className={fieldClass}
               />
-            </label>
+            </Field>
           )}
           {kind === 'agent' && !updateId && (
-            <label className="flex flex-col gap-1.5 text-sm">
-              Agent ID
+            <Field
+              label="Agent ID"
+              htmlFor="review-agent-id"
+              hint="A role and variant, such as reviewer/default"
+            >
               <input
-                aria-label="Agent ID"
+                id="review-agent-id"
                 required
                 value={draft.id}
                 pattern="[a-z][a-z0-9-]*/[a-z][a-z0-9-]*"
                 disabled={busy}
                 onChange={(e) => setDraft({ ...draft, id: e.target.value })}
                 placeholder="reviewer/default"
-                className={fieldClass}
+                className={cn(fieldClass, 'measured')}
               />
-              <span className="text-xs text-ink3">
-                A role and variant, such as reviewer/default.
-              </span>
-            </label>
+            </Field>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="flex flex-col gap-1.5 text-sm">
-              Git ref
+            <Field label="Git ref" htmlFor="review-ref">
               <input
+                id="review-ref"
                 value={draft.ref}
                 disabled={busy}
                 onChange={(e) => setDraft({ ...draft, ref: e.target.value })}
                 placeholder="HEAD"
                 className={fieldClass}
               />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm">
-              Path in repository
+            </Field>
+            <Field
+              label="Path in repository"
+              htmlFor="review-path"
+              optional={!updateId}
+              {...(updateId ? { hint: 'An update keeps the installed path' } : {})}
+            >
               <input
+                id="review-path"
                 value={draft.path}
                 disabled={busy || !!updateId}
                 onChange={(e) => setDraft({ ...draft, path: e.target.value })}
                 placeholder={kind === 'pack' ? 'packs/my-pack' : 'agents/reviewer'}
                 className={fieldClass}
               />
-            </label>
+            </Field>
           </div>
           {kind === 'agent' && (
-            <fieldset className="border-0 p-0">
-              <legend className="mb-2 text-sm">
-                Secret bindings <span className="text-xs text-ink3">optional</span>
+            <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+              <legend className="mb-1 flex w-full items-baseline justify-between gap-3 p-0">
+                <span className="text-[13px] font-medium">Secret bindings</span>
+                <span className="text-xs text-ink3">Optional</span>
               </legend>
-              <p className="text-xs text-ink3">
+              <p className="m-0 text-[13px] text-ink3">
                 Use references already configured on the server. Keep credential values out of this
-                form.
+                form
               </p>
-              <div className="flex flex-col gap-2">
-                {bindings.map((row, i) => (
-                  <div className="flex flex-wrap gap-2 sm:flex-nowrap" key={i}>
-                    <input
-                      aria-label={`Variable ${i + 1}`}
-                      value={row.name}
-                      disabled={busy}
-                      placeholder="SERVICE_TOKEN"
-                      className={fieldClass}
-                      onChange={(e) =>
-                        setBindings(
-                          bindings.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)),
-                        )
-                      }
-                    />
-                    <input
-                      aria-label={`Secret reference ${i + 1}`}
-                      value={row.ref}
-                      disabled={busy}
-                      placeholder="service-token"
-                      className={fieldClass}
-                      onChange={(e) =>
-                        setBindings(
-                          bindings.map((r, j) => (j === i ? { ...r, ref: e.target.value } : r)),
-                        )
-                      }
-                    />
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setBindings(bindings.filter((_, j) => i !== j))}
-                      aria-label={`Remove binding ${i + 1}`}
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                ))}
+              {bindings.map((row, i) => (
+                <div
+                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"
+                  key={i}
+                >
+                  <input
+                    aria-label={`Variable ${i + 1}`}
+                    value={row.name}
+                    disabled={busy}
+                    placeholder="SERVICE_TOKEN"
+                    className={cn(fieldClass, 'measured')}
+                    onChange={(e) =>
+                      setBindings(
+                        bindings.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)),
+                      )
+                    }
+                  />
+                  <input
+                    aria-label={`Secret reference ${i + 1}`}
+                    value={row.ref}
+                    disabled={busy}
+                    placeholder="service-token"
+                    className={cn(fieldClass, 'measured')}
+                    onBlur={() => setCheckBindings(true)}
+                    onChange={(e) =>
+                      setBindings(
+                        bindings.map((r, j) => (j === i ? { ...r, ref: e.target.value } : r)),
+                      )
+                    }
+                  />
+                  <IconButton
+                    label={`Remove binding ${i + 1}`}
+                    disabled={busy}
+                    onClick={() => setBindings(bindings.filter((_, j) => i !== j))}
+                  >
+                    <X />
+                  </IconButton>
+                </div>
+              ))}
+              <div>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setBindings([...bindings, { name: '', ref: '' }])}
+                >
+                  <Plus className="size-3.5" aria-hidden />
+                  Add binding
+                </Button>
               </div>
-              <Button
-                size="sm"
-                className="mt-2"
-                disabled={busy}
-                onClick={() => setBindings([...bindings, { name: '', ref: '' }])}
-              >
-                Add binding
-              </Button>
-              {bindingError && (
-                <p role="alert" className="text-xs text-bad">
+              {checkBindings && bindingError && (
+                <p role="alert" className="m-0 text-[13px] text-bad">
                   {bindingError}
                 </p>
               )}
             </fieldset>
           )}
-          <p className="m-0 text-xs text-ink3">
-            {updateId
-              ? 'Compare the selected ref with the installed version before applying it.'
-              : 'Preview the exact version, tools and access before installing.'}
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="submit"
-              variant="primary"
-              busy={busy}
-              disabled={
-                !canPreview ||
-                !!bindingError ||
-                (!updateId && (!draft.url.trim() || (kind === 'agent' && !draft.id.trim())))
-              }
-            >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+            <Button type="submit" variant="primary" busy={busy} disabled={!canPreview || missing}>
               Preview {updateId ? 'update' : kind}
             </Button>
-            {busy && (
-              <span role="status" className="text-sm text-ink3">
+            {busy ? (
+              <span role="status" className="text-[13px] text-ink2">
                 Fetching and checking the source…
+              </span>
+            ) : (
+              <span className="text-[13px] text-ink3">
+                {!canPreview
+                  ? 'An administrator, operator or author can preview a source'
+                  : missing
+                    ? kind === 'agent'
+                      ? 'Enter the repository URL and the agent ID to preview it'
+                      : 'Enter the repository URL to preview it'
+                    : updateId
+                      ? 'Compare the selected ref with the installed version before applying it'
+                      : 'Preview the exact version, tools and access before installing'}
               </span>
             )}
           </div>
         </form>
       ) : (
         <div className="flex flex-col gap-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge
-              tone={preview!.trust === 'trusted' || preview!.trust === 'verified' ? 'ok' : 'warn'}
-            >
-              {preview!.trust} source
-            </Badge>
-            <span className="text-sm text-ink2">
-              {result.kind === 'pack'
-                ? result.preview.manifest.name
-                : (result.preview.definition?.name ?? draft.id)}
-            </span>
-          </div>
-          <dl className="grid gap-3 sm:grid-cols-2">
-            <Fact label="Pinned commit">
-              <span className="break-all font-mono text-xs" title={preview!.sha}>
-                {preview!.sha.slice(0, 12)}
-              </span>
-            </Fact>
-            <Fact label="Review expires">{new Date(preview!.expiresAt).toLocaleTimeString()}</Fact>
-          </dl>
-          <details className="text-xs text-ink3">
-            <summary className="cursor-pointer">Source and review digest</summary>
-            <div className="mt-2 break-all font-mono">
-              {draft.url}@{draft.ref || 'HEAD'}
-              {draft.path && `#${draft.path}`}
-              <br />
-              {preview!.manifestDigest}
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium">{name}</span>
+              {trust && <Badge tone={trust.tone}>{trust.label}</Badge>}
             </div>
-          </details>
-          {result.kind === 'agent' && result.preview.definition && (
-            <div className="text-sm">
-              <span className="font-mono">{result.preview.definition.backend.wrapper}</span>
-              {result.preview.definition.backend.model &&
-                ` · ${result.preview.definition.backend.model}`}
-              <p className="text-ink2">{result.preview.definition.description}</p>
-              {result.preview.declaredSubAgents.length > 0 && (
-                <p className="text-xs text-ink3">
-                  Declared peers: {result.preview.declaredSubAgents.map((p) => p.name).join(', ')}.
-                  The run’s team determines the active peers.
-                </p>
-              )}
+            <dl className="m-0 grid gap-3 sm:grid-cols-2">
+              <Fact label="Pinned commit">
+                <span className="measured" title={preview!.sha}>
+                  {preview!.sha.slice(0, 12)}
+                </span>
+              </Fact>
+              <Fact label="Review expires">
+                <span className="measured">
+                  {new Date(preview!.expiresAt).toLocaleTimeString()}
+                </span>
+              </Fact>
+            </dl>
+            {result.kind === 'agent' && result.preview.definition && (
+              <div className="flex flex-col gap-1 text-sm">
+                <span className="text-ink2">
+                  <span className="measured text-ink">
+                    {result.preview.definition.backend.wrapper}
+                  </span>
+                  {result.preview.definition.backend.model &&
+                    `, ${result.preview.definition.backend.model}`}
+                </span>
+                {result.preview.definition.description && (
+                  <p className="m-0 text-ink2">{result.preview.definition.description}</p>
+                )}
+                {result.preview.declaredSubAgents.length > 0 && (
+                  <p className="m-0 text-[13px] text-ink3">
+                    Declared peers: {result.preview.declaredSubAgents.map((p) => p.name).join(', ')}
+                    . The run’s team determines the active peers
+                  </p>
+                )}
+              </div>
+            )}
+            <Disclosure title="Source and review digest">
+              <div className="measured text-xs break-all text-ink2">
+                {draft.url}@{draft.ref || 'HEAD'}
+                {draft.path && `#${draft.path}`}
+                <br />
+                {preview!.manifestDigest}
+              </div>
+            </Disclosure>
+          </div>
+          {result.kind === 'pack' && !invalid && (
+            <div className={block}>
+              <TeamPanel pack={result.preview.manifest} flat setup />
             </div>
           )}
-          {result.kind === 'pack' && !invalid && <TeamPanel pack={result.preview.manifest} />}
           {preview!.issues.length > 0 && (
-            <section>
-              <h3 className="mb-2 text-sm font-medium">Validation</h3>
-              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            <section className={block}>
+              <h3 className={blockTitle}>Validation</h3>
+              <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-control border border-line p-0">
                 {preview!.issues.map((issue, i) => (
-                  <li
-                    key={i}
-                    className={`rounded-lg border p-3 text-sm ${issue.severity === 'error' ? 'border-bad/30 bg-bad/5 text-bad' : 'border-warn/30 bg-warn/5 text-ink2'}`}
-                  >
-                    <span className="font-mono text-xs">{issue.path}</span>
-                    <div>{issue.message}</div>
+                  <li key={i} className="flex flex-col gap-0.5 p-3">
+                    <span className="measured text-xs text-ink3">{issue.path}</span>
+                    <span
+                      className={cn(
+                        'text-[13px]',
+                        issue.severity === 'error' ? 'text-bad' : 'text-ink2',
+                      )}
+                    >
+                      {issue.message}
+                    </span>
                   </li>
                 ))}
               </ul>
             </section>
           )}
           {preview!.diff && (
-            <section>
-              <h3 className="mb-2 text-sm font-medium">What changes</h3>
-              <ul className="m-0 list-disc pl-5 text-sm text-ink2">
-                {preview!.diff.added.map((p) => (
-                  <li key={`a${p}`}>Added: {p}</li>
-                ))}
-                {preview!.diff.removed.map((p) => (
-                  <li key={`r${p}`}>Removed: {p}</li>
-                ))}
-                {preview!.diff.changed.map((p, i) => (
-                  <li key={i}>
-                    {p.path}: {p.summary}
-                  </li>
-                ))}
-              </ul>
+            <section className={block}>
+              <h3 className={blockTitle}>What changes</h3>
               {!preview!.diff.added.length &&
-                !preview!.diff.removed.length &&
-                !preview!.diff.changed.length && (
-                  <p className="text-sm text-ink3">No configuration changes reported.</p>
-                )}
-              <p className="text-xs text-ink3">
+              !preview!.diff.removed.length &&
+              !preview!.diff.changed.length ? (
+                <p className="m-0 text-[13px] text-ink3">No configuration changes reported</p>
+              ) : (
+                <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[13px] text-ink2">
+                  {preview!.diff.added.map((p) => (
+                    <li key={`a${p}`}>Added: {p}</li>
+                  ))}
+                  {preview!.diff.removed.map((p) => (
+                    <li key={`r${p}`}>Removed: {p}</li>
+                  ))}
+                  {preview!.diff.changed.map((p, i) => (
+                    <li key={i}>
+                      {p.path}: {p.summary}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="m-0 text-[13px] text-ink3">
                 {preview!.diff.permissionChanges.length} new or changed permission requests. Review
-                the full list below.
+                the full list below
               </p>
             </section>
           )}
           {preview!.secretsToBind.length > 0 && (
-            <section>
-              <h3 className="mb-2 text-sm font-medium">Secret availability</h3>
-              <ul className="m-0 list-none p-0">
+            <section className={block}>
+              <h3 className={blockTitle}>Secret availability</h3>
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
                 {preview!.secretsToBind.map((s) => (
-                  <li key={s.ref} className="flex flex-wrap items-center gap-2 py-1 text-sm">
-                    <code>{s.ref}</code>
+                  <li key={s.ref} className="flex flex-wrap items-center gap-2">
+                    <span className="measured text-[13px]">{s.ref}</span>
                     <Badge tone={s.bound ? 'ok' : 'warn'}>{s.bound ? 'Bound' : 'Not bound'}</Badge>
                   </li>
                 ))}
               </ul>
-              <p className="text-xs text-ink3">
-                Missing references must be configured on the server before running the agent.
+              <p className="m-0 text-[13px] text-ink3">
+                Missing references must be configured on the server before running the agent
               </p>
             </section>
           )}
-          <section>
-            <div className="mb-3 flex items-center gap-2">
+          <section className={block}>
+            <div className="flex items-center gap-2">
               <ShieldCheck className="size-4 text-ink3" aria-hidden />
-              <h3 className="m-0 text-sm font-medium">Review access</h3>
+              <h3 className={blockTitle}>Review access</h3>
             </div>
+            {preview!.permissions.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13px] text-ink2">
+                  <span className="measured">{granted.length}</span> of{' '}
+                  <span className="measured">{preview!.permissions.length}</span> permissions
+                  allowed
+                </span>
+                <Button
+                  size="sm"
+                  disabled={answered}
+                  onClick={() => setGranted(preview!.permissions.map((p) => p.id))}
+                >
+                  Allow all
+                </Button>
+              </div>
+            )}
             <Permissions
               permissions={preview!.permissions}
               granted={granted}
               onChange={setGranted}
+              inset
             />
-            <p className="mt-3 text-xs text-ink3">
+            <p className="m-0 text-[13px] text-ink3">
               Each requested permission needs your consent. A declined request prevents
               installation.
             </p>
           </section>
-          {expired && (
-            <p role="alert" className="text-sm text-bad">
-              This preview has expired. Preview the source again.
-            </p>
-          )}
-          {!canInstall && (
-            <p className="text-sm text-ink2">An administrator can install this preview.</p>
-          )}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="primary"
-              busy={saving}
-              disabled={!canInstall || !answered || !!invalid || expired || conflict}
-              onClick={() => void install()}
-            >
-              {updateId ? 'Apply reviewed update' : `Install ${kind}`}
-            </Button>
+          <div className="flex flex-col gap-2 border-t border-line pt-5 sm:flex-row sm:items-center">
             <Button
               disabled={saving}
               onClick={() => {
@@ -417,14 +505,21 @@ export function GitReview({
               <ArrowLeft className="size-3.5" aria-hidden />
               {expired || conflict ? 'Preview again' : 'Edit source'}
             </Button>
-            <span className="text-xs text-ink3">
-              {granted.length} of {preview!.permissions.length} permissions allowed
-            </span>
+            <Button variant="primary" busy={saving} disabled={!!why} onClick={() => void install()}>
+              {updateId ? 'Apply reviewed update' : `Install ${kind}`}
+            </Button>
+            {why === 'expired' ? (
+              <p role="alert" className="m-0 text-[13px] text-bad">
+                This preview has expired. Preview the source again.
+              </p>
+            ) : (
+              why && <p className="m-0 text-[13px] text-ink2">{why}</p>
+            )}
           </div>
         </div>
       )}
       {error && (
-        <p role="alert" className="mt-4 break-words text-sm text-bad">
+        <p role="alert" className="m-0 text-[13px] break-words text-bad">
           {error}
         </p>
       )}

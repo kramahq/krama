@@ -1,7 +1,7 @@
 import { ApiError } from '@kramahq/sdk';
 import { Boxes } from 'lucide-react';
 import { useOrgSandboxes, useSetSandboxes } from '@/api/queries';
-import { Button, Card } from '@/components/ui/primitives';
+import { Button, Card, Field } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import type { OrgSandboxes } from '@/lib/quotas';
 
@@ -43,17 +43,26 @@ export function SandboxesCard({ orgId, details }: { orgId: string; details: bool
 
   const shared = s.effectiveTier === 'dense';
   return (
-    <Card className="p-4" aria-label="Sandboxes">
-      <h2 className="m-0 mb-1 flex items-center gap-2 text-sm font-medium">
-        <Boxes className="size-4 text-ink3" aria-hidden /> Sandboxes
-      </h2>
-      <p className="m-0 text-sm text-ink2">
-        {shared
-          ? 'Your organisation’s runs share one sandbox, so they start faster.'
-          : 'Each run gets a sandbox of its own.'}
-      </p>
+    <Card className="flex flex-col gap-4 p-4" aria-label="Sandboxes">
+      <div className="flex flex-col gap-1">
+        <h2 className="m-0 flex items-center gap-2 text-base font-medium">
+          <Boxes className="size-4 text-ink3" aria-hidden /> Sandboxes
+        </h2>
+        <p className="m-0 text-sm text-ink2">
+          {shared
+            ? 'Your organisation’s runs share one sandbox, so they start faster.'
+            : 'Each run gets a sandbox of its own.'}
+        </p>
+      </div>
       {s.canChooseTier && (
-        <div className="mt-3 flex flex-col gap-1.5">
+        <div className="flex flex-col items-start gap-2">
+          {!shared && (
+            <p className="m-0 text-[13px] text-ink3">
+              Your organisation’s runs would share one machine, each in its own processes and
+              folder. They are less isolated from each other than separate sandboxes, and never
+              share anything with another organisation. Runs already started keep their sandbox.
+            </p>
+          )}
           <Button
             busy={save.isPending}
             onClick={() =>
@@ -65,13 +74,6 @@ export function SandboxesCard({ orgId, details }: { orgId: string; details: bool
           >
             {shared ? 'Give each run its own sandbox' : 'Start runs faster in a shared sandbox'}
           </Button>
-          {!shared && (
-            <p className="m-0 text-xs text-ink3">
-              Your organisation’s runs would share one machine, each in its own processes and
-              folder. They are less isolated from each other than separate sandboxes, and never
-              share anything with another organisation. Runs already started keep their sandbox.
-            </p>
-          )}
         </div>
       )}
       {details && (
@@ -112,29 +114,28 @@ function SandboxDetails({ s, onClass }: { s: OrgSandboxes; onClass: (c: string |
     ]);
   if (s.sandboxClass) rows.push(['Sandbox class', s.sandboxClass]);
   return (
-    <div className="mt-3 border-t border-line pt-3">
+    <div className="flex animate-fade flex-col gap-3 border-t border-line pt-3">
       <table className="w-full text-left text-sm">
         <tbody>
           {rows.map(([k, v]) => (
-            <tr key={k} className="border-t border-line first:border-t-0">
-              <th scope="row" className="w-56 py-1.5 pr-3 font-normal text-ink3">
+            <tr key={k} className="border-t border-line align-top first:border-t-0">
+              <th scope="row" className="w-2/5 py-2 pr-3 text-[13px] font-normal text-ink3">
                 {k}
               </th>
-              <td className="py-1.5">{v}</td>
+              <td className={/^\d+$/.test(v) ? 'measured py-2 text-[13px]' : 'py-2 text-[13px]'}>
+                {v}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
       {s.canEditClass && (
-        <div className="mt-3 flex items-center gap-2">
-          <label htmlFor="sandbox-class" className="text-sm">
-            Sandbox class
-          </label>
+        <Field label="Sandbox class" htmlFor="sandbox-class">
           <select
             id="sandbox-class"
             value={s.sandboxClass ?? ''}
             onChange={(e) => onClass(e.target.value || null)}
-            className="rounded-md border border-line bg-panel px-2 py-1 text-sm"
+            className="w-full sm:w-72"
           >
             <option value="">Platform default</option>
             {s.classes.map((c) => (
@@ -143,11 +144,11 @@ function SandboxDetails({ s, onClass }: { s: OrgSandboxes; onClass: (c: string |
               </option>
             ))}
           </select>
-        </div>
+        </Field>
       )}
       {s.updatedAt && (
-        <p className="m-0 mt-2 text-xs text-ink3">
-          Last changed {new Date(s.updatedAt).toLocaleString('en-GB')}.
+        <p className="m-0 text-[13px] text-ink3">
+          Last changed {new Date(s.updatedAt).toLocaleString('en-GB')}
         </p>
       )}
     </div>

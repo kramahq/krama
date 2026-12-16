@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { Button } from '@/components/ui/primitives';
+import { Button, IconButton } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
 import { fileKind, formatBytes, middleTruncate, type FileKind } from '@/lib/attachments';
 import type { AttachRow } from '@/lib/use-attachments';
@@ -27,7 +27,7 @@ export const KIND_ICON: Record<FileKind, typeof FileIcon> = {
 function Thumb({ row }: { row: AttachRow }) {
   const Icon = KIND_ICON[fileKind(row.file.type)];
   return (
-    <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md border border-line bg-panel text-ink3">
+    <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-control border border-line bg-panel text-ink3">
       {row.preview ? (
         <img src={row.preview} alt="" className="size-full object-cover" />
       ) : (
@@ -48,34 +48,37 @@ function Row({
 }) {
   const name = row.file.name;
   return (
-    <li className="flex items-center gap-3 rounded-lg border border-line2 bg-raised p-2">
+    <li className="flex items-center gap-3 px-3 py-2">
       <Thumb row={row} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2 text-sm">
-          <span className="font-medium" title={name}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 items-baseline gap-2 text-sm">
+          <span className="truncate font-medium" title={name}>
             {middleTruncate(name)}
           </span>
-          <span className="shrink-0 text-xs text-ink3">{formatBytes(row.file.size)}</span>
+          <span className="measured shrink-0 text-[13px] text-ink3">
+            {formatBytes(row.file.size)}
+          </span>
         </div>
         {row.status === 'uploading' && (
-          <div className="mt-1.5 flex items-center gap-2 text-xs text-ink3">
+          <div className="flex items-center gap-2 text-[13px] text-ink3">
             <div
               role="progressbar"
               aria-label={`Uploading ${name}`}
-              className="h-1 w-24 overflow-hidden rounded-full bg-hover"
+              className="h-1.5 w-24 overflow-hidden rounded-full bg-hover"
             >
-              <div className="h-full w-1/2 animate-pulse rounded-full bg-ink3" />
+              {/* How far an upload has got is not reported, so the bar only marks it as under way. */}
+              <div className="h-full w-full -translate-x-1/2 rounded-full bg-info" />
             </div>
             Uploading…
           </div>
         )}
         {row.status === 'done' && (
-          <div className="mt-0.5 flex items-center gap-1 text-xs text-ok">
+          <div className="flex items-center gap-1 text-[13px] text-ok">
             <CheckCircle2 className="size-3.5" aria-hidden /> Attached
           </div>
         )}
         {row.status === 'failed' && (
-          <div role="alert" className="mt-0.5 text-xs text-bad">
+          <div role="alert" className="text-[13px] text-bad">
             Upload failed: {row.error}
           </div>
         )}
@@ -85,9 +88,9 @@ function Row({
           <RotateCcw className="size-3.5" aria-hidden /> Retry
         </Button>
       )}
-      <Button size="sm" variant="ghost" onClick={onRemove} aria-label={`Remove ${name}`}>
-        <X className="size-4" aria-hidden />
-      </Button>
+      <IconButton label={`Remove ${name}`} onClick={onRemove}>
+        <X />
+      </IconButton>
     </li>
   );
 }
@@ -127,9 +130,9 @@ export function AttachFiles({
 
   return (
     <section aria-labelledby="attach-title" className="flex flex-col gap-2">
-      <span id="attach-title" className="text-sm font-medium">
+      <h2 id="attach-title" className="label m-0">
         Attach files
-      </span>
+      </h2>
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -141,15 +144,21 @@ export function AttachFiles({
         onDrop={drop}
         data-testid="attach-zone"
         className={cn(
-          'flex flex-wrap items-center gap-3 rounded-card border border-dashed p-3.5 transition-colors',
+          'flex flex-col gap-3 rounded-card border border-dashed p-4 transition-colors duration-150 sm:flex-row sm:items-center',
           over ? 'border-ink bg-hover' : 'border-line2 bg-panel',
         )}
       >
-        <Paperclip className="size-5 shrink-0 text-ink3" aria-hidden />
-        <span className="min-w-0 flex-1 text-sm text-ink2">
-          Drop files here, or paste an image into the request.
-        </span>
-        <Button onClick={() => input.current?.click()} aria-describedby="attach-help">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <Paperclip className="size-5 shrink-0 text-ink3" aria-hidden />
+          <span className="min-w-0 text-sm text-ink2">
+            Drop files here, or paste an image into the request.
+          </span>
+        </div>
+        <Button
+          onClick={() => input.current?.click()}
+          aria-describedby="attach-help"
+          className="max-sm:w-full"
+        >
           Choose files
         </Button>
         <input
@@ -162,24 +171,27 @@ export function AttachFiles({
           data-testid="attach-input"
         />
       </div>
-      <p id="attach-help" className="m-0 text-xs text-ink3">
+      <p id="attach-help" className="m-0 text-[13px] text-ink3">
         The team can read these files. Images, documents, audio and video up to{' '}
         {formatBytes(maxBytes)}.
       </p>
       {notices.length > 0 && (
-        <ul role="alert" className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs text-bad">
+        <ul role="alert" className="m-0 flex list-none flex-col gap-0.5 p-0 text-[13px] text-bad">
           {notices.map((n, i) => (
             <li key={i}>{n}</li>
           ))}
         </ul>
       )}
       {serverError && (
-        <p role="alert" className="m-0 text-xs text-bad">
+        <p role="alert" className="m-0 text-[13px] text-bad">
           {serverError}
         </p>
       )}
       {rows.length > 0 && (
-        <ul aria-label="Attached files" className="m-0 flex list-none flex-col gap-1.5 p-0">
+        <ul
+          aria-label="Attached files"
+          className="m-0 flex list-none flex-col divide-y divide-line rounded-card border border-line p-0"
+        >
           {rows.map((r) => (
             <Row
               key={r.uid}

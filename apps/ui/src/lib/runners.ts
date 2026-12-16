@@ -1,6 +1,7 @@
 import type { Me } from '@kramahq/contract';
 import type { OperationTypes } from '@kramahq/sdk';
 import { API_BASE } from '@/api/client';
+import { isAdmin as hasAdmin } from '@/lib/roles';
 
 /**
  * How the web app talks about a machine (ADR-0035, ADR-0038). End users see a name, whose it is and whether it is
@@ -47,8 +48,8 @@ export function installCommand(os: RunnerOs, origin: string, enrolToken?: string
 /** Where a person with no browser on the machine types the code its installer shows (RFC 8628). */
 export const deviceCodeUrl = (origin: string): string => `${origin}/oauth/device`;
 
-export const isAdmin = (me: Pick<Me, 'roles'> | undefined): boolean =>
-  !!me && me.roles.includes('admin');
+/** Kept for the screens that pass the whole `Me`; the rule itself lives in roles.ts. */
+export const isAdmin = (me: Pick<Me, 'roles'> | undefined): boolean => hasAdmin(me?.roles);
 
 export type RunnerState = 'online' | 'offline' | 'revoked' | 'pending';
 
@@ -112,7 +113,12 @@ export function runnerDetailRows(r: RunnerView): [label: string, value: string][
     ['Operating system', r.os],
     ['Runner version', r.version],
     ['Attached by', r.ownerName ? `${r.ownerName} (${r.ownerId})` : r.ownerId],
-    ['Attached', r.attachedAt ? `${at(r.attachedAt)} · ${HOW[r.attachedVia]}` : HOW[r.attachedVia]],
+    [
+      'Attached',
+      r.attachedAt
+        ? `${at(r.attachedAt)}, ${HOW[r.attachedVia].toLowerCase()}`
+        : HOW[r.attachedVia],
+    ],
     ...runnerAwakeRows(r),
     ['Key', r.keyThumbprint ? `${r.keyAlg ?? ''} ${r.keyThumbprint}`.trim() : undefined],
     ['Key last changed', r.keyRotatedAt ? at(r.keyRotatedAt) : undefined],
@@ -132,7 +138,7 @@ export function runnerAwakeText(r: RunnerView): string[] {
   if (r.acceptsUnattended === true) out.push('Takes scheduled runs.');
   else if (r.acceptsUnattended === false)
     out.push(
-      'Does not take scheduled runs. Turn this on in the runner�s settings on that machine.',
+      'Does not take scheduled runs. Turn this on in the runner’s settings on that machine.',
     );
   const k = r.keepAwake;
   if (k) {
@@ -164,7 +170,7 @@ export function runnerAwakeRows(r: RunnerView): [string, string][] {
   if (k)
     rows.push([
       'Keep awake',
-      `${AWAKE_MODE[k.mode]}${k.onlyOnMains ? ', only on mains power' : ''} � ${k.state}${k.method ? ` via ${k.method}` : ''}${k.reason ? ` (${k.reason})` : ''}`,
+      `${AWAKE_MODE[k.mode]}${k.onlyOnMains ? ', only on mains power' : ''}: ${k.state}${k.method ? ` via ${k.method}` : ''}${k.reason ? ` (${k.reason})` : ''}`,
     ]);
   return rows;
 }

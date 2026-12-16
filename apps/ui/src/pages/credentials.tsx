@@ -6,36 +6,50 @@ import {
   useBackends,
   useCreateSecret,
   useDeleteSecret,
+  useMe,
   useOrgSecretSettings,
   useOrgSecrets,
   useTestSecret,
   useUpdateSecret,
   useUpdateSecretSettings,
 } from '@/api/queries';
-import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from '@/components/ui/primitives';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Notice,
+  Page,
+  PageHeader,
+  Skeleton,
+} from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import {
   credentialOptions,
   credentialRows,
+  KIND_WORD,
   type CredentialOption,
   type CredentialRow,
 } from '@/lib/credentials';
 import { relativeTime } from '@/lib/format';
+import { isAdmin } from '@/lib/roles';
 import { LoadError } from './errors';
 
 const said = (e: unknown) =>
   e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Something went wrong';
-const INPUT = 'rounded-md border border-line bg-panel px-2 py-1.5 text-sm';
 const OTHER = 'other';
 
 /**
- * Settings → Credentials. What an organisation gives its hosted agents to sign in with: for an end user a short list
- * ("Claude API key: set, last used 2 hr. ago") and one button to add a key; for an administrator, the details behind it
- * (variable names, who set what, where the values are kept). A value is write-only: it is typed once and never shown.
+ * Settings, Credentials. What an organisation gives its hosted agents to sign in with: for an end user a short list
+ * ("Claude API key: set, last used 2 hr ago"); for an administrator one button to add a key and, behind "Details", the
+ * variable names, who set what and where the values are kept. A value is write-only: it is typed once and never shown.
  */
 export function CredentialsPage() {
   const secrets = useOrgSecrets();
   const backends = useBackends();
+  const me = useMe();
+  const admin = isAdmin(me.data?.roles);
   const [adding, setAdding] = useState(false);
   const [details, setDetails] = useState(false);
   const list: BackendDescriptor[] = (backends.data?.items ?? []) as BackendDescriptor[];
@@ -43,60 +57,71 @@ export function CredentialsPage() {
   const rows = credentialRows(items, list);
 
   return (
-    <>
-      <PageHeader
-        title="Credentials"
-        sub="The keys your hosted agents sign in with. They are stored encrypted and can never be read back."
-      >
-        {secrets.data && (
-          <>
-            <Button onClick={() => setDetails((d) => !d)} aria-expanded={details}>
-              {details ? 'Hide details' : 'Details'}
-            </Button>
-            <Button variant="primary" onClick={() => setAdding(true)} disabled={adding}>
-              <Plus className="size-4" aria-hidden /> Add a key
-            </Button>
-          </>
-        )}
-      </PageHeader>
-      <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 pb-10 md:px-7">
-        {secrets.isPending && <Skeleton className="h-40 w-full" />}
-        {secrets.isError && (
-          <LoadError error={secrets.error} retry={() => void secrets.refetch()} />
-        )}
-        {adding && <AddKey options={credentialOptions(list)} onClose={() => setAdding(false)} />}
-        {secrets.data && rows.length === 0 && !adding && (
-          <Card>
-            <EmptyState
-              icon={<KeyRound className="size-8" aria-hidden />}
-              title="No keys yet"
-              action={
-                <Button variant="primary" onClick={() => setAdding(true)}>
-                  <Plus className="size-4" aria-hidden /> Add a key
-                </Button>
-              }
-            >
-              Hosted agents need an API key from your organisation. A personal subscription login
-              only works on your own machine.
-            </EmptyState>
-          </Card>
-        )}
-        {rows.length > 0 && (
-          <Card>
-            <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-              {rows.map((r) => (
-                <KeyRow key={r.key} row={r} details={details} />
-              ))}
-            </ul>
-          </Card>
-        )}
-        {details && secrets.data && <WhereKept />}
+    <Page>
+      <div className="flex w-full max-w-3xl flex-col">
+        <PageHeader
+          title="Credentials"
+          sub="The keys your hosted agents sign in with. They are stored encrypted and can never be read back"
+        >
+          {admin && secrets.data && (
+            <>
+              <Button variant="ghost" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
+                {details ? 'Hide details' : 'Details'}
+              </Button>
+              <Button variant="primary" onClick={() => setAdding(true)} disabled={adding}>
+                <Plus className="size-4" aria-hidden /> Add a key
+              </Button>
+            </>
+          )}
+        </PageHeader>
+
+        <div className="flex flex-col gap-4">
+          {!admin && me.data && <Notice>An administrator can add, replace or remove keys</Notice>}
+          {secrets.isPending && (
+            <Card className="flex flex-col gap-3 p-4">
+              <Skeleton className="h-10" />
+              <Skeleton className="h-10" />
+            </Card>
+          )}
+          {secrets.isError && (
+            <LoadError error={secrets.error} retry={() => void secrets.refetch()} />
+          )}
+          {adding && <AddKey options={credentialOptions(list)} onClose={() => setAdding(false)} />}
+          {secrets.data && rows.length === 0 && !adding && (
+            <Card>
+              <EmptyState
+                icon={<KeyRound aria-hidden />}
+                title="No keys yet"
+                action={
+                  admin ? (
+                    <Button variant="primary" onClick={() => setAdding(true)}>
+                      <Plus className="size-4" aria-hidden /> Add a key
+                    </Button>
+                  ) : undefined
+                }
+              >
+                Hosted agents need an API key from your organisation. A personal subscription login
+                only works on your own machine.
+              </EmptyState>
+            </Card>
+          )}
+          {rows.length > 0 && (
+            <Card className="overflow-hidden">
+              <ul className="m-0 list-none divide-y divide-line p-0">
+                {rows.map((r) => (
+                  <KeyRow key={r.key} row={r} details={admin && details} admin={admin} />
+                ))}
+              </ul>
+            </Card>
+          )}
+          {admin && details && secrets.data && <WhereKept />}
+        </div>
       </div>
-    </>
+    </Page>
   );
 }
 
-function KeyRow({ row, details }: { row: CredentialRow; details: boolean }) {
+function KeyRow({ row, details, admin }: { row: CredentialRow; details: boolean; admin: boolean }) {
   const toast = useToast();
   const update = useUpdateSecret();
   const remove = useDeleteSecret();
@@ -105,6 +130,7 @@ function KeyRow({ row, details }: { row: CredentialRow; details: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const names = row.secrets.map((s) => s.name);
+  const typed = row.secrets.some((s) => values[s.name]?.trim());
 
   const replace = async (e: FormEvent) => {
     e.preventDefault();
@@ -123,121 +149,160 @@ function KeyRow({ row, details }: { row: CredentialRow; details: boolean }) {
     try {
       for (const n of names) await remove.mutateAsync(n);
       toast.ok(`${row.title} removed`);
+      setConfirming(false);
     } catch (err) {
       toast.error('Could not remove it', said(err));
     }
   };
 
   return (
-    <li className="flex flex-col gap-2 px-4 py-3.5">
+    <li className="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium">{row.title}</span>
-        <Badge tone="ok" dot>
-          Set
-        </Badge>
-        <span className="text-sm text-ink2">
+        <Badge tone="ok">Set</Badge>
+        <span className="text-[13px] text-ink3">
           {row.lastUsedAt ? `last used ${relativeTime(row.lastUsedAt)}` : 'not used yet'}
         </span>
-        <span className="ml-auto flex items-center gap-2">
-          <Button size="sm" onClick={() => setReplacing((r) => !r)} aria-expanded={replacing}>
-            Replace
-          </Button>
-          {confirming ? (
-            <>
-              <Button
-                size="sm"
-                variant="danger"
-                busy={remove.isPending}
-                onClick={() => void drop()}
-              >
-                Remove it
-              </Button>
-              <Button size="sm" onClick={() => setConfirming(false)}>
-                Keep it
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" onClick={() => setConfirming(true)}>
+        {admin && !confirming && (
+          <span className="-mr-3 ml-auto flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setReplacing((r) => !r)}
+              aria-expanded={replacing}
+            >
+              Replace
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-ink2 hover:text-bad"
+              onClick={() => {
+                setReplacing(false);
+                setConfirming(true);
+              }}
+            >
               Remove
             </Button>
-          )}
-        </span>
+          </span>
+        )}
       </div>
+
+      {/* The question stays in the row (not a dialog) so it reads as being about this key. */}
+      {confirming && (
+        <div className="flex flex-col gap-3 rounded-control border border-bad/35 bg-bad/8 p-3">
+          <p className="m-0 text-[13px] text-ink">
+            Hosted agents that sign in with it stop working until a new key is added. It cannot be
+            brought back.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => setConfirming(false)} disabled={remove.isPending}>
+              Keep it
+            </Button>
+            <Button size="sm" variant="danger" busy={remove.isPending} onClick={() => void drop()}>
+              Remove it
+            </Button>
+          </div>
+        </div>
+      )}
+
       {replacing && (
-        <form onSubmit={(e) => void replace(e)} className="flex flex-col gap-2">
-          {row.secrets.map((s) => (
-            <label key={s.name} className="flex flex-col gap-1 text-sm">
-              {row.secrets.length > 1 ? (s.env ?? s.name) : 'New key'}
-              <input
-                type="password"
-                autoComplete="off"
-                value={values[s.name] ?? ''}
-                onChange={(e) => setValues({ ...values, [s.name]: e.target.value })}
-                className={`${INPUT} font-mono`}
-              />
-            </label>
-          ))}
-          <div className="flex gap-2">
-            <Button type="submit" variant="primary" size="sm" busy={update.isPending}>
+        <form onSubmit={(e) => void replace(e)} className="flex flex-col gap-3">
+          {row.secrets.map((s, i) => {
+            const id = `replace-${row.key}-${i}`;
+            return (
+              <Field
+                key={s.name}
+                label={row.secrets.length > 1 ? (s.env ?? s.name) : 'New key'}
+                htmlFor={id}
+                {...(i === row.secrets.length - 1
+                  ? { hint: 'The old value is gone once you save' }
+                  : {})}
+              >
+                <input
+                  id={id}
+                  type="password"
+                  autoComplete="off"
+                  value={values[s.name] ?? ''}
+                  onChange={(e) => setValues({ ...values, [s.name]: e.target.value })}
+                  className="measured w-full sm:max-w-md"
+                />
+              </Field>
+            );
+          })}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              busy={update.isPending}
+              disabled={!typed}
+            >
               Save
             </Button>
-            <Button size="sm" onClick={() => setReplacing(false)}>
+            <Button size="sm" variant="ghost" onClick={() => setReplacing(false)}>
               Cancel
             </Button>
+            {!typed && <span className="text-[13px] text-ink3">Paste the new key to save it</span>}
           </div>
         </form>
       )}
-      {details && (
-        <table className="w-full text-left text-xs">
-          <thead className="text-ink3">
-            <tr>
-              <th className="py-1 font-normal">Name</th>
-              <th className="py-1 font-normal">Gets it as</th>
-              <th className="py-1 font-normal">Kind</th>
-              <th className="py-1 font-normal">Set by</th>
-              <th className="py-1 font-normal">Kept in</th>
-              <th className="py-1" />
-            </tr>
-          </thead>
-          <tbody>
-            {row.secrets.map((s) => (
-              <tr key={s.name} className="border-t border-line align-top">
-                <td className="py-1.5 font-mono">{s.name}</td>
-                <td className="py-1.5 font-mono">{s.env ?? '—'}</td>
-                <td className="py-1.5">{s.kind}</td>
-                <td className="py-1.5">
-                  {s.updatedBy}
-                  <span className="text-ink3"> · {relativeTime(s.updatedAt)}</span>
+
+      {details &&
+        row.secrets.map((s) => (
+          <div key={s.name} className="flex flex-col items-start gap-2">
+            <dl className="m-0 grid w-full grid-cols-2 gap-x-6 gap-y-3 rounded-control bg-panel p-3 lg:grid-cols-5">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <dt className="label">Name</dt>
+                <dd className="measured m-0 text-[13px] break-all">{s.name}</dd>
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <dt className="label">Gets it as</dt>
+                <dd className="measured m-0 text-[13px] break-all">{s.env ?? 'Not set'}</dd>
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <dt className="label">Kind</dt>
+                <dd className="m-0 text-[13px]">{KIND_WORD[s.kind]}</dd>
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <dt className="label">Set by</dt>
+                <dd className="m-0 text-[13px] break-all">
+                  <span className="measured">{s.updatedBy}</span>
+                  <span className="text-ink3">, {relativeTime(s.updatedAt)}</span>
                   {s.updatedBy !== s.createdBy && (
-                    <span className="block text-ink3">added by {s.createdBy}</span>
+                    <span className="block text-ink3">
+                      added by <span className="measured">{s.createdBy}</span>
+                    </span>
                   )}
-                </td>
-                <td className="py-1.5">{s.location === 'vault' ? 'Vault' : 'Krama (encrypted)'}</td>
-                <td className="py-1.5 text-right">
-                  <Button
-                    size="sm"
-                    busy={test.isPending && test.variables === s.name}
-                    onClick={() =>
-                      test.mutate(s.name, {
-                        onSuccess: (r) =>
-                          r.present
-                            ? toast.ok(
-                                `${s.name} has a value`,
-                                'This does not check that the provider accepts it.',
-                              )
-                            : toast.error(`${s.name} has no value`, 'Replace it to set one.'),
-                        onError: (err) => toast.error('Could not check it', said(err)),
-                      })
-                    }
-                  >
-                    Check
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+                </dd>
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <dt className="label">Kept in</dt>
+                <dd className="m-0 text-[13px]">
+                  {s.location === 'vault' ? 'Vault' : 'Krama (encrypted)'}
+                </dd>
+              </div>
+            </dl>
+            <Button
+              size="sm"
+              busy={test.isPending && test.variables === s.name}
+              onClick={() =>
+                test.mutate(s.name, {
+                  onSuccess: (r) =>
+                    r.present
+                      ? toast.ok(
+                          `${s.name} has a value`,
+                          'This does not check that the provider accepts it.',
+                        )
+                      : toast.error(`${s.name} has no value`, 'Replace it to set one.'),
+                  onError: (err) => toast.error('Could not check it', said(err)),
+                })
+              }
+            >
+              Check
+            </Button>
+          </div>
+        ))}
     </li>
   );
 }
@@ -252,9 +317,15 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
   const [note, setNote] = useState('');
   const option = options.find((o) => o.id === choice);
   const fields = option ? option.env : [name.trim() || 'value'];
+  const nameOk = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/.test(name.trim());
   const ready = option
     ? option.env.every((v) => values[v]?.trim())
-    : /^[A-Za-z][A-Za-z0-9._-]{0,63}$/.test(name.trim()) && !!values['value']?.trim();
+    : nameOk && !!values['value']?.trim();
+  const why = option
+    ? option.env.length > 1
+      ? 'Fill in every value to save'
+      : 'Paste the key to save it'
+    : 'Give it a name and a value to save it';
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -284,18 +355,18 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
   };
 
   return (
-    <Card className="p-4">
-      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
-        <h2 className="m-0 text-sm font-medium">Add a key</h2>
-        <label className="flex flex-col gap-1 text-sm">
-          What is it for?
+    <Card className="flex flex-col gap-4 p-4">
+      <h2 className="m-0 text-base font-medium">Add a key</h2>
+      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+        <Field label="What is it for?" htmlFor="key-for">
           <select
+            id="key-for"
             value={choice}
             onChange={(e) => {
               setChoice(e.target.value);
               setValues({});
             }}
-            className={INPUT}
+            className="w-full sm:max-w-sm"
           >
             {options.map((o) => (
               <option key={o.id} value={o.id}>
@@ -304,47 +375,63 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
             ))}
             <option value={OTHER}>Something else</option>
           </select>
-        </label>
+        </Field>
         {!option && (
-          <label className="flex flex-col gap-1 text-sm">
-            Name
+          <Field
+            label="Name"
+            htmlFor="key-name"
+            hint="What a pack refers to it by. Letters, digits, dots, dashes and underscores"
+          >
             <input
+              id="key-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className={`${INPUT} font-mono`}
+              className="measured w-full sm:max-w-sm"
+              aria-describedby="key-name-hint"
             />
-            <span className="text-xs text-ink3">
-              What a pack refers to it by. Letters, digits, dots, dashes and underscores.
-            </span>
-          </label>
+          </Field>
         )}
-        {fields.map((f) => {
+        {fields.map((f, i) => {
           const key = option ? f : 'value';
+          const id = `key-value-${i}`;
+          const last = i === fields.length - 1;
           return (
-            <label key={f} className="flex flex-col gap-1 text-sm">
-              {option ? (option.env.length > 1 ? f : 'Key') : 'Value'}
+            <Field
+              key={f}
+              label={option ? (option.env.length > 1 ? f : 'Key') : 'Value'}
+              htmlFor={id}
+              {...(last
+                ? { hint: 'It is stored encrypted and cannot be read back, only replaced' }
+                : {})}
+            >
               <input
+                id={id}
                 type="password"
                 autoComplete="off"
                 value={values[key] ?? ''}
                 onChange={(e) => setValues({ ...values, [key]: e.target.value })}
-                className={`${INPUT} font-mono`}
+                className="measured w-full sm:max-w-md"
+                {...(last ? { 'aria-describedby': `${id}-hint` } : {})}
               />
-            </label>
+            </Field>
           );
         })}
-        <label className="flex flex-col gap-1 text-sm">
-          Note (optional)
-          <input value={note} onChange={(e) => setNote(e.target.value)} className={INPUT} />
-        </label>
-        <p className="m-0 text-xs text-ink3">
-          It is stored encrypted and cannot be read back, only replaced.
-        </p>
-        <div className="flex gap-2">
+        <Field label="Note" htmlFor="key-note" optional>
+          <input
+            id="key-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="w-full sm:max-w-md"
+          />
+        </Field>
+        <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" variant="primary" busy={create.isPending} disabled={!ready}>
             Save key
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          {!ready && <span className="text-[13px] text-ink3">{why}</span>}
         </div>
       </form>
     </Card>
@@ -361,9 +448,19 @@ function WhereKept() {
   const s = settings.data;
   if (!s)
     return settings.isError ? (
-      <LoadError error={settings.error} />
+      <Notice
+        tone="bad"
+        title="Where keys are kept did not load"
+        action={
+          <Button size="sm" onClick={() => void settings.refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        {said(settings.error)}
+      </Notice>
     ) : (
-      <Skeleton className="h-20 w-full" />
+      <Skeleton className="h-28 w-full" />
     );
 
   const submit = async (e: FormEvent, backend: 'internal' | 'vault') => {
@@ -394,81 +491,103 @@ function WhereKept() {
   };
 
   return (
-    <Card className="p-4">
-      <h2 className="m-0 mb-1 text-sm font-medium">Where keys are kept</h2>
-      <p className="m-0 text-sm text-ink2">
-        {s.backend === 'vault' && s.vault
-          ? `New keys go to HashiCorp Vault at ${s.vault.address} (mount ${s.vault.mount}, path ${s.vault.pathPrefix}).`
-          : 'New keys are encrypted in Krama’s own database, with a key made for your organisation.'}
-        {s.updatedBy ? ` Last changed by ${s.updatedBy}.` : ''}
-      </p>
+    <Card className="flex flex-col gap-4 p-4">
+      <div className="flex flex-col gap-1">
+        <h2 className="m-0 text-base font-medium">Where keys are kept</h2>
+        <p className="m-0 text-[13px] text-ink2">
+          {s.backend === 'vault' && s.vault ? (
+            <>
+              New keys go to HashiCorp Vault at{' '}
+              <span className="measured break-all">{s.vault.address}</span>, mount{' '}
+              <span className="measured">{s.vault.mount}</span>, path{' '}
+              <span className="measured break-all">{s.vault.pathPrefix}</span>.
+            </>
+          ) : (
+            'New keys are encrypted in Krama’s own database, with a key made for your organisation.'
+          )}
+          {s.updatedBy ? ` Last changed by ${s.updatedBy}.` : ''}
+        </p>
+      </div>
       {!editing ? (
-        <div className="mt-3">
+        <div>
           <Button size="sm" onClick={() => setEditing(true)}>
             Change
           </Button>
         </div>
       ) : (
-        <form onSubmit={(e) => void submit(e, 'vault')} className="mt-3 flex flex-col gap-2">
-          <label className="flex flex-col gap-1 text-sm">
-            Vault address
+        <form
+          onSubmit={(e) => void submit(e, 'vault')}
+          className="flex flex-col gap-4 border-t border-line pt-4"
+        >
+          <Field label="Vault address" htmlFor="vault-address">
             <input
+              id="vault-address"
               value={f.address}
               placeholder={s.vault?.address ?? 'https://vault.example.com'}
               onChange={(e) => setF({ ...f, address: e.target.value })}
-              className={`${INPUT} font-mono`}
+              className="measured w-full"
             />
-          </label>
-          <div className="flex flex-wrap gap-3">
-            <label className="flex flex-col gap-1 text-sm">
-              Mount
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Mount" htmlFor="vault-mount">
               <input
+                id="vault-mount"
                 value={f.mount}
                 placeholder={s.vault?.mount ?? 'secret'}
                 onChange={(e) => setF({ ...f, mount: e.target.value })}
-                className={`${INPUT} font-mono`}
+                className="measured w-full"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Path
+            </Field>
+            <Field label="Path" htmlFor="vault-path">
               <input
+                id="vault-path"
                 value={f.pathPrefix}
                 placeholder={s.vault?.pathPrefix ?? 'krama/<organisation>'}
                 onChange={(e) => setF({ ...f, pathPrefix: e.target.value })}
-                className={`${INPUT} font-mono`}
+                className="measured w-full"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Namespace
+            </Field>
+            <Field label="Namespace" htmlFor="vault-namespace" optional>
               <input
+                id="vault-namespace"
                 value={f.namespace}
                 onChange={(e) => setF({ ...f, namespace: e.target.value })}
-                className={`${INPUT} font-mono`}
+                className="measured w-full"
               />
-            </label>
+            </Field>
           </div>
-          <label className="flex flex-col gap-1 text-sm">
-            Token {s.vault?.tokenSet ? '(leave empty to keep the one held)' : ''}
+          <Field
+            label="Token"
+            htmlFor="vault-token"
+            hint={
+              s.vault?.tokenSet
+                ? 'Leave it empty to keep the one held'
+                : 'Keys already stored stay where they are until they are replaced. Vault must be reachable from Krama over https'
+            }
+          >
             <input
+              id="vault-token"
               type="password"
               autoComplete="off"
               value={f.token}
               onChange={(e) => setF({ ...f, token: e.target.value })}
-              className={`${INPUT} font-mono`}
+              className="measured w-full sm:max-w-md"
             />
-          </label>
-          <p className="m-0 text-xs text-ink3">
-            Keys already stored stay where they are until they are replaced. Vault must be reachable
-            from Krama over https.
-          </p>
-          <div className="flex gap-2">
+          </Field>
+          {s.vault?.tokenSet && (
+            <p className="m-0 text-[13px] text-ink3">
+              Keys already stored stay where they are until they are replaced. Vault must be
+              reachable from Krama over https.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="primary" size="sm" busy={save.isPending}>
               Use Vault
             </Button>
             <Button size="sm" onClick={(e) => void submit(e as unknown as FormEvent, 'internal')}>
               Use Krama
             </Button>
-            <Button size="sm" onClick={() => setEditing(false)}>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
               Cancel
             </Button>
           </div>

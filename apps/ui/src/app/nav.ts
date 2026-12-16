@@ -5,6 +5,7 @@ import {
   Cpu,
   Gauge,
   Hammer,
+  House,
   Inbox,
   Laptop,
   KeyRound,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   type LucideIcon,
 } from 'lucide-react';
+import { isAdmin } from '@/lib/roles';
 
 export interface NavItem {
   to: string;
@@ -29,6 +31,11 @@ export interface NavItem {
   badge?: 'inbox';
   /** Only for an administrator of the organisation (the menu hides it from everyone else). */
   admin?: boolean;
+  /**
+   * Its place on a phone's bottom bar (1, 2, 4: the middle place is "New run", the last is the menu). Only the few
+   * screens a person opens every day have one; the rest are one tap away, in the menu.
+   */
+  bar?: number;
 }
 
 export interface NavGroup {
@@ -40,10 +47,15 @@ export interface NavGroup {
 const on = (pick: (f: Capabilities['features']) => boolean) => (c: Capabilities | undefined) =>
   !c || pick(c.features);
 
+/**
+ * The map of the app, in the order a person meets it: the work in front of them, what that work is made from, and
+ * (for the people who run the installation) what it runs on and what it costs.
+ */
 export const NAV: NavGroup[] = [
   {
     label: 'Work',
     items: [
+      { to: '/', label: 'Home', icon: House, built: true, show: on(() => true), bar: 1 },
       {
         to: '/inbox',
         label: 'Inbox',
@@ -51,8 +63,16 @@ export const NAV: NavGroup[] = [
         built: true,
         show: on((f) => f.decisions),
         badge: 'inbox',
+        bar: 2,
       },
-      { to: '/runs', label: 'Runs', icon: Play, built: true, show: on((f) => f.runs) },
+      { to: '/runs', label: 'Runs', icon: Play, built: true, show: on((f) => f.runs), bar: 4 },
+      {
+        to: '/schedules',
+        label: 'Schedules',
+        icon: CalendarClock,
+        built: true,
+        show: on((f) => f.schedules.enabled),
+      },
     ],
   },
   {
@@ -71,23 +91,10 @@ export const NAV: NavGroup[] = [
     ],
   },
   {
-    label: 'Operate',
+    label: 'Manage',
     items: [
-      {
-        to: '/runners',
-        label: 'Machines',
-        icon: Laptop,
-        built: true,
-        show: on(() => true),
-      },
+      { to: '/runners', label: 'Machines', icon: Laptop, built: true, show: on(() => true) },
       { to: '/fleet', label: 'Fleet', icon: Cpu, built: false, show: on(() => true) },
-      {
-        to: '/schedules',
-        label: 'Schedules',
-        icon: CalendarClock,
-        built: true,
-        show: on((f) => f.schedules.enabled),
-      },
       {
         to: '/usage',
         label: 'Usage & limits',
@@ -103,11 +110,6 @@ export const NAV: NavGroup[] = [
         built: false,
         show: on(() => true),
       },
-    ],
-  },
-  {
-    label: 'Settings',
-    items: [
       {
         to: '/settings/credentials',
         label: 'Credentials',
@@ -125,7 +127,8 @@ export const visibleItems = (
   g: NavGroup,
   c: Capabilities | undefined,
   roles: readonly string[] = [],
-): NavItem[] =>
-  g.items.filter(
-    (i) => i.built && i.show(c) && (!i.admin || roles.includes('admin') || roles.includes('owner')),
-  );
+): NavItem[] => g.items.filter((i) => i.built && i.show(c) && (!i.admin || isAdmin(roles)));
+
+/** Whether an address is this item's screen, or a screen under it. Home is only itself. */
+export const isCurrent = (item: NavItem, path: string): boolean =>
+  item.to === '/' ? path === '/' : path === item.to || path.startsWith(`${item.to}/`);

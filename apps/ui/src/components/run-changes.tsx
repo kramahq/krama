@@ -2,7 +2,15 @@ import type { ChangedFile, RunChangeSet } from '@kramahq/contract';
 import { ChevronDown, ChevronRight, FileDiff } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useChangeContent, useMe, useRunChanges, useRunSteps } from '@/api/queries';
-import { Badge, Button, Card, EmptyState, RoleChip, Skeleton } from '@/components/ui/primitives';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Notice,
+  RoleChip,
+  Skeleton,
+} from '@/components/ui/primitives';
 import { formatBytes } from '@/lib/attachments';
 import {
   CHANGE_LABEL,
@@ -17,8 +25,11 @@ import {
 } from '@/lib/changes';
 import { cn } from '@/lib/cn';
 import { clockTime, relativeTime } from '@/lib/format';
-import { isAdmin } from '@/lib/runners';
-import { LoadError } from '@/pages/errors';
+import { isAdmin } from '@/lib/roles';
+
+/** The administrator's facts about a file or a turn: a label column and a value column. */
+const FACTS =
+  'm-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] text-ink2 [&_dt]:pt-px';
 
 const TONE: Record<ChangedFile['change'], 'ok' | 'info' | 'bad' | 'neutral'> = {
   added: 'ok',
@@ -33,7 +44,7 @@ function DiffView({ text }: { text: string }) {
   if (lines.length === 0) return <p className="m-0 text-sm text-ink3">Nothing to show.</p>;
   return (
     <pre
-      className="m-0 max-h-96 overflow-auto rounded-md border border-line bg-sunken p-0 font-mono text-xs leading-5"
+      className="measured scroll-thin m-0 max-h-96 overflow-x-auto overflow-y-auto rounded-control bg-sunk py-3 text-xs leading-5"
       aria-label="Changes in this file"
     >
       {lines.map((l, i) => (
@@ -44,7 +55,7 @@ function DiffView({ text }: { text: string }) {
             l.kind === 'add' && 'bg-ok/10 text-ink',
             l.kind === 'del' && 'bg-bad/10 text-ink',
             l.kind === 'hunk' && 'bg-info/10 text-ink3',
-            l.kind === 'meta' && 'text-ink3 italic',
+            l.kind === 'meta' && 'text-ink3',
           )}
         >
           <span className="sr-only">
@@ -97,7 +108,7 @@ function FileChange({ runId, set, file }: { runId: string; set: RunChangeSet; fi
     );
   if (patch.isError || content.isError)
     return (
-      <p className="m-0 text-sm text-bad">Could not load what changed. Try again in a moment.</p>
+      <p className="m-0 text-sm text-bad">Could not load what changed. Try again in a moment</p>
     );
   return (
     <p className="m-0 text-sm text-ink2">
@@ -124,13 +135,13 @@ function FileRow({
   const [open, setOpen] = useState(false);
   const uploaded = !!file.body;
   return (
-    <li className="border-t border-line py-2 first:border-t-0">
-      <div className="flex flex-wrap items-center gap-2">
+    <li className="py-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Badge tone={TONE[file.change]}>{CHANGE_LABEL[file.change]}</Badge>
-        <span className="min-w-0 flex-1 font-mono text-sm break-all">{file.path}</span>
+        <span className="measured min-w-0 flex-1 text-[13px] break-all">{file.path}</span>
         {admin && (
           <span className="flex flex-wrap items-center gap-2 text-xs text-ink3">
-            {file.size !== undefined && <span>{formatBytes(file.size)}</span>}
+            {file.size !== undefined && <span className="measured">{formatBytes(file.size)}</span>}
             <Badge tone={uploaded ? 'ok' : file.change === 'deleted' ? 'neutral' : 'warn'}>
               {uploaded
                 ? 'Content uploaded'
@@ -151,23 +162,23 @@ function FileRow({
         </Button>
       </div>
       {admin && (
-        <dl className="m-0 mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-ink3">
+        <dl className={cn(FACTS, 'mt-2')}>
           {file.from && (
             <>
-              <dt>Moved from</dt>
-              <dd className="m-0 font-mono break-all">{file.from}</dd>
+              <dt className="label">Moved from</dt>
+              <dd className="measured m-0 break-all">{file.from}</dd>
             </>
           )}
           {file.sha256 && (
             <>
-              <dt>SHA-256</dt>
-              <dd className="m-0 font-mono break-all">{file.sha256}</dd>
+              <dt className="label">SHA-256</dt>
+              <dd className="measured m-0 break-all">{file.sha256}</dd>
             </>
           )}
           {file.previousSha256 && (
             <>
-              <dt>Before</dt>
-              <dd className="m-0 font-mono break-all">
+              <dt className="label">Before</dt>
+              <dd className="measured m-0 break-all">
                 {file.previousSha256}
                 {file.previousSize !== undefined && ` (${formatBytes(file.previousSize)})`}
               </dd>
@@ -175,7 +186,7 @@ function FileRow({
           )}
           {file.omitted && (
             <>
-              <dt>Not uploaded</dt>
+              <dt className="label">Not uploaded</dt>
               <dd className="m-0">{omittedText(file, set.limits.maxFileBytes)}</dd>
             </>
           )}
@@ -195,10 +206,12 @@ function TurnChanges({ runId, set, admin }: { runId: string; set: RunChangeSet; 
   const [open, setOpen] = useState(false);
   const heldBack = hashOnly(set);
   return (
-    <div className="py-3 first:pt-0 last:pb-0">
+    <div className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <p className="m-0 min-w-0 flex-1 text-sm">{summariseFiles(set.files, set.omittedFiles)}</p>
-        <span className="text-xs text-ink3" title={new Date(set.at).toLocaleString()}>
+        <p className="m-0 min-w-0 basis-full text-sm [overflow-wrap:anywhere] sm:flex-1 sm:basis-0">
+          {summariseFiles(set.files, set.omittedFiles)}
+        </p>
+        <span className="text-[13px] text-ink3" title={new Date(set.at).toLocaleString()}>
           {relativeTime(set.at)}
         </span>
         <Button
@@ -218,28 +231,28 @@ function TurnChanges({ runId, set, admin }: { runId: string; set: RunChangeSet; 
       </div>
       {open && (
         <div className="mt-2">
-          <ul className="m-0 list-none p-0">
+          <ul className="m-0 list-none divide-y divide-line p-0">
             {set.files.map((f) => (
               <FileRow key={f.path} runId={runId} set={set} file={f} admin={admin} />
             ))}
           </ul>
           {set.omittedFiles > 0 && (
-            <p className="m-0 mt-2 text-xs text-ink3">
+            <p className="m-0 mt-2 text-[13px] text-ink3">
               {set.omittedFiles} more {set.omittedFiles === 1 ? 'file' : 'files'} changed than are
               listed here.
             </p>
           )}
           {admin && (
-            <dl className="m-0 mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded-md bg-sunken p-3 text-xs text-ink2">
-              <dt>Turn</dt>
-              <dd className="m-0 font-mono">{set.turn.turnId}</dd>
-              <dt>Ran</dt>
+            <dl className={cn(FACTS, 'mt-3 rounded-control bg-sunk p-3')}>
+              <dt className="label">Turn</dt>
+              <dd className="measured m-0">{set.turn.turnId}</dd>
+              <dt className="label">Ran</dt>
               <dd className="m-0">
                 {clockTime(set.turn.startedAt)} to {clockTime(set.turn.endedAt)}
                 {set.turn.state && `, ended as ${set.turn.state}`} (
                 {set.turn.endedBy.replace(/_/g, ' ')})
               </dd>
-              <dt>Found by</dt>
+              <dt className="label">Found by</dt>
               <dd className="m-0">
                 {set.method === 'git'
                   ? 'git (files ignored by git are not included)'
@@ -249,9 +262,9 @@ function TurnChanges({ runId, set, admin }: { runId: string; set: RunChangeSet; 
                   set.git.before !== set.git.after &&
                   ', with new commits'}
               </dd>
-              <dt>Upload limit</dt>
+              <dt className="label">Upload limit</dt>
               <dd className="m-0">{bytesText(set.limits.maxFileBytes)} per file</dd>
-              <dt>Fingerprint only</dt>
+              <dt className="label">Fingerprint only</dt>
               <dd className="m-0">
                 {heldBack.length === 0
                   ? 'none'
@@ -262,7 +275,7 @@ function TurnChanges({ runId, set, admin }: { runId: string; set: RunChangeSet; 
               </dd>
               {set.patch && (
                 <>
-                  <dt>Diff</dt>
+                  <dt className="label">Diff</dt>
                   <dd className="m-0">
                     {formatBytes(set.patch.size)}
                     {set.patch.truncated && ', cut at the runner’s limit'}
@@ -271,8 +284,8 @@ function TurnChanges({ runId, set, admin }: { runId: string; set: RunChangeSet; 
               )}
               {set.runnerId && (
                 <>
-                  <dt>Machine</dt>
-                  <dd className="m-0 font-mono">{set.runnerId}</dd>
+                  <dt className="label">Machine</dt>
+                  <dd className="measured m-0">{set.runnerId}</dd>
                 </>
               )}
             </dl>
@@ -298,57 +311,71 @@ export function RunChanges({ runId }: { runId: string }) {
   const changes = useRunChanges(runId);
   const steps = useRunSteps(runId);
   const me = useMe();
-  const admin = isAdmin(me.data);
+  const admin = isAdmin(me.data?.roles);
   const stepById = useMemo(
     () => new Map((steps.data?.items ?? []).map((s) => [s.id as string, s])),
     [steps.data],
   );
   if (changes.isLoading)
     return (
-      <div className="flex flex-col gap-3 px-4 md:px-7">
-        <Skeleton className="h-24" />
-        <Skeleton className="h-24" />
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-28 rounded-card" />
+        <Skeleton className="h-28 rounded-card" />
       </div>
     );
   if (changes.isError)
-    return <LoadError error={changes.error} retry={() => void changes.refetch()} />;
+    return (
+      <Notice
+        tone="bad"
+        title="The changes did not load"
+        action={
+          <Button size="sm" onClick={() => void changes.refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        {changes.error.message}
+      </Notice>
+    );
   const groups = groupByStep(changes.data?.items ?? []);
   if (groups.length === 0)
     return (
-      <EmptyState icon={<FileDiff className="size-8" aria-hidden />} title="No file changes yet">
-        After each agent turn, the files that changed show up here, step by step.
-      </EmptyState>
+      <Card>
+        <EmptyState icon={<FileDiff aria-hidden />} title="No file changes yet">
+          After each agent turn, the files that changed show up here, step by step
+        </EmptyState>
+      </Card>
     );
   return (
-    <div className="flex flex-col gap-4 px-4 pb-8 md:px-7">
+    <div className="flex flex-col gap-6">
       {groups.map((g) => {
         const step = g.stepId ? stepById.get(g.stepId) : undefined;
         const files = mergedFiles(g.sets);
         const omitted = g.sets.reduce((n, s) => n + s.omittedFiles, 0);
         return (
-          <Card key={g.stepId ?? 'none'} className="p-4">
-            <section aria-label={stepTitle(step, g.sets[0]!)}>
+          <section
+            key={g.stepId ?? 'none'}
+            aria-label={stepTitle(step, g.sets[0]!)}
+            className="flex flex-col gap-3"
+          >
+            <div className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="m-0 font-serif text-lg font-normal">
-                  {stepTitle(step, g.sets[0]!)}
-                </h3>
+                <h3 className="m-0 text-base font-medium">{stepTitle(step, g.sets[0]!)}</h3>
                 {(step?.agent.role ?? g.sets[0]!.agent.role) && (
                   <RoleChip role={(step?.agent.role ?? g.sets[0]!.agent.role)!} />
                 )}
                 {admin && g.sets.length > 1 && <Badge>{g.sets.length} turns</Badge>}
               </div>
-              {g.sets.length > 1 ? (
-                <p className="m-0 mt-1 mb-3 text-sm text-ink2">{summariseFiles(files, omitted)}</p>
-              ) : (
-                <div className="mb-2" />
+              {g.sets.length > 1 && (
+                <p className="m-0 text-[13px] text-ink2">{summariseFiles(files, omitted)}</p>
               )}
-              <div className="divide-y divide-line">
-                {g.sets.map((s) => (
-                  <TurnChanges key={s.id} runId={runId} set={s} admin={admin} />
-                ))}
-              </div>
-            </section>
-          </Card>
+            </div>
+            <Card className="flex flex-col divide-y divide-line">
+              {g.sets.map((s) => (
+                <TurnChanges key={s.id} runId={runId} set={s} admin={admin} />
+              ))}
+            </Card>
+          </section>
         );
       })}
     </div>

@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
+import { cn } from '@/lib/cn';
 
 /** `**bold**` and `` `code` `` inside a line. Everything else is plain text; nothing is ever interpreted as HTML. */
 function inline(text: string): ReactNode[] {
@@ -12,11 +13,11 @@ function inline(text: string): ReactNode[] {
     const tok = m[0];
     out.push(
       tok.startsWith('**') ? (
-        <strong key={i++} className="font-semibold">
+        <strong key={i++} className="font-medium">
           {tok.slice(2, -2)}
         </strong>
       ) : (
-        <code key={i++} className="rounded bg-hover px-1 py-px font-mono text-[0.92em]">
+        <code key={i++} className="measured rounded bg-hover px-1 text-[0.92em]">
           {tok.slice(1, -1)}
         </code>
       ),
@@ -34,18 +35,19 @@ function inline(text: string): ReactNode[] {
 export function RichText({ text, className }: { text: string; className?: string }) {
   const blocks = text.split(/\n{2,}/);
   return (
-    <div className={className}>
+    // The space between blocks lives on the container, so the first and last block never push against their box.
+    <div className={cn('[&>*+*]:mt-3', className)}>
       {blocks.map((b, bi) => {
         const lines = b.split('\n');
         const isList = lines.every((l) => /^\s*[-*]\s+/.test(l));
         return isList ? (
-          <ul key={bi} className="my-2 list-disc space-y-1 pl-5">
+          <ul key={bi} className="list-disc pl-5 [&>li+li]:mt-1">
             {lines.map((l, li) => (
               <li key={li}>{inline(l.replace(/^\s*[-*]\s+/, ''))}</li>
             ))}
           </ul>
         ) : (
-          <p key={bi} className="my-2 first:mt-0 last:mb-0">
+          <p key={bi}>
             {lines.map((l, li) => (
               <Fragment key={li}>
                 {li > 0 && <br />}

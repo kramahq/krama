@@ -1,17 +1,19 @@
 import { Link } from '@tanstack/react-router';
 import type { Schedule } from '@kramahq/contract';
-import { Inbox, Pause, Play, Rocket, Trash2 } from 'lucide-react';
+import { Pause, Play, Rocket, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { useScheduleAction } from '@/api/queries';
-import { Badge, Button } from '@/components/ui/primitives';
+import { useMe, useScheduleAction } from '@/api/queries';
+import { ConfirmDialog } from '@/components/ui/overlay';
+import { Badge, Button, Notice, buttonStyle } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
+import { canOperate } from '@/lib/roles';
 import { formatWhen, waitingText } from '@/lib/schedule';
 import { SCHEDULE_STATUS } from '@/lib/status';
 
 export function ScheduleStatusBadge({ status }: { status: Schedule['status'] }) {
   const s = SCHEDULE_STATUS[status];
   return (
-    <Badge tone={s.tone} dot>
+    <Badge tone={s.tone} dot={status === 'active'}>
       {s.label}
     </Badge>
   );
@@ -20,38 +22,53 @@ export function ScheduleStatusBadge({ status }: { status: Schedule['status'] }) 
 /** A fire held until its computer is back: the sentence, and when it gives up. Nothing for a schedule that is not waiting. */
 export function WaitingNote({ schedule: s }: { schedule: Schedule }) {
   if (!s.waiting) return null;
-  return (
-    <p role="status" className="m-0 text-sm text-ink2">
-      {waitingText(s.waiting, formatWhen)}
-    </p>
-  );
+  return <Notice>{waitingText(s.waiting, formatWhen)}</Notice>;
 }
 
 /** What a person has to do about a schedule an agent made. It is confirmed in the Inbox, not here. */
 export function ProposedNote() {
   return (
-    <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2">
-      <Inbox className="size-4 shrink-0 text-warn" aria-hidden />
-      <span>Waiting for your confirmation in the Inbox.</span>
-      <Link to="/inbox" className="text-ink underline">
-        Open the Inbox
+    <Notice
+      tone="warn"
+      action={
+        <Link to="/inbox" className={buttonStyle({ size: 'sm' })}>
+          Open the Inbox
+        </Link>
+      }
+    >
+      Waiting for your confirmation in the Inbox.
+    </Notice>
+  );
+}
+
+/** The line a row shows after "Run now" worked, with the way to the run it started. */
+export function StartedNote({ runId }: { runId: string }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 text-[13px] text-ink2">
+      <span>Started just now</span>
+      <Link to="/runs/$runId" params={{ runId }} className="text-ink underline">
+        Open the run
       </Link>
-    </p>
+    </span>
   );
 }
 
 /**
- * Pause or resume, run now, delete (with a second step). What is offered follows what the server accepts: a proposed
- * schedule can be neither paused, resumed nor fired, only deleted.
+ * Pause or resume, run now, delete (after a question). What is offered follows what the server accepts: a proposed
+ * schedule can be neither paused, resumed nor fired, only deleted. Only someone who may change schedules sees any of it.
  */
 export function ScheduleActions({
   schedule: s,
   onDeleted,
+  onStarted,
 }: {
   schedule: Schedule;
   onDeleted?: () => void;
+  /** Called with the id of the run "Run now" started, when the server says which. */
+  onStarted?: (runId: string) => void;
 }) {
   const toast = useToast();
+  const me = useMe();
   const pause = useScheduleAction('pause');
   const resume = useScheduleAction('resume');
   const fire = useScheduleAction('fire');
@@ -59,55 +76,26 @@ export function ScheduleActions({
   const [confirm, setConfirm] = useState(false);
   const proposed = s.status === 'proposed';
 
-  async function go(
-    act: { mutateAsync: (id: string) => Promise<unknown> },
+  if (!canOperate(me.data?.roles)) return null;
+
+  async function go<T>(
+    act: { mutateAsync: (id: string) => Promise<T> },
     failed: string,
-    done: () => void,
+    done: (result: T) => void,
   ) {
     try {
-      await act.mutateAsync(s.id);
-      done();
+      done(await act.mutateAsync(s.id));
     } catch (e) {
       toast.error(failed, e instanceof Error ? e.message : undefined);
     }
   }
 
-  if (confirm)
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-ink2">
-          Delete “{s.name}”? Runs it already started carry on.
-        </span>
-        <Button
-          variant="danger"
-          size="sm"
-          busy={remove.isPending}
-          onClick={() =>
-            void go(remove, 'Could not delete the schedule', () => {
-              setConfirm(false);
-              toast.ok('Schedule deleted', s.name);
-              onDeleted?.();
-            })
-          }
-        >
-          Delete schedule
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={remove.isPending}
-          onClick={() => setConfirm(false)}
-        >
-          Keep it
-        </Button>
-      </div>
-    );
-
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1">
       {s.status === 'active' && (
         <Button
           size="sm"
+          variant="ghost"
           aria-label={`Pause: ${s.name}`}
           busy={pause.isPending}
           onClick={() =>
@@ -116,12 +104,13 @@ export function ScheduleActions({
             )
           }
         >
-          <Pause className="size-3.5" aria-hidden /> Pause
+          {!pause.isPending && <Pause className="size-3.5" aria-hidden />} Pause
         </Button>
       )}
       {!proposed && s.status !== 'active' && (
         <Button
           size="sm"
+          variant="ghost"
           aria-label={`Resume: ${s.name}`}
           busy={resume.isPending}
           onClick={() =>
@@ -130,31 +119,52 @@ export function ScheduleActions({
             )
           }
         >
-          <Play className="size-3.5" aria-hidden /> Resume
+          {!resume.isPending && <Play className="size-3.5" aria-hidden />} Resume
         </Button>
       )}
       {!proposed && (
         <Button
           size="sm"
+          variant="ghost"
           aria-label={`Run now: ${s.name}`}
           busy={fire.isPending}
           onClick={() =>
-            void go(fire, 'Could not start a run', () =>
-              toast.ok('Run started', `A run of “${s.name}” is under way. Find it under Runs.`),
-            )
+            void go(fire, 'Could not start a run', (run) => {
+              toast.ok('Run started', `A run of “${s.name}” is under way`);
+              const id = (run as { id?: unknown } | undefined)?.id;
+              if (typeof id === 'string') onStarted?.(id);
+            })
           }
         >
-          <Rocket className="size-3.5" aria-hidden /> Run now
+          {!fire.isPending && <Rocket className="size-3.5" aria-hidden />} Run now
         </Button>
       )}
       <Button
         size="sm"
         variant="ghost"
+        className="text-ink2 hover:text-bad"
         aria-label={`Delete: ${s.name}`}
         onClick={() => setConfirm(true)}
       >
         <Trash2 className="size-3.5" aria-hidden /> Delete
       </Button>
+      <ConfirmDialog
+        open={confirm}
+        title={`Delete ${s.name}?`}
+        confirmLabel="Delete schedule"
+        cancelLabel="Keep it"
+        busy={remove.isPending}
+        onCancel={() => setConfirm(false)}
+        onConfirm={() =>
+          void go(remove, 'Could not delete the schedule', () => {
+            setConfirm(false);
+            toast.ok('Schedule deleted', s.name);
+            onDeleted?.();
+          })
+        }
+      >
+        Runs it already started carry on. It will not start any new ones.
+      </ConfirmDialog>
     </div>
   );
 }

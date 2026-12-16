@@ -1,9 +1,11 @@
 import type { Artifact } from '@kramahq/contract';
 import { Download, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useArtifact } from '@/api/queries';
 import { KIND_ICON } from '@/components/attach-files';
-import { Button, Card, Skeleton } from '@/components/ui/primitives';
+import { useModal } from '@/components/ui/overlay';
+import { Button, Card, IconButton, Skeleton } from '@/components/ui/primitives';
 import {
   THUMBNAIL_MAX_BYTES,
   fetchArtifactBlob,
@@ -50,57 +52,31 @@ function download(art: Artifact, toast: ReturnType<typeof useToast>) {
   );
 }
 
-/** A plain dialog over the page showing one image. Escape closes it and focus goes back to where it was. */
+/** One image over the page. Escape closes it, Tab stays inside, and focus goes back to the thumbnail that opened it. */
 function Lightbox({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
-  const close = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    close.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      // The close button is the only stop, so Tab stays inside the dialog.
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        close.current?.focus();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      before?.focus();
-    };
-  }, [onClose]);
-  return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-label={name}
-    >
-      <button
-        type="button"
-        aria-label="Close"
+  const panel = useModal<HTMLDivElement>(true, onClose);
+  return createPortal(
+    <div className="fixed inset-0 z-50 grid place-items-center p-4 sm:p-6">
+      <div className="absolute inset-0 animate-fade bg-scrim" onClick={onClose} aria-hidden />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={name}
         tabIndex={-1}
-        className="absolute inset-0 bg-black/70"
-        onClick={onClose}
-      />
-      <div className="relative flex max-h-full max-w-full flex-col items-end gap-2">
-        <button
-          ref={close}
-          type="button"
-          aria-label="Close preview"
-          onClick={onClose}
-          className="rounded-lg border border-line2 bg-raised p-1.5 text-ink hover:bg-hover"
-        >
-          <X className="size-4" aria-hidden />
-        </button>
+        className="relative flex max-h-full max-w-full animate-pop flex-col items-end gap-2 outline-none"
+      >
+        <IconButton label="Close preview" variant="secondary" onClick={onClose} data-autofocus>
+          <X />
+        </IconButton>
         <img
           src={url}
           alt={name}
-          className="max-h-[80vh] max-w-full rounded-card bg-raised object-contain"
+          className="max-h-[80vh] max-w-full rounded-card border border-line bg-raised object-contain"
         />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -141,22 +117,28 @@ function AttachedRow({ id }: { id: string }) {
   const toast = useToast();
   const url = useImageUrl(art.data);
   const [open, setOpen] = useState(false);
-  if (art.isLoading) return <Skeleton className="h-14" />;
+  if (art.isLoading)
+    return (
+      <li className="flex items-center gap-3 px-3 py-2.5">
+        <Skeleton className="size-10" />
+        <Skeleton className="h-4 flex-1" />
+      </li>
+    );
   if (art.isError || !art.data)
     return (
-      <li className="rounded-lg border border-line2 bg-raised p-2.5 text-sm text-ink3">
+      <li className="px-3 py-3 text-[13px] text-ink3">
         A file could not be loaded: {art.error?.message ?? id}
       </li>
     );
   const a = art.data;
   return (
-    <li className="flex items-center gap-3 rounded-lg border border-line2 bg-raised p-2">
-      <FileThumb art={a} url={url} onOpen={() => setOpen(true)} />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium" title={a.name}>
+    <li className="flex items-center gap-3 px-3 py-2.5">
+      <FileThumb art={a} url={url} onOpen={() => setOpen(true)} size="size-10" />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="truncate text-sm font-medium" title={a.name}>
           {middleTruncate(a.name, 40)}
         </div>
-        <div className="text-xs text-ink3">{formatBytes(a.size)}</div>
+        <div className="measured text-xs text-ink3">{formatBytes(a.size)}</div>
       </div>
       <Button size="sm" onClick={() => download(a, toast)} aria-label={`Download ${a.name}`}>
         <Download className="size-3.5" aria-hidden /> Download
@@ -170,9 +152,9 @@ function AttachedRow({ id }: { id: string }) {
 export function AttachedFiles({ ids }: { ids: readonly string[] | undefined }) {
   if (!ids?.length) return null;
   return (
-    <Card className="p-4">
-      <div className="mb-2 text-[11px] tracking-wide text-ink3 uppercase">Attached files</div>
-      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+    <Card className="flex flex-col overflow-hidden">
+      <div className="label px-4 pt-4 pb-1">Attached files</div>
+      <ul className="m-0 flex list-none flex-col divide-y divide-line p-0 pb-1">
         {ids.map((id) => (
           <AttachedRow key={id} id={id} />
         ))}
@@ -188,7 +170,7 @@ function MiniChip({ id }: { id: string }) {
   return (
     <span
       title={art.data?.name}
-      className="grid size-5 place-items-center overflow-hidden rounded border border-line bg-panel text-ink3"
+      className="grid size-5 place-items-center overflow-hidden rounded-md border border-line bg-panel text-ink3"
     >
       {url ? (
         <img src={url} alt="" className="size-full object-cover" />
@@ -212,7 +194,7 @@ export function AttachmentStrip({
     <button
       type="button"
       onClick={onShow}
-      className="-mt-1 inline-flex w-fit items-center gap-2 rounded-md text-xs text-ink3 hover:text-ink"
+      className="inline-flex min-h-8 w-fit items-center gap-2 rounded-md px-1 text-[13px] text-ink3 transition-colors duration-150 hover:text-ink pointer-coarse:min-h-10"
     >
       <span className="flex items-center gap-1" aria-hidden>
         {ids.slice(0, 5).map((id) => (

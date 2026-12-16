@@ -16,20 +16,20 @@ export function RunDeliverables({ runId, className }: { runId: string; className
   const list = made.length ? made : saved.map(artifactRef);
   if (list.length === 0) return null;
   return (
-    <section aria-label="Files from this run" className={cn('flex flex-col gap-1.5', className)}>
-      <div className="text-[11px] tracking-wide text-ink3 uppercase">Files from this run</div>
-      <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+    <section aria-label="Files from this run" className={cn('flex flex-col gap-2', className)}>
+      <div className="label">Files from this run</div>
+      <ul className="m-0 flex list-none flex-wrap items-center gap-2 p-0">
         {list.slice(0, SHOWN).map((f) => (
-          <li key={f.key}>
+          <li key={f.key} className="max-w-full min-w-0">
             <Link
               to="/runs/$runId"
               params={{ runId }}
               search={{ tab: 'artifacts', file: f.key }}
               title={f.kind === 'workspace' ? f.path : f.name}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line2 bg-raised px-2.5 py-1.5 text-sm text-ink no-underline hover:bg-hover"
+              className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-control border border-line2 bg-raised px-2.5 text-[13px] text-ink no-underline transition-colors duration-150 hover:bg-hover pointer-coarse:h-10"
             >
-              <FileText className="size-3.5 text-ink3" aria-hidden />
-              {f.name}
+              <FileText className="size-3.5 shrink-0 text-ink3" aria-hidden />
+              <span className="truncate">{f.name}</span>
             </Link>
           </li>
         ))}
@@ -39,7 +39,7 @@ export function RunDeliverables({ runId, className }: { runId: string; className
               to="/runs/$runId"
               params={{ runId }}
               search={{ tab: 'artifacts' }}
-              className="inline-flex px-1.5 py-1.5 text-sm text-ink underline decoration-line2 underline-offset-2"
+              className="px-1 text-[13px] text-ink2 underline decoration-line2 underline-offset-4 transition-colors duration-150 hover:text-ink"
             >
               and {list.length - SHOWN} more
             </Link>

@@ -1,14 +1,14 @@
 import { Link } from '@tanstack/react-router';
 import type { Decision, Pack, Run } from '@kramahq/contract';
 import type { ActivityItem } from '@kramahq/sdk';
-import { ListOrdered, Pause, Play, Waypoints, WifiOff } from 'lucide-react';
+import { ListOrdered, Pause, Play, Waypoints } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useState, type PointerEvent } from 'react';
 import { useActivity } from '@/api/live';
 import { usePack, useRunDecisionHistory } from '@/api/queries';
 import { AttachmentStrip } from '@/components/run-attachments';
 import { DecisionCard } from '@/components/decision-card';
 import { RunDeliverables } from '@/components/run-deliverables';
-import { Button, Segmented, Skeleton } from '@/components/ui/primitives';
+import { Button, Card, Notice, Segmented, Skeleton } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
 import { clockTime } from '@/lib/format';
 import { RUN_STATUS } from '@/lib/status';
@@ -22,7 +22,6 @@ import {
   type Beat,
   type StageModel,
 } from '@/lib/stage';
-import { LoadError } from '@/pages/errors';
 import { AgentPanel, YouPanel } from './agent-panel';
 import { Stage } from './stage-svg';
 import { useNow } from './use-now';
@@ -42,39 +41,47 @@ const SPEEDS = [
   { value: '4x', label: '4x' },
 ] as const;
 
+/** The Live view could not load what it shows: say what happened in place of it, and offer to try again. */
+function Failed({ error, retry }: { error: unknown; retry: () => void }) {
+  return (
+    <Notice
+      tone="bad"
+      title="Something went wrong"
+      action={
+        <Button size="sm" onClick={retry}>
+          Try again
+        </Button>
+      }
+    >
+      {error instanceof Error ? error.message : 'The activity of this run did not load.'}
+    </Notice>
+  );
+}
+
 /** The run as a team at work. Loads what it needs, then hands a built story to the stage. */
 export function LiveView({ run, onShowDetails }: { run: Run; onShowDetails?: () => void }) {
   const pack = usePack(run.pack.id);
   const feed = useActivity(run.id);
   const decisions = useRunDecisionHistory(run.id);
 
-  if (feed.error) return <LoadError error={feed.error} retry={feed.retry} />;
+  if (feed.error) return <Failed error={feed.error} retry={feed.retry} />;
   if (decisions.isError)
-    return <LoadError error={decisions.error} retry={() => void decisions.refetch()} />;
+    return <Failed error={decisions.error} retry={() => void decisions.refetch()} />;
   if (feed.loading || decisions.isLoading || pack.isLoading)
     return (
-      <div className="flex flex-col gap-4 px-4 pb-8 md:px-7" aria-busy="true">
-        <Skeleton className="h-[360px]" />
-        <Skeleton className="h-10 w-2/3" />
+      <div className="flex flex-col gap-4" aria-busy="true">
+        <Skeleton className="h-[22rem] rounded-card" />
+        <Skeleton className="h-5 w-2/3 self-center" />
       </div>
     );
   return (
-    <>
+    <div className="flex flex-col gap-3">
       {(feed.status === 'reconnecting' || feed.status === 'disconnected') && (
-        <div
-          role="status"
-          className={cn(
-            'mx-4 mb-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-sm md:mx-7',
-            feed.status === 'disconnected'
-              ? 'border-bad/30 bg-bad/8 text-bad'
-              : 'border-warn/30 bg-warn/10 text-warn',
-          )}
-        >
-          <WifiOff className="size-4 shrink-0" aria-hidden />
+        <Notice tone="warn">
           {feed.status === 'reconnecting'
             ? 'The live feed dropped. Reconnecting; anything you missed will appear when it is back.'
             : `The live feed is off${feed.reason ? `: ${feed.reason}` : ''}. Reload to reconnect.`}
-        </div>
+        </Notice>
       )}
       <LiveStage
         run={run}
@@ -83,7 +90,7 @@ export function LiveView({ run, onShowDetails }: { run: Run; onShowDetails?: () 
         items={feed.items}
         decisions={decisions.data?.items ?? NO_DECISIONS}
       />
-    </>
+    </div>
   );
 }
 
@@ -165,6 +172,8 @@ function LiveStage({
       ? `Wakes in ${formatSpan(Date.parse(wakeAt) - now)}`
       : 'Waking up…'
     : '';
+  const done = !open[0] && !active;
+  const below = !!open[0] || done || open.length > 1;
 
   return (
     <div
@@ -172,103 +181,124 @@ function LiveStage({
       aria-label="Live view"
       aria-describedby="live-keys"
       tabIndex={0}
-      className="flex flex-col gap-3 px-4 pb-6 outline-offset-[-2px] md:px-7"
+      className="flex flex-col rounded-card"
     >
       <span id="live-keys" className="sr-only">
         Left and right arrow keys step through the moments. Space pauses.
       </span>
-      {asList ? (
-        <BeatList model={model} shown={pb.shown} onPick={pb.goTo} />
-      ) : (
-        <Stage
-          model={model}
-          index={pb.shown}
-          selected={selected}
-          onSelect={(id) => setSelected(id)}
-        />
-      )}
-
-      <Caption id={beat?.id ?? 'none'} text={caption} />
-      <p className="m-0 -mt-2 min-h-4 text-xs text-ink3" data-testid="countdown">
-        {countdown}
-      </p>
-      {onShowDetails && <AttachmentStrip ids={run.input.attachments} onShow={onShowDetails} />}
-
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        {active && (
-          <Button size="sm" aria-pressed={pb.following} onClick={pb.live}>
-            <span
-              className={cn('size-2 rounded-full', pb.following ? 'bg-ok' : 'bg-ink3')}
-              aria-hidden
-            />
-            Live
-          </Button>
+      <Card className="overflow-hidden">
+        {asList ? (
+          <BeatList model={model} shown={pb.shown} onPick={pb.goTo} />
+        ) : (
+          <Stage
+            model={model}
+            index={pb.shown}
+            selected={selected}
+            onSelect={(id) => setSelected(id)}
+          />
         )}
-        {(pb.replaying || (active && pb.following && model.beats.length > 0)) && (
+
+        <div className="flex flex-col items-center gap-1 px-4 pt-4 pb-3">
+          <Caption id={beat?.id ?? 'none'} text={caption} />
+          <p
+            className="measured m-0 min-h-5 text-center text-[13px] text-ink3"
+            data-testid="countdown"
+          >
+            {countdown}
+          </p>
+          {onShowDetails && <AttachmentStrip ids={run.input.attachments} onShow={onShowDetails} />}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-line px-3 py-2">
+          {active && (
+            <Button size="sm" aria-pressed={pb.following} onClick={pb.live}>
+              <span
+                className={cn('size-2 rounded-full', pb.following ? 'bg-ok' : 'bg-ink3')}
+                aria-hidden
+              />
+              Live
+            </Button>
+          )}
+          {(pb.replaying || (active && pb.following && model.beats.length > 0)) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={pb.toggle}
+              aria-label={pb.replaying ? (pb.playing ? 'Pause replay' : 'Resume replay') : 'Pause'}
+            >
+              {pb.replaying && !pb.playing ? (
+                <Play className="size-3.5" aria-hidden />
+              ) : (
+                <Pause className="size-3.5" aria-hidden />
+              )}
+              {pb.replaying ? (pb.playing ? 'Pause' : 'Resume') : 'Pause'}
+            </Button>
+          )}
+          {/* On a phone the timeline takes a row of its own, under the buttons; only the CSS order moves. */}
+          <div className="order-last min-w-0 basis-full md:order-none md:basis-0 md:flex-1">
+            <Timeline model={model} shown={pb.shown} onPick={pb.goTo} onDrag={drag} />
+          </div>
+          <span className="sr-only">
+            {beat
+              ? `Moment ${pb.shown + 1} of ${model.beats.length}, ${clockTime(beat.at)}${pb.following ? '' : ', not the latest'}`
+              : 'No moments yet'}
+          </span>
+          {beat && (
+            <span
+              className="measured px-1 text-xs text-ink3"
+              aria-hidden
+              title={clockTime(beat.at)}
+            >
+              {pb.shown + 1}/{model.beats.length}
+            </span>
+          )}
+          {!active && !pb.following && (
+            <Button size="sm" variant="ghost" onClick={pb.live}>
+              Latest
+            </Button>
+          )}
+          <Button size="sm" onClick={pb.replay} disabled={model.beats.length === 0}>
+            <Play className="size-3.5" aria-hidden /> Replay
+          </Button>
+          {pb.replaying && (
+            <Segmented
+              label="Replay speed"
+              value={`${pb.speed}x` as (typeof SPEEDS)[number]['value']}
+              onChange={(v) => pb.setSpeed(Number.parseInt(v, 10) as Speed)}
+              options={SPEEDS}
+            />
+          )}
           <Button
             size="sm"
             variant="ghost"
-            onClick={pb.toggle}
-            aria-label={pb.replaying ? (pb.playing ? 'Pause replay' : 'Resume replay') : 'Pause'}
+            aria-pressed={asList}
+            onClick={() => setAsList(!asList)}
           >
-            {pb.replaying && !pb.playing ? (
-              <Play className="size-3.5" aria-hidden />
+            {asList ? (
+              <Waypoints className="size-3.5" aria-hidden />
             ) : (
-              <Pause className="size-3.5" aria-hidden />
+              <ListOrdered className="size-3.5" aria-hidden />
             )}
-            {pb.replaying ? (pb.playing ? 'Pause' : 'Resume') : 'Pause'}
+            {asList ? 'Show as stage' : 'Show as list'}
           </Button>
-        )}
-        <div className="min-w-[160px] flex-1">
-          <Timeline model={model} shown={pb.shown} onPick={pb.goTo} onDrag={drag} />
         </div>
-        <span className="sr-only">
-          {beat
-            ? `Moment ${pb.shown + 1} of ${model.beats.length}, ${clockTime(beat.at)}${pb.following ? '' : ', not the latest'}`
-            : 'No moments yet'}
-        </span>
-        {beat && (
-          <span className="font-mono text-[11px] text-ink3" aria-hidden title={clockTime(beat.at)}>
-            {pb.shown + 1}/{model.beats.length}
-          </span>
-        )}
-        {!active && !pb.following && (
-          <Button size="sm" variant="ghost" onClick={pb.live}>
-            Latest
-          </Button>
-        )}
-        <Button size="sm" onClick={pb.replay} disabled={model.beats.length === 0}>
-          <Play className="size-3.5" aria-hidden /> Replay
-        </Button>
-        {pb.replaying && (
-          <Segmented
-            label="Replay speed"
-            value={`${pb.speed}x` as (typeof SPEEDS)[number]['value']}
-            onChange={(v) => pb.setSpeed(Number.parseInt(v, 10) as Speed)}
-            options={SPEEDS}
-          />
-        )}
-        <Button size="sm" variant="ghost" aria-pressed={asList} onClick={() => setAsList(!asList)}>
-          {asList ? (
-            <Waypoints className="size-3.5" aria-hidden />
-          ) : (
-            <ListOrdered className="size-3.5" aria-hidden />
-          )}
-          {asList ? 'Show as stage' : 'Show as list'}
-        </Button>
-      </div>
+      </Card>
 
-      {open[0] && <DecisionCard key={open[0].id} decision={open[0]} />}
-      {!open[0] && !active && <RunDeliverables runId={run.id} />}
-      {open.length > 1 && (
-        <p className="m-0 text-sm text-ink2">
-          {open.length - 1} more {open.length === 2 ? 'question is' : 'questions are'} waiting in
-          the{' '}
-          <Link to="/inbox" className="text-ink underline decoration-line2 underline-offset-2">
-            Inbox
-          </Link>
-          .
-        </p>
+      {below && (
+        <div className="flex flex-col gap-4 pt-4">
+          {open[0] && <DecisionCard key={open[0].id} decision={open[0]} />}
+          {done && <RunDeliverables runId={run.id} />}
+          {open.length > 1 && (
+            <p className="m-0 text-sm text-ink2">
+              {open.length - 1} more {open.length === 2 ? 'question is' : 'questions are'} waiting
+              in the{' '}
+              <Link to="/inbox" className="text-ink underline decoration-line2 underline-offset-4">
+                Inbox
+              </Link>
+              .
+            </p>
+          )}
+        </div>
       )}
 
       {selected === YOU ? (
@@ -286,6 +316,8 @@ function LiveStage({
   );
 }
 
+const CAPTION = 'm-0 line-clamp-2 text-center text-lg leading-snug font-medium md:text-xl';
+
 /** The sentence under the stage. Two lines are always kept, and a new sentence fades in over the one it replaces. */
 function Caption({ id, text }: { id: string; text: string }) {
   const [shown, setShown] = useState({ id, text, prev: '' });
@@ -296,12 +328,12 @@ function Caption({ id, text }: { id: string; text: string }) {
     return () => clearTimeout(t);
   }, [shown.prev, shown.id]);
   return (
-    <div className="relative h-[3.4rem]">
+    <div className="relative h-[3.5rem] w-full max-w-2xl">
       <p
         aria-live="polite"
         aria-atomic="true"
         data-testid="caption"
-        className="absolute inset-0 m-0 line-clamp-2 font-serif text-[21px] leading-[1.28] font-normal"
+        className={cn('absolute inset-0', CAPTION)}
       >
         <span key={id} className="stage-caption">
           {text}
@@ -310,7 +342,7 @@ function Caption({ id, text }: { id: string; text: string }) {
       {shown.prev && (
         <p
           aria-hidden
-          className="stage-caption-out pointer-events-none absolute inset-0 m-0 line-clamp-2 font-serif text-[21px] leading-[1.28] font-normal"
+          className={cn('stage-caption-out pointer-events-none absolute inset-0', CAPTION)}
         >
           {shown.prev}
         </p>
@@ -336,7 +368,7 @@ function Timeline({
     <div
       role="group"
       aria-label="Timeline"
-      className="flex h-8 touch-none items-end gap-px overflow-x-auto scroll-thin"
+      className="scroll-thin flex h-6 touch-none items-end gap-px overflow-x-auto"
       onPointerDown={onDrag}
       onPointerMove={onDrag}
     >
@@ -350,13 +382,15 @@ function Timeline({
             aria-current={current ? 'step' : undefined}
             title={b.caption}
             onClick={() => onPick(i)}
-            className="group flex h-full min-w-[6px] flex-1 items-end"
+            className="group relative h-6 min-w-[3px] flex-1"
           >
+            {/* Only the bar's scale moves, from its foot, so the row never changes size. */}
             <span
               className={cn(
-                'w-full rounded-sm transition-[height] duration-150',
-                current ? 'h-full bg-ink' : 'h-3/5 group-hover:h-4/5',
-                !current && (TICK[b.kind] ?? 'bg-line2'),
+                'absolute inset-x-0 bottom-0 h-full origin-bottom rounded-sm transition-transform duration-200 ease-out',
+                current
+                  ? 'scale-y-100 bg-ink'
+                  : cn('scale-y-[0.45] group-hover:scale-y-75', TICK[b.kind] ?? 'bg-line2'),
               )}
             />
           </button>
@@ -378,27 +412,27 @@ function BeatList({
 }) {
   if (model.beats.length === 0)
     return (
-      <p className="m-0 rounded-card border border-line bg-panel p-4 text-sm text-ink2">
+      <p className="m-0 bg-panel px-4 py-10 text-center text-sm text-ink2">
         Nothing has happened yet.
       </p>
     );
   return (
     <ol
       aria-label="What happened"
-      className="m-0 max-h-[440px] list-none overflow-y-auto rounded-card border border-line bg-panel p-0 scroll-thin"
+      className="scroll-thin m-0 max-h-[28rem] list-none divide-y divide-line overflow-y-auto border-b border-line p-0"
     >
       {model.beats.map((b, i) => (
         <li
           key={b.id}
           aria-current={i === shown ? 'step' : undefined}
-          className={cn('border-b border-line last:border-b-0', i === shown && 'bg-raised')}
+          className={cn(i === shown && 'bg-hover')}
         >
           <button
             type="button"
             onClick={() => onPick(i)}
-            className="flex w-full items-baseline gap-3 px-4 py-2 text-left text-sm"
+            className="flex w-full items-baseline gap-3 px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-hover"
           >
-            <time className="w-[66px] shrink-0 font-mono text-[11px] text-ink3" dateTime={b.at}>
+            <time className="measured w-16 shrink-0 text-xs text-ink3" dateTime={b.at}>
               {clockTime(b.at)}
             </time>
             <span className={cn(i === shown && 'font-medium')}>{b.caption}</span>

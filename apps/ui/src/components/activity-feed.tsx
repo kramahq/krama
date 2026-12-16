@@ -9,14 +9,13 @@ import {
   Radio,
   ScrollText,
   Wrench,
-  WifiOff,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useActivity } from '@/api/live';
 import { cn } from '@/lib/cn';
 import { clockTime, duration } from '@/lib/format';
 import { toolOf } from '@/lib/stage';
-import { RoleChip, Button, Chip, EmptyState, Skeleton } from './ui/primitives';
+import { RoleChip, Button, Chip, EmptyState, Notice, Skeleton } from './ui/primitives';
 
 type Kind = ActivityItem['type'];
 const KINDS: { kind: Kind; label: string; icon: typeof Wrench }[] = [
@@ -39,7 +38,7 @@ const ICON: Record<Kind, typeof Wrench> = {
 // A call and its result are one thing to a reader.
 const group = (k: Kind): Kind => (k === 'tool_result' ? 'tool_call' : k);
 
-function Row({ item }: { item: ActivityItem }) {
+function Row({ item, compact }: { item: ActivityItem; compact: boolean | undefined }) {
   const [open, setOpen] = useState(false);
   const Icon = ICON[item.type];
   const thinking = item.type === 'thinking';
@@ -47,8 +46,8 @@ function Row({ item }: { item: ActivityItem }) {
   // The real feed keeps the tool inside its raw payload; older rows have it as `toolName`.
   const tool = item.type === 'tool_call' ? toolOf(item) : item.toolName;
   return (
-    <li className="flex gap-3 border-b border-line px-4 py-2 md:px-7">
-      <time className="w-[66px] shrink-0 pt-0.5 font-mono text-[11px] text-ink3" dateTime={item.at}>
+    <li className={cn('flex gap-3 border-b border-line py-2', compact && 'px-4')}>
+      <time className="measured w-16 shrink-0 pt-0.5 text-xs text-ink3" dateTime={item.at}>
         {clockTime(item.at)}
       </time>
       <Icon
@@ -64,20 +63,22 @@ function Row({ item }: { item: ActivityItem }) {
               {item.isError ? 'failed' : 'got a result from'}
             </span>
           )}
-          {tool && (
-            <code className="rounded bg-hover px-1 py-px font-mono text-[12px]">{tool}</code>
-          )}
+          {tool && <code className="measured rounded-md bg-hover px-1 text-[13px]">{tool}</code>}
           {item.durationMs !== undefined && (
-            <span className="font-mono text-[11px] text-ink3">{duration(item.durationMs)}</span>
+            <span className="measured text-xs text-ink3">{duration(item.durationMs)}</span>
           )}
           {thinking && (
             <button
               type="button"
               onClick={() => setOpen(!open)}
               aria-expanded={open}
-              className="inline-flex items-center gap-1 text-xs text-ink3 hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-md text-xs text-ink3 transition-colors duration-150 hover:text-ink"
             >
-              {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}{' '}
+              {open ? (
+                <ChevronDown className="size-3.5" aria-hidden />
+              ) : (
+                <ChevronRight className="size-3.5" aria-hidden />
+              )}{' '}
               thinking
             </button>
           )}
@@ -86,7 +87,7 @@ function Row({ item }: { item: ActivityItem }) {
           <div
             className={cn(
               'prose-lite mt-0.5 text-ink',
-              thinking && 'text-ink2 italic',
+              thinking && 'text-ink2',
               !open && long && 'line-clamp-2',
             )}
           >
@@ -152,53 +153,63 @@ export function ActivityFeed({
     });
 
   return (
-    <div className={cn('flex flex-col', compact ? 'min-h-0 flex-1' : 'min-h-[420px]')}>
+    <div className={cn('flex flex-col', compact ? 'min-h-0 flex-1' : 'min-h-[420px] gap-3')}>
       {feed.status !== 'live' && (
-        <div
-          role="status"
-          className={cn(
-            'flex items-center gap-2 border-b px-4 py-2 text-sm md:px-7',
-            feed.status === 'disconnected'
-              ? 'border-bad/30 bg-bad/8 text-bad'
-              : 'border-warn/30 bg-warn/10 text-warn',
-          )}
+        <Notice
+          tone={feed.status === 'connecting' ? 'info' : 'warn'}
+          className={cn(compact && 'mx-4 mt-3')}
         >
-          <WifiOff className="size-4 shrink-0" aria-hidden />
           {feed.status === 'connecting'
             ? 'Connecting to the live feed…'
             : feed.status === 'reconnecting'
               ? 'The live feed dropped. Reconnecting; anything you missed will appear when it is back.'
               : `The live feed is off${feed.reason ? `: ${feed.reason}` : ''}. Reload to reconnect.`}
-        </div>
+        </Notice>
       )}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-4 py-2.5 md:px-7">
-        {KINDS.map((k) => (
-          <Chip key={k.kind} active={kinds.has(k.kind)} onClick={() => toggle(k.kind)}>
-            <k.icon className="size-3" aria-hidden /> {k.label}
-          </Chip>
-        ))}
-        {!agentRole && agents.length > 1 && (
-          <select
-            aria-label="Agent"
-            value={agent}
-            onChange={(e) => setAgent(e.target.value)}
-            className="h-7 rounded-full border border-line2 bg-raised px-2.5 text-xs"
-          >
-            <option value="">All agents</option>
-            {agents.map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
+      <div
+        className={cn(
+          'flex flex-wrap items-center gap-2 border-b border-line',
+          compact ? 'px-4 py-3' : 'pb-3',
         )}
-        <Button
-          size="sm"
-          variant={follow ? 'secondary' : 'ghost'}
-          className="ml-auto"
-          aria-pressed={follow}
-          onClick={() => setFollow(!follow)}
+      >
+        {/* The filters scroll sideways on a narrow screen rather than wrap into a block. */}
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-2 overflow-x-auto [scrollbar-width:none]',
+            compact
+              ? '-ml-4 flex-1 basis-0 pl-4'
+              : '-mx-4 basis-full px-4 md:mx-0 md:flex-1 md:basis-0 md:flex-wrap md:px-0',
+          )}
         >
-          {follow ? 'Following' : 'Paused'}
-        </Button>
+          {KINDS.map((k) => (
+            <Chip key={k.kind} active={kinds.has(k.kind)} onClick={() => toggle(k.kind)}>
+              <k.icon className="size-3.5" aria-hidden /> {k.label}
+            </Chip>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {!agentRole && agents.length > 1 && (
+            <select
+              aria-label="Agent"
+              value={agent}
+              onChange={(e) => setAgent(e.target.value)}
+              className="w-40"
+            >
+              <option value="">All agents</option>
+              {agents.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+          )}
+          <Button
+            size="sm"
+            variant={follow ? 'secondary' : 'ghost'}
+            aria-pressed={follow}
+            onClick={() => setFollow(!follow)}
+          >
+            {follow ? 'Following' : 'Paused'}
+          </Button>
+        </div>
       </div>
 
       <div
@@ -213,7 +224,7 @@ export function ActivityFeed({
         }}
       >
         {feed.loading ? (
-          <div className="flex flex-col gap-3 p-5">
+          <div className={cn('flex flex-col gap-3 py-3', compact && 'px-4')}>
             {[0, 1, 2, 3].map((n) => (
               <Skeleton key={n} className="h-8" />
             ))}
@@ -224,13 +235,13 @@ export function ActivityFeed({
             title={feed.items.length ? 'Nothing matches these filters' : 'No activity yet'}
           >
             {feed.items.length
-              ? 'Clear a filter to see everything.'
-              : 'Tool calls, reasoning and status from the agents appear here as they work.'}
+              ? 'Clear a filter to see everything'
+              : 'Tool calls, reasoning and status from the agents appear here as they work'}
           </EmptyState>
         ) : (
           <ul className="m-0 list-none p-0">
             {items.map((i) => (
-              <Row key={i.id} item={i} />
+              <Row key={i.id} item={i} compact={compact} />
             ))}
             <li ref={end} aria-hidden />
           </ul>

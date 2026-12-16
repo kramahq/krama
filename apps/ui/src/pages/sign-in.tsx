@@ -3,8 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { trySignIn } from '@/api/auth';
 import { api } from '@/api/client';
 import { signInUrl } from '@/api/session';
-import { Button, Card } from '@/components/ui/primitives';
-import { cn } from '@/lib/cn';
+import { Button, Field, Notice } from '@/components/ui/primitives';
 
 function reason(e: unknown): string {
   if (e instanceof ApiError) {
@@ -38,41 +37,58 @@ function providerError(): string | undefined {
   return code ? (SIGN_IN_ERRORS[code] ?? 'Could not sign in.') : undefined;
 }
 
+/** Where to come back to after the identity provider: the whole address, less a sign-in error from the last try. */
+function returnAddress(): string {
+  const params = new URLSearchParams(window.location.search);
+  params.delete('signInError');
+  const search = params.toString();
+  return `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`;
+}
+
+const CARD = 'flex flex-col gap-4 rounded-card border border-line bg-raised p-5';
+
 /** Signing in with the organisation's identity provider: the browser goes there and comes back with a session cookie. */
-function ProviderSignIn() {
+function ProviderSignIn({ failed }: { failed: string | undefined }) {
   const [email, setEmail] = useState('');
-  const failed = providerError();
   function submit(e: FormEvent) {
     e.preventDefault();
     const value = email.trim();
     if (!value) return;
-    const here = window.location.pathname === '/' ? '/' : window.location.pathname;
-    window.location.assign(signInUrl(value, here));
+    window.location.assign(signInUrl(value, returnAddress()));
   }
   return (
-    <Card className="p-6">
-      <h2 className="m-0 font-serif text-xl font-normal">Sign in with your organisation</h2>
-      {failed && (
-        <p role="alert" className="mt-2 mb-0 text-sm text-bad">
-          {failed}
-        </p>
-      )}
-      <form onSubmit={submit} className="mt-4 flex flex-col gap-4" noValidate>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">Work email</span>
+    <section className={CARD}>
+      <h2 className="m-0 text-base font-medium">Sign in with your organisation</h2>
+      <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+        <Field label="Work email" htmlFor="sign-in-email" error={failed}>
           <input
+            id="sign-in-email"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            autoFocus
             autoComplete="email"
-            className="h-9 rounded-lg border border-line2 bg-raised px-2.5 text-sm"
+            placeholder="you@example.com"
+            className="w-full"
+            aria-describedby={failed ? 'sign-in-email-error' : undefined}
           />
-        </label>
-        <Button type="submit" variant="primary" size="lg" disabled={!email.trim()}>
+        </Field>
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          disabled={!email.trim()}
+          className="w-full"
+        >
           Continue
         </Button>
+        {!email.trim() && (
+          <p className="m-0 -mt-2 text-center text-[13px] text-ink3">
+            Enter your work email to continue
+          </p>
+        )}
       </form>
-    </Card>
+    </section>
   );
 }
 
@@ -89,6 +105,8 @@ export function SignInPage({
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  // One alert at a time: a fresh token error replaces what the provider said about the last attempt.
+  const failed = signInAvailable && !error ? providerError() : undefined;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -106,69 +124,77 @@ export function SignInPage({
   }
 
   return (
-    <main className="grid min-h-dvh place-items-center bg-bg p-4 text-ink">
-      <div className="flex w-full max-w-md flex-col gap-5">
-        <div className="flex items-center gap-2.5 px-1">
-          <span className="grid size-8 place-items-center rounded-[8px] bg-ink text-bg" aria-hidden>
-            <svg
-              viewBox="0 0 32 32"
-              className="size-[18px]"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+    <main className="min-h-dvh bg-bg text-ink">
+      <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-4 py-10">
+        <div className="flex flex-col gap-5">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="grid size-7 shrink-0 place-items-center rounded-lg bg-ink text-bg"
+              aria-hidden
             >
-              <path d="M10 8v16M10 16l9-8M10 16l9 8" />
-            </svg>
-          </span>
-          <span className="font-serif text-2xl">Krama</span>
+              <svg
+                viewBox="0 0 32 32"
+                className="size-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M10 8v16M10 16l9-8M10 16l9 8" />
+              </svg>
+            </span>
+            <span className="text-[17px] font-semibold tracking-[-0.02em]">Krama</span>
+          </div>
+          <h1 className="m-0 text-2xl leading-8 font-medium tracking-[-0.02em]">Sign in</h1>
         </div>
-        {signInAvailable && <ProviderSignIn />}
-        <Card className="p-6">
-          <h1 className="m-0 font-serif text-[28px] leading-tight font-normal">Sign in</h1>
-          <p className="mt-2 mb-0 text-ink2">
-            Krama needs the access token of this server. <code>krama serve</code> prints a sign-in
-            link, and the token is in the <code>token</code> file in the Krama home folder.
+
+        {expired && !error && <Notice>Your session ended, so you were signed out.</Notice>}
+        {refused && !error && (
+          <Notice>The server did not accept the saved token, so you were signed out.</Notice>
+        )}
+
+        {signInAvailable && <ProviderSignIn failed={failed} />}
+
+        <section className={CARD}>
+          {signInAvailable && <h2 className="m-0 text-base font-medium">Use an access token</h2>}
+          <p className="m-0 text-[13px] text-ink2">
+            Krama needs the access token of this server.{' '}
+            <code className="measured">krama serve</code> prints a sign-in link, and the token is in
+            the <code className="measured">token</code> file in the Krama home folder.
           </p>
-          {expired && !error && (
-            <p role="status" className="mt-3 mb-0 text-sm text-ink2">
-              Your session ended, so you were signed out.
-            </p>
-          )}
-          {refused && !error && (
-            <p role="status" className="mt-3 mb-0 text-sm text-ink2">
-              The server did not accept the saved token, so you were signed out.
-            </p>
-          )}
-          <form onSubmit={(e) => void submit(e)} className="mt-5 flex flex-col gap-4" noValidate>
-            <label className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium">Access token</span>
+          <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4" noValidate>
+            <Field label="Access token" htmlFor="sign-in-token" error={error}>
               <input
+                id="sign-in-token"
                 type="password"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                autoFocus
+                autoFocus={!signInAvailable}
                 autoComplete="off"
                 spellCheck={false}
                 aria-invalid={error ? true : undefined}
-                aria-describedby={error ? 'sign-in-error' : undefined}
-                className={cn(
-                  'h-9 rounded-lg border bg-raised px-2.5 font-mono text-sm',
-                  error ? 'border-bad' : 'border-line2',
-                )}
+                aria-describedby={error ? 'sign-in-token-error' : undefined}
+                className="measured w-full"
               />
-            </label>
-            {error && (
-              <p id="sign-in-error" role="alert" className="m-0 text-sm text-bad">
-                {error}
-              </p>
-            )}
-            <Button type="submit" variant="primary" size="lg" busy={busy} disabled={!token.trim()}>
+            </Field>
+            <Button
+              type="submit"
+              variant={signInAvailable ? 'secondary' : 'primary'}
+              size="lg"
+              busy={busy}
+              disabled={!token.trim()}
+              className="w-full"
+            >
               Sign in
             </Button>
+            {!token.trim() && (
+              <p className="m-0 -mt-2 text-center text-[13px] text-ink3">
+                Paste the access token to sign in
+              </p>
+            )}
           </form>
-        </Card>
+        </section>
       </div>
     </main>
   );

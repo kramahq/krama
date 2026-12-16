@@ -7,9 +7,18 @@ import {
   type CatalogKind,
   type CatalogVersion,
 } from '@/api/catalog';
-import { Badge, Button, Card, Skeleton } from '@/components/ui/primitives';
+import { ConfirmDialog } from '@/components/ui/overlay';
+import { Badge, Button, Card, Notice, Skeleton } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 
+const label = (v: CatalogVersion) => v.version ?? v.sha.slice(0, 12);
+/** `update_available` and friends, said as words: "Update available". */
+const sentence = (action: string) => {
+  const words = action.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** Every version this item has had here, newest first, with a way back to an earlier one for an administrator. */
 export function VersionHistory({
   kind,
   id,
@@ -25,53 +34,61 @@ export function VersionHistory({
   const toast = useToast();
   const restore = useMutation({
     mutationFn: (v: CatalogVersion) => restoreVersion(kind, id, v),
-    onSuccess: async () => {
+    onSuccess: async (_, v) => {
       await refresh();
       setSelected(undefined);
-      toast.ok('Previous version restored');
+      toast.ok('Previous version restored', `${label(v)} is the current version now`);
     },
   });
   return (
-    <Card className="p-4">
-      <h2 className="mb-3 font-serif text-xl font-normal">Version history</h2>
+    <Card className="flex flex-col gap-3 p-4">
+      <h2 className="label m-0">Version history</h2>
       {versions.isLoading ? (
-        <Skeleton className="h-16" />
-      ) : versions.isError ? (
-        <div role="alert" className="text-sm text-bad">
-          {versions.error.message}
-          <Button className="ml-2" size="sm" onClick={() => void versions.refetch()}>
-            Retry history
-          </Button>
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-8" />
+          <Skeleton className="h-8" />
         </div>
+      ) : versions.isError ? (
+        <Notice
+          tone="bad"
+          title="The history did not load"
+          action={
+            <Button size="sm" onClick={() => void versions.refetch()}>
+              Retry history
+            </Button>
+          }
+        >
+          {versions.error.message}
+        </Notice>
       ) : !versions.data?.length ? (
-        <p className="text-sm text-ink3">No installed history is available.</p>
+        <p className="m-0 text-[13px] text-ink3">No installed history is available</p>
       ) : (
-        <ol className="m-0 list-none p-0">
+        <ol className="m-0 flex list-none flex-col p-0">
           {versions.data.map((v, i) => (
             <li
               key={`${v.sha}-${i}`}
-              className="flex flex-wrap items-center gap-2 border-t border-line py-3 text-sm"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-2 first:border-0"
             >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <code title={v.sha}>{v.version ?? v.sha.slice(0, 12)}</code>
-                  {v.current && <Badge tone="ok">Current</Badge>}
-                  <Badge>{v.action.replace('_', ' ')}</Badge>
-                </div>
-                <div className="mt-1 text-xs text-ink3">
-                  {new Date(v.at).toLocaleString()}
-                  {v.by && ` · ${v.by}`}
-                </div>
-              </div>
+              <span className="measured text-sm" title={v.sha}>
+                {label(v)}
+              </span>
+              {v.current && <Badge tone="ok">Current</Badge>}
+              <Badge>{sentence(v.action)}</Badge>
+              <span className="text-[13px] text-ink3">
+                {new Date(v.at).toLocaleString()}
+                {v.by && `, by ${v.by}`}
+              </span>
               {!v.current && canManage && (
                 <Button
+                  variant="ghost"
                   size="sm"
+                  className="ml-auto"
                   disabled={restore.isPending}
                   onClick={() => {
                     restore.reset();
                     setSelected(v);
                   }}
-                  aria-label={`Restore ${v.version ?? v.sha.slice(0, 12)}`}
+                  aria-label={`Restore ${label(v)}`}
                 >
                   Restore
                 </Button>
@@ -80,31 +97,26 @@ export function VersionHistory({
           ))}
         </ol>
       )}
-      {selected && (
-        <div className="mt-3 rounded-lg border border-warn/30 bg-warn/5 p-3">
-          <p className="mt-0 text-sm">
-            Restore {selected.version ?? selected.sha.slice(0, 12)} and the permissions recorded
-            with it? Active runs may prevent this change.
+      <ConfirmDialog
+        open={!!selected}
+        tone="primary"
+        title={`Restore ${selected ? label(selected) : ''}?`}
+        confirmLabel="Confirm restore"
+        cancelLabel="Cancel restore"
+        busy={restore.isPending}
+        onConfirm={() => selected && restore.mutate(selected)}
+        onCancel={() => {
+          if (!restore.isPending) setSelected(undefined);
+        }}
+      >
+        <div className="flex flex-col gap-3">
+          <p className="m-0">
+            Restore {selected ? label(selected) : ''} and the permissions recorded with it? Active
+            runs may prevent this change.
           </p>
-          <div className="flex gap-2">
-            <Button
-              busy={restore.isPending}
-              variant="primary"
-              onClick={() => restore.mutate(selected)}
-            >
-              Confirm restore
-            </Button>
-            <Button disabled={restore.isPending} onClick={() => setSelected(undefined)}>
-              Cancel restore
-            </Button>
-          </div>
+          {restore.isError && <Notice tone="bad">{restore.error.message}</Notice>}
         </div>
-      )}
-      {restore.isError && (
-        <p role="alert" className="text-sm text-bad">
-          {restore.error.message}
-        </p>
-      )}
+      </ConfirmDialog>
     </Card>
   );
 }

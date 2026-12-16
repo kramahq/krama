@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PackSandbox, PackSandboxSetting } from '@kramahq/contract';
 import { useState } from 'react';
 import { api } from '@/api/client';
-import { Button, Card } from '@/components/ui/primitives';
+import { Button, Card, Notice } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 
 const OPTIONS: { value: PackSandboxSetting; label: string; text: string }[] = [
@@ -53,7 +53,7 @@ export function PackSandboxCard({ packId }: { packId: string }) {
     onSuccess: (data) => {
       qc.setQueryData(key, data);
       setAsking(false);
-      toast.ok('Saved. It applies to runs started from now on.');
+      toast.ok('Sandbox saved', 'It applies to runs started from now on');
     },
     onError: (e) => toast.error('Could not save the change', e.message),
   });
@@ -67,27 +67,30 @@ export function PackSandboxCard({ packId }: { packId: string }) {
     save.mutate(value);
   };
   return (
-    <Card className="p-4" aria-label="Sandbox">
-      <h2 className="mb-3 font-serif text-xl font-normal">Sandbox</h2>
+    <Card aria-label="Sandbox" className="flex flex-col gap-3 p-4">
+      <h2 className="label m-0">Sandbox</h2>
       <fieldset
-        className="m-0 space-y-2.5 border-0 p-0"
+        className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
         disabled={!s.canChange || save.isPending}
         aria-label="Sandbox for this pack’s agents"
       >
         {OPTIONS.map((o) => (
-          <label key={o.value} className="flex items-start gap-2.5 text-sm">
+          <label
+            key={o.value}
+            className="flex cursor-pointer items-start gap-3 rounded-control border border-line2 p-3 transition-colors duration-150 hover:bg-hover has-[:checked]:border-ink has-[:checked]:bg-hover has-[:disabled]:cursor-default"
+          >
             <input
               type="radio"
               name={`sandbox-${packId}`}
-              className="mt-1"
+              className="mt-0.5 shrink-0"
               value={o.value}
               checked={(asking ? 'off' : s.setting) === o.value}
               onChange={() => choose(o.value)}
               aria-describedby={`sandbox-${packId}-${o.value}`}
             />
-            <span>
-              {o.label}
-              <span id={`sandbox-${packId}-${o.value}`} className="block text-xs text-ink3">
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-medium">{o.label}</span>
+              <span id={`sandbox-${packId}-${o.value}`} className="text-[13px] text-ink2">
                 {o.text}
               </span>
             </span>
@@ -95,41 +98,50 @@ export function PackSandboxCard({ packId }: { packId: string }) {
         ))}
       </fieldset>
       {asking && (
-        <div className="mt-3 rounded-lg border border-bad/25 p-3">
-          <p className="m-0 text-sm text-bad" role="alert">
+        <div className="flex flex-col gap-3 rounded-card border border-bad/35 bg-bad/8 p-3">
+          <p className="m-0 text-[13px] text-ink" role="alert">
             {OFF_WARNING}
           </p>
-          <div className="mt-2 flex gap-2">
-            <Button variant="danger" busy={save.isPending} onClick={() => save.mutate('off')}>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="danger"
+              size="sm"
+              busy={save.isPending}
+              onClick={() => save.mutate('off')}
+            >
               Turn the sandbox off
             </Button>
-            <Button disabled={save.isPending} onClick={() => setAsking(false)}>
+            <Button size="sm" disabled={save.isPending} onClick={() => setAsking(false)}>
               Cancel
             </Button>
           </div>
         </div>
       )}
-      {!asking && s.setting === 'off' && <p className="m-0 mt-3 text-sm text-bad">{OFF_WARNING}</p>}
+      {!asking && s.setting === 'off' && <Notice tone="warn">{OFF_WARNING}</Notice>}
       {!s.canChange && (
-        <p className="m-0 mt-3 text-xs text-ink3">An administrator can change this.</p>
+        <p className="m-0 text-[13px] text-ink3">An administrator can change this.</p>
       )}
-      <details className="mt-3 text-xs text-ink3">
-        <summary className="cursor-pointer">What this means where agents run</summary>
-        <dl className="m-0 mt-2 space-y-2">
-          {s.resolves.map((r) => (
-            <div key={r.where}>
-              <dt className="text-ink2">
-                {PLACES[r.where]}: {r.sandboxed ? 'sandboxed' : 'not sandboxed'}
-              </dt>
-              <dd className="m-0">{r.reason}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="m-0 mt-2">
-          A change applies to runs started afterwards; a run keeps what it started with. Nothing in
-          the pack can change this, and neither can an update of the pack.
-          {s.updatedAt && ` Last changed ${new Date(s.updatedAt).toLocaleString('en-GB')}.`}
-        </p>
+      <details>
+        <summary className="cursor-pointer text-sm font-medium">
+          What this means where agents run
+        </summary>
+        <div className="flex flex-col gap-2 pt-2 text-[13px] text-ink2">
+          <dl className="m-0 flex flex-col gap-2">
+            {s.resolves.map((r) => (
+              <div key={r.where}>
+                <dt className="text-ink">
+                  {PLACES[r.where]}: {r.sandboxed ? 'sandboxed' : 'not sandboxed'}
+                </dt>
+                <dd className="m-0">{r.reason}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="m-0">
+            A change applies to runs started afterwards; a run keeps what it started with. Nothing
+            in the pack can change this, and neither can an update of the pack.
+            {s.updatedAt && ` Last changed ${new Date(s.updatedAt).toLocaleString('en-GB')}.`}
+          </p>
+        </div>
       </details>
     </Card>
   );

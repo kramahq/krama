@@ -107,7 +107,8 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
   const speaker = beat ? at(beat.from) : undefined;
 
   return (
-    <div className="overflow-hidden rounded-card border border-line bg-panel">
+    // The stage area of the Live view's card: the card itself is drawn by the view around it.
+    <div className="bg-panel px-3 py-4 md:px-6">
       <div
         className="stage relative mx-auto"
         style={{
@@ -319,7 +320,7 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
                       m?.model,
                     ]
                       .filter(Boolean)
-                      .join(' · ')
+                      .join(', ')
               }
               onClick={() => onSelect(s.id)}
               className="stage-hit absolute rounded-2xl"
