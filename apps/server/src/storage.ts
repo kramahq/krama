@@ -22,6 +22,7 @@ import { requireOrgId } from '@kramahq/engine';
  *   orgs/<orgId>/packs/        the registry of installed packs
  *   orgs/<orgId>/agent-pool/   the registry of installed agent definitions
  *   orgs/<orgId>/sources/      git mirrors, pinned work trees and the lock file
+ *   orgs/<orgId>/snapshots/    what was saved of hibernated runs, until each is put back (ADR-0035)
  *
  * What is not an organisation's own stays where it was: the database (`db/`, `audit-db/`) holds every organisation under
  * row-level security, and `agents-data/` is the agent runtime's.
@@ -32,6 +33,14 @@ export type OrgStore = (typeof ORG_STORES)[number];
 /** The directory of one organisation. The id is checked, so it can name nothing outside `<home>/orgs`. */
 export function orgDir(home: string, orgId: OrgId): string {
   return join(home, 'orgs', requireOrgId(orgId));
+}
+
+/**
+ * Where what was saved of an organisation's hibernated runs is kept. It is not one of `ORG_STORES`: those are the kinds a
+ * server had before organisations had places of their own, and snapshots never lived anywhere else.
+ */
+export function orgSnapshotsPath(home: string, orgId: OrgId): string {
+  return join(orgDir(home, orgId), 'snapshots');
 }
 
 /** The directory of one kind of an organisation's files. */

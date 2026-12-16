@@ -43,6 +43,14 @@ export class HostedRunners {
   /** Makes sure the run has its sandbox when the agent being placed is hosted. Called before an agent is placed. */
   async ensure(runId: string, agentKey?: string): Promise<void> {
     if (!(await this.o.isHosted(runId, agentKey))) return;
+    await this.acquire(runId);
+  }
+
+  /**
+   * Gives the run a sandbox, whatever placement says of the agent at hand: a run that was hibernated had one, and gets
+   * one back before any agent of it is placed. One that is already there is kept.
+   */
+  async acquire(runId: string): Promise<void> {
     let lease = this.leases.get(runId);
     if (!lease) {
       lease = this.o.provisioner.acquire({

@@ -140,6 +140,13 @@ export function createAgentRunners(o: {
     request?: Pick<RunnerRequest, 'resources' | 'labels'>;
     sweepEveryMs?: number;
   };
+  /**
+   * Called before any agent of a run is placed, and before its sandbox is asked for: a run that was hibernated is put
+   * back first (ADR-0035). A rejection fails the spawn.
+   */
+  awake?: (runId: string, orgId: string) => Promise<void>;
+  /** The instance id an agent started for a hibernated run takes over, when its spec names none. */
+  instanceFor?: RemoteAgentRuntimeOptions['instanceFor'];
   onError?: (e: unknown, where: string) => void;
 }): AgentRunners {
   const joinTokens = new JoinTokens();
@@ -208,7 +215,15 @@ export function createAgentRunners(o: {
     events: o.events,
     ...(o.onConsent ? { onConsent: o.onConsent } : {}),
     ...(o.unattended ? { unattended: o.unattended } : {}),
-    ...(hosted ? { beforePlace: (spec, runId) => hosted.ensure(runId, spec.placementKey) } : {}),
+    ...(hosted || o.awake
+      ? {
+          beforePlace: async (spec, runId) => {
+            await o.awake?.(runId, spec.orgId ?? o.orgId);
+            await hosted?.ensure(runId, spec.placementKey);
+          },
+        }
+      : {}),
+    ...(o.instanceFor ? { instanceFor: o.instanceFor } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const workspaces = new RunnerWorkspaceBrowser({ hub, orgId: o.orgId });

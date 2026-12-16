@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { FsArtifactRoot, FsAuditBlobsRoot } from '@kramahq/artifacts-fs';
+import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
 import { A2AGateway } from '@kramahq/gateway';
 import { Git, OrgSources, type Sources, type SourceEvent } from '@kramahq/git';
@@ -31,10 +31,13 @@ import {
   type Clock,
   type RolloutStore,
   type Engine,
+  type JoinTokenMinter,
   type Policy,
   type PackRepository,
   type Ports,
+  type RunnerConnections,
   type RunnerGracePolicy,
+  type RunnerProvisioner,
   type SecretResolver,
   type TenantEngine,
   type TenantPorts,
@@ -75,13 +78,14 @@ import { DockerProvisioner } from '@kramahq/provisioner-docker';
 import { KubernetesProvisioner } from '@kramahq/provisioner-kubernetes';
 import {
   createRelayTap,
+  HubRunSandboxes,
   runConsentOf,
   type OrgSecretStore,
   type RemoteAgentRuntime,
 } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
-import { migrateLocalStorage, orgStorePath } from './storage.js';
+import { migrateLocalStorage, orgSnapshotsPath, orgStorePath } from './storage.js';
 import { openIdentity, type IdentityStorage } from './identity/storage.js';
 import { providerFetch } from './identity/egress.js';
 import { OrgSecretService } from './secrets/service.js';
@@ -180,6 +184,14 @@ export interface KramaOptions {
    * nothing is hosted.
    */
   hosted?: HostedConfig;
+  /**
+   * Makes the sandboxes in place of the adapter `hosted.kind` names: a managed sandbox service an embedder brings, or a
+   * provisioner that keeps sandboxes in this process (tests). Used only when `hosted` is set.
+   */
+  hostedProvisioner?: (deps: {
+    tokens: JoinTokenMinter;
+    connections: RunnerConnections;
+  }) => RunnerProvisioner;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -427,6 +439,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       ? {
           hosted: {
             provisioner: ({ tokens, connections }) => {
+              if (o.hostedProvisioner) return o.hostedProvisioner({ tokens, connections });
               const hosted = o.hosted!;
               const log = (line: string) => o.onError?.(new Error(line), 'sandbox');
               if (hosted.kind === 'kubernetes' && hosted.kubernetes) {
@@ -500,6 +513,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           },
         }
       : {}),
+    // A run that was hibernated while it waited is put back before any agent of it is placed, and an agent that takes
+    // the place of one it had takes its instance id.
+    awake: (runId, orgId) => engines.forOrg(orgId as OrgId).hibernation.ensureAwake(runId),
+    instanceFor: (spec, runId, orgId) =>
+      engines.forOrg(orgId as OrgId).hibernation.claimInstance(runId, {
+        definitionId: spec.definition.id,
+        role: spec.definition.role,
+      }),
     maskSecret: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     // A spawn held for approval on its runner's machine shows on its run, in the run's organisation, until it is answered.
     onConsent: async (e) => {
@@ -747,6 +768,28 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     // Which runners are connected or away: steps wait for an absent runner and the run pauses past the grace period.
     runners: runners.hub.registry,
     workspaces: runners.workspaces,
+    // Runs that wait a long time for a person give their sandbox back (ADR-0035). Only where sandboxes are made.
+    ...(runners.hosted
+      ? {
+          sandboxes: new HubRunSandboxes({
+            hub: runners.hub,
+            runtime: runners.runtime,
+            leases: runners.hosted,
+            blobs: new FsSnapshotBlobsRoot({
+              dirFor: (orgId) => orgSnapshotsPath(o.home, orgId),
+              known,
+            }),
+            restorable: (backend) => {
+              const d = backends.get(backend);
+              return (
+                d?.capabilities.resumableSessions === true && d.sessionState?.restorable === true
+              );
+            },
+            now: () => clock.now(),
+            ...(o.onError ? { onError: o.onError } : {}),
+          }),
+        }
+      : {}),
     // Time triggers are worked out by the scheduler package; the engine owns no calendar maths.
     fireTimes: { next: nextFireAt, validate: validateTrigger },
   };
@@ -920,6 +963,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // restart their orchestrators; runs asleep are watched, so their wake-up (and the note in it) reaches an orchestrator. This
   // must come before the ticker: a wake-up job that is already due would otherwise run against a run nobody is watching.
   // Every organisation this server holds: a run interrupted in one is recovered in that one.
+  // First, what a stopped server left half way of hibernating a run is settled: a run that was fully saved is recorded
+  // as hibernated, one that was not carries on as it is, and what no run names any more leaves the storage.
+  for (const orgId of orgs.list())
+    await engines
+      .forOrg(orgId)
+      .hibernation.recover()
+      .catch((e: unknown) => o.onError?.(e, 'hibernation-recover'));
   for (const orgId of orgs.list()) {
     await prepare(orgId)
       .then(() => {

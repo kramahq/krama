@@ -307,6 +307,24 @@ describe('pod mode', () => {
     ]);
   });
 
+  it('a run that gave its sandbox back (hibernation) gets a new pod under a new runner id, in the same namespace', async () => {
+    const { kube, p } = setup();
+    const first = await p.acquire(request);
+    await p.release(first, 'hibernated');
+    expect(kube.all('Pod')).toHaveLength(0);
+
+    const second = await p.acquire(request);
+    expect(second.runId).toBe(first.runId);
+    expect(second.runnerId).not.toBe(first.runnerId);
+    const pods = kube.all('Pod');
+    expect(pods).toHaveLength(1);
+    expect(pods[0]!.metadata?.namespace).toBe(NS_A);
+    expect(pods[0]!.metadata?.labels?.['krama.dev/runner']).toBe(second.runnerId);
+    // Releasing the first again touches nothing of the second.
+    await p.release(first, 'hibernated');
+    expect(kube.all('Pod')).toHaveLength(1);
+  });
+
   it('clamps what a run asks for to the ceiling', async () => {
     const { kube, p } = setup();
     await p.acquire({

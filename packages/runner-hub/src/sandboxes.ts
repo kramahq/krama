@@ -18,8 +18,8 @@ import type { RemoteAgentRuntime } from './remote-runtime.js';
 export interface SandboxLeases {
   /** The sandbox a run holds, if a provisioner made one for it. */
   leaseOf(runId: string): Promise<RunnerLease | undefined>;
-  /** Makes sure the run has its sandbox and resolves when its runner is connected. */
-  ensure(runId: string): Promise<void>;
+  /** Gives the run a sandbox (one that is there is kept) and resolves when its runner is connected. */
+  acquire(runId: string): Promise<void>;
   /** Removes the run's sandbox. One that is gone is not an error. */
   release(runId: string, reason?: string): Promise<void>;
 }
@@ -204,7 +204,7 @@ class OrgRunSandboxes implements RunSandboxes {
 
   async acquire(runId: string): Promise<{ runnerId: string; provisioner: string }> {
     try {
-      await this.o.leases.ensure(runId);
+      await this.o.leases.acquire(runId);
     } catch (e) {
       throw asSnapshotError(e, 'getting a sandbox', 'unavailable');
     }
