@@ -100,7 +100,7 @@ export interface OrgSecretRepo {
   openToken(): Promise<string | undefined>;
 }
 
-export interface OrgSecretStore {
+export interface OrgSecretsStorage {
   forOrg(orgId: OrgId): OrgSecretRepo;
 }
 

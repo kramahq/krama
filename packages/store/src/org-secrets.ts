@@ -9,7 +9,7 @@ import {
   type OrgSecretRecord,
   type OrgSecretRepo,
   type OrgSecretSettings,
-  type OrgSecretStore,
+  type OrgSecretsStorage,
 } from '@kramahq/engine';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from './db.js';
@@ -47,7 +47,7 @@ const recordOf = (r: typeof orgSecrets.$inferSelect): OrgSecretRecord => ({
  * organisation from the deployment's key) and bound to its organisation and key, and is opened in one place only:
  * `open`. Nothing else here returns one.
  */
-export class PgOrgSecretStore implements OrgSecretStore {
+export class PgOrgSecretStore implements OrgSecretsStorage {
   constructor(
     private readonly db: Db,
     private readonly access: RlsAccess,

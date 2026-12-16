@@ -40,6 +40,7 @@ import { ApiProblem, toProblem, validationProblem } from './problems.js';
 import { registerRunnerConnect, type RunnerConnectLimits } from './runner-connect.js';
 import { identityHandlers, registerSignIn } from './identity.js';
 import { runnerHandlers } from './runners.js';
+import { secretHandlers } from './secrets.js';
 import { RunnerAuth } from '../runner-auth/index.js';
 import { IdentityService } from '../identity/service.js';
 import { syncIdentityFile } from '../identity/storage.js';
@@ -206,6 +207,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...identityHandlers({ identity, tokenAuth: auth, ids: krama.ports.ids }),
     ...quotaHandlers(),
     ...runnerHandlers(),
+    ...secretHandlers(),
     ...(o.handlers ?? {}),
   };
   const streams: StreamHandlers = events.streams;

@@ -61,6 +61,14 @@ describe('org secret store', () => {
     );
   });
 
+  it('keeps no value in the row of a secret held by an external manager', async () => {
+    const { o, s } = await stores();
+    await s.forOrg(A).create(rec(A, 'ext', { location: 'vault' }), 'must-not-be-stored');
+    const [row] = await rows(o);
+    expect(row!.sealed).toBeNull();
+    expect((await s.forOrg(A).open('ext'))?.value).toBeUndefined();
+  });
+
   it('replaces a value, records use, and removes a secret', async () => {
     const { s } = await stores();
     const repo = s.forOrg(A);
