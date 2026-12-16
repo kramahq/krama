@@ -1,7 +1,14 @@
-import type { OrgUsage as ContractUsage, QuotaKey } from '@kramahq/contract';
+import type {
+  OrgSandboxes as ContractSandboxes,
+  OrgUsage as ContractUsage,
+  QuotaKey,
+} from '@kramahq/contract';
 
 /** The usage report as the client gets it (ids are plain strings there). */
 export type OrgUsage = Omit<ContractUsage, 'orgId'> & { orgId: string };
+
+/** The sandboxes report as the client gets it. */
+export type OrgSandboxes = Omit<ContractSandboxes, 'orgId'> & { orgId: string };
 
 /** What each quota is called, in the words an administrator reads, with what happens when it is reached. */
 export const QUOTA_ROWS: {

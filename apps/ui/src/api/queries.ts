@@ -1,6 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CreateRun, OrgRole, ResolveDecision, SetQuotas } from '@kramahq/contract';
-import type { OrgUsage } from '@/lib/quotas';
+import type {
+  CreateRun,
+  OrgRole,
+  ResolveDecision,
+  SetOrgSandboxes,
+  SetQuotas,
+} from '@kramahq/contract';
+import type { OrgSandboxes, OrgUsage } from '@/lib/quotas';
 import type { DecisionQuery, RunQuery } from '@kramahq/sdk';
 import { api } from './client';
 import { fetchChangeContent } from '@/lib/attachments';
@@ -177,6 +183,27 @@ export function useSetQuotas(orgId: string) {
       qc.setQueryData(['usage', orgId], usage);
       void qc.invalidateQueries({ queryKey: ['runs'] });
     },
+  });
+}
+
+// ---- Sandboxes ---------------------------------------------------------------
+
+/** An organisation's sandbox tier and pool, for its administrators (the dense tier and the warm pool, counts only). */
+export const useOrgSandboxes = (orgId: string | undefined) =>
+  useQuery({
+    queryKey: ['sandboxes', orgId] as const,
+    queryFn: () => api.api.getOrgSandboxes({ params: { orgId: orgId! } }),
+    enabled: !!orgId,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+
+export function useSetSandboxes(orgId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SetOrgSandboxes) => api.api.setOrgSandboxes({ params: { orgId }, body }),
+    onSuccess: (view: OrgSandboxes) => qc.setQueryData(['sandboxes', orgId], view),
   });
 }
 

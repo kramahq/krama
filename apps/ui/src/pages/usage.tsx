@@ -7,6 +7,7 @@ import { Button, Card, Gauge, PageHeader, Skeleton } from '@/components/ui/primi
 import { useToast } from '@/components/ui/toast';
 import { formatQuota, percentOf, QUOTA_ROWS, sourceOf, type OrgUsage } from '@/lib/quotas';
 import { LoadError } from './errors';
+import { SandboxesCard } from './sandboxes-card';
 
 /** What the organisation is using against its limits. Administrators only; end users meet a limit as a plain notice on the run. */
 export function UsagePage() {
@@ -53,6 +54,7 @@ export function UsagePage() {
               </ul>
             </Card>
             {details && <Details usage={usage.data} />}
+            <SandboxesCard orgId={usage.data.orgId} details={details} />
             {usage.data.canEdit && (
               <LimitsForm key={usage.data.updatedAt ?? 'none'} usage={usage.data} />
             )}

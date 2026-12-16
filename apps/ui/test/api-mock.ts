@@ -102,6 +102,8 @@ export function resetApi(): void {
       listEnrolmentTokens: vi.fn().mockResolvedValue(page([])),
       createEnrolmentToken: vi.fn(),
       getOrgUsage: vi.fn(),
+      getOrgSandboxes: vi.fn().mockRejectedValue(new Error('not offered')),
+      setOrgSandboxes: vi.fn(),
       listOrgSecrets: vi.fn().mockResolvedValue(page([])),
       createOrgSecret: vi.fn(),
       updateOrgSecret: vi.fn(),
