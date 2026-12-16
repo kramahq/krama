@@ -385,11 +385,13 @@ export class RunnerHub {
     });
   }
 
-  /** Forgets what a released sandbox was admitted for. */
+  /** Forgets what a released sandbox was admitted for, and its place in the registry of runner states. */
   forgetRunner(runnerId: string): void {
     this.scopes.delete(runnerId);
-    const info = this.infos.get(runnerId);
-    if (info && !this.session(runnerId)) this.infos.delete(runnerId);
+    // A released sandbox does not come back: its session ends (it may not resume) and the engine has no grace period to
+    // wait out for it.
+    this.revoke(runnerId, 'released');
+    this.registry.forget(runnerId);
   }
 
   /** The runners the hub knows, connected or not. */

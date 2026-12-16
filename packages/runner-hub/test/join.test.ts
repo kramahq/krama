@@ -73,6 +73,31 @@ describe('hosted runners join the hub with a token', () => {
     });
   });
 
+  it('shows up in the runner registry as hosted, and leaves it when released', async () => {
+    const joinTokens = new JoinTokens();
+    const hub = new RunnerHub({ joinTokens });
+    const waiting = hub.whenConnected(scope.runnerId, { timeoutMs: 2000 });
+    const pipe = createMemoryPipe();
+    hub.acceptJoin(pipe.b, joinTokens.mint(scope, 60_000));
+    const link = new RunnerLink({
+      connect: async () => pipe.a,
+      runner: { id: scope.runnerId as `rnr_${string}`, kind: 'hosted', version: '1.0.0' },
+      capabilities,
+    });
+    links.push(link);
+    await link.start();
+    await waiting;
+    expect(hub.registry.get(scope.runnerId)).toMatchObject({ state: 'connected', kind: 'hosted' });
+    link.close();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hub.registry.get(scope.runnerId)?.state).toBe('disconnected');
+    // The sandbox is released: the engine has no grace period to wait out for it.
+    hub.forgetRunner(scope.runnerId);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hub.registry.get(scope.runnerId)).toBeUndefined();
+    expect(hub.runner(scope.runnerId)).toBeUndefined();
+  });
+
   it('refuses a token that does not check, and closes the connection', () => {
     const hub = new RunnerHub({ joinTokens: new JoinTokens() });
     const pipe = createMemoryPipe();
