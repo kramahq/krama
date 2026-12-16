@@ -31,11 +31,38 @@
         "docs": {
           "type": "string"
         },
+        "version": {
+          "type": "string"
+        },
+        "integrity": {
+          "type": "string"
+        },
         "minVersion": {
           "type": "string"
         }
       },
       "required": ["name", "bin", "install"]
+    },
+    "providerCli": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "bin": {
+          "type": "string"
+        },
+        "versionArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "minVersion": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "bin"]
     },
     "launch": {
       "type": "object",
