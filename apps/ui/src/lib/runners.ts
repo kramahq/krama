@@ -113,6 +113,7 @@ export function runnerDetailRows(r: RunnerView): [label: string, value: string][
     ['Runner version', r.version],
     ['Attached by', r.ownerName ? `${r.ownerName} (${r.ownerId})` : r.ownerId],
     ['Attached', r.attachedAt ? `${at(r.attachedAt)} · ${HOW[r.attachedVia]}` : HOW[r.attachedVia]],
+    ...runnerAwakeRows(r),
     ['Key', r.keyThumbprint ? `${r.keyAlg ?? ''} ${r.keyThumbprint}`.trim() : undefined],
     ['Key last changed', r.keyRotatedAt ? at(r.keyRotatedAt) : undefined],
     ['Last signed in', r.lastTokenAt ? at(r.lastTokenAt) : undefined],
@@ -122,4 +123,48 @@ export function runnerDetailRows(r: RunnerView): [label: string, value: string][
     ],
   ];
   return rows.filter((x): x is [string, string] => x[1] !== undefined);
+}
+
+/** What a machine says about scheduled runs and sleep, in plain words. Nothing for a machine that is offline or silent. */
+export function runnerAwakeText(r: RunnerView): string[] {
+  if (r.kind === 'hosted' || !r.connected) return [];
+  const out: string[] = [];
+  if (r.acceptsUnattended === true) out.push('Takes scheduled runs.');
+  else if (r.acceptsUnattended === false)
+    out.push(
+      'Does not take scheduled runs. Turn this on in the runner�s settings on that machine.',
+    );
+  const k = r.keepAwake;
+  if (k) {
+    if (k.state === 'unavailable')
+      out.push('Cannot be kept awake, so runs pause while it sleeps and carry on when it wakes.');
+    else if (k.state === 'on-battery') out.push('On battery, so it may sleep and pause runs.');
+    else if (k.mode === 'never') out.push('May sleep: runs pause while it sleeps.');
+    else if (k.state === 'holding') out.push('Kept awake while a run is going.');
+    else out.push('Stays awake while a run is going.');
+  }
+  return out;
+}
+
+const AWAKE_MODE = {
+  'while-running': 'while a run is active',
+  always: 'always',
+  never: 'never',
+} as const;
+
+/** For administrators: the exact keep-awake and unattended state. */
+export function runnerAwakeRows(r: RunnerView): [string, string][] {
+  const rows: [string, string][] = [];
+  if (r.acceptsUnattended !== undefined)
+    rows.push([
+      'Scheduled runs',
+      r.acceptsUnattended ? 'accepted (pre-approved agents only)' : 'refused',
+    ]);
+  const k = r.keepAwake;
+  if (k)
+    rows.push([
+      'Keep awake',
+      `${AWAKE_MODE[k.mode]}${k.onlyOnMains ? ', only on mains power' : ''} � ${k.state}${k.method ? ` via ${k.method}` : ''}${k.reason ? ` (${k.reason})` : ''}`,
+    ]);
+  return rows;
 }

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useScheduleAction } from '@/api/queries';
 import { Badge, Button } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
+import { formatWhen, waitingText } from '@/lib/schedule';
 import { SCHEDULE_STATUS } from '@/lib/status';
 
 export function ScheduleStatusBadge({ status }: { status: Schedule['status'] }) {
@@ -13,6 +14,16 @@ export function ScheduleStatusBadge({ status }: { status: Schedule['status'] }) 
     <Badge tone={s.tone} dot>
       {s.label}
     </Badge>
+  );
+}
+
+/** A fire held until its computer is back: the sentence, and when it gives up. Nothing for a schedule that is not waiting. */
+export function WaitingNote({ schedule: s }: { schedule: Schedule }) {
+  if (!s.waiting) return null;
+  return (
+    <p role="status" className="m-0 text-sm text-ink2">
+      {waitingText(s.waiting, formatWhen)}
+    </p>
   );
 }
 

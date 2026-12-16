@@ -2,7 +2,13 @@ import type { Run, RunRunner } from '@kramahq/contract';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { graceText, runnerBadge, runnerDetails, runnerNotice } from '@/lib/runner-status';
+import {
+  graceText,
+  runnerBadge,
+  runnerDetails,
+  runnerNotice,
+  unattendedNote,
+} from '@/lib/runner-status';
 import { apiMock, resetApi } from './api-mock';
 import { run } from './fixtures';
 import { renderApp } from './render';
@@ -179,5 +185,28 @@ describe('the run page', () => {
     expect(ready.disabled).toBe(false);
     await user.click(ready);
     expect(runs().resume).toHaveBeenCalledWith('run_1');
+  });
+});
+
+describe('a run nobody started by hand', () => {
+  it('says where it runs and what sleep does, in plain words', () => {
+    const n = unattendedNote(
+      run({
+        status: 'running',
+        trigger: { type: 'schedule' },
+        target: { type: 'runner', runnerId: 'rnr_laptop' },
+      }),
+    );
+    expect(n?.detail).toMatch(/laptop sleeps or loses its network.*pauses.*Inbox/);
+    expect(unattendedNote(run({ status: 'running', trigger: { type: 'manual' } }))).toBeUndefined();
+    expect(
+      unattendedNote(run({ status: 'completed', trigger: { type: 'schedule' } })),
+    ).toBeUndefined();
+  });
+
+  it('says so when it fell back to the cloud, and shows the target to administrators', () => {
+    const r = run({ status: 'running', trigger: { type: 'schedule' }, target: { type: 'hosted' } });
+    expect(unattendedNote(r)?.title).toBe('Started in the cloud');
+    expect(Object.fromEntries(runnerDetails(r))['Asked to run on']).toBe('a hosted sandbox');
   });
 });

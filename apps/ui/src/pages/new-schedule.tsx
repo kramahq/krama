@@ -8,7 +8,8 @@ import { Button, Card, PageHeader, Segmented, Skeleton } from '@/components/ui/p
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { relativeTime } from '@/lib/format';
-import { browserZone, formatWhen, MISSED_LABEL, TRIGGER_LABEL } from '@/lib/schedule';
+import { RUN_ON_DEFAULT, RunOnFields, type RunOnValue } from '@/components/run-on';
+import { browserZone, formatWhen, MISSED_LABEL, TRIGGER_LABEL, waitMinutes } from '@/lib/schedule';
 
 type Kind = 'cron' | 'interval' | 'once' | 'webhook';
 const KINDS: readonly Kind[] = ['cron', 'interval', 'once', 'webhook'];
@@ -37,6 +38,9 @@ function formKey(field: string): string {
   if (field === 'budget' || field.startsWith('budget.')) return 'budget';
   if (field === 'policies.overlap') return 'overlap';
   if (field === 'policies.missedFire') return 'missed';
+  if (field === 'target' || field.startsWith('target.')) return 'target';
+  if (field === 'offline.waitMinutes') return 'hours';
+  if (field.startsWith('offline')) return 'target';
   if (field === 'projectId') return 'project';
   if (field === 'name') return 'name';
   return 'form';
@@ -176,6 +180,7 @@ export function NewSchedulePage() {
   const [secret, setSecret] = useState('');
   const [overlap, setOverlap] = useState<'skip' | 'allow'>('skip');
   const [missed, setMissed] = useState<'catch_up' | 'drop'>('catch_up');
+  const [runOn, setRunOn] = useState<RunOnValue>(RUN_ON_DEFAULT);
   const [budget, setBudget] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -205,6 +210,8 @@ export function NewSchedulePage() {
     }
   }, [kind, expression, zone, every, unit, at, secret]);
 
+  const minutes = waitMinutes(runOn.hours);
+  const hoursOk = !runOn.runnerId || runOn.policy === 'skip' || minutes !== undefined;
   const cap = Number(budget);
   const budgetOk = budget.trim() !== '' && Number.isFinite(cap) && cap > 0;
   const ready =
@@ -213,6 +220,7 @@ export function NewSchedulePage() {
     !!pack &&
     !!trigger &&
     budgetOk &&
+    hoursOk &&
     !create.isPending;
 
   // An error belongs to what was typed when it came back; typing again clears that field's.
@@ -231,6 +239,15 @@ export function NewSchedulePage() {
         input: { text: text.trim() },
         policies: { overlap, missedFire: missed, maxConcurrent: 1 },
         budget: { perRun: { amount: cap, currency: 'USD' } },
+        ...(runOn.runnerId
+          ? {
+              target: { type: 'runner' as const, runnerId: runOn.runnerId },
+              offline: {
+                policy: runOn.policy,
+                ...(runOn.policy !== 'skip' && minutes ? { waitMinutes: minutes } : {}),
+              },
+            }
+          : {}),
       },
       {
         onSuccess: (s) => {
@@ -480,6 +497,18 @@ export function NewSchedulePage() {
             <Preview trigger={trigger} kind={kind} />
           </Card>
         </fieldset>
+
+        <RunOnFields
+          value={runOn}
+          onChange={(v) => {
+            setRunOn(v);
+            touch('target');
+          }}
+          error={errors.target}
+          hoursError={
+            errors.hours ?? (hoursOk ? undefined : 'Enter hours between 1 minute and 7 days.')
+          }
+        />
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="sch-overlap" label="If the last run is still going" error={errors.overlap}>

@@ -378,3 +378,68 @@ describe('a sleeping run', () => {
     expect(screen.getByText(/Waiting for the nightly build\./)).toBeTruthy();
   });
 });
+
+describe('Schedules that run on your own computer', () => {
+  const laptop = {
+    id: 'rnr_laptop',
+    orgId: 'org_local',
+    name: 'Priya’s MacBook',
+    kind: 'client',
+    status: 'active',
+    attachedVia: 'browser',
+    ownerId: 'u_priya',
+    connected: true,
+    acceptsUnattended: true,
+    keepAwake: { mode: 'while-running', onlyOnMains: false, state: 'idle', method: 'caffeinate' },
+    createdAt: '2026-12-01T09:00:00.000Z',
+  };
+
+  it('offers your computers under "Run on", explains it plainly, and sends the target and the offline policy (administrators also get details)', async () => {
+    const user = userEvent.setup();
+    calls().listRunners!.mockResolvedValue(page([laptop]));
+    renderApp('/schedules/new');
+    await user.type(await screen.findByLabelText('Name'), 'Nightly');
+    await user.type(screen.getByLabelText('What should the team do?'), 'Check');
+    await user.type(screen.getByLabelText('Budget per run (USD)'), '5');
+    await user.type(screen.getByLabelText('Cron expression'), '0 2 * * *');
+    await user.selectOptions(await screen.findByLabelText('Run on'), 'rnr_laptop');
+    expect(
+      screen.getByText(
+        'Your laptop must be on and connected; it may sleep only if you allow keep-awake.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('Takes scheduled runs.')).toBeTruthy();
+    // Wait is the default, for four hours; the exact policy is for administrators only.
+    expect(
+      (screen.getByLabelText('If that computer is off or offline') as HTMLSelectElement).value,
+    ).toBe('wait');
+    expect((screen.getByLabelText('Wait up to (hours)') as HTMLInputElement).value).toBe('4');
+    // The signed-in test user is an administrator, so the exact policy is there, folded away.
+    expect(screen.getByText('Details for administrators')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(calls().createSchedule).toHaveBeenCalled());
+    const body = calls().createSchedule!.mock.calls[0]![0].body;
+    expect(body.target).toEqual({ type: 'runner', runnerId: 'rnr_laptop' });
+    expect(body.offline).toEqual({ policy: 'wait', waitMinutes: 240 });
+  });
+
+  it('says a fire is held, and why, on the schedule', async () => {
+    calls().getSchedule!.mockResolvedValue(
+      schedule({
+        target: { type: 'runner', runnerId: 'rnr_laptop' },
+        waiting: {
+          fireAt: '2026-12-17T02:00:00.000Z',
+          since: '2026-12-17T02:00:00.000Z',
+          until: '2026-12-17T06:00:00.000Z',
+          reason: 'offline',
+          message: 'The computer this schedule runs on is not online. The run is waiting for it.',
+        },
+      }),
+    );
+    renderApp('/schedules/sch_1');
+    expect(
+      await screen.findByText(/is not online\. The run is waiting for it\. It is skipped if/),
+    ).toBeTruthy();
+    expect(screen.getByText('Your computer')).toBeTruthy();
+  });
+});

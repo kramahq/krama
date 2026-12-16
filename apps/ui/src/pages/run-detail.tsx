@@ -52,7 +52,7 @@ import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
 import { useRunView, type RunView } from '@/lib/run-view';
-import { runnerDetails, runnerNotice } from '@/lib/runner-status';
+import { runnerDetails, runnerNotice, unattendedNote } from '@/lib/runner-status';
 import { RUN_STATUS } from '@/lib/status';
 import { LoadError } from './errors';
 
@@ -444,6 +444,7 @@ export function RunDetailPage() {
   const project = projects.data?.items.find((p) => p.id === r.projectId);
   const pct = percentUsed(r.budget.max, r.budget.spent);
   const notice = runnerNotice(r);
+  const byItself = unattendedNote(r);
 
   return (
     <div className="flex min-h-full flex-col">
@@ -515,6 +516,15 @@ export function RunDetailPage() {
               'Your organisation is at its limit of active runs; this one starts when one finishes',
           )}{' '}
           You do not need to do anything.
+        </Banner>
+      )}
+      {byItself && !notice && (
+        <Banner
+          tone="info"
+          icon={<CloudOff className="size-5 text-info" aria-hidden />}
+          title={byItself.title}
+        >
+          {byItself.detail}
         </Banner>
       )}
       {notice && (
