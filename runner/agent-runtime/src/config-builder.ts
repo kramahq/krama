@@ -1,3 +1,5 @@
+import { dirname, join } from 'node:path';
+import { confine } from './confinement.js';
 import { COMMON_CONFIG_SECTIONS, type BackendDescriptor } from './types.js';
 import { validateOptions, type OptionIssue } from './options.js';
 
@@ -28,6 +30,15 @@ export interface RuntimeContext {
   ambientEnv?: Record<string, string | undefined>;
   /** Bind address; loopback by default. */
   hostname?: string;
+  /** A temp directory inside the agent's run. Default: `.tmp` in the workspace. */
+  tmpDir?: string;
+  /** Directory for files Krama writes for this agent alone. Default: the config file's directory. */
+  agentDir?: string;
+  /**
+   * The agent may write only inside its workspace, whatever its config asks for (see `confinement.ts`). On unless the
+   * machine's operator switched it off; nothing that comes from a pack sets this.
+   */
+  confine?: boolean;
 }
 
 export type BuildProblemCode =
@@ -51,6 +62,10 @@ export interface BuiltLaunch {
   config: Record<string, unknown>;
   problems: BuildProblem[];
   ok: boolean;
+  /** Settings the agent asked for and was not given, because they reach outside its workspace. */
+  notes: string[];
+  /** Files the caller must write before starting the process. */
+  files: { path: string; content: string }[];
 }
 
 const setPath = (target: Record<string, unknown>, dotted: string, value: unknown) => {
@@ -154,6 +169,28 @@ function launchEnv(
   return env;
 }
 
+/** The last step of every launch plan: what belongs to Krama whatever the pack wrote. */
+function finish(
+  descriptor: BackendDescriptor,
+  rt: RuntimeContext,
+  config: Record<string, unknown>,
+  env: Record<string, string>,
+): Pick<BuiltLaunch, 'config' | 'env' | 'notes' | 'files'> {
+  const section = config[descriptor.providerKey];
+  // A run's workspace is not a Git repository, and Codex refuses to start outside one unless told otherwise.
+  if (descriptor.providerKey === 'codex' && isPlain(section)) section.skipGitRepoCheck ??= true;
+  if (rt.confine === false) return { config, env, notes: [], files: [] };
+  return confine(
+    descriptor.providerKey,
+    { config, env, reserved: { [WORKSPACE_VAR]: rt.workspace } },
+    {
+      workspace: rt.workspace,
+      tmpDir: rt.tmpDir ?? join(rt.workspace, '.tmp'),
+      preloadPath: join(rt.agentDir ?? dirname(rt.configPath), 'krama-copilot-sandbox.mjs'),
+    },
+  );
+}
+
 function launchArgs(descriptor: BackendDescriptor, rt: RuntimeContext, host: string): string[] {
   return [
     '--config',
@@ -218,12 +255,11 @@ export function buildLaunch(
   config[descriptor.providerKey] = section;
 
   const env = launchEnv(descriptor, def.secrets, rt, problems);
-  const final = overrides ? deepMerge(config, overrides) : config;
+  const final = overrides ? deepMerge(config, overrides) : structuredClone(config);
   return {
     command: descriptor.package.bin,
     args: launchArgs(descriptor, rt, host),
-    env,
-    config: final,
+    ...finish(descriptor, rt, final, env),
     problems,
     ok: problems.length === 0,
   };
@@ -297,8 +333,7 @@ export function deriveLaunch(
   return {
     command: descriptor.package.bin,
     args: launchArgs(descriptor, rt, host),
-    env,
-    config,
+    ...finish(descriptor, rt, config, env),
     problems,
     ok: problems.length === 0,
   };

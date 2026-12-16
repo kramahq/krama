@@ -249,7 +249,7 @@ describe('launch plans per provider', () => {
         options: { maxTurns: 40, permissionMode: 'acceptEdits' },
         secrets: { ANTHROPIC_API_KEY: 'anthropic' },
       },
-      { secretValues: { anthropic: 'sk-ant-x' }, allowedTools: ['Read', 'Edit'] },
+      { secretValues: { anthropic: 'sk-ant-x' }, allowedTools: ['Read', 'mcp__krama'] },
     );
     expect(out.ok).toBe(true);
     expect(out.config.claude).toEqual({
@@ -258,7 +258,7 @@ describe('launch plans per provider', () => {
       workingDirectory: '/work/agent one',
       model: 'claude-opus-5-5',
       systemPromptAppend: 'Be careful.',
-      allowedTools: ['Read', 'Edit'],
+      allowedTools: ['Read', 'mcp__krama'],
     });
     expect(out.env).toEqual({ ANTHROPIC_API_KEY: 'sk-ant-x', WORKSPACE_DIR: '/work/agent one' });
     expect(out.args).toEqual([
