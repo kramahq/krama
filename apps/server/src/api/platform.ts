@@ -56,6 +56,7 @@ export function buildCapabilities(c: ApiContext): Capabilities {
         maxTotalBytes: krama.attachments.maxTotalBytes,
         delivery: krama.attachments.delivery,
       },
+      placement: { hosted: krama.runners.hosted !== undefined },
       eventReplay: true,
       multiProject: true,
       auth: { mode: 'token', roles: [...ROLES] },

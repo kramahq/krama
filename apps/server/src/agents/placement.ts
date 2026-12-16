@@ -176,7 +176,7 @@ export function agentPlacer(
 ): NonNullable<RemoteAgentRuntimeOptions['place']> {
   return async (spec, runners, runId) => {
     const found = await o.find(runId);
-    let decided = found ? decisionOf(found.run, spec.placementKey) : undefined;
+    const decided = found ? decisionOf(found.run, spec.placementKey) : undefined;
     if (!found || !decided) return defaultRunner(runners, runId);
     const pick = (where: AgentPlacement['where']): string | undefined =>
       where.type === 'hosted'

@@ -2,7 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, resetApi } from './api-mock';
-import { me } from './fixtures';
+import { capabilities, me, run } from './fixtures';
+import { ApiError } from '@kramahq/sdk';
 import { renderApp } from './render';
 
 vi.mock('@/api/client', async () => {
@@ -12,6 +13,7 @@ vi.mock('@/api/client', async () => {
 
 type Spies = Record<string, ReturnType<typeof vi.fn>>;
 const calls = () => apiMock.api as Spies;
+const runsApi = () => apiMock.runs as Spies;
 const page = <T,>(items: T[]) => ({ items, total: items.length });
 
 const NOW = Date.now();
@@ -165,11 +167,147 @@ describe('Run on', () => {
     expect((screen.getByRole('radio', { name: /Automatic/ }) as HTMLInputElement).checked).toBe(
       true,
     );
-    expect((screen.getByRole('radio', { name: /My laptop/ }) as HTMLInputElement).disabled).toBe(
-      true,
-    );
+    expect(screen.getByText(/Krama picks the right place for each agent/)).toBeTruthy();
+    // Hosted is not offered where the server has no sandboxes.
+    expect(screen.queryByRole('radio', { name: /Hosted/ })).toBeNull();
     expect(screen.getByLabelText('Where Automatic can place agents').textContent).toMatch(
       /Priya’s MacBook · Your laptop · online/,
     );
+  });
+
+  it('explains each choice in a sentence, and sends the laptop as the whole run’s place', async () => {
+    const user = userEvent.setup();
+    calls().listRunners!.mockResolvedValue(page([runner({ ownerId: 'u_priya' })]));
+    renderApp('/runs/new');
+    await screen.findByText('Run on');
+    await user.click(screen.getByRole('radio', { name: 'My laptop' }));
+    expect(screen.getByText(/Every agent runs on your laptop/)).toBeTruthy();
+    await user.type(screen.getByLabelText('What should the team do?'), 'Fix it');
+    await user.click(screen.getByRole('button', { name: 'Start run' }));
+    await waitFor(() =>
+      expect(runsApi().create).toHaveBeenCalledWith(
+        expect.objectContaining({ placement: { default: { runner: 'rnr_laptop' } } }),
+      ),
+    );
+  });
+
+  it('offers Hosted when the server has sandboxes, and says what it needs', async () => {
+    const user = userEvent.setup();
+    (apiMock.capabilities as ReturnType<typeof vi.fn>).mockResolvedValue(
+      capabilities({ placement: { hosted: true } }),
+    );
+    renderApp('/runs/new');
+    await screen.findByText('Run on');
+    await user.click(screen.getByRole('radio', { name: 'Hosted' }));
+    expect(screen.getByText(/personal subscription cannot run there/)).toBeTruthy();
+    await user.type(screen.getByLabelText('What should the team do?'), 'Fix it');
+    await user.click(screen.getByRole('button', { name: 'Start run' }));
+    await waitFor(() =>
+      expect(runsApi().create).toHaveBeenCalledWith(
+        expect.objectContaining({ placement: { default: 'hosted' } }),
+      ),
+    );
+  });
+
+  it('sends nothing for Automatic, so the pack’s own wishes apply', async () => {
+    const user = userEvent.setup();
+    calls().listRunners!.mockResolvedValue(page([runner()]));
+    renderApp('/runs/new');
+    await screen.findByText('Run on');
+    await user.type(screen.getByLabelText('What should the team do?'), 'Fix it');
+    await user.click(screen.getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(runsApi().create).toHaveBeenCalled());
+    expect(runsApi().create!.mock.calls[0]![0]).not.toHaveProperty('placement');
+  });
+
+  it('lets an administrator place agents one by one', async () => {
+    const user = userEvent.setup();
+    (apiMock.capabilities as ReturnType<typeof vi.fn>).mockResolvedValue(
+      capabilities({ placement: { hosted: true } }),
+    );
+    calls().listRunners!.mockResolvedValue(page([runner()]));
+    renderApp('/runs/new');
+    await screen.findByText('Run on');
+    await user.click(screen.getByRole('button', { name: 'Choose per agent' }));
+    const group = screen.getByRole('group', { name: 'Placement per agent' });
+    await user.selectOptions(within(group).getByLabelText('Where orchestrator runs'), 'hosted');
+    await user.type(screen.getByLabelText('What should the team do?'), 'Fix it');
+    await user.click(screen.getByRole('button', { name: 'Start run' }));
+    await waitFor(() =>
+      expect(runsApi().create).toHaveBeenCalledWith(
+        expect.objectContaining({ placement: { agents: { orchestrator: 'hosted' } } }),
+      ),
+    );
+  });
+
+  it('says why a run cannot be placed, in plain words', async () => {
+    const user = userEvent.setup();
+    calls().listRunners!.mockResolvedValue(page([runner()]));
+    runsApi().create!.mockRejectedValueOnce(
+      new ApiError('coder cannot run hosted: it needs an API key.', 409),
+    );
+    renderApp('/runs/new');
+    await screen.findByText('Run on');
+    await user.type(screen.getByLabelText('What should the team do?'), 'Fix it');
+    await user.click(screen.getByRole('button', { name: 'Start run' }));
+    expect(await screen.findByText('This run cannot be placed')).toBeTruthy();
+    expect(screen.getByText(/coder cannot run hosted/)).toBeTruthy();
+  });
+});
+
+describe('where agents run, on the run', () => {
+  const placed = {
+    request: {},
+    decidedAt: '2026-12-16T09:00:00.000Z',
+    agents: {
+      lead: {
+        agentId: 'lead',
+        requested: 'hosted',
+        where: { type: 'hosted' },
+        reason: 'Runs in a hosted sandbox, as it was set.',
+        mode: 'apiKey',
+        considered: [{ place: 'a hosted sandbox', ok: true, why: 'can run it' }],
+        warnings: [],
+      },
+      coder: {
+        agentId: 'coder',
+        requested: 'auto',
+        where: { type: 'runner', runnerId: 'rnr_laptop', name: 'Priya’s MacBook', kind: 'client' },
+        reason: 'Runs on Priya’s MacBook: it signs in with a subscription login.',
+        considered: [
+          { place: 'Priya’s MacBook', ok: true, why: 'can run it' },
+          { place: 'a hosted sandbox', ok: false, why: 'coder needs an API key to run hosted.' },
+        ],
+        warnings: ['Priya’s MacBook could not say whether a2a-claude is signed in.'],
+      },
+    },
+  };
+  beforeEach(() => localStorage.setItem('krama.runView', 'details'));
+
+  it('names the place of each agent for anyone, and keeps the reasoning for administrators', async () => {
+    const user = userEvent.setup();
+    runsApi().get!.mockResolvedValue(run({ placement: placed } as never));
+    renderApp('/runs/run_1');
+    const where = await screen.findByRole('region', { name: 'Where agents run' });
+    expect(within(where).getByText('A hosted sandbox')).toBeTruthy();
+    expect(within(where).getByText('Priya’s MacBook')).toBeTruthy();
+    expect(within(where).getByText(/it signs in with a subscription login/)).toBeTruthy();
+    // An administrator can open each agent for every place that was looked at.
+    await user.click(within(where).getByText('Details for coder'));
+    expect(within(where).getByText(/coder needs an API key to run hosted/)).toBeTruthy();
+    expect(within(where).getByText(/could not say whether/)).toBeTruthy();
+  });
+
+  it('shows no per-agent details to someone who is not an administrator', async () => {
+    (apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...me,
+      roles: ['requester'],
+      permissions: [],
+    } as never);
+    runsApi().get!.mockResolvedValue(run({ placement: placed } as never));
+    renderApp('/runs/run_1');
+    const where = await screen.findByRole('region', { name: 'Where agents run' });
+    expect(within(where).getByText('Priya’s MacBook')).toBeTruthy();
+    expect(within(where).queryByText('Details for coder')).toBeNull();
   });
 });
