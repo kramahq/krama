@@ -78,13 +78,12 @@ export function hubTransport(hub: RunnerHub): HubTransport {
     const method = init.method.toUpperCase();
     if (method !== 'GET' && method !== 'POST')
       throw new Error(`${method} is not sent to an agent over the runner link`);
-    const session = hub.sessionOf(binding.runnerId);
     const path = `${url.pathname}${url.search}`;
     const text = toText(init.body);
     if (init.body !== undefined && init.body !== null && text === undefined)
       throw new Error('A request body to an agent must be text or bytes');
     const { replay, requestId } = classifyA2A(binding.agentInstanceId, method, path, text);
-    const stream = session.openStream({
+    const stream = hub.openAgentStream(binding.runnerId, {
       target: { kind: 'agent', agentInstanceId: binding.agentInstanceId as `agt_${string}` },
       runId: binding.runId as `run_${string}`,
       method,
