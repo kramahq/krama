@@ -662,6 +662,31 @@ async function seed(tag: 'A' | 'B'): Promise<Ids> {
     items: { blob?: { sha256: string } }[];
   };
   const blob = transcript.items.find((r) => r.blob)!.blob!.sha256;
+  // A turn's changes that names that body as the content of a file: its content is readable through the run that names it.
+  await t.record({
+    runId: run.id,
+    actor,
+    kind: 'workspace.changes',
+    source: 'system',
+    sourceEventId: 'chg1',
+    payload: {
+      runId: run.id,
+      agentInstanceId: actor.id,
+      workspaceId: 'shared',
+      turn: {
+        turnId: 'trn_isolation01',
+        startedAt: new Date().toISOString(),
+        endedAt: new Date().toISOString(),
+        endedBy: 'task_state',
+      },
+      method: 'snapshot',
+      files: [
+        { path: `${tag}.txt`, change: 'added', binary: false, body: { sha256: blob, size: 1 } },
+      ],
+      omittedFiles: 0,
+      limits: { maxFileBytes: 1024 },
+    },
+  });
 
   const decision = await krama.forOrg(org).decisions.request({
     decision: {
