@@ -161,6 +161,9 @@ describe('agents are confined to their run workspace', () => {
       expect(fromPack('a2a-codex', { codex: {} }, { confine: false }).config.codex).toEqual({
         workingDirectory: '/runs/r1/shared',
         skipGitRepoCheck: true,
+        sandboxMode: 'danger-full-access',
+        approvalPolicy: 'never',
+        networkAccessEnabled: true,
       });
       expect(buildLaunch(registry.get('a2a-codex')!, {}, rt).config.codex).toMatchObject({
         skipGitRepoCheck: true,

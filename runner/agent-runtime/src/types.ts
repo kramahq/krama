@@ -265,6 +265,14 @@ export interface RuntimeAgent {
   session?: { contextId?: string; resumable: boolean };
   /** The wrapper's agent card, as it served it once ready. */
   card?: Record<string, unknown>;
+  /** Whether it was started inside Krama's sandbox, and why. */
+  sandbox?: SandboxDecision;
+}
+
+/** Whether an agent is confined to its run workspace (see `confinement.ts`), with a sentence that says why. */
+export interface SandboxDecision {
+  enabled: boolean;
+  reason: string;
 }
 
 /** The address of a running agent. */
@@ -327,6 +335,11 @@ export interface RuntimeSpawnSpec {
   mcp?: Record<string, unknown>;
   /** Extra environment for this process (e.g. a scoped MCP token). Never logged. */
   env?: Record<string, string>;
+  /**
+   * What the caller decided about Krama's sandbox for this agent. It comes from the control plane (and, on a person's
+   * machine, that machine's policy), never from a pack. Absent: sandboxed. `KRAMA_AGENT_CONFINEMENT=off` still wins.
+   */
+  sandbox?: SandboxDecision;
 }
 
 // ---- What the runtime is given ---------------------------------------------

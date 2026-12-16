@@ -6,8 +6,9 @@ import { pathToFileURL } from 'node:url';
  *
  * Every wrapper has its own idea of a safe default, and a pack's config is untrusted input, so this is applied last, to
  * the finished wrapper config and environment (after the pack's config and every overlay). Settings that would widen the
- * boundary are replaced or removed, and each one is reported so a person can see it. Only the operator of the machine
- * can switch it off (`KRAMA_AGENT_CONFINEMENT=off`); nothing in a pack can.
+ * boundary are replaced or removed, and each one is reported so a person can see it. It is switched off by the operator
+ * of the machine (`KRAMA_AGENT_CONFINEMENT=off`) or by the sandbox decision a spawn comes with (the pack's setting,
+ * which an administrator owns); nothing in a pack's files can.
  *
  * How it is enforced, per backend (versions are the ones the descriptors pin):
  *
@@ -275,6 +276,55 @@ export function confine(
   return { config, env, notes, files };
 }
 
+/** What a Claude agent may use without asking when it runs unsandboxed. Nobody is there to ask, so the rest is denied. */
+const CLAUDE_UNSANDBOXED_TOOLS = [
+  'Bash',
+  'PowerShell',
+  'Read',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'NotebookEdit',
+  'Glob',
+  'Grep',
+  'WebFetch',
+  'WebSearch',
+];
+
+/**
+ * The launch plan of an agent that runs without Krama's sandbox: the pack's config as it wrote it, plus what a wrapper
+ * needs to run shell commands (git, gh, npm) with nobody there to approve them. Only settings the pack left unsaid are
+ * filled in: a pack that chose its own permission mode, pre-approved tools or Codex sandbox keeps its choice.
+ *
+ * - Claude denies anything not pre-approved when headless, so shell and file tools are pre-approved.
+ * - Codex defaults to its own `workspace-write` sandbox without network, so it is given full access.
+ * - Copilot's wrapper already approves its requests; without the preload there is nothing to add.
+ */
+export function unconfine(providerKey: string, input: Obj): Obj {
+  const config = structuredClone(input);
+  const section = config[providerKey];
+  if (!isObj(section)) return config;
+  if (providerKey === 'claude') {
+    const mode = section.permissionMode;
+    const allowed: unknown[] = Array.isArray(section.allowedTools) ? section.allowedTools : [];
+    const own = allowed.some((t) => typeof t !== 'string' || !t.startsWith('mcp__'));
+    if ((mode === undefined || mode === 'acceptEdits' || mode === 'default') && !own) {
+      const denied: unknown[] = Array.isArray(section.disallowedTools)
+        ? section.disallowedTools
+        : [];
+      section.allowedTools = [
+        ...allowed,
+        ...CLAUDE_UNSANDBOXED_TOOLS.filter((t) => !denied.includes(t)),
+      ];
+    }
+  } else if (providerKey === 'codex' && section.sandboxMode === undefined) {
+    section.sandboxMode = 'danger-full-access';
+    section.approvalPolicy ??= 'never';
+    section.networkAccessEnabled ??= true;
+  }
+  return config;
+}
+
 /**
  * Loaded into the a2a-copilot process with `node --import`, before the wrapper's own code. It switches on the Copilot
  * runtime's command sandbox for every session the wrapper creates or resumes, with the workspace as the only place to
@@ -291,7 +341,7 @@ delete process.env.NODE_OPTIONS;
 const refuse = (why) => {
   process.stderr.write(
     'Krama: this Copilot agent cannot be confined to its workspace, so it was not started (' + why + '). ' +
-      'The operator of this machine can run agents unconfined with KRAMA_AGENT_CONFINEMENT=off.\\n',
+      'An administrator can set the sandbox of this pack to Off, or the operator of this machine can set KRAMA_AGENT_CONFINEMENT=off.\\n',
   );
   process.exit(78);
 };

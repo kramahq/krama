@@ -67,6 +67,11 @@ export const policyFileSchema = z
     overlayAllow: z.array(z.string().min(1).max(256)).optional(),
     /** Whether this machine takes runs nobody started at it (scheduled, webhook). Default: no. */
     acceptUnattended: z.boolean().default(false),
+    /**
+     * Whether a server may start agents on this machine without the sandbox (a pack whose sandbox is set to off).
+     * Default: no, so agents stay confined to their run workspace whatever the server says.
+     */
+    allowUnsandboxed: z.boolean().default(false),
     /** Sources whose bundles are approved beforehand. Default: none, so every digest is asked about. */
     trustedSources: z.array(trustedSource).default([]),
     uploads: z
@@ -199,6 +204,10 @@ version: 1
 # Whether this machine takes runs nobody started at it (scheduled and webhook runs). Default: false.
 # Even when true, only agents you approved beforehand (or from a trusted source) run unattended.
 acceptUnattended: false
+
+# Whether an agent may run without the sandbox when the server asks for that (a pack whose sandbox is set to off).
+# Without the sandbox an agent can use this computer and your logins like you can. Default: false.
+allowUnsandboxed: false
 
 # Sources whose agents run without asking. Default: none, so you are asked about each new agent.
 # The server tells the runner where an agent came from, so pin the digests of what you trust where you can.

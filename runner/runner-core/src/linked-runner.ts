@@ -322,6 +322,8 @@ export class LinkedRunner {
   private readonly overlayAllow: string[];
   private readonly brokered = new BrokeredSecrets();
   private readonly hosted: boolean;
+  /** A runner on a person's machine: only that machine's own policy lets an agent run unsandboxed. */
+  private readonly personal: boolean;
   /** Every secret value this runner has held. They are masked in whatever leaves it. */
   readonly mask = new SecretMask();
   private readonly leases: LeaseKeeper;
@@ -373,6 +375,7 @@ export class LinkedRunner {
       : o.capabilities;
     this.overlayAllow = narrowOverlayAllow(o.overlayAllow ?? OVERLAY_ALLOW_ALL);
     this.hosted = o.runner.kind === 'hosted';
+    this.personal = o.runner.kind === 'client';
     this.upstream = new LinkUpstream((e) => this.describeEvent(e));
     // A hosted runner gets values from the control plane's broker, for one spawn at a time; any other runner resolves
     // the references itself, where it runs, and is never sent a value.
@@ -847,8 +850,10 @@ export class LinkedRunner {
         ...(Object.keys(secrets).length ? { secrets } : {}),
       },
     };
+    const sandbox = this.sandboxFor(p);
     const spec: RuntimeSpawnSpec = {
       definition,
+      ...(sandbox ? { sandbox } : {}),
       instanceId: p.agentInstanceId,
       assignment: { runId: p.runId },
       workspace: p.workspace,
@@ -892,6 +897,28 @@ export class LinkedRunner {
     });
     this.leases.grant(p.runId, p.lease.ttlMs);
     return { agent: this.toProtocol(agent), alreadyRunning: false };
+  }
+
+  /**
+   * What the spawn says about the sandbox, as this machine accepts it. On a person's machine a server cannot switch
+   * the sandbox off by itself: the machine's policy file has to allow it as well.
+   */
+  private sandboxFor(p: SpawnParams): SpawnParams['sandbox'] {
+    if (!p.sandbox || p.sandbox.enabled || !this.personal) return p.sandbox;
+    if (this.local?.policy.policy.allowUnsandboxed)
+      return {
+        enabled: false,
+        reason:
+          `${p.sandbox.reason} This machine allows it (allowUnsandboxed in runner.yaml).`.slice(
+            0,
+            500,
+          ),
+      };
+    return {
+      enabled: true,
+      reason:
+        'This machine keeps agents sandboxed, whatever the server asks. Its owner can allow otherwise with allowUnsandboxed: true in runner.yaml.',
+    };
   }
 
   /**
@@ -1030,6 +1057,7 @@ export class LinkedRunner {
       ...(a.lastHealthAt ? { lastHealthAt: a.lastHealthAt } : {}),
       restarts: p?.restarts ?? 0,
       ...(ws ? { workspaceId: ws } : {}),
+      ...(a.sandbox ? { sandbox: { ...a.sandbox, reason: a.sandbox.reason.slice(0, 500) } } : {}),
     };
   }
 

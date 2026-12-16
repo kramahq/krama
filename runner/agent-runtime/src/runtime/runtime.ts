@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import spawn from 'cross-spawn';
 import type { ChildProcess } from 'node:child_process';
 import { buildLaunch, deriveLaunch, type BuildProblem } from '../config-builder.js';
-import { confinementEnabled } from '../confinement.js';
+import { CONFINEMENT_VAR, confinementEnabled } from '../confinement.js';
 import { Ledger, writeFileAtomic } from './ledger.js';
 import { resolveDirectLaunch } from './direct-launch.js';
 import { defaultListenerOps, type ListenerOps } from './listeners.js';
@@ -23,8 +23,19 @@ import type {
   RuntimeEventSink,
   RuntimeIds,
   RuntimeSpawnSpec as SpawnSpec,
+  SandboxDecision,
   SecretSource,
 } from '../types.js';
+
+/** Whether this agent is started inside the sandbox: the operator's switch first, then what its spawn says. */
+function sandboxFor(spec: SpawnSpec, env: Record<string, string | undefined>): SandboxDecision {
+  if (!confinementEnabled(env))
+    return {
+      enabled: false,
+      reason: `${CONFINEMENT_VAR}=off is set on the machine that runs this agent.`,
+    };
+  return spec.sandbox ?? { enabled: true, reason: 'Agents are sandboxed unless set otherwise.' };
+}
 
 export type StartErrorCode =
   'backend_unknown' | 'config_invalid' | 'spawn_failed' | 'startup_timeout' | 'exited_early';
@@ -304,6 +315,7 @@ export class ProcessAgentRuntime {
     }
 
     // Resolve only the secrets this definition binds.
+    const sandbox = sandboxFor(spec, this.o.ambientEnv ?? process.env);
     const secretValues: Record<string, string> = {};
     for (const ref of Object.values(def.backend.secrets ?? {})) {
       const v = await this.o.secrets.resolve(ref);
@@ -322,7 +334,7 @@ export class ProcessAgentRuntime {
       ambientEnv: this.o.ambientEnv ?? process.env,
       tmpDir: this.workspaces.tmp(spec.workspace.key),
       agentDir,
-      confine: confinementEnabled(this.o.ambientEnv ?? process.env),
+      confine: sandbox.enabled,
     };
     const plan = ownConfig
       ? deriveLaunch(descriptor, ownConfig, { secrets: def.backend.secrets }, rt, spec.overrides)
@@ -382,6 +394,7 @@ export class ProcessAgentRuntime {
       ...(spec.assignment ? { assignment: spec.assignment } : {}),
       workspace: { mode: spec.workspace.mode, path: workDir },
       session: { resumable: descriptor.capabilities.resumableSessions },
+      sandbox,
     };
     const entry: Entry = prior ?? {
       agent,
@@ -443,10 +456,14 @@ export class ProcessAgentRuntime {
       );
     }
     await this.ledger.add({ id, pid: child.pid, port, startedAt: now, configPath });
+    entry.tail.push(`Krama: sandbox ${sandbox.enabled ? 'on' : 'off'}. ${sandbox.reason}\n`);
     for (const note of plan.notes)
       entry.tail.push(`Krama: kept the agent inside its run workspace: ${note}\n`);
     if (!prior)
-      await this.emit('agent.spawned', agent, plan.notes.length ? { confinement: plan.notes } : {});
+      await this.emit('agent.spawned', agent, {
+        sandbox,
+        ...(plan.notes.length ? { confinement: plan.notes } : {}),
+      });
 
     const ready = await this.waitReady(entry, descriptor, exited);
     if (ready !== 'ok') {

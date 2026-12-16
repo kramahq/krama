@@ -125,6 +125,16 @@ export const spawnInput = z.object({
 });
 export type SpawnInput = z.infer<typeof spawnInput>;
 
+/**
+ * Whether an agent is confined to its run workspace on the machine it runs on, with a sentence for a person that says
+ * why. In a spawn it is what the control plane decided; in an agent's description it is what the runner did.
+ */
+export const agentSandbox = z.object({
+  enabled: z.boolean(),
+  reason: z.string().max(500),
+});
+export type AgentSandbox = z.infer<typeof agentSandbox>;
+
 export const spawnParams = z.object({
   orgId,
   runId,
@@ -177,6 +187,11 @@ export const spawnParams = z.object({
   env: z.record(z.string().regex(SPAWN_ENV_NAME), z.string().max(4096)).default({}),
   /** Nobody is at the machine: the runner starts it only if the digest was approved beforehand. */
   unattended: z.boolean().default(false),
+  /**
+   * Whether to start the agent inside the runner's sandbox. Absent: inside. A runner on a person's machine starts it
+   * outside only if that machine's own policy allows it too.
+   */
+  sandbox: agentSandbox.optional(),
   /** The runner holds the run for this long without a renewal (see `lease.renew`). */
   lease: z.object({ ttlMs: z.int().positive() }),
 });
@@ -206,6 +221,8 @@ export const runnerAgent = z.object({
    * name of the agent's private directory (its instance id). Never a path.
    */
   workspaceId: z.string().max(128).optional(),
+  /** Whether the runner started it inside its sandbox, and why. Absent: an older runner, which always does. */
+  sandbox: agentSandbox.optional(),
 });
 export type RunnerAgent = z.infer<typeof runnerAgent>;
 
