@@ -29,7 +29,13 @@
   "dependencies": {
     "@kramahq/agent-runtime": "workspace:*",
     "@kramahq/runner-core": "workspace:*",
+    "@kramahq/runner-identity": "workspace:*",
     "@kramahq/runner-link": "workspace:*",
+    "@kramahq/runner-protocol": "workspace:*",
     "@kramahq/runner-ws": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "1.0.0-alpha.6"
   }
 }

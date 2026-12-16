@@ -9,6 +9,7 @@
     { "path": "runner/runner-cli" },
     { "path": "runner/runner-identity" },
     { "path": "runner/runner-container" },
+    { "path": "runner/runner-install" },
     { "path": "packages/contract" },
     { "path": "packages/engine" },
     { "path": "packages/store" },
