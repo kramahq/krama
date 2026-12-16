@@ -15,13 +15,23 @@ export interface LocalPolicy {
 
 /** Checks requests against the local policy. Each check throws a `RunnerError` with `policy_denied`. */
 export class PolicyGate {
-  private readonly roots: string[] | undefined;
+  private rootsOf: { list: readonly string[]; real: string[] } | undefined;
 
+  /** `policy` may be a function: the runner's policy file can change while it runs, and each check reads it afresh. */
   constructor(
-    readonly policy: LocalPolicy = {},
+    private readonly source: LocalPolicy | (() => LocalPolicy) = {},
     private readonly platform: NodeJS.Platform = process.platform,
-  ) {
-    this.roots = policy.workspaceRoots?.map((r) => real(r));
+  ) {}
+
+  get policy(): LocalPolicy {
+    return typeof this.source === 'function' ? this.source() : this.source;
+  }
+
+  private get roots(): string[] | undefined {
+    const list = this.policy.workspaceRoots;
+    if (!list) return undefined;
+    if (this.rootsOf?.list !== list) this.rootsOf = { list, real: list.map((r) => real(r)) };
+    return this.rootsOf.real;
   }
 
   checkBackend(backend: string): void {
@@ -35,10 +45,11 @@ export class PolicyGate {
 
   /** `path` must be one of the allowed roots or inside one. Links are followed first, so one cannot lead outside. */
   checkPath(path: string, what: string): void {
-    if (!this.roots) return;
+    const roots = this.roots;
+    if (!roots) return;
     const p = real(path);
     const fold = (s: string) => (this.platform === 'win32' ? s.toLowerCase() : s);
-    const inside = this.roots.some((root) => {
+    const inside = roots.some((root) => {
       const rel = relative(fold(root), fold(p));
       return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
     });

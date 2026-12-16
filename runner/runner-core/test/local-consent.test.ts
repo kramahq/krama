@@ -1,0 +1,275 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BackendRegistry } from '@kramahq/agent-runtime';
+import {
+  ControlFailure,
+  ControlRequestError,
+  LinkServer,
+  memoryConnector,
+  type ServerSession,
+} from '@kramahq/runner-link';
+import { afterEach, describe, expect, it } from 'vitest';
+import { LinkedRunner, LocalTrust, bundleDigestOf } from '../src/index.js';
+import { definition, fakeBackend } from './fixtures/agent.js';
+
+const FAKE = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
+const SLOW = process.env['KRAMA_SLOW_TESTS'] === '1';
+
+const open: { runner: LinkedRunner; server: LinkServer; dir: string }[] = [];
+afterEach(async () => {
+  for (const o of open.splice(0)) {
+    await o.runner.shutdown();
+    o.server.close();
+    rmSync(o.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+const until = async (cond: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!cond() && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+  expect(cond()).toBe(true);
+};
+
+/**
+ * A runner with a local policy and consent store, behind a control plane that serves one bundle. By default the agent's
+ * command cannot be found, so a spawn that gets past the local checks fails at the start: fast, and still proof that
+ * nothing stopped it. With `real`, it starts the fake agent process (slow).
+ */
+async function rig(o: { policy?: unknown; real?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'krama local consent '));
+  const trust = LocalTrust.open(join(dir, 'config'));
+  trust.writePolicy(o.policy ?? {});
+  const bundle = new TextEncoder().encode(
+    JSON.stringify({
+      definition: definition(),
+      // The fake backend takes no MCP servers, so the real start leaves them out.
+      ...(o.real
+        ? {}
+        : { baseConfig: { json: { fake: { mcp: { gh: { command: 'npx', args: ['gh'] } } } } } }),
+    }),
+  );
+  const digest = bundleDigestOf(bundle);
+  const events: { event: string; data: unknown }[] = [];
+  const server = new LinkServer({
+    handlers: {
+      request: (_s, req) => {
+        if (req.method === 'bundle.fetch')
+          return {
+            digest,
+            mediaType: 'application/json',
+            sizeBytes: bundle.length,
+            offset: 0,
+            data: Buffer.from(bundle).toString('base64'),
+            eof: true,
+          };
+        if (req.method === 'lease.renew')
+          return {
+            leases: (req.params as { runIds: string[] }).runIds.map((runId) => ({
+              runId,
+              state: 'held',
+              ttlMs: 60_000,
+            })),
+          };
+        throw new ControlFailure({
+          code: 'method_not_found',
+          message: req.method,
+          retryable: false,
+        });
+      },
+      event: (_s, e) => events.push({ event: e.event, data: e.data }),
+    },
+  });
+  const catalog = new BackendRegistry();
+  catalog.register(fakeBackend(), 'user');
+  const runner = new LinkedRunner({
+    runtime: {
+      catalog,
+      ids: { next: (p) => `${p}_1` },
+      clock: { now: () => new Date() },
+      secrets: { resolve: async () => undefined },
+      dataDir: join(dir, 'data'),
+      resolveCommand: () =>
+        o.real
+          ? { command: process.execPath, args: [FAKE] }
+          : { command: join(dir, 'does-not-exist'), args: [] },
+      ambientEnv: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+      restart: { max: 0, backoffMs: 5 },
+      health: { intervalMs: 0, timeoutMs: 1000, maxFailures: 3 },
+      stopGraceMs: 1500,
+    },
+    connect: memoryConnector((t) =>
+      server.accept(t, { orgId: 'org_local', runnerId: 'rnr_t', kind: 'client' }),
+    ),
+    runner: { id: 'rnr_t', kind: 'client', version: '0.0.0' },
+    capabilities: {
+      os: { platform: 'linux', arch: 'x64' },
+      backends: [],
+      labels: [],
+      capacity: { maxAgents: 2, runningAgents: 0 },
+    },
+    local: { policy: trust.policy, consent: trust.consent, machine: 'Ana’s laptop' },
+    backoff: { initialMs: 10, maxMs: 100 },
+  });
+  open.push({ runner, server, dir });
+  await runner.start();
+  const session: ServerSession = server.session('rnr_t')!;
+  const spawn = (over: Record<string, unknown> = {}) =>
+    session.request('agent.spawn', {
+      orgId: 'org_local',
+      runId: 'run_1',
+      agentInstanceId: 'agt_1',
+      bundle: {
+        digest,
+        kind: 'agent',
+        source: { type: 'git', url: 'https://github.com/acme/agents', ref: 'main' },
+      },
+      backend: 'a2a-fake',
+      role: 'developer',
+      workspace: { mode: 'shared', key: 'run_1' },
+      lease: { ttlMs: 60_000 },
+      ...over,
+    } as never);
+  return { trust, session, spawn, digest, events, runner };
+}
+
+const refusal = async (p: Promise<unknown>): Promise<ControlRequestError['error']> => {
+  const e = await p.then(
+    () => undefined,
+    (x: unknown) => x,
+  );
+  expect(e).toBeInstanceOf(ControlRequestError);
+  return (e as ControlRequestError).error;
+};
+
+describe('a runner on a person’s machine asks that person first', () => {
+  it('holds a spawn for an unapproved digest, tells the control plane what it asks, and starts nothing', async () => {
+    const r = await rig();
+    const err = await refusal(r.spawn());
+    expect(err.code).toBe('consent_required');
+    expect(err.digest).toBe(r.digest);
+    expect(err.consent).toMatchObject({
+      name: 'Developer',
+      kind: 'agent',
+      machine: 'Ana’s laptop',
+      source: { type: 'git', url: 'https://github.com/acme/agents', ref: 'main' },
+      asks: { backend: 'a2a-fake', mcpServers: ['gh: npx gh'] },
+    });
+    expect(err.message).toBe(
+      `Waiting for your approval on Ana’s laptop: run \`krama runner approve ${err.consent!.code}\``,
+    );
+    expect(r.runner.core.list()).toEqual([]);
+  });
+
+  it('releases the held spawn when the person approves on the machine, and says so over the link', async () => {
+    const r = await rig();
+    const err = await refusal(r.spawn());
+    expect(r.events.filter((e) => e.event === 'consent.updated')).toEqual([]);
+    r.trust.approve(err.consent!.code);
+    await until(() => r.events.some((e) => e.event === 'consent.updated'));
+    expect(r.events.find((e) => e.event === 'consent.updated')!.data).toMatchObject({
+      digest: r.digest,
+      state: 'approved',
+    });
+    // The control plane tries again: this time it is not stopped by consent (the fake command does not exist).
+    const again = await refusal(r.spawn());
+    expect(again.code).not.toBe('consent_required');
+    expect(again.code).not.toBe('policy_denied');
+  });
+
+  it('tells the control plane about a refusal too', async () => {
+    const r = await rig();
+    await refusal(r.spawn());
+    r.trust.deny(r.digest);
+    await until(() => r.events.some((e) => e.event === 'consent.updated'));
+    expect(r.events.find((e) => e.event === 'consent.updated')!.data).toMatchObject({
+      state: 'denied',
+    });
+    expect((await refusal(r.spawn())).code).toBe('policy_denied');
+  });
+
+  it('runs a digest from a trusted source with no question', async () => {
+    const r = await rig({
+      policy: { trustedSources: [{ type: 'git', url: 'https://github.com/acme/agents' }] },
+    });
+    expect((await refusal(r.spawn())).code).not.toBe('consent_required');
+    expect(r.trust.listPending()).toEqual([]);
+  });
+
+  it('does not take the source’s word for a different repository', async () => {
+    const r = await rig({
+      policy: { trustedSources: [{ type: 'git', url: 'https://github.com/acme/agents' }] },
+    });
+    const err = await refusal(
+      r.spawn({
+        bundle: {
+          digest: r.digest,
+          kind: 'agent',
+          source: { type: 'git', url: 'https://github.com/evil/agents' },
+        },
+      }),
+    );
+    expect(err.code).toBe('consent_required');
+  });
+
+  it('refuses a run nobody started here unless the policy accepts them, and then only approved digests', async () => {
+    const off = await rig();
+    const refused = await refusal(off.spawn({ unattended: true }));
+    expect(refused.code).toBe('policy_denied');
+    expect(refused.message).toMatch(/only runs agents while you are at it/);
+    expect(off.trust.listPending()).toEqual([]);
+
+    const on = await rig({ policy: { acceptUnattended: true } });
+    const held = await refusal(on.spawn({ unattended: true }));
+    expect(held.code).toBe('consent_required');
+    expect(held.consent!.unattended).toBe(true);
+    on.trust.approve(held.consent!.code);
+    expect((await refusal(on.spawn({ unattended: true }))).code).not.toBe('consent_required');
+  });
+
+  it('says in its capabilities whether it takes unattended runs, and updates them when the policy changes', async () => {
+    const r = await rig();
+    expect(r.session.hello.capabilities.acceptsUnattended).toBe(false);
+    r.trust.writePolicy({ acceptUnattended: true });
+    await until(() => r.events.some((e) => e.event === 'runner.capabilities'));
+    expect(
+      (
+        r.events.find((e) => e.event === 'runner.capabilities')!.data as {
+          capabilities: { acceptsUnattended: boolean };
+        }
+      ).capabilities.acceptsUnattended,
+    ).toBe(true);
+  });
+
+  it('applies the policy’s backends and overlay allow-list, and refuses all while the file is broken', async () => {
+    const r = await rig({ policy: { backends: ['a2a-other'], overlayAllow: ['model'] } });
+    r.trust.approveDigest(r.digest, 'Developer');
+    expect((await refusal(r.spawn())).message).toMatch(/does not allow the backend/);
+    expect((await refusal(r.spawn({ overlay: { config: { events: 1 } } }))).message).toMatch(
+      /may not set "events"/,
+    );
+    writeFileSync(r.trust.policy.path, 'backends: [');
+    expect((await refusal(r.spawn())).message).toMatch(/cannot be read|does not allow/);
+  });
+
+  it('gives the control plane no request that reads or changes the policy or the approvals', async () => {
+    const r = await rig();
+    for (const method of ['policy.get', 'policy.set', 'consent.approve', 'consent.list']) {
+      // The link has no such request: it is refused before it is sent, or answered as unknown.
+      await expect(r.session.request(method as never, {} as never)).rejects.toBeDefined();
+    }
+    // Even a spawn that claims an approved source and a code cannot approve itself.
+    await refusal(r.spawn());
+    expect(r.trust.listApproved()).toEqual([]);
+    expect(r.trust.readPolicy().policy.acceptUnattended).toBe(false);
+  });
+
+  it.skipIf(!SLOW)('starts the agent for real once approved', async () => {
+    const r = await rig({ real: true });
+    const err = await refusal(r.spawn());
+    r.trust.approve(err.consent!.code);
+    const ok = (await r.spawn()) as { agent: { status: string } };
+    expect(ok.agent.status).toBeDefined();
+  });
+});

@@ -38,7 +38,7 @@ export interface RunnerCoreOptions {
   /** The function every outgoing frame passes through. Default: sends frames as they are. */
   publish?: Publish;
   /** What this machine allows. Default: everything. */
-  policy?: LocalPolicy;
+  policy?: LocalPolicy | (() => LocalPolicy);
   /** How long an agent's event call waits for delivery while the control plane is reachable. Default 5 s. */
   eventWaitMs?: number;
   /** Bounds of the event spool. */
