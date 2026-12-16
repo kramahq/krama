@@ -107,7 +107,18 @@ export class StepService {
   private readonly delivery: DeliveryPolicy;
 
   /** What the engine wires in: pausing the run once its runner has stayed away past the grace period. */
-  hooks: { pauseForRunner?: (runId: string, runnerId: string) => Promise<unknown> } = {};
+  hooks: {
+    pauseForRunner?: (runId: string, runnerId: string) => Promise<unknown>;
+    /**
+     * What to tell an agent that is spoken to in a conversation it no longer has (it started afresh after a
+     * hibernation); `undefined` when the conversation is still its own.
+     */
+    sessionLost?: (
+      runId: string,
+      agentId: string,
+      contextId: string,
+    ) => Promise<string | undefined>;
+  } = {};
 
   async delegate(input: DelegateInput): Promise<DelegateResult> {
     const { c } = this;
@@ -151,6 +162,16 @@ export class StepService {
           usage: done.usage ?? [],
           cached: true,
         };
+      }
+    }
+
+    // An agent that came back from a hibernation with no memory is not spoken to as if it remembered: the message
+    // starts a new conversation and says so, instead of naming a context the agent would silently not find.
+    if (input.contextId) {
+      const lost = await this.hooks.sessionLost?.(input.runId, input.agent.id, input.contextId);
+      if (lost) {
+        input = { ...input, text: `${lost}\n\n${input.text}` };
+        delete input.contextId;
       }
     }
 

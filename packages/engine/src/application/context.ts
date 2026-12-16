@@ -9,6 +9,7 @@ import type {
 } from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
+import type { HibernationPolicy } from '../domain/hibernation.js';
 import type {
   EventDraft,
   JobQueue,
@@ -40,6 +41,13 @@ export interface Policy {
    * quota by quota, unless the organisation has its own; absent means no limit.
    */
   quotas?: { defaults?: QuotaOverrides };
+  /**
+   * Hibernating runs that wait (ADR-0035): the deployment's policy, and what single organisations set differently
+   * (`orgs`, by organisation id). Absent: the defaults of `DEFAULT_HIBERNATION`.
+   */
+  hibernation?: Partial<HibernationPolicy> & {
+    orgs?: Record<string, Partial<HibernationPolicy>>;
+  };
 }
 
 /** Most files one run may carry. */

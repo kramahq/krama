@@ -51,6 +51,7 @@ export function portsForOrg(root: TenantPorts, orgId: OrgId): Ports {
     ...(root.ledger ? { ledger: root.ledger.forOrg(id) } : {}),
     ...(root.auditBlobs ? { auditBlobs: root.auditBlobs.forOrg(id) } : {}),
     ...(root.transcript ? { transcript: root.transcript.forOrg(id) } : {}),
+    ...(root.sandboxes ? { sandboxes: root.sandboxes.forOrg(id) } : {}),
   };
   const shared = root as unknown as Record<string, unknown>;
   for (const key of SHARED)
