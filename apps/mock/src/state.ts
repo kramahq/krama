@@ -11,6 +11,7 @@ import type {
   MemoryRecord,
   MemoryScope,
   Operation,
+  OrgSecretView,
   QuotaOverrides,
   RunnerRolloutView,
   RunnerSettingsView,
@@ -23,7 +24,15 @@ import type {
 } from '@kramahq/contract';
 import { fixture } from './fixtures.js';
 import { definitions, packs } from './seed/packs.js';
-import { agents, audit, memory, memoryScopes, projects, schedules } from './seed/platform.js';
+import {
+  agents,
+  audit,
+  memory,
+  memoryScopes,
+  orgSecrets,
+  projects,
+  schedules,
+} from './seed/platform.js';
 import {
   activity,
   artifactContent,
@@ -68,6 +77,23 @@ export interface MockState {
   /** The deployment's rollout of runner versions (without `canEdit` and `versions`, which are worked out). */
   rollout: Omit<RunnerRolloutView, 'canEdit' | 'versions'>;
   enrolments: EnrolmentRecord[];
+  /** The organisation's secrets, by name. Only what may be shown: a value is never kept here. */
+  secrets: OrgSecretView[];
+  /** Where new secret values go. */
+  secretSettings: SecretSettings;
+}
+
+export interface SecretSettings {
+  backend: 'internal' | 'vault';
+  vault?: {
+    address: string;
+    mount: string;
+    pathPrefix: string;
+    namespace?: string;
+    tokenSet: boolean;
+  };
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface EnrolmentRecord {
@@ -147,5 +173,7 @@ export function createState(): MockState {
       stopped: false,
     },
     enrolments: [],
+    secrets: clone(orgSecrets),
+    secretSettings: { backend: 'internal' },
   };
 }

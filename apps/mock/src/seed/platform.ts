@@ -3,6 +3,7 @@ import type {
   AuditEntry,
   MemoryRecord,
   MemoryScope,
+  OrgSecretView,
   Project,
   Schedule,
 } from '@kramahq/contract';
@@ -277,3 +278,21 @@ export const audit: AuditEntry[] = [
   action: action as string,
   subject: { type: st as string, id: sid as string },
 }));
+
+/** The organisation's secrets: one Claude API key, as an administrator would have added it. Values are never held here. */
+export const orgSecrets: OrgSecretView[] = [
+  {
+    name: 'ANTHROPIC_API_KEY',
+    kind: 'apiKey',
+    description: '',
+    provider: 'a2a-claude',
+    env: 'ANTHROPIC_API_KEY',
+    location: 'internal',
+    createdBy: 'u_priya',
+    createdAt: at(30 * 24 * 60),
+    updatedBy: 'u_priya',
+    updatedAt: at(30 * 24 * 60),
+    lastUsedAt: at(120),
+    lastUsedRunId: 'run_01J9SCAN',
+  },
+];
