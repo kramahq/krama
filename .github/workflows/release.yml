@@ -1,7 +1,6 @@
 name: release
+# Manual only until we are ready to release. To release on merge again, add back `push: { branches: [main] }`.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       dry-run:
