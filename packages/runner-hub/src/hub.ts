@@ -17,6 +17,7 @@ import {
   RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   UPDATE_POLICY_FEATURE,
+  WORKSPACE_CHANGES_FEATURE,
   authorizeEndpointStream,
   type EndpointStreamOpen,
   type RelayStreamOpen,
@@ -25,6 +26,8 @@ import {
   type RunnerCapabilities,
   type RunnerKind,
   type ServerMethod,
+  type StreamEndpoint,
+  type WorkspaceChanges,
 } from '@kramahq/runner-protocol';
 import {
   decideLease,
@@ -104,7 +107,7 @@ const PLACEMENT_LIMIT = 10_000;
 
 /** A call an agent made to a stand-in, as the hub hands it to the endpoint's handler, with the binding it checked. */
 export interface HubEndpointRequest {
-  endpoint: LogicalEndpoint;
+  endpoint: StreamEndpoint;
   method: 'GET' | 'POST' | 'DELETE';
   path: string;
   headers: [string, string][];
@@ -125,7 +128,7 @@ export interface RunnerHubOptions {
   /** How the link behaves (limits, heartbeat, session lifetime). Handlers and replay guards are the hub's own. */
   link?: Omit<LinkServerOptions, 'handlers' | 'replayGuards'>;
   /** The control plane's endpoints that agents reach through their stand-ins. */
-  endpoints?: Partial<Record<LogicalEndpoint, HubEndpointHandler>>;
+  endpoints?: Partial<Record<StreamEndpoint, HubEndpointHandler>>;
   /**
    * Answers `secret.request` for hosted runners. Without it (and without `secrets`), `secret.request` is refused.
    */
@@ -206,6 +209,11 @@ export interface HubEvents {
   'consent.updated': { runnerId: string; digest: string; state: 'approved' | 'denied'; at: string };
   /** A runner reported where its update stands. */
   'runner.update': { runnerId: string } & RunnerUpdateReport;
+  /**
+   * A runner reported what an agent turn changed in its workspace. The hub has checked it against its own record: the agent
+   * is one it asked this runner to start, for this run, in this runner's organisation.
+   */
+  'workspace.changes': { runnerId: string; orgId: string; changes: WorkspaceChanges };
 }
 
 /** Thrown when a runner is needed and is not connected (nor waiting to resume). */
@@ -250,7 +258,7 @@ export class RunnerHub {
   private readonly bundles = new Map<string, { bytes: Buffer; runners: Set<string> }>();
   private readonly guards = new Map<string, { opened: RunReplayGuard; received: RunReplayGuard }>();
   private readonly listeners = new Map<keyof HubEvents, Set<(v: never) => void>>();
-  private readonly endpoints: Partial<Record<LogicalEndpoint, HubEndpointHandler>>;
+  private readonly endpoints: Partial<Record<StreamEndpoint, HubEndpointHandler>>;
   private readonly broker: SecretBroker | undefined;
   /** Runs the engine decided are over or move elsewhere: the next `lease.renew` for them says `released`. */
   private readonly released = new Set<string>();
@@ -290,6 +298,7 @@ export class RunnerHub {
           SPAWN_INPUTS_FEATURE,
           RELAY_AGENT_FEATURE,
           ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
+          WORKSPACE_CHANGES_FEATURE,
           ...(o.link?.features ?? []),
         ]),
       ],
@@ -316,7 +325,7 @@ export class RunnerHub {
             const info = this.infos.get(session.runnerId);
             if (info) info.capabilities = evt.data.capabilities;
             this.registry.setUnattended(session.runnerId, evt.data.capabilities.acceptsUnattended);
-          }
+          } else if (evt.event === 'workspace.changes') this.acceptChanges(session, evt.data);
         },
         stream: (session, stream) => void this.serveStream(session, stream),
       },
@@ -621,7 +630,7 @@ export class RunnerHub {
     return this.sessionOf(runnerId).request(method, params, options);
   }
 
-  setEndpoint(endpoint: LogicalEndpoint, handler: HubEndpointHandler | undefined): void {
+  setEndpoint(endpoint: StreamEndpoint, handler: HubEndpointHandler | undefined): void {
     if (handler) this.endpoints[endpoint] = handler;
     else delete this.endpoints[endpoint];
   }
@@ -732,6 +741,30 @@ export class RunnerHub {
     }
     b.runners.add(runnerId);
     return digest;
+  }
+
+  /** Passes on a runner's report of a turn's changes, if the agent it names is one this hub started there for that run. */
+  private acceptChanges(session: ServerSession, changes: WorkspaceChanges): void {
+    const b = this.bindings.get(changes.agentInstanceId);
+    if (
+      !b ||
+      b.runnerId !== session.runnerId ||
+      b.orgId !== session.identity.orgId ||
+      b.runId !== changes.runId
+    ) {
+      this.o.onError?.(
+        new Error(
+          `workspace changes for an agent this runner was not asked to start: ${changes.agentInstanceId}`,
+        ),
+        'hub:workspace.changes',
+      );
+      return;
+    }
+    this.emit('workspace.changes', {
+      runnerId: session.runnerId,
+      orgId: session.identity.orgId,
+      changes,
+    });
   }
 
   // ---- what runners ask ------------------------------------------------------
