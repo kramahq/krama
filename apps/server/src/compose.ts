@@ -61,7 +61,7 @@ import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import type { HostedConfig } from './agents/hosted-config.js';
 import { DockerProvisioner } from '@kramahq/provisioner-docker';
-import type { RemoteAgentRuntime } from '@kramahq/runner-hub';
+import { runConsentOf, type RemoteAgentRuntime } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
 import { migrateLocalStorage, orgStorePath } from './storage.js';
@@ -377,6 +377,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         }
       : {}),
     maskSecret: (value, ref) => redactor.addValue(value, `secret:${ref}`),
+    // A spawn held for approval on its runner's machine shows on its run, in the run's organisation, until it is answered.
+    onConsent: (e) =>
+      engines
+        .forOrg(e.orgId as OrgId)
+        .runs.noteConsent(...runConsentOf(e, clock.now().toISOString())),
+    // A run a schedule or a webhook started has nobody at the machine to approve anything.
+    unattended: async (runId, orgId) => {
+      const rec = await engines.forOrg(orgId as OrgId).ports.store.runs.get(runId);
+      const type = rec?.value.run.trigger.type;
+      return type === 'schedule' || type === 'webhook' || type === 'event';
+    },
     // A runner over its organisation's limit is refused before it says anything (the server's own runner is not counted).
     admit: async (identity, connectedOthers) => {
       if (identity.kind === 'inprocess') return undefined;
