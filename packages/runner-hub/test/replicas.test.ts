@@ -5,8 +5,11 @@ import {
   ControlFailure,
   ControlRequestError,
   RunnerLink,
+  StreamAbortedError,
   memoryConnector,
+  type MemoryPipe,
 } from '@kramahq/runner-link';
+import { RELAY_AGENT_FEATURE } from '@kramahq/runner-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   RemoteAgentRuntime,
@@ -35,7 +38,10 @@ const settle = (ms = 25) => new Promise<void>((r) => setTimeout(r, ms));
 /** Several replicas of the control plane: one network, one directory, each with its own hub. */
 async function replicas(
   ids: string[],
-  o: { endpoints?: Record<string, (req: HubEndpointRequest) => Promise<never>> } = {},
+  o: {
+    sessionTtlMs?: number;
+    endpoints?: Record<string, (req: HubEndpointRequest) => Promise<never>>;
+  } = {},
 ) {
   const net = new MemoryReplicaNetwork();
   const directory = new MemoryReplicaDirectory();
@@ -46,6 +52,8 @@ async function replicas(
     const membership = new Membership({ bus, directory, heartbeatMs: 0, ttlMs: 60_000 });
     const relay = new Relay(bus, { deadlineMs: 2_000 });
     const hub = new RunnerHub({
+      ...(o.sessionTtlMs ? { link: { sessionTtlMs: o.sessionTtlMs } } : {}),
+      relay: { waitMs: 0 },
       ...(o.endpoints ? { endpoints: o.endpoints as never } : {}),
       replicas: {
         bus,
@@ -443,5 +451,115 @@ describe('RemoteAgentRuntime on the replica that drives a run, with its runner o
     expect(spawned).toEqual(['agent.spawn:agt_1']);
     expect(agent.card).toMatchObject({ name: 'Author' });
     await rt.shutdown(); // stops the agent through the same path, before the runner goes
+  });
+});
+
+describe('a call between agents on different runners, when the replicas are different too', () => {
+  const RUN = 'run_1';
+  const CALLER = 'agt_Lead1';
+  const CALLEE = 'agt_Coder1';
+  const bindAgent = (hub: RunnerHub, agentInstanceId: string, runnerId: string, peers?: string[]) =>
+    hub.bind({
+      agentInstanceId,
+      runnerId,
+      orgId: ORG,
+      runId: RUN,
+      endpoints: [],
+      digest: `sha256:${'a'.repeat(64)}`,
+      secretRefs: [],
+      credentials: {},
+      ...(peers ? { peers } : {}),
+    });
+  const open = (link: RunnerLink, body: string) => {
+    const s = link.openStream({
+      target: { kind: 'agent', agentInstanceId: CALLEE as `agt_${string}` },
+      binding: { runId: RUN as `run_${string}`, agentInstanceId: CALLER as `agt_${string}` },
+      method: 'POST',
+      path: '/',
+      headers: [['content-type', 'application/json']],
+      requestId: 'req-relay-1-xxxxxxxx',
+      replay: 'never',
+    });
+    s.done.catch(() => undefined);
+    void s.write(body).then(() => s.end());
+    return s;
+  };
+  const message = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'message/stream',
+    params: {
+      message: { messageId: 'msg-x', role: 'user', parts: [{ kind: 'text', text: 'go' }] },
+    },
+  });
+
+  it('is relayed by the replica that drives the run, between runners held by two others, and an answer that breaks off is uncertain, never sent again', async () => {
+    const {
+      replicas: [a, b, c],
+      owners,
+    } = await replicas(['rep_a', 'rep_b', 'rep_c'], { sessionTtlMs: 40 });
+    owners.set(RUN, 'rep_b');
+    // The caller's runner is held by A, the callee's by C, and B drives the run and holds both agents' records.
+    const caller = new RunnerLink({
+      connect: memoryConnector((t) =>
+        a!.hub.accept(t, { orgId: ORG, runnerId: 'rnr_hosted', kind: 'client' }),
+      ),
+      runner: { id: 'rnr_hosted' as `rnr_${string}`, kind: 'client', version: '1.0.0' },
+      capabilities,
+      features: [RELAY_AGENT_FEATURE],
+    });
+    links.push(caller);
+    await caller.start();
+    const pipes: MemoryPipe[] = [];
+    let offline = false;
+    const dial = memoryConnector(
+      (t) => c!.hub.accept(t, { orgId: ORG, runnerId: 'rnr_laptop', kind: 'client' }),
+      { onPipe: (p) => pipes.push(p) },
+    );
+    const seen: string[] = [];
+    const callee = new RunnerLink({
+      connect: () => (offline ? Promise.reject(new Error('offline')) : dial()),
+      runner: { id: 'rnr_laptop' as `rnr_${string}`, kind: 'client', version: '1.0.0' },
+      capabilities,
+      features: [RELAY_AGENT_FEATURE],
+      backoff: { initialMs: 5, maxMs: 20 },
+      handlers: {
+        stream: (st) =>
+          void (async () => {
+            seen.push(await st.body.text());
+            await st.respond(200, [['content-type', 'text/event-stream']]);
+            await st.write('data: {"kind":"status-update"}\n\n');
+            // ...and the answer never ends: the runner's link is lost mid-answer.
+          })().catch(() => undefined),
+      },
+    });
+    links.push(callee);
+    await callee.start();
+    await settle(50);
+    bindAgent(b!.hub, CALLER, 'rnr_hosted', [CALLEE]);
+    bindAgent(b!.hub, CALLEE, 'rnr_laptop');
+
+    const s = open(caller, message);
+    const res = await s.response;
+    expect(res.status).toBe(200);
+    for (let i = 0; i < 100 && seen.length === 0; i++) await settle(10);
+    expect(seen).toEqual([message]);
+
+    // The callee's link goes and stays away longer than C keeps the session: the answer cannot be finished.
+    offline = true;
+    pipes.at(-1)!.disconnect();
+    const e = await res.body.text().then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(StreamAbortedError);
+    // Uncertain: the caller is told the connection was lost, and not that nothing was delivered.
+    expect(e).toMatchObject({ code: 'stream_lost', byPeer: true });
+    expect((e as StreamAbortedError).dispatched).toBeUndefined();
+    // The same message is not sent again, by this caller or through any replica.
+    offline = false;
+    await settle(120);
+    expect(() => open(caller, message)).toThrow(/already opened|replay/i);
+    expect(seen).toHaveLength(1);
   });
 });

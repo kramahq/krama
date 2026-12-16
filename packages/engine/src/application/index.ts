@@ -49,6 +49,7 @@ export {
   HIBERNATE_JOB,
   HibernationService,
   LocalHibernationQueue,
+  RunDrivenElsewhereError,
   type HibernationOptions,
   type HibernationQueue,
 } from './hibernation-service.js';
@@ -184,7 +185,9 @@ export function createTenantEngine(
     delivery?: Partial<DeliveryPolicy>;
     /** Starts the orchestrator of a run a schedule created, in that run's organisation. */
     startRun?: (run: Run, orgId: OrgId) => Promise<void>;
-    hibernation?: Omit<HibernationOptions, 'policy'>;
+    /** How hibernation waits and who works on a run: the same for every organisation, or made for each. */
+    hibernation?:
+      Omit<HibernationOptions, 'policy'> | ((orgId: OrgId) => Omit<HibernationOptions, 'policy'>);
   } = {},
 ): TenantEngine {
   const engines = new Map<OrgId, Engine>();
@@ -196,7 +199,14 @@ export function createTenantEngine(
       engine = createEngine(portsForOrg(root, id), policy, {
         ...(options.delivery ? { delivery: options.delivery } : {}),
         ...(startRun ? { startRun: (run: Run) => startRun(run, id) } : {}),
-        ...(options.hibernation ? { hibernation: options.hibernation } : {}),
+        ...(options.hibernation
+          ? {
+              hibernation:
+                typeof options.hibernation === 'function'
+                  ? options.hibernation(id)
+                  : options.hibernation,
+            }
+          : {}),
       });
       engines.set(id, engine);
       // Runners coming and going are this organisation's business as soon as it has an engine.

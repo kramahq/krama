@@ -515,6 +515,9 @@ export class RunnerHub {
       },
       remoteRevoke: (runnerId, message) => void this.revokeLocal(runnerId, message),
       remotePlace: (runId, placement) => this.place(runId, placement, true),
+      serveChanges: (who, changes) => this.acceptChangesFrom(who, changes),
+      remoteRefresh: (orgId) =>
+        void this.refreshUpdates(orgId, true).catch((e: unknown) => this.o.onError?.(e, 'updates')),
     };
   }
 
@@ -611,9 +614,11 @@ export class RunnerHub {
    * Decides again for every connected runner (of one organisation, or all): a policy or a rollout changed. A runner whose
    * target is new is told; one that became too old is restricted at once.
    */
-  async refreshUpdates(orgId?: string): Promise<void> {
+  async refreshUpdates(orgId?: string, fromPeer = false): Promise<void> {
     const updates = this.o.updates;
     if (!updates) return;
+    // The other replicas decide again for the runners they hold: the policy and the rollout are the deployment's.
+    if (!fromPeer) this.fed?.refresh(orgId);
     const orgs = new Set(
       [...this.infos.values()].filter((i) => !orgId || i.orgId === orgId).map((i) => i.orgId),
     );
@@ -626,6 +631,8 @@ export class RunnerHub {
       info.updateRequired = update?.notice.belowMinimum === true;
       if (this.session(info.runnerId)?.connected) this.announceUpdate(info.runnerId);
     }
+    // Who takes no work now is part of what the others know of these runners.
+    this.fed?.announce();
   }
 
   /** How many runners of the identity's organisation are connected, not counting itself or the server's own runner. */
@@ -932,13 +939,33 @@ export class RunnerHub {
     return digest;
   }
 
-  /** Passes on a runner's report of a turn's changes, if the agent it names is one this hub started there for that run. */
+  /**
+   * Passes on a runner's report of a turn's changes, if the agent it names is one this hub started there for that run. The
+   * record of the agent is the replica's that drives the run: a report that arrives on another replica goes there.
+   */
   private acceptChanges(session: ServerSession, changes: WorkspaceChanges): void {
+    const who = { runnerId: session.runnerId, orgId: session.identity.orgId };
+    if (this.fed && !this.bindings.has(changes.agentInstanceId)) {
+      this.fed.forwardChanges(who, changes).then(
+        (sent) => {
+          if (!sent) this.acceptChangesFrom(who, changes);
+        },
+        (e: unknown) => this.o.onError?.(e, 'hub:workspace.changes'),
+      );
+      return;
+    }
+    this.acceptChangesFrom(who, changes);
+  }
+
+  private acceptChangesFrom(
+    session: { runnerId: string; orgId: string },
+    changes: WorkspaceChanges,
+  ): void {
     const b = this.bindings.get(changes.agentInstanceId);
     if (
       !b ||
       b.runnerId !== session.runnerId ||
-      b.orgId !== session.identity.orgId ||
+      b.orgId !== session.orgId ||
       b.runId !== changes.runId
     ) {
       this.o.onError?.(
@@ -951,7 +978,7 @@ export class RunnerHub {
     }
     this.emit('workspace.changes', {
       runnerId: session.runnerId,
-      orgId: session.identity.orgId,
+      orgId: session.orgId,
       changes,
     });
   }
@@ -1069,7 +1096,7 @@ export class RunnerHub {
         const leases = await Promise.all(
           p.runIds.map(async (runId) => {
             // A run another replica drives is answered there, from its record of where it placed the run.
-            const a = this.placements.has(runId)
+            const a = this.placementFor(session.runnerId, runId)
               ? this.answerLease(session.runnerId, orgId, runId)
               : ((await this.fed?.leaseOf(session.runnerId, orgId, runId)) ??
                 this.answerLease(session.runnerId, orgId, runId));

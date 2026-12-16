@@ -20,6 +20,7 @@ import type {
   RunnerCapabilities,
   RunnerKind,
   StreamAbortCode,
+  WorkspaceChanges,
 } from '@kramahq/runner-protocol';
 import {
   RelayError,
@@ -101,6 +102,10 @@ export interface FederationHost {
   remoteEvent(name: string, value: unknown): void;
   remoteRevoke(runnerId: string, message: string): void;
   remotePlace(runId: string, placement: RunPlacement): void;
+  /** What a runner held by another replica reported of an agent this replica started: checked against this replica's records. */
+  serveChanges(who: { runnerId: string; orgId: string }, changes: WorkspaceChanges): void;
+  /** A policy or the rollout changed on another replica: decide again for the runners held here. */
+  remoteRefresh(orgId: string | undefined): void;
 }
 
 type Frame =
@@ -110,9 +115,22 @@ type Frame =
   | { t: 'all'; runners: PresenceEntry[] }
   | { t: 'event'; name: string; value: unknown }
   | { t: 'revoke'; runnerId: string; message: string }
-  | { t: 'place'; runId: string; placement: RunPlacement };
+  | { t: 'place'; runId: string; placement: RunPlacement }
+  | { t: 'refresh'; orgId?: string };
 
 const TOPIC = 'hub';
+
+/** What a relay failure says when it is the relay's own and not a code the other replica passed on. */
+const LOCAL_RELAY_CODES = new Set([
+  'timeout',
+  'gone',
+  'closed',
+  'unreachable',
+  'no_handler',
+  'aborted',
+  'stream_failed',
+  'canceled',
+]);
 
 /** A failure of a link, in a form that crosses to another replica and comes back as the same error. */
 interface WireError {
@@ -271,6 +289,11 @@ export class HubFederation {
       const q = p as { runnerId: string; orgId: string; runId: string };
       return host.answerLease(q.runnerId, q.orgId, q.runId);
     });
+    r.relay.handle('hub.changes', (p) => {
+      const q = p as { who: { runnerId: string; orgId: string }; changes: WorkspaceChanges };
+      host.serveChanges(q.who, q.changes);
+      return null;
+    });
     r.relay.handlePipe('hub.stream.agent', (p, pipe) =>
       this.serveAgentStream(p as AgentStreamParams, pipe),
     );
@@ -335,6 +358,9 @@ export class HubFederation {
   place(runId: string, placement: RunPlacement): void {
     this.send({ t: 'place', runId, placement });
   }
+  refresh(orgId: string | undefined): void {
+    this.send({ t: 'refresh', ...(orgId ? { orgId } : {}) });
+  }
 
   // ---- hearing the others ----------------------------------------------------------
 
@@ -370,6 +396,8 @@ export class HubFederation {
           return this.host.remoteRevoke(f.runnerId, f.message);
         case 'place':
           return this.host.remotePlace(f.runId, f.placement);
+        case 'refresh':
+          return this.host.remoteRefresh(f.orgId);
       }
     } catch (e) {
       this.onError(e, 'hub-bus');
@@ -467,6 +495,20 @@ export class HubFederation {
     }
   }
 
+  /**
+   * A runner held here reported the changes of an agent turn for a run another replica drives. They go to that replica,
+   * which holds the record of the agent. Returns whether they were handed on.
+   */
+  async forwardChanges(
+    who: { runnerId: string; orgId: string },
+    changes: WorkspaceChanges,
+  ): Promise<boolean> {
+    const owner = await this.r.ownerOf(who.orgId, changes.runId);
+    if (!owner) return false;
+    await this.r.relay.call(owner, 'hub.changes', { who, changes }, { deadlineMs: 15_000 });
+    return true;
+  }
+
   /** What the replica that drives a run says of a runner's lease on it. `undefined`: nobody drives the run. */
   async leaseOf(
     runnerId: string,
@@ -558,6 +600,7 @@ export class HubFederation {
         }
       })();
     stream.done.catch(() => pipe.abort('canceled'));
+    let headed = false;
     try {
       const head = (await pipe.head) as {
         status?: number;
@@ -572,13 +615,16 @@ export class HubFederation {
         return true;
       }
       await stream.respond(head.status ?? 502, head.headers ?? []);
+      headed = true;
       for await (const chunk of pipe.incoming) await stream.write(chunk);
       await stream.end();
     } catch (e) {
-      // The owner left, or the stream broke: tell the agent plainly instead of leaving it waiting.
-      stream.abort('internal', {
-        ...(e instanceof RelayError && e.code === 'gone' ? { dispatched: false } : {}),
-        message: 'the replica that drives this run did not answer',
+      // A code the replica that drives the run gave (the callee's link was reset mid-answer: `stream_lost`) goes on as it is.
+      // Anything else is that replica going away or the pipe breaking: said plainly, and never as "not delivered": the other replica may
+      // have passed the call on before it went.
+      const own = e instanceof RelayError && !LOCAL_RELAY_CODES.has(e.code);
+      stream.abort(own ? (e.code as StreamAbortCode) : headed ? 'stream_lost' : 'internal', {
+        message: own ? e.message : 'the replica that drives this run did not answer',
       });
     }
     return true;

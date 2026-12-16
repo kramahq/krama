@@ -6,7 +6,10 @@ import { A2AGateway } from '@kramahq/gateway';
 import { API_BASE_PATH, ORG_LOCAL, type EventEnvelope, type Run } from '@kramahq/contract';
 import type { Clock } from '@kramahq/engine';
 import { firstMessage } from '@kramahq/orchestrator-mcp';
+import { HIBERNATE_JOB } from '@kramahq/engine';
+import { createHash } from 'node:crypto';
 import { RunnerLink, memoryConnector } from '@kramahq/runner-link';
+import { WORKSPACE_CHANGES_FEATURE, changesObjectPath } from '@kramahq/runner-protocol';
 import { openOn, openPglite, type OpenedStore } from '@kramahq/store';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -261,8 +264,15 @@ describe('run ownership', () => {
     await b.engine.runs.pause(id, user);
     await until(async () => (await statusOf(a, id)) === 'paused', 'the pause');
     // ...and resumes through B: the command is carried out on A, which sends the orchestrator its resume message.
+    // Waking a hibernated run is the driving server's work: a resume that arrives on B is carried out on A.
+    const awake = {
+      a: vi.spyOn(a.engines.forOrg(ORG_LOCAL).hibernation, 'ensureAwake'),
+      b: vi.spyOn(b.engines.forOrg(ORG_LOCAL).hibernation, 'ensureAwake'),
+    };
     await b.runner.resume(id, user, ORG_LOCAL);
     await until(() => sentTo(id).length === 2, 'the orchestrator to be told to carry on');
+    expect(awake.a).toHaveBeenCalledWith(id);
+    expect(awake.b).not.toHaveBeenCalled();
     expect(sentTo(id)[1]!.text).toBe(firstMessage('resume'));
     expect(b.runner.isDriving(id)).toBe(false);
     expect(a.runner.isDriving(id)).toBe(true);
@@ -353,6 +363,92 @@ describe('taking a run over', () => {
     expect(await statusOf(a, id)).toBe('running');
     expect(errors).toEqual([]);
   });
+
+  slowIt(
+    'carries on a run�s hibernation where the run is driven: a job claimed by the other server, a takeover',
+    async () => {
+      const { a, b } = await cluster();
+      const id = await startOn(a);
+      const handled = {
+        a: vi.spyOn(a.engines.forOrg(ORG_LOCAL).hibernation, 'handleJob').mockResolvedValue(),
+        b: vi.spyOn(b.engines.forOrg(ORG_LOCAL).hibernation, 'handleJob').mockResolvedValue(),
+      };
+      // The job to look at a waiting run is claimed by B's timer loop; the run is A's, so A looks at it.
+      await b.ports.store.jobs!.enqueue({
+        kind: HIBERNATE_JOB,
+        dueAt: clock.now().toISOString(),
+        payload: { runId: id },
+        owner: `run:${id}`,
+      });
+      await b.ticker!.tick();
+      await until(() => handled.a.mock.calls.length === 1, 'the driving server to look at the run');
+      expect(handled.b).not.toHaveBeenCalled();
+
+      // The run was hibernated when its server went away: the server that takes it over puts it back.
+      const rec = (await a.ports.store.runs.get(id))!;
+      await a.ports.store.runs.put(
+        {
+          ...rec.value,
+          run: {
+            ...rec.value.run,
+            hibernation: { state: 'hibernated', since: clock.now().toISOString() },
+          },
+        } as never,
+        rec.version,
+      );
+      const awake = vi
+        .spyOn(b.engines.forOrg(ORG_LOCAL).hibernation, 'ensureAwake')
+        .mockResolvedValue();
+      clock.advance(31_000);
+      await b.replicas!.membership.tick();
+      expect(await b.replicas!.takeover.scan()).toEqual([id]);
+      expect(awake).toHaveBeenCalledWith(id);
+      expect(errors).toEqual([]);
+    },
+  );
+
+  slowIt(
+    'shares the runner rollout: a minimum version set on one server holds back an old runner held by the other',
+    async () => {
+      const { a, b } = await cluster();
+      const link = new RunnerLink({
+        connect: memoryConnector((t) =>
+          b.runners.hub.accept(t, { orgId: ORG_LOCAL, runnerId: 'rnr_old', kind: 'client' }),
+        ),
+        runner: { id: 'rnr_old' as `rnr_${string}`, kind: 'client', version: '1.0.0' },
+        capabilities: {
+          os: { platform: 'linux', arch: 'x64' },
+          backends: [],
+          labels: [],
+          capacity: { maxAgents: 1, runningAgents: 0 },
+        },
+      });
+      links.push(link);
+      await link.start();
+      await until(
+        () => a.runners.hub.runner('rnr_old')?.connected === true,
+        'A to hear of the runner',
+      );
+      expect(a.runners.hub.runner('rnr_old')?.updateRequired).toBe(false);
+      // The platform administrator raises the minimum on A; B's runner is below it, and both servers know it takes no work.
+      await a.runnerUpdates.update(
+        { minimum: '2.0.0' },
+        { id: 'u_local', name: 'Local user', memberships: [], permissions: [] } as never,
+        { type: 'user', id: 'u_local', name: 'Local user' },
+        ORG_LOCAL,
+      );
+      expect((await b.runnerUpdates.view(ORG_LOCAL, false)).minimum).toBe('2.0.0');
+      await until(
+        () => b.runners.hub.runner('rnr_old')?.updateRequired === true,
+        'B to hold the runner back',
+      );
+      await until(
+        () => a.runners.hub.runner('rnr_old')?.updateRequired === true,
+        'A to see it held back',
+      );
+      expect(errors).toEqual([]);
+    },
+  );
 
   slowIt(
     'takes over at once, on its goodbye, what a server that shut down cleanly was driving',
@@ -493,6 +589,7 @@ describe('runners connected to another server', () => {
       ),
       runner: { id: 'rnr_laptop' as `rnr_${string}`, kind: 'client', version: '1.0.0' },
       capabilities: caps,
+      features: [WORKSPACE_CHANGES_FEATURE],
       handlers: {
         request: (req) => {
           asked.push(req.method);
@@ -549,6 +646,72 @@ describe('runners connected to another server', () => {
     expect(agent.runnerId).toBe('rnr_laptop');
     expect(asked).toContain('agent.spawn');
     expect(await holderOf(a, id)).toBe('rep_b');
+
+    // What an agent's turn changed, reported by the runner A holds for an agent B started: the body and the record are
+    // written from A, checked against B's record of the agent, and are read through either.
+    const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+    const body = 'the new text of notes.txt\n';
+    b.runners.hub.bind({
+      agentInstanceId: 'agt_chg1',
+      runnerId: 'rnr_laptop',
+      orgId: ORG_LOCAL,
+      runId: id,
+      endpoints: ['changes'],
+      digest: `sha256:${'a'.repeat(64)}`,
+      secretRefs: [],
+      credentials: {},
+    });
+    const up = link.openStream({
+      target: { kind: 'endpoint', endpoint: 'changes' },
+      binding: { runId: id, agentInstanceId: 'agt_chg1' } as never,
+      method: 'POST',
+      path: changesObjectPath(sha(body)),
+      headers: [['content-type', 'text/plain; charset=utf-8']],
+      requestId: 'req-chg-1-xxxxxxxx',
+      replay: 'idempotent',
+    });
+    void up.write(body).then(() => up.end());
+    expect((await up.response).status).toBeLessThan(300);
+    const turn = {
+      turnId: 'trn_replicas0001',
+      startedAt: '2026-12-16T10:00:00Z',
+      endedAt: '2026-12-16T10:01:00Z',
+      endedBy: 'task_state',
+      state: 'completed',
+      messageId: 'msg-1',
+    };
+    const report = {
+      runId: id,
+      agentInstanceId: 'agt_chg1',
+      workspaceId: 'shared',
+      turn,
+      method: 'snapshot',
+      files: [],
+      omittedFiles: 0,
+      limits: { maxFileBytes: 1024 * 1024 },
+      at: '2026-12-16T10:01:00Z',
+    };
+    await link.emit('workspace.changes', report as never);
+    await link.emit('workspace.changes', report as never); // sent again after a drop: still one record
+    const config = loadConfig({
+      argv: ['--home', homes[0]!, '--token', TOKEN, '--port', '0'],
+      env: {},
+    });
+    const app = await buildApi({ krama: a, config, autoStartRuns: false });
+    apps.push(app);
+    const read = async () =>
+      (
+        (
+          await app.inject({
+            url: `${API_BASE_PATH}/runs/${id}/changes`,
+            headers: { authorization: `Bearer ${TOKEN}` },
+          })
+        ).json() as { items: unknown[] }
+      ).items;
+    await until(async () => (await read()).length > 0, 'the changes to be recorded');
+    expect(await read()).toHaveLength(1);
+    // The body was kept by the replica that checked the upload, in its audit blob store (a shared volume in a deployment).
+    expect(await b.ports.auditBlobs!.has(sha(body))).toBe(true);
 
     // Revoked through the server that does not hold it: its link ends.
     b.runners.hub.revoke('rnr_laptop');

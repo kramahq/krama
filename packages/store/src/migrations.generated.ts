@@ -329,5 +329,11 @@ export const MIGRATIONS: Migration[] = [
       "ALTER TABLE \"run_leases\" FORCE ROW LEVEL SECURITY;",
       "CREATE POLICY \"run_leases_org_isolation\" ON \"run_leases\" USING (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'run_leases') WITH CHECK (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'run_leases');"
     ]
+  },
+  {
+    "name": "0010_deployment_settings",
+    "statements": [
+      "CREATE TABLE \"deployment_settings\" (\n\t\"key\" text PRIMARY KEY NOT NULL,\n\t\"value\" jsonb NOT NULL,\n\t\"updated_at\" text NOT NULL\n);"
+    ]
   }
 ];

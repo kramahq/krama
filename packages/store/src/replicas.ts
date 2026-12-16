@@ -1,4 +1,11 @@
-import type { ReplicaDirectory, ReplicaRecord, RunLease, RunLeaseStore } from '@kramahq/engine';
+import {
+  DEFAULT_ROLLOUT_CONFIG,
+  type ReplicaDirectory,
+  type ReplicaRecord,
+  type RolloutConfig,
+  type RunLease,
+  type RunLeaseStore,
+} from '@kramahq/engine';
 import type { OrgId } from '@kramahq/contract';
 import { sql } from 'drizzle-orm';
 import type { Db } from './db.js';
@@ -161,5 +168,33 @@ export class PgReplicaDirectory implements ReplicaDirectory {
 
   async remove(id: string): Promise<void> {
     await this.db.execute(sql`delete from replicas where id = ${id}`);
+  }
+}
+
+/**
+ * The runner-version rollout (`RolloutStore`) in the database, so every replica reads and writes the same one. One row; a
+ * missing row is the default rollout.
+ */
+export class PgRolloutStore {
+  constructor(private readonly db: Db) {}
+
+  async get(): Promise<RolloutConfig> {
+    const res = await this.db.execute(
+      sql`select value from deployment_settings where key = 'runner-rollout'`,
+    );
+    const row = rowsOf<{ value: Partial<RolloutConfig> }>(res)[0];
+    if (!row) return { ...DEFAULT_ROLLOUT_CONFIG, recommended: {} };
+    return {
+      ...DEFAULT_ROLLOUT_CONFIG,
+      ...row.value,
+      recommended: { ...(row.value.recommended ?? {}) },
+    };
+  }
+
+  async put(config: RolloutConfig): Promise<void> {
+    await this.db.execute(sql`
+      insert into deployment_settings (key, value, updated_at)
+      values ('runner-rollout', ${JSON.stringify(config)}::jsonb, ${new Date().toISOString()})
+      on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`);
   }
 }

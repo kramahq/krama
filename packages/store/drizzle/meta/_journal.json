@@ -71,6 +71,13 @@
       "when": 1797384022557,
       "tag": "0009_replicas",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797392579461,
+      "tag": "0010_deployment_settings",
+      "breakpoints": true
     }
   ]
 }

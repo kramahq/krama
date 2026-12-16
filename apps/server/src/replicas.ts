@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { OrgId } from '@kramahq/contract';
 import {
   DomainError,
+  LocalHibernationQueue,
   Membership,
   Relay,
   RelayError,
   RelayFailure,
+  RunDrivenElsewhereError,
   RunOwnership,
   type DomainErrorCode,
+  type HibernationQueue,
   type ReplicaBus,
 } from '@kramahq/engine';
 import type { OrchestratorRunner, RunCommand, RunOwnershipGate } from '@kramahq/orchestrator-mcp';
@@ -51,6 +54,12 @@ export interface Replicas {
   hub: HubReplicas;
   /** The runner's way to drive a run on one server at a time. */
   gate: RunOwnershipGate;
+  /**
+   * Who works on a run's hibernation (saving it, putting it back, throwing its snapshot away): the replica that holds the
+   * run's lease, or one that takes it for the length of the work. A run another live replica holds is refused with
+   * `RunDrivenElsewhereError`, for that replica does the work (it sees the same events and jobs).
+   */
+  hibernationQueue(orgId: OrgId): HibernationQueue;
   /**
    * Stops taking runs over and waits for a take-over in progress to finish. Called first when the server shuts down: nothing
    * may start driving a run, or touch the database, once the rest of the shutdown has begun.
@@ -198,6 +207,25 @@ export async function createReplicas(
     },
     attach: (a) => {
       served = a;
+    },
+    hibernationQueue(orgId) {
+      const local = new LocalHibernationQueue();
+      return {
+        idle: () => local.idle(),
+        run: (runId, work) =>
+          local.run(runId, async () => {
+            if (ownership.holds(runId)) return work();
+            const got = await ownership.acquire(orgId, runId);
+            if (!got.mine) throw new RunDrivenElsewhereError(runId);
+            try {
+              return await work();
+            } finally {
+              // Taken for this work alone: given back unless an orchestrator started driving the run meanwhile.
+              if (!served?.runner.isDriving(runId))
+                await ownership.release(runId).catch((e: unknown) => onError(e, 'lease-release'));
+            }
+          }),
+      };
     },
     async quiesce() {
       quiet = true;

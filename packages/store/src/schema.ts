@@ -598,3 +598,13 @@ export const runLeases = pgTable(
     index('run_leases_expiry_idx').on(t.expiresAt),
   ],
 );
+
+/**
+ * Settings of the deployment itself, one document each (M13.6b): the staged rollout of runner versions is the first. Not
+ * tenant data, so no row-level security: it belongs to the platform, and every replica must read and write the same one.
+ */
+export const deploymentSettings = pgTable('deployment_settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});

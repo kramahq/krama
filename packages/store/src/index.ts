@@ -34,7 +34,7 @@ export {
   pgRunnerIdentity,
   type PgRunnerIdentity,
 } from './runners.js';
-export { PgRunLeases, PgReplicaDirectory } from './replicas.js';
+export { PgRunLeases, PgReplicaDirectory, PgRolloutStore } from './replicas.js';
 export {
   PgReplicaBus,
   pgNotifier,

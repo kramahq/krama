@@ -10,7 +10,7 @@ import { PgAuditLedgers } from './audit.js';
 import { PgEventLogs, type PgEventLogOptions } from './events.js';
 import { prepareRls, type RlsAccess } from './scope.js';
 import { PgMemories, PgTenantStore } from './store.js';
-import { PgReplicaDirectory, PgRunLeases } from './replicas.js';
+import { PgReplicaDirectory, PgRolloutStore, PgRunLeases } from './replicas.js';
 import { pgNotifier, pgliteNotifier, type ListenClient, type PgNotifier } from './replica-bus.js';
 
 /**
@@ -33,6 +33,8 @@ export interface OpenedStore {
   rls: RlsAccess;
   /** Run leases (which replica drives which run) on the same database (M13.6b). */
   leases: PgRunLeases;
+  /** The runner-version rollout, one document for the deployment, on the same database (M13.6b). */
+  rollout: PgRolloutStore;
   /** Which replicas are alive, on the same database (M13.6b). */
   replicas: PgReplicaDirectory;
   /** Asks the database a trivial question: rejects when it does not answer (readiness). */
@@ -68,6 +70,7 @@ export async function openOn(
       await db.execute(sql`select 1`);
     },
     leases: new PgRunLeases(db, rls),
+    rollout: new PgRolloutStore(db),
     replicas: new PgReplicaDirectory(db),
     notifier: () => {
       if (client instanceof pg.Pool) return pgNotifier(client);

@@ -26,6 +26,9 @@ import {
   createGatewayTap,
   createTenantEngine,
   isTerminalRun,
+  HIBERNATE_JOB,
+  RunDrivenElsewhereError,
+  type Job,
   jobsAcrossOrgs,
   perOrg,
   type Clock,
@@ -424,7 +427,10 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const hubOf: { current?: AgentRunners['hub'] } = {};
   const runnerUpdates = new RunnerUpdateService({
     runners: identity.runners,
-    rollout: o.rolloutStore ?? new FileRolloutStore(join(o.home, 'runner-rollout.json')),
+    // One document for the deployment: in the database when several servers share it, else a file in the home.
+    rollout:
+      o.rolloutStore ??
+      (replicas ? db.rollout : new FileRolloutStore(join(o.home, 'runner-rollout.json'))),
     audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
     versions: (orgId) =>
       hubOf.current
@@ -884,7 +890,20 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const engines = createTenantEngine(
     tenant,
     { ...o.policy, attachments: { maxPerRun, maxTotalBytes } },
-    { startRun },
+    {
+      startRun,
+      // With several servers a run's hibernation is worked on where the run's lease is; elsewhere it is left to that server.
+      ...(replicas
+        ? {
+            hibernation: (orgId: OrgId) => ({
+              queue: replicas.hibernationQueue(orgId),
+              onError: (e: unknown, where: string) => {
+                if (!(e instanceof RunDrivenElsewhereError)) o.onError?.(e, where);
+              },
+            }),
+          }
+        : {}),
+    },
   );
   const engine = engines.forOrg(ORG_LOCAL);
   const ports = engine.ports;
@@ -1035,6 +1054,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       mine: async (id) => id === runId,
       onError: o.onError,
     });
+    // A run its old server was putting to sleep or waking is carried on from what its record says.
+    const state = (await org.ports.store.runs.get(runId))?.value.run.hibernation?.state;
+    if (state === 'hibernating') await org.engine.hibernation.consider(runId);
+    else if (state === 'hibernated' || state === 'restoring')
+      await org.engine.hibernation.ensureAwake(runId);
   };
   replicas?.attach({ runner, recover: recoverOne, knows: (orgId) => orgs.has(orgId) });
   ports.executor = runner; // the runner is told whenever a decision settles
@@ -1082,12 +1106,33 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       .catch((e: unknown) => o.onError?.(e, 'promote-queued'));
   // Last, so a job that is already due starts against a complete server.
   // The loop takes due jobs from every organisation's queue and runs each in the organisation it came from.
+  const jobHandlers = engines.jobHandlers();
+  if (replicas) {
+    // Looking at a waiting run for hibernation is the job of the server that drives it, whichever timer loop claimed the job.
+    const hibernate = jobHandlers[HIBERNATE_JOB]!;
+    replicas.relay.handle('hibernation.job', (p) => hibernate((p as { job: Job }).job));
+    jobHandlers[HIBERNATE_JOB] = async (job) => {
+      const runId = job.payload['runId'];
+      const holder =
+        typeof runId === 'string' && job.orgId
+          ? await replicas.ownership.holderOf(job.orgId as OrgId, runId, (id) =>
+              replicas.membership.isLive(id),
+            )
+          : undefined;
+      if (!holder) return hibernate(job);
+      await replicas.relay.call(holder, 'hibernation.job', { job }, { deadlineMs: 120_000 });
+    };
+  }
   const ticker = ports.store.jobs
     ? createTicker({
         jobs: jobsAcrossOrgs(tenant.store),
         clock,
         // A `webhook.seen` row is a record that a delivery arrived; when it falls due the delivery is forgotten.
-        handlers: { ...engines.jobHandlers(), [WEBHOOK_SEEN_KIND]: async () => undefined },
+        handlers: {
+          ...jobHandlers,
+          // A job any server's timer loop may have claimed: a record that a delivery arrived is forgotten when it falls due.
+          [WEBHOOK_SEEN_KIND]: async () => undefined,
+        },
         intervalMs: o.tickMs ?? 1000,
         onError: (job, e) => o.onError?.(e, `job:${job.kind}`),
         onLoopError: (e) => o.onError?.(e, 'scheduler'),
@@ -1171,6 +1216,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         await away.settled().catch(() => undefined);
         away.stop();
         await away.settled().catch(() => undefined);
+        const hibernation = engines.forOrg(orgId).hibernation;
+        hibernation.stop();
+        await hibernation.settled().catch(() => undefined);
       }
       await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
       if (!o.store) await db.close();

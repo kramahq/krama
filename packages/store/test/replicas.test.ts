@@ -66,6 +66,30 @@ describe('PGlite (in-memory)', () => {
     expect(seenOnA).toEqual(['run.created', 'agent.idle', 'run.updated']);
   });
 
+  it('keeps the runner rollout in the database, one for every replica', async () => {
+    const a = await track(openFresh());
+    const b = await openOnSame(a);
+    expect(await a.rollout.get()).toMatchObject({
+      percentage: 100,
+      stopped: false,
+      recommended: {},
+    });
+    await a.rollout.put({
+      minimum: '1.2.0',
+      recommended: { stable: '1.4.0' },
+      percentage: 25,
+      stopped: false,
+    });
+    expect(await b.rollout.get()).toEqual({
+      minimum: '1.2.0',
+      recommended: { stable: '1.4.0' },
+      percentage: 25,
+      stopped: false,
+    });
+    await b.rollout.put({ recommended: {}, percentage: 100, stopped: true });
+    expect(await a.rollout.get()).toMatchObject({ stopped: true });
+  });
+
   it('hands each due job to one timer loop when several replicas claim at once', async () => {
     const a = await track(openFresh());
     const b = await openOnSame(a);
