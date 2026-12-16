@@ -1,5 +1,4 @@
 ---
-'@kramahq/ui': minor
 '@kramahq/sdk': minor
 '@kramahq/contract': minor
 ---

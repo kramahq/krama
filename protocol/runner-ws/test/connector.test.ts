@@ -143,11 +143,13 @@ describe('closing and failing', () => {
 
   it('keeps an idle connection that does answer pings', async () => {
     const s = await server();
-    const t = await connect(s.url, { keepAlive: { intervalMs: 15, timeoutMs: 60 } });
+    // Wide margins: a busy CI machine can stall for longer than a few dozen milliseconds.
+    const keepAlive = { intervalMs: 50, timeoutMs: 500 };
+    const t = await connect(s.url, { keepAlive });
     // The server side answers pings by itself: the client socket survives well past the timeout.
     const { webSocketTransport: wrap } = await import('../src/index.js');
-    wrap(s.sockets[0]!, { keepAlive: { intervalMs: 15, timeoutMs: 60 } });
-    await new Promise((r) => setTimeout(r, 200));
+    wrap(s.sockets[0]!, { keepAlive });
+    await new Promise((r) => setTimeout(r, 1200));
     expect(t.open).toBe(true);
   });
 });

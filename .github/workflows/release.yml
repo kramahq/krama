@@ -15,7 +15,35 @@ permissions:
   id-token: write
 
 jobs:
+  # With changesets pending, the release job only opens or updates the version PR. With none left (the version PR was
+  # merged) it publishes to npm, so that push runs the full CI first.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+        run: |
+          pending=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l)
+          if [ "$pending" -eq 0 ] && [ "$DRY_RUN" != "true" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+  full-ci:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
   release:
+    needs: [plan, full-ci]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.full-ci.result == 'success' || (needs.full-ci.result == 'skipped' && needs.plan.outputs.publish == 'false')) }}
     uses: kramahq/.github/.github/workflows/release.yml@main
     with:
       dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
