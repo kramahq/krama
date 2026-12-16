@@ -7,11 +7,11 @@ export function CopyCommand({ command, label }: { command: string; label: string
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
-      await navigator.clipboard.writeText(command);
+      await writeText(command);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // No clipboard (an insecure page): the text stays selectable.
+      // Copying was refused: the text stays selectable.
     }
   }
   return (
@@ -32,4 +32,20 @@ export function CopyCommand({ command, label }: { command: string; label: string
       </Button>
     </div>
   );
+}
+
+/** `navigator.clipboard` exists only in secure contexts; on plain http the older copy command still works. */
+async function writeText(text: string): Promise<void> {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  const previous = document.activeElement as HTMLElement | null;
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand('copy');
+  area.remove();
+  previous?.focus();
+  if (!ok) throw new Error('copy refused');
 }
