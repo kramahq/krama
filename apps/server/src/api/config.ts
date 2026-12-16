@@ -70,6 +70,11 @@ export interface ServerConfig {
    */
   publicUrl?: string;
   /**
+   * Where the runner installers download releases from (`--runner-release-url`, `KRAMA_RUNNER_RELEASE_URL`), written
+   * into `GET /install.sh` and `GET /install.ps1`. Absent: the project's own releases.
+   */
+  runnerReleaseUrl?: string;
+  /**
    * Sign-in with identity providers (ADR-0038), from the identity file (`--identity`, `KRAMA_IDENTITY_FILE`, else
    * `<home>/identity.json` when present). Its connections hold credentials read from the environment, so this is never
    * logged or returned by the API.
@@ -144,6 +149,7 @@ const OPTIONS = {
   attachments: { type: 'string' },
   'attachments-link': { type: 'boolean' },
   'public-url': { type: 'string' },
+  'runner-release-url': { type: 'string' },
   'dev-runner-connect': { type: 'boolean' },
   identity: { type: 'string' },
   provisioner: { type: 'string' },
@@ -279,6 +285,12 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
   if (publicUrl && !/^https?:\/\//.test(publicUrl))
     throw new ConfigError('The public URL must start with http:// or https://');
 
+  const runnerReleaseUrl = (args['runner-release-url'] ?? env['KRAMA_RUNNER_RELEASE_URL'])
+    ?.trim()
+    .replace(/\/+$/, '');
+  if (runnerReleaseUrl && !/^https:\/\//.test(runnerReleaseUrl))
+    throw new ConfigError('The runner release URL must start with https://');
+
   const devRunnerConnect =
     args['dev-runner-connect'] === true || env['KRAMA_DEV_RUNNER_CONNECT']?.trim() === '1';
   // The runner presents an admin token. Over plain HTTP that is acceptable only on this machine.
@@ -339,6 +351,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
       link: args['attachments-link'] === true || env['KRAMA_ATTACHMENTS_LINK']?.trim() === '1',
     },
     ...(publicUrl ? { publicUrl } : {}),
+    ...(runnerReleaseUrl ? { runnerReleaseUrl } : {}),
     ...(uiDir ? { uiDir } : {}),
     printLink: args['print-link'] === true,
     devRunnerConnect,

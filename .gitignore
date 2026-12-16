@@ -14,3 +14,7 @@ Thumbs.db
 !.vscode/extensions.json
 .krama/
 *.tsbuildinfo
+
+# Runner packaging output and the pinned Node cache
+dist-pkg/
+runner/runner-cli/.cache/

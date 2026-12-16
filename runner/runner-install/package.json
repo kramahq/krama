@@ -1,0 +1,27 @@
+{
+  "name": "@kramahq/runner-install",
+  "version": "0.0.0",
+  "description": "The one-command installers of the Krama runner (install.sh, install.ps1) and the code that fills in the server address.",
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "scripts"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint ."
+  }
+}

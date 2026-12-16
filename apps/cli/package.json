@@ -27,6 +27,7 @@
     "@kramahq/agent-runtime": "workspace:*",
     "@kramahq/git": "workspace:*",
     "@kramahq/pack": "workspace:*",
+    "@kramahq/runner-cli": "workspace:*",
     "@kramahq/sdk": "workspace:*",
     "@kramahq/server": "workspace:*"
   }

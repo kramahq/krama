@@ -62,6 +62,9 @@ importers:
       '@kramahq/pack':
         specifier: workspace:*
         version: link:../../packages/pack
+      '@kramahq/runner-cli':
+        specifier: workspace:*
+        version: link:../../runner/runner-cli
       '@kramahq/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -132,6 +135,9 @@ importers:
       '@kramahq/runner-hub':
         specifier: workspace:*
         version: link:../../packages/runner-hub
+      '@kramahq/runner-install':
+        specifier: workspace:*
+        version: link:../../runner/runner-install
       '@kramahq/runner-link':
         specifier: workspace:*
         version: link:../../protocol/runner-link
@@ -523,12 +529,28 @@ importers:
       '@kramahq/runner-core':
         specifier: workspace:*
         version: link:../runner-core
+      '@kramahq/runner-identity':
+        specifier: workspace:*
+        version: link:../runner-identity
       '@kramahq/runner-link':
         specifier: workspace:*
         version: link:../../protocol/runner-link
+      '@kramahq/runner-protocol':
+        specifier: workspace:*
+        version: link:../../protocol/runner-protocol
       '@kramahq/runner-ws':
         specifier: workspace:*
         version: link:../../protocol/runner-ws
+      undici:
+        specifier: ^8.11.2
+        version: 8.11.2
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      postject:
+        specifier: 1.0.0-alpha.6
+        version: 1.0.0-alpha.6
 
   runner/runner-container:
     dependencies:
@@ -581,6 +603,8 @@ importers:
       jose:
         specifier: ^6.3.1
         version: 6.3.1
+
+  runner/runner-install: {}
 
 packages:
 
@@ -2154,6 +2178,10 @@ packages:
     resolution: {integrity: sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg==}
     engines: {node: '>=22.12.0'}
 
+  commander@9.5.0:
+    resolution: {integrity: sha512-KRs7WVDKg86PWiuAqhDrAQnTXZKraVcCc6vFdL14qrZ/DcWwuRo7VoiYXalXO7S5GKpqYiVEwCbgFDfxNHKJBQ==}
+    engines: {node: ^12.20.0 || >=14}
+
   content-disposition@1.0.1:
     resolution: {integrity: sha512-oIXISMynqSqm241k6kcQ5UwttDILMK4BiurCfGEREw6+X9jkkpEe5T9FZaApyLGGOnFuyMWZpdolTXMtvEJ08Q==}
     engines: {node: '>=18'}
@@ -3334,6 +3362,11 @@ packages:
   postgres-interval@1.2.0:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
+
+  postject@1.0.0-alpha.6:
+    resolution: {integrity: sha512-b9Eb8h2eVqNE8edvKdwqkrY6O7kAwmI8kcnBv1NScolYJbo59XUF0noFq+lxbC1yN20bmC0WBEbDC5H/7ASb0A==}
+    engines: {node: '>=14.0.0'}
+    hasBin: true
 
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
@@ -5312,6 +5345,8 @@ snapshots:
 
   commander@15.0.0: {}
 
+  commander@9.5.0: {}
+
   content-disposition@1.0.1: {}
 
   content-disposition@1.1.0: {}
@@ -6429,6 +6464,10 @@ snapshots:
   postgres-interval@1.2.0:
     dependencies:
       xtend: 4.0.2
+
+  postject@1.0.0-alpha.6:
+    dependencies:
+      commander: 9.5.0
 
   prelude-ls@1.2.1: {}
 

@@ -24,6 +24,7 @@ import { IDEMPOTENCY_HEADER, IdempotencyStore } from './idempotency.js';
 import { Preferences, platformHandlers } from './platform.js';
 import { RawBody } from './raw.js';
 import { hasUi, serveUi } from './ui.js';
+import { registerInstallScripts } from './install-scripts.js';
 import { scheduleHandlers } from './schedules.js';
 import { registerWebhook } from './triggers.js';
 import { quotaHandlers } from './quotas.js';
@@ -343,6 +344,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const upload = ROUTES.find((r) => r.operationId === 'uploadArtifact')!;
   await registerUpload(app, { ctx: () => ctx, authorize, perm: upload.perm });
   registerSignIn(app, identity);
+  registerInstallScripts(app, config);
   runnerAuth?.register(app);
   app.addHook('onClose', async () => runnerAuth?.close());
   // Runners connect with the identity they attached with (ADR-0038). Development adds an admin bearer token

@@ -21,6 +21,7 @@ unchanged, so the server's own flags all work:
   --no-ui               do not serve the web app (or KRAMA_UI=0)
   --print-link          print the sign-in link, with the token, even when the output is not a terminal
   --public-url <url>    the address people and agents reach this server at (needed for sign-in with a provider)
+  --runner-release-url <url>  where install.sh and install.ps1 download the runner from (https; or KRAMA_RUNNER_RELEASE_URL)
   --identity <file>     identity providers people sign in with (default <home>/identity.json, if present)
   --allowed-backends a,b  --cors <origin>  --external-hosts a,b  --delegation-mode <m>  --delegation-proxy <url>
 `;

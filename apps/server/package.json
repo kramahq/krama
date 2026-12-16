@@ -40,6 +40,7 @@
     "@kramahq/runner-cli": "workspace:*",
     "@kramahq/runner-core": "workspace:*",
     "@kramahq/runner-hub": "workspace:*",
+    "@kramahq/runner-install": "workspace:*",
     "@kramahq/runner-link": "workspace:*",
     "@kramahq/runner-protocol": "workspace:*",
     "@kramahq/runner-ws": "workspace:*",

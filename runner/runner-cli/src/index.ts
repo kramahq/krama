@@ -1,7 +1,9 @@
 /**
- * The development entry point of the Krama runner (M13.3a): a runner on this machine connected to a control plane over a
- * WebSocket with an admin token. The real `krama runner` command (attach by signing in, a device key, a local policy,
- * start at login) comes with M13.3b to M13.3e.
+ * The Krama runner's command line (ADR-0035): `krama runner connect | status | start | pending | approve | deny | logout |
+ * uninstall`, with the development entry point of M13.3a behind `connect --dev`.
  */
 export * from './dev-runner.js';
 export { parseDevArgs, USAGE, type DevCommand } from './args.js';
+export { runnerMain, RUNNER_HELP } from './cli.js';
+export { systemHost, type Host } from './host.js';
+export { runnerProgram } from './launcher.js';

@@ -1,7 +1,7 @@
 {
   "name": "@kramahq/runner-cli",
   "version": "0.0.0",
-  "description": "Development entry point of the Krama runner: connects a runner to a control plane over a WebSocket with an admin token (ADR-0035). The real `krama runner` command comes with M13.3e.",
+  "description": "The Krama runner command line: krama runner connect, start, status, approve, logout, uninstall; packaged as one executable per OS (ADR-0035).",
   "publishConfig": {
     "access": "public"
   },
@@ -24,12 +24,20 @@
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {
     "@kramahq/agent-runtime": "workspace:*",
     "@kramahq/runner-core": "workspace:*",
+    "@kramahq/runner-identity": "workspace:*",
     "@kramahq/runner-link": "workspace:*",
-    "@kramahq/runner-ws": "workspace:*"
+    "@kramahq/runner-protocol": "workspace:*",
+    "@kramahq/runner-ws": "workspace:*",
+    "undici": "^8.11.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "1.0.0-alpha.6"
   }
 }
