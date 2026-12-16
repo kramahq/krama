@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { LinkServer, createMemoryPipe, type Transport } from '@kramahq/runner-link';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import {
   RunnerConfigError,
@@ -93,8 +96,14 @@ describe('the default connector', () => {
 
 describe('a hosted runner', () => {
   const running: RunningContainerRunner[] = [];
+  // The default data directory is /workspace/.krama, which exists in the image and is not writable elsewhere.
+  let dataDir: string;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'krama-runner-'));
+  });
   afterEach(async () => {
     for (const r of running.splice(0)) await r.stop();
+    rmSync(dataDir, { recursive: true, force: true });
   });
 
   it('dials the control plane as kind hosted, with the descriptors of the wrappers on its PATH, and stops on request', async () => {
@@ -113,7 +122,9 @@ describe('a hosted runner', () => {
       server.accept(pipe.b, { orgId: 'org_a', runnerId: 'rnr_h_0123', kind: 'hosted' });
       return (dialed = pipe.a);
     };
-    const config = readContainerConfig(env({ KRAMA_BACKENDS: 'a2a-claude,a2a-codex' }));
+    const config = readContainerConfig(
+      env({ KRAMA_BACKENDS: 'a2a-claude,a2a-codex', KRAMA_RUNNER_DATA: dataDir }),
+    );
     const r = await startContainerRunner(config, { connect, searchPath: '' });
     running.push(r);
     expect(sessions).toEqual([{ kind: 'hosted', backends: [], labels: ['hosted', 'container'] }]);
@@ -135,7 +146,9 @@ describe('a hosted runner', () => {
       server.accept(pipe.b, { orgId: 'org_a', runnerId: 'rnr_h_0123', kind: 'hosted' });
       return pipe.a;
     };
-    const config = readContainerConfig(env({ KRAMA_LINK_LOST_EXIT_MS: '1000' }));
+    const config = readContainerConfig(
+      env({ KRAMA_LINK_LOST_EXIT_MS: '1000', KRAMA_RUNNER_DATA: dataDir }),
+    );
     const errors: string[] = [];
     const r = await startContainerRunner(config, {
       connect,

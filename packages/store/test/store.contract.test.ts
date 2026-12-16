@@ -53,7 +53,7 @@ describe.skipIf(!pgUrl)('Postgres', () => {
     const o = await trackPg(openPostgres(pgUrl!));
     await o.db.execute(
       (await import('drizzle-orm')).sql.raw(
-        'truncate runs, decisions, steps, projects, artifacts, audit, usage_entries, memory_records, schedules, jobs restart identity',
+        'truncate runs, decisions, steps, projects, artifacts, audit, usage_entries, memory_records, schedules, jobs, org_quotas, org_counters restart identity',
       ),
     );
     return o.store.forOrg(ORG_LOCAL);
