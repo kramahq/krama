@@ -146,7 +146,7 @@
     },
     {
       "id": "git",
-      "description": "The workspace is a Git repository (or set options.skipGitRepoCheck)",
+      "description": "Git is installed (run workspaces need not be repositories)",
       "kind": "binary",
       "check": {
         "command": ["git", "--version"]

@@ -61,6 +61,8 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     home: config.home,
     ...(config.databaseUrl ? { databaseUrl: config.databaseUrl } : {}),
     packs: input.krama?.packs ?? [],
+    // Loaded by `createKrama` itself: it recovers interrupted runs, and a run of one of these packs needs its pack for that.
+    packDirs: config.packs,
     definitions: input.krama?.definitions ?? [],
     policy: config.policy.engine,
     recovery: config.recovery,
@@ -85,10 +87,6 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     // Installed packs are read lazily; this is where one that no longer loads is first noticed.
     for (const p of await krama.packs.problems())
       onError(new Error(`${p.id} is installed but does not load: ${p.message}`), 'pack');
-    for (const dir of config.packs)
-      await krama.packs.addLocal(dir).catch((e: unknown) => {
-        onError(new Error(`skipped ${e instanceof Error ? e.message : dir}`), 'pack');
-      });
     app = await buildApi({ krama, config });
     const url = await app.listen({ host: config.host, port: config.port });
     let closed = false;

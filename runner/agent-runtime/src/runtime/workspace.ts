@@ -55,6 +55,11 @@ export class WorkspaceManager {
     );
   }
 
+  /** Temp space for a run's agents, inside the run so that it goes with it and is all a sandboxed agent can use. */
+  tmp(key: string): string {
+    return this.ensure(join(this.base, 'runs', this.name(key, 'workspace key'), 'tmp'));
+  }
+
   /** Long-lived memory directory for a role/variant. */
   memory(role: string, variant: string): string {
     return this.ensure(

@@ -309,15 +309,28 @@ async function startRemote(
 
 // ---- command line -------------------------------------------------------------------------------
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+const USAGE = `Usage: krama-demo [--mode native|krama] [--yes] [--home <dir>] [--remote-runner [--port <n>]]
+
+Runs one Krama run end to end on scripted agents: no model, no account, nothing spent.
+
+  --mode native|krama   How the orchestrator delegates. Default: native.
+  --yes                 Approve the run's question without asking.
+  --home <dir>          Keep the data here. Default: a temporary directory, removed afterwards.
+  --remote-runner       Run the agents in a second process, a runner you start with the printed command.
+  --port <n>            Port to listen on with --remote-runner. Default: a free one.
+  -h, --help            Show this help.`;
+
+/** The command line's entry point. */
+export async function main(args: string[] = process.argv.slice(2)): Promise<void> {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(USAGE);
+    return;
+  }
   const flag = (n: string) => args.includes(n);
   const value = (n: string) => args[args.indexOf(n) + 1];
   const mode = (flag('--mode') ? value('--mode') : 'native') as DelegationMode;
   if (mode !== 'native' && mode !== 'krama') {
-    console.error(
-      'Usage: krama-demo [--mode native|krama] [--yes] [--home <dir>] [--remote-runner [--port <n>]]',
-    );
+    console.error(USAGE);
     process.exit(2);
   }
   const home = flag('--home') ? value('--home') : undefined;

@@ -117,6 +117,11 @@ export interface KramaOptions {
   /** Where the database, artifacts, agent configs and workspaces live. */
   home: string;
   packs: Pack[];
+  /**
+   * Directories of packs to read from disk (`--pack`), made available to the built-in organisation before anything runs:
+   * recovery needs the pack of every run it restarts. One that does not load is reported through `onError` and left out.
+   */
+  packDirs?: string[];
   definitions: DefinitionBundle[];
   /** Platform policy: allowed backends, default orchestrator, default delegation mode, budget. */
   policy?: Policy;
@@ -971,6 +976,10 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   };
   const localHome = await homeOf(ORG_LOCAL);
   const packManager = localHome.packs;
+  for (const dir of o.packDirs ?? [])
+    await packManager.addLocal(dir).catch((e: unknown) => {
+      o.onError?.(new Error(`skipped ${e instanceof Error ? e.message : dir}`), 'pack');
+    });
   const sources = localHome.sources;
   const agentPool = localHome.agentPool;
   /** An organisation's packs as the engine's port: opened on first use, and refused for an organisation not known. */
