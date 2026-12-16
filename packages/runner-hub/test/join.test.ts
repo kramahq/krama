@@ -90,3 +90,22 @@ describe('hosted runners join the hub with a token', () => {
     await expect(p).rejects.toThrow(/canceled/);
   });
 });
+
+describe('a sandbox that joins is admitted like any runner', () => {
+  it('is refused when its organisation is over its runner limit, and the token is still spent', async () => {
+    const joinTokens = new JoinTokens();
+    const asked: { orgId: string; kind: string; others: number }[] = [];
+    const hub = new RunnerHub({
+      joinTokens,
+      admit: (identity, others) => {
+        asked.push({ orgId: identity.orgId, kind: identity.kind, others });
+        return 'runner limit reached';
+      },
+    });
+    const pipe = createMemoryPipe();
+    hub.acceptJoin(pipe.b, joinTokens.mint(scope, 60_000));
+    expect(asked).toEqual([{ orgId: 'org_a', kind: 'hosted', others: 0 }]);
+    expect(pipe.b.open).toBe(false);
+    expect(hub.runners()).toEqual([]);
+  });
+});
