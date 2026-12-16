@@ -89,7 +89,10 @@ export class MemoryRunnerStore implements RunnerStore {
         const r = mine(id);
         if (r) r.lastTokenAt = at;
       },
-      settings: async () => ({ ...DEFAULT_RUNNER_SETTINGS, ...clone(this.settings.get(org) ?? {}) }),
+      settings: async () => ({
+        ...DEFAULT_RUNNER_SETTINGS,
+        ...clone(this.settings.get(org) ?? {}),
+      }),
       putSettings: async (s) => void this.settings.set(org, clone(s)),
       putEnrolment: async (t) => {
         if (t.orgId !== org)
