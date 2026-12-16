@@ -31,38 +31,11 @@
         "docs": {
           "type": "string"
         },
-        "version": {
-          "type": "string"
-        },
-        "integrity": {
-          "type": "string"
-        },
         "minVersion": {
           "type": "string"
         }
       },
       "required": ["name", "bin", "install"]
-    },
-    "providerCli": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "bin": {
-          "type": "string"
-        },
-        "versionArgs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "minVersion": {
-          "type": "string"
-        }
-      },
-      "required": ["name", "bin"]
     },
     "launch": {
       "type": "object",
@@ -322,6 +295,24 @@
         }
       },
       "required": ["default", "modes"]
+    },
+    "sessionState": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "default": [],
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\{(home|agentDir|workspace)\\}(\\/[A-Za-z0-9._-]+)+$"
+          }
+        },
+        "restorable": {
+          "default": false,
+          "type": "boolean"
+        }
+      }
     },
     "models": {
       "default": [],

@@ -97,6 +97,64 @@ export const runConsent = z.object({
 });
 export type RunConsent = z.infer<typeof runConsent>;
 
+/**
+ * A waiting run whose sandbox was released to save resources (ADR-0035). The run keeps its status (`awaiting_decision`,
+ * `waiting`, ...): this says where its sandbox is. `hibernating`: its workspace and sessions are being saved.
+ * `hibernated`: saved, and the sandbox is gone. `restoring`: a new sandbox is being filled from what was saved. Absent:
+ * the run has (or needs no) sandbox. End users get one sentence from `state`; admins get every field.
+ */
+export const runHibernation = z.object({
+  state: z.enum(['hibernating', 'hibernated', 'restoring']),
+  /** When it entered this state. */
+  since: iso,
+  /** When the wait that led to it began. */
+  waitingSince: iso,
+  /** `resume`: every agent continues its own session. `restart`: at least one agent starts afresh and is told so. */
+  mode: z.enum(['resume', 'restart']),
+  /** The run's agents when it was hibernated, and what becomes of each one's conversation. */
+  agents: z
+    .array(
+      z.object({
+        id: z.string(),
+        role: z.string(),
+        backend: z.string(),
+        /** `resume`: its session files were saved and its backend continues from them. `restart`: it starts afresh. */
+        session: z.enum(['resume', 'restart']),
+      }),
+    )
+    .default([]),
+  /** What was saved. Absent until it is all in the organisation's storage. */
+  snapshot: z
+    .object({
+      id: z.string(),
+      takenAt: iso,
+      /** Bytes in storage (compressed). */
+      bytes: z.number().int(),
+      files: z.number().int(),
+      /** Where it is kept, as a key in the organisation's snapshot storage. */
+      location: z.string(),
+      /** Whether that storage encrypts at rest. */
+      encrypted: z.boolean(),
+      parts: z.array(
+        z.object({
+          id: z.string(),
+          kind: z.enum(['workspace', 'session']),
+          bytes: z.number().int(),
+          files: z.number().int(),
+          sha256: z.string(),
+        }),
+      ),
+    })
+    .optional(),
+  /** The sandbox that was released: which runner it was and what made it. */
+  sandbox: z.object({ runnerId: z.string(), provisioner: z.string() }).optional(),
+  /** Times a restore was started. */
+  attempts: z.number().int().optional(),
+  /** Why the last attempt to restore did not finish, for a person. It is tried again. */
+  error: z.string().optional(),
+});
+export type RunHibernation = z.infer<typeof runHibernation>;
+
 export const runStatus = z.enum([
   /** Waiting for a free slot: the organisation is at its limit of open runs (ADR-0036). Starts on its own. */
   'queued',
@@ -243,6 +301,8 @@ export const run = z.object({
   consent: runConsent.optional(),
   /** Where each agent of the run runs, and why (ADR-0035). Absent on runs created before placement was decided per agent. */
   placement: runPlacement.optional(),
+  /** Set while the run's sandbox is released, or on its way out or back (ADR-0035). */
+  hibernation: runHibernation.optional(),
   /** Set while `waiting`: when the run wakes and the note its orchestrator left for itself. */
   wake: z.object({ at: iso, note: z.string().optional(), count: z.number().int() }).optional(),
   mode: z.enum(['autopilot', 'review']),
