@@ -137,6 +137,7 @@ export async function runnerAuthFromConfig(
     hub: {
       connected: (id) => hub.runner(id)?.connected ?? false,
       revoke: (id) => void hub.revoke(id),
+      runner: (id) => hub.runner(id),
     },
   });
 }

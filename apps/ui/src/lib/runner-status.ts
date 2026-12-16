@@ -127,9 +127,25 @@ const at = (iso: string): string =>
 /** Every field an administrator may want, as label and value. */
 export function runnerDetails(run: Run): [label: string, value: string][] {
   const r = run.runner;
-  const consent = consentDetails(run);
+  const placed: [string, string][] = run.target
+    ? [
+        [
+          'Asked to run on',
+          run.target.type === 'hosted' ? 'a hosted sandbox' : `runner ${run.target.runnerId}`,
+        ],
+      ]
+    : [];
+  const consent = [...placed, ...consentDetails(run)];
   if (!r) return consent;
   const rows: [string, string][] = [
+    ...(run.target
+      ? ([
+          [
+            'Asked to run on',
+            run.target.type === 'hosted' ? 'a hosted sandbox' : `runner ${run.target.runnerId}`,
+          ],
+        ] as [string, string][])
+      : []),
     ['Runner id', r.id],
     ...(r.kind ? ([['Type', KIND[r.kind]]] as [string, string][]) : []),
     ['State', `${STATE[r.state]} since ${at(r.since)}`],
@@ -180,4 +196,29 @@ function consentDetails(run: Run): [label: string, value: string][] {
     ['Tools', none(c.asks.tools)],
     ['Secrets (names)', none(c.asks.secrets)],
   ];
+}
+
+export interface UnattendedNote {
+  title: string;
+  detail: string;
+}
+
+/** What to tell a person about a run nobody started by hand: where it runs and what a sleeping laptop does to it. */
+export function unattendedNote(run: Run): UnattendedNote | undefined {
+  const t = run.trigger.type;
+  if (t !== 'schedule' && t !== 'webhook' && t !== 'event') return undefined;
+  if (['completed', 'failed', 'stopped'].includes(run.status)) return undefined;
+  if (run.target?.type === 'hosted')
+    return {
+      title: 'Started in the cloud',
+      detail:
+        'Your computer was not available, so this scheduled run started in a hosted sandbox instead.',
+    };
+  const onLaptop = run.target?.type === 'runner' || run.runner?.kind === 'client';
+  return {
+    title: 'This run started by itself',
+    detail: onLaptop
+      ? 'It runs on your laptop. If the laptop sleeps or loses its network, the work pauses and carries on when it is back. Questions and approvals wait for you in the Inbox.'
+      : 'Nobody started it by hand. Questions and approvals wait for you in the Inbox.',
+  };
 }

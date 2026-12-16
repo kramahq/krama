@@ -171,6 +171,45 @@
             "acceptsUnattended": {
               "default": false,
               "type": "boolean"
+            },
+            "keepAwake": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "while-running",
+                    "always",
+                    "never"
+                  ]
+                },
+                "onlyOnMains": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "idle",
+                    "holding",
+                    "on-battery",
+                    "unavailable"
+                  ]
+                },
+                "method": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "mode",
+                "state"
+              ]
             }
           },
           "required": [
@@ -1843,6 +1882,45 @@
                     "acceptsUnattended": {
                       "default": false,
                       "type": "boolean"
+                    },
+                    "keepAwake": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "while-running",
+                            "always",
+                            "never"
+                          ]
+                        },
+                        "onlyOnMains": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "idle",
+                            "holding",
+                            "on-battery",
+                            "unavailable"
+                          ]
+                        },
+                        "method": {
+                          "type": "string",
+                          "maxLength": 64
+                        },
+                        "reason": {
+                          "type": "string",
+                          "maxLength": 300
+                        }
+                      },
+                      "required": [
+                        "mode",
+                        "state"
+                      ]
                     }
                   },
                   "required": [

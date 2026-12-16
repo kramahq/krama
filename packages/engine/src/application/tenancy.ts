@@ -25,6 +25,10 @@ const SHARED = [
   'backends',
   'graphs',
   'agents',
+  // Where the runners are: one registry for the whole server, read by every organisation's engine (each hears only its own).
+  'runners',
+  // Whether a hosted sandbox may stand in for a person's machine; asked with the organisation it is for.
+  'hostedFallback',
   // Holds no files itself: it asks the runner that does, for the organisation it was built for (and fails closed for others).
   'workspaces',
   'fireTimes',

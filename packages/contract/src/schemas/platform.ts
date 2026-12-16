@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { actorRef, id, iso, jsonSchema, links, money, problem, spend } from './common.js';
 import { memoryScopeType, viewerId, trust } from './catalog.js';
-import { runStatus } from './work.js';
+import { runStatus, runTarget } from './work.js';
 import { orgId, orgMembership, orgRole } from './organization.js';
 
 // ---- Memory ----------------------------------------------------------------
@@ -80,7 +80,7 @@ export const createProject = z.object({
 /** What `POST /triggers/webhooks/{token}` answers. */
 export const webhookReceipt = z.object({
   /** `started`, `duplicate` (this delivery or its run already existed), `skipped`, `ignored` or `failed`. */
-  outcome: z.enum(['started', 'duplicate', 'skipped', 'ignored', 'failed']),
+  outcome: z.enum(['started', 'duplicate', 'skipped', 'waiting', 'ignored', 'failed']),
   runId: id('run').optional(),
   /** Why nothing started: `overlap`, ... (with `skipped`). */
   reason: z.string().optional(),
@@ -90,6 +90,37 @@ export const webhookReceipt = z.object({
   error: z.string().optional(),
 });
 export type WebhookReceipt = z.infer<typeof webhookReceipt>;
+
+/** What a schedule does when its fire time comes and the machine it targets cannot take the run (ADR-0035, OD6). */
+export const scheduleOffline = z.object({
+  /**
+   * `wait`: keep the fire until the machine is back, up to `waitMinutes` after the fire time, then skip it. `skip`: record
+   * a skipped fire and wait for the next time. `hosted`: start the run in a hosted sandbox instead, only if the
+   * organisation allows hosted runs and the agents' credentials allow it (never a subscription login).
+   */
+  policy: z.enum(['wait', 'skip', 'hosted']),
+  /** How long `wait` waits, in minutes after the fire time. Default 240 (four hours); at most a week. */
+  waitMinutes: z.int().min(1).max(10080).optional(),
+});
+export type ScheduleOffline = z.infer<typeof scheduleOffline>;
+
+/** The wait of a `wait` policy that names no time. */
+export const DEFAULT_OFFLINE_WAIT_MINUTES = 240;
+
+/** A fire that is held until its machine is back. Shown on the schedule; it is one fire, not a run. */
+export const scheduleWaiting = z.object({
+  /** The fire time the held run is for. */
+  fireAt: iso,
+  /** Since when it has been held. */
+  since: iso,
+  /** When it gives up and is skipped. */
+  until: iso,
+  /** Why: the machine is `offline`, or connected but `not_accepting` unattended runs. */
+  reason: z.enum(['offline', 'not_accepting', 'unknown_runner']),
+  /** The sentence a person reads. */
+  message: z.string(),
+});
+export type ScheduleWaiting = z.infer<typeof scheduleWaiting>;
 
 export const schedule = z.object({
   id: id('sch'),
@@ -114,6 +145,10 @@ export const schedule = z.object({
     }),
   ]),
   input: z.record(z.string(), z.unknown()),
+  /** Where its runs go. Absent: the organisation's default placement, as for any run. */
+  target: runTarget.optional(),
+  /** What happens when the target cannot take a run at fire time. Absent: `wait` for four hours. */
+  offline: scheduleOffline.optional(),
   policies: z.object({
     overlap: z.enum(['skip', 'queue', 'cancel_previous', 'allow']),
     /** `catch_up`: fires once for everything missed while the server was down, not once per missed time. */
@@ -130,6 +165,8 @@ export const schedule = z.object({
   /** `proposed`: created by an agent and waiting for a person to confirm it (a Decision); it does not fire. */
   status: z.enum(['proposed', 'active', 'paused', 'error', 'budget_exhausted']),
   nextFireAt: iso.optional(),
+  /** Set while a fire is held for its machine. */
+  waiting: scheduleWaiting.optional(),
   lastRun: z.object({ runId: id('run'), status: runStatus, at: iso }).optional(),
   owner: actorRef.optional(),
   createdAt: iso.optional(),
@@ -325,6 +362,8 @@ export const EVENT_TYPES = [
   'step.waiting_on_runner',
   'step.runner_back',
   'run.paused_runner_away',
+  'run.unattended_outcome',
+  'run.approval_needed_unattended',
   'runner.connected',
   'runner.disconnected',
   'runner.reset',
@@ -355,6 +394,8 @@ export const EVENT_TYPES = [
   'memory.consolidated',
   'schedule.fired',
   'schedule.skipped',
+  'schedule.waiting',
+  'schedule.hosted_fallback',
   'schedule.failed',
   'schedule.paused',
   'schedule.budget_exhausted',

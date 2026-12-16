@@ -1,7 +1,15 @@
-import type { ActorRef, CreateRun, Run, RunStatus, Schedule } from '@kramahq/contract';
+import type {
+  ActorRef,
+  CreateRun,
+  Run,
+  RunStatus,
+  Schedule,
+  ScheduleWaiting,
+} from '@kramahq/contract';
 import { DomainError } from '../domain/errors.js';
 import type { DomainEvent } from '../domain/events.js';
 import { isTerminalRun } from '../domain/run-machine.js';
+import { decideOffline, type OfflineDecision } from '../domain/schedule-target.js';
 import {
   VersionConflictError,
   type FireTimes,
@@ -20,7 +28,7 @@ export type ScheduleDraft = Pick<
   Schedule,
   'name' | 'pack' | 'trigger' | 'input' | 'policies' | 'budget'
 > &
-  Partial<Pick<Schedule, 'description' | 'projectId'>> & {
+  Partial<Pick<Schedule, 'description' | 'projectId' | 'target' | 'offline'>> & {
     /** Created as `proposed`: it waits for a person to confirm it and never fires before that. */
     proposed?: boolean;
   };
@@ -29,7 +37,16 @@ export type ScheduleDraft = Pick<
 export type SchedulePatch = Partial<
   Pick<
     Schedule,
-    'name' | 'description' | 'pack' | 'projectId' | 'trigger' | 'input' | 'policies' | 'budget'
+    | 'name'
+    | 'description'
+    | 'pack'
+    | 'projectId'
+    | 'trigger'
+    | 'input'
+    | 'policies'
+    | 'budget'
+    | 'target'
+    | 'offline'
   >
 >;
 
@@ -49,11 +66,19 @@ export type FireResult =
   | { outcome: 'started'; run: Run }
   /** This fire time already started a run; nothing new was created. */
   | { outcome: 'duplicate'; run: Run }
-  | { outcome: 'skipped'; reason: 'overlap' | 'missed' }
+  | { outcome: 'skipped'; reason: SkipReason }
+  /**
+   * The machine the schedule targets cannot take the run now. The fire is held and looked at again every half minute until
+   * `until`, when it is skipped. Nothing was started.
+   */
+  | { outcome: 'waiting'; until: string; reason: ScheduleWaiting['reason']; message: string }
   /** The schedule is not active, so nothing happened and nothing was written. */
   | { outcome: 'ignored'; status: Schedule['status'] }
   /** The run could not be started; the schedule is now in `error`. */
   | { outcome: 'failed'; error: string };
+
+export type SkipReason =
+  'overlap' | 'missed' | 'offline' | 'not_accepting' | 'unknown_runner' | 'wait_expired';
 
 const OPEN_STATUSES: RunStatus[] = [
   'queued',
@@ -66,6 +91,9 @@ const OPEN_STATUSES: RunStatus[] = [
   'interrupted',
 ];
 const FIRE_JOB = 'schedule.fire';
+/** A fire held for its machine is looked at again by this job. */
+export const RETRY_JOB = 'schedule.fire.retry';
+const RETRY_EVERY_MS = 30_000;
 /** A job handled later than this after its time counts as missed. */
 const MISSED_AFTER_MS = 60_000;
 const MAX_PREVIEW = 50;
@@ -152,6 +180,8 @@ export class ScheduleService {
         await this.check(tx, s, now);
         if (changes.trigger) {
           await needJobs(tx).cancelByOwner(`schedule:${id}`);
+          // The held fire's timer went with the others.
+          delete s.waiting;
           await this.arm(tx, s, now);
         }
         await audit(
@@ -178,6 +208,7 @@ export class ScheduleService {
       if (s.status === 'proposed') throw proposedError(id);
       s.status = 'paused';
       delete s.nextFireAt;
+      delete s.waiting;
       await needJobs(tx).cancelByOwner(`schedule:${id}`);
       await audit(this.c, tx, actor, 'schedule.paused', { type: 'schedule', id });
       return [ev('schedule.paused', id, { reason: 'paused by a person' })];
@@ -273,6 +304,23 @@ export class ScheduleService {
       }
     }
 
+    // A schedule that targets a person's machine fires with nobody there: the machine must be on, and accept it.
+    const decision = await this.placeFire(s, new Date(fireAt));
+    if (decision.action === 'wait') {
+      await this.hold(s, fireAt, decision, actor);
+      return {
+        outcome: 'waiting',
+        until: decision.until.toISOString(),
+        reason: decision.reason,
+        message: decision.message,
+      };
+    }
+    if (decision.action === 'skip') {
+      await this.recordSkipped(id, fireAt, decision.reason, actor, { message: decision.message });
+      return { outcome: 'skipped', reason: decision.reason };
+    }
+    const target = decision.target;
+
     const text = typeof s.input.text === 'string' ? s.input.text : undefined;
     const cmd: CreateRun = {
       packId: s.pack.id,
@@ -290,6 +338,7 @@ export class ScheduleService {
           scheduleId: s.id,
         },
         ...(s.pack.pin === 'sha' && s.pack.sha ? { packSha: s.pack.sha } : {}),
+        ...(target ? { target } : {}),
         triggerData: opts.payload ?? {},
       });
     } catch (e) {
@@ -298,7 +347,14 @@ export class ScheduleService {
       await this.recordFailed(id, e.message, fireAt, actor);
       return { outcome: 'failed', error: e.message };
     }
-    await this.recordFired(id, run, fireAt, manual, actor);
+    await this.recordFired(
+      id,
+      run,
+      fireAt,
+      manual,
+      actor,
+      decision.action === 'hosted' ? decision : undefined,
+    );
     // A run that waits for a slot is started by the queue when one opens.
     if (this.startRun && run.status === 'planning') {
       try {
@@ -343,7 +399,107 @@ export class ScheduleService {
     }
   }
 
+  /**
+   * Job handler for `schedule.fire.retry`: a fire that was held for its machine is looked at again. It starts, is held
+   * again, or is skipped when its wait is over; a schedule that was paused, deleted or has no held fire any more does nothing.
+   */
+  async handleRetryJob(job: Job): Promise<void> {
+    const { scheduleId, fireAt } = job.payload;
+    if (typeof scheduleId !== 'string' || typeof fireAt !== 'string')
+      throw new Error('schedule.fire.retry job has no scheduleId or fireAt');
+    try {
+      const s = (await this.get(scheduleId)).value;
+      if (s.status !== 'active' || s.waiting?.fireAt !== fireAt) return;
+      const actor: ActorRef = { type: 'schedule', id: s.id, name: s.name };
+      await this.fire(scheduleId, { at: new Date(fireAt) }, actor);
+    } catch (e) {
+      if (e instanceof DomainError && e.code === 'not_found') return;
+      throw e;
+    }
+  }
+
   // ---- internals -----------------------------------------------------------
+
+  /** What to do with a fire given where its machine is now. */
+  private async placeFire(s: Schedule, fireAt: Date): Promise<OfflineDecision> {
+    const status =
+      s.target?.type === 'runner' ? this.c.p.runners?.get(s.target.runnerId) : undefined;
+    let hosted;
+    if (s.offline?.policy === 'hosted') {
+      const pack = await this.c.p.packs.get(
+        s.pack.id,
+        s.pack.pin === 'sha' ? s.pack.sha : undefined,
+      );
+      hosted = pack
+        ? ((await this.c.p.hostedFallback?.(pack, this.c.p.orgId)) ?? {
+            ok: false as const,
+            message: 'this installation has no hosted runs.',
+          })
+        : { ok: false as const, message: 'the pack is not available.' };
+    }
+    return decideOffline({
+      target: s.target,
+      offline: s.offline,
+      runner: status ? { state: status.state, unattended: status.unattended } : undefined,
+      fireAt,
+      now: this.c.p.clock.now(),
+      hosted,
+    });
+  }
+
+  /** Notes that a fire is held and sets up the next look. The first time is announced; later looks are quiet. */
+  private async hold(
+    s: Schedule,
+    fireAt: string,
+    d: Extract<OfflineDecision, { action: 'wait' }>,
+    actor: ActorRef,
+  ): Promise<void> {
+    const { c } = this;
+    const first = s.waiting?.fireAt !== fireAt;
+    const now = c.p.clock.now();
+    // A newer fire came due while an older one was held: the older one is given up, with a note on the record.
+    if (first && s.waiting)
+      await this.recordSkipped(s.id, s.waiting.fireAt, 'missed', actor, {
+        message:
+          'A newer run of this schedule came due while this one was waiting for its computer.',
+      });
+    await c.p.store.transaction(async (tx) => {
+      await needJobs(tx).enqueue({
+        kind: RETRY_JOB,
+        dueAt: new Date(Math.min(now.getTime() + RETRY_EVERY_MS, d.until.getTime())).toISOString(),
+        payload: { scheduleId: s.id, fireAt },
+        owner: `schedule:${s.id}`,
+        dedupeKey: `sch:retry:${s.id}:${fireAt}:${Math.floor(now.getTime() / RETRY_EVERY_MS)}`,
+      });
+    });
+    if (!first) return;
+    await this.change(s.id, actor, async (cur, tx) => {
+      cur.waiting = {
+        fireAt,
+        since: now.toISOString(),
+        until: d.until.toISOString(),
+        reason: d.reason,
+        message: d.message,
+      };
+      await audit(
+        c,
+        tx,
+        actor,
+        'schedule.waiting',
+        { type: 'schedule', id: s.id },
+        { fireAt, until: cur.waiting.until, reason: d.reason },
+      );
+      return [
+        ev('schedule.waiting', s.id, {
+          name: cur.name,
+          fireAt,
+          until: cur.waiting.until,
+          reason: d.reason,
+          message: d.message,
+        }),
+      ];
+    });
+  }
 
   private times(): FireTimes {
     const t = this.c.p.fireTimes;
@@ -488,9 +644,11 @@ export class ScheduleService {
     fireAt: string,
     manual: boolean,
     actor: ActorRef,
+    fellBack?: Extract<OfflineDecision, { action: 'hosted' }>,
   ): Promise<void> {
     await this.change(id, actor, async (s, tx) => {
       s.lastRun = { runId: run.id, status: run.status, at: nowIso(this.c) };
+      if (s.waiting?.fireAt === fireAt) delete s.waiting;
       await audit(
         this.c,
         tx,
@@ -499,29 +657,57 @@ export class ScheduleService {
         { type: 'schedule', id },
         { runId: run.id, fireAt, manual },
       );
-      return [{ ...ev('schedule.fired', id, { runId: run.id, fireAt, manual }), runId: run.id }];
+      return [
+        { ...ev('schedule.fired', id, { runId: run.id, fireAt, manual }), runId: run.id },
+        ...(fellBack
+          ? [
+              {
+                ...ev('schedule.hosted_fallback', id, {
+                  name: s.name,
+                  runId: run.id,
+                  fireAt,
+                  reason: fellBack.reason,
+                  message: fellBack.message,
+                }),
+                runId: run.id,
+              },
+            ]
+          : []),
+      ];
     });
   }
 
   private async recordSkipped(
     id: string,
     fireAt: string,
-    reason: 'overlap' | 'missed',
+    reason: SkipReason,
     actor: ActorRef,
     extra: Record<string, unknown>,
   ): Promise<void> {
     const { c } = this;
-    await c.p.store.transaction((tx) =>
-      audit(
+    await c.p.store.transaction(async (tx) => {
+      // A held fire that is skipped is no longer held.
+      const cur = await needSchedules(tx).get(id);
+      if (cur?.value.waiting?.fireAt === fireAt) {
+        const next = structuredClone(cur.value);
+        delete next.waiting;
+        await needSchedules(tx).put(next, cur.version);
+      }
+      await audit(
         c,
         tx,
         actor,
         'schedule.skipped',
         { type: 'schedule', id },
         { fireAt, reason, ...extra },
-      ),
+      );
+    });
+    const name = (await needSchedules(c.p.store).get(id))?.value.name;
+    await publish(
+      c,
+      [ev('schedule.skipped', id, { ...(name ? { name } : {}), fireAt, reason, ...extra })],
+      actor,
     );
-    await publish(c, [ev('schedule.skipped', id, { fireAt, reason, ...extra })], actor);
   }
 
   private async recordFailed(
@@ -535,6 +721,7 @@ export class ScheduleService {
       if (s.status === 'active') {
         s.status = 'error';
         delete s.nextFireAt;
+        delete s.waiting;
         await needJobs(tx).cancelByOwner(`schedule:${id}`);
       }
       await audit(

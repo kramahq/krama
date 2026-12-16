@@ -29,6 +29,8 @@ const fields = schedule.pick({
   input: true,
   policies: true,
   budget: true,
+  target: true,
+  offline: true,
 });
 
 /** Created schedules are never `proposed` here: that status belongs to agents, and nothing in the contract confirms one. */
@@ -81,7 +83,14 @@ function fireAnswer(r: FireResult) {
   if (r.outcome === 'skipped')
     throw new ApiProblem(
       'conflict',
-      'A run of this schedule has not finished yet, and its overlap policy is "skip"',
+      r.reason === 'overlap'
+        ? 'A run of this schedule has not finished yet, and its overlap policy is "skip"'
+        : 'The computer this schedule runs on could not take the run, and the schedule is set to skip it',
+    );
+  if (r.outcome === 'waiting')
+    throw new ApiProblem(
+      'conflict',
+      `${r.message} It is held until ${r.until} and starts as soon as the computer is back.`,
     );
   if (r.outcome === 'ignored')
     throw new ApiProblem('conflict', `The schedule is ${r.status}; confirm it before it can fire`);

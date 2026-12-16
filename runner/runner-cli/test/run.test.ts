@@ -73,10 +73,18 @@ describe('krama runner run', () => {
     const t = await attached(() =>
       fakeRunner((emit) => {
         emit('session', { status: 'new', id: 's1', protocol: 1 });
-        setTimeout(async () => {
-          seen = await readState(files(t.host.dirs).state);
+        // The state is written in the background: wait until it says connected (a loaded machine is slow).
+        void (async () => {
+          const until = Date.now() + 2000;
+          do {
+            await new Promise((r) => setTimeout(r, 10));
+            seen = await readState(files(t.host.dirs).state);
+          } while (
+            (seen as { connection?: string } | undefined)?.connection !== 'connected' &&
+            Date.now() < until
+          );
           emit('stopped', { code: 'going_away', message: 'bye' });
-        }, 20);
+        })();
       }),
     );
     expect(await runnerMain(['run', '--verbose'], t.host)).toBe(0);

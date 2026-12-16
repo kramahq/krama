@@ -8,6 +8,7 @@ export * from './domain/invariants.js';
 export * from './domain/evaluator-loop.js';
 export * from './domain/decision.js';
 export * from './domain/matching.js';
+export * from './domain/schedule-target.js';
 export * from './domain/roster.js';
 export * from './domain/agent-graph.js';
 export * from './domain/signals.js';

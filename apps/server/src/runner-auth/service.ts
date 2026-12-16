@@ -70,6 +70,8 @@ export interface RunnerServiceOptions {
   onRevoked?: (r: RunnerRecord) => void | Promise<void>;
   /** Whether a runner is connected right now (the hub). */
   connected?: (runnerId: string) => boolean;
+  /** What a connected runner last said about itself: unattended runs and keeping the machine awake (the hub). */
+  said?: (runnerId: string) => Pick<RunnerSummary, 'acceptsUnattended' | 'keepAwake'> | undefined;
   /** Forgets what the authorization server holds for a runner (tokens, grants). */
   forget?: (r: RunnerRecord) => Promise<void>;
 }
@@ -349,6 +351,8 @@ export class RunnerService {
     rolesIn(p, orgId).includes('admin');
 
   summary(r: RunnerRecord): RunnerSummary {
+    const connected = r.status === 'active' && (this.o.connected?.(r.id) ?? false);
+    const said = connected ? this.o.said?.(r.id) : undefined;
     return {
       id: r.id as RunnerSummary['id'],
       orgId: r.orgId,
@@ -360,7 +364,11 @@ export class RunnerService {
       ...(r.ownerName ? { ownerName: r.ownerName } : {}),
       ...(r.os ? { os: r.os } : {}),
       ...(r.version ? { version: r.version } : {}),
-      connected: r.status === 'active' && (this.o.connected?.(r.id) ?? false),
+      connected,
+      ...(said?.acceptsUnattended !== undefined
+        ? { acceptsUnattended: said.acceptsUnattended }
+        : {}),
+      ...(said?.keepAwake ? { keepAwake: said.keepAwake } : {}),
       ...(r.key ? { keyThumbprint: r.key.thumbprint, keyAlg: r.key.alg } : {}),
       createdAt: r.createdAt,
       ...(r.attachedAt ? { attachedAt: r.attachedAt } : {}),

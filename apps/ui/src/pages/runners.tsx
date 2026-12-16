@@ -30,6 +30,7 @@ import {
   detectOs,
   installCommand,
   isAdmin,
+  runnerAwakeText,
   runnerDetailRows,
   runnerKindText,
   runnerState,
@@ -143,6 +144,11 @@ function RunnerRow({
             {runnerKindText(r, meId)}
             {r.os ? ` · ${r.os}` : ''}
           </div>
+          {runnerAwakeText(r).map((t) => (
+            <div key={t} className="text-xs text-ink3">
+              {t}
+            </div>
+          ))}
         </div>
         <div className="flex items-center gap-1.5">
           <Button

@@ -50,6 +50,21 @@ export const runnerCapacity = z.object({
   maxRuns: z.int().positive().optional(),
 });
 
+/** Whether the machine is being kept awake for runs (ADR-0035, OD6). A statement by the runner, for people to read. */
+export const runnerKeepAwake = z.object({
+  /** What the machine's own policy asks for. */
+  mode: z.enum(['while-running', 'always', 'never']),
+  /** Whether it is held only on mains power. */
+  onlyOnMains: z.boolean().default(false),
+  /** `holding`: the machine will not sleep on its own now. `unavailable`: asked for, but this machine cannot do it. */
+  state: z.enum(['off', 'idle', 'holding', 'on-battery', 'unavailable']),
+  /** How it is done here (`caffeinate`, `systemd-inhibit`, `SetThreadExecutionState`). */
+  method: z.string().max(64).optional(),
+  /** Why it is `unavailable`. */
+  reason: z.string().max(300).optional(),
+});
+export type RunnerKeepAwake = z.infer<typeof runnerKeepAwake>;
+
 /** What a runner can do. Placement reads this; it is a statement by the runner, checked again when it is asked to spawn. */
 export const runnerCapabilities = z.object({
   os: z.object({
@@ -63,6 +78,8 @@ export const runnerCapabilities = z.object({
   capacity: runnerCapacity,
   /** Whether the machine's own policy lets it take runs nobody is watching. */
   acceptsUnattended: z.boolean().default(false),
+  /** Absent: the runner does not keep the machine awake (older runners, hosted sandboxes, the server's own). */
+  keepAwake: runnerKeepAwake.optional(),
 });
 export type RunnerCapabilities = z.infer<typeof runnerCapabilities>;
 

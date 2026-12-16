@@ -70,9 +70,15 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
   };
   const proxyUrl = proxy === false ? undefined : proxy ? new URL(proxy) : proxyFor(url, host.env);
   if (proxyUrl) state.proxy = stripCredentials(proxyUrl.href);
+  // Saves run one after another, each writing the state as it is then: two overlapping writes could otherwise finish
+  // in the wrong order and leave an older state on disk for good.
+  let saving: Promise<void> = Promise.resolve();
   const save = () => {
-    state.updatedAt = host.now().toISOString();
-    return writeState(paths.state, state).catch(() => undefined);
+    saving = saving.then(() => {
+      state.updatedAt = host.now().toISOString();
+      return writeState(paths.state, state).catch(() => undefined);
+    });
+    return saving;
   };
   const problem = (text: string) => {
     state.lastProblem = { text, at: host.now().toISOString() };
@@ -191,6 +197,8 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
     stopWatching();
     if (rotation.timer) clearInterval(rotation.timer);
     await runner.shutdown().catch(() => undefined);
+    // A save still queued would write the state back after it was cleared.
+    await saving;
     await clearState(paths.state).catch(() => undefined);
     exit(code);
   }

@@ -88,6 +88,6 @@ export function describePolicy(p: PolicyFile, detail: Detail = 'plain'): string 
         : 'none'
     }`,
     `Upload limit:       ${p.uploads.maxFileBytes} bytes per file`,
-    `Keep awake:         ${p.keepAwake}`,
+    `Keep awake:         ${p.keepAwake}${p.keepAwake !== 'never' && p.keepAwakeOnlyOnMains ? ' (only on mains power)' : ''}`,
   ].join('\n');
 }

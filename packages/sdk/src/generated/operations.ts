@@ -2356,6 +2356,14 @@ export interface OperationTypes {
         os?: string;
         version?: string;
         connected: boolean;
+        acceptsUnattended?: boolean;
+        keepAwake?: {
+          mode: 'while-running' | 'always' | 'never';
+          onlyOnMains: boolean;
+          state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
+          method?: string;
+          reason?: string;
+        };
         keyThumbprint?: string;
         keyAlg?: 'EdDSA' | 'ES256';
         createdAt: string;
@@ -2386,6 +2394,14 @@ export interface OperationTypes {
       os?: string;
       version?: string;
       connected: boolean;
+      acceptsUnattended?: boolean;
+      keepAwake?: {
+        mode: 'while-running' | 'always' | 'never';
+        onlyOnMains: boolean;
+        state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
+        method?: string;
+        reason?: string;
+      };
       keyThumbprint?: string;
       keyAlg?: 'EdDSA' | 'ES256';
       createdAt: string;
@@ -2413,6 +2429,14 @@ export interface OperationTypes {
       os?: string;
       version?: string;
       connected: boolean;
+      acceptsUnattended?: boolean;
+      keepAwake?: {
+        mode: 'while-running' | 'always' | 'never';
+        onlyOnMains: boolean;
+        state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
+        method?: string;
+        reason?: string;
+      };
       keyThumbprint?: string;
       keyAlg?: 'EdDSA' | 'ES256';
       createdAt: string;
@@ -2704,6 +2728,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -2850,6 +2875,7 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
         consent?: {
           runnerId: string;
           machine?: string;
@@ -2985,6 +3011,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3122,6 +3149,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3254,6 +3282,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3386,6 +3415,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3518,6 +3548,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3650,6 +3681,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3782,6 +3814,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -6338,6 +6371,7 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
         consent?: {
           runnerId: string;
           machine?: string;
@@ -7879,6 +7913,8 @@ export interface OperationTypes {
           | { type: 'webhook'; url: string; secretRef: string; filter?: string }
           | { type: 'event'; source: string; filter: { [key: string]: unknown } };
         input: { [key: string]: unknown };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+        offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
         policies: {
           overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
           missedFire: 'catch_up' | 'drop';
@@ -7894,6 +7930,13 @@ export interface OperationTypes {
         };
         status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
         nextFireAt?: string;
+        waiting?: {
+          fireAt: string;
+          since: string;
+          until: string;
+          reason: 'offline' | 'not_accepting' | 'unknown_runner';
+          message: string;
+        };
         lastRun?: {
           runId: string;
           status:
@@ -7947,6 +7990,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -7962,6 +8007,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8012,6 +8064,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -8027,6 +8081,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8077,6 +8138,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -8092,6 +8155,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8144,6 +8214,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -8159,6 +8231,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8209,6 +8288,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -8224,6 +8305,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8294,6 +8382,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -8427,6 +8516,7 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
         consent?: {
           runnerId: string;
           machine?: string;
@@ -8537,7 +8627,7 @@ export interface OperationTypes {
     query: undefined;
     body: { [key: string]: unknown };
     response: {
-      outcome: 'started' | 'duplicate' | 'skipped' | 'ignored' | 'failed';
+      outcome: 'started' | 'duplicate' | 'skipped' | 'waiting' | 'ignored' | 'failed';
       runId?: string;
       reason?: string;
       status?: string;

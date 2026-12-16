@@ -365,12 +365,13 @@ describe('a decision with a deadline', () => {
 });
 
 describe('the handlers the server hands to the timer loop', () => {
-  it('names the three job kinds', () => {
+  it('names the job kinds', () => {
     const { engine } = setup();
     expect(Object.keys(engine.jobHandlers()).sort()).toEqual([
       'decision.expire',
       'run.wake',
       'schedule.fire',
+      'schedule.fire.retry',
     ]);
   });
 });

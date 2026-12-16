@@ -108,6 +108,15 @@ export class RunnerRegistry implements RunnerWatch {
     if (s && s.state !== 'disconnected') s.lastSeen = this.clock.now();
   }
 
+  /**
+   * The runner said it now accepts, or no longer accepts, unattended runs. Quiet: the state and its time are as they were;
+   * schedules read it, and the grace period of a drop that comes later uses it.
+   */
+  setUnattended(runnerId: string, unattended: boolean): void {
+    const s = this.states.get(runnerId);
+    if (s) s.unattended = unattended;
+  }
+
   /** The hub tells what happened to a runner's connection. The state moves by the state machine; listeners hear every report. */
   report(r: RunnerReport): RunnerStatus {
     const now = this.clock.now();

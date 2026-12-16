@@ -82,6 +82,8 @@ export const policyFileSchema = z
       .default({ maxFileBytes: 1024 * 1024 }),
     /** Keep the machine awake: `while-running` (while an agent runs), `always`, or `never`. */
     keepAwake: z.enum(KEEP_AWAKE_MODES).default('while-running'),
+    /** Hold the machine awake only while it is on mains power, so a run never drains a battery overnight. Default: no. */
+    keepAwakeOnlyOnMains: z.boolean().default(false),
   })
   .strict();
 
@@ -210,7 +212,11 @@ uploads:
   maxFileBytes: 1048576
 
 # Keep this machine awake: while-running (default), always, or never.
+# A closed lid, a low battery or a machine that is switched off still stops the work; the run then waits for you.
 keepAwake: while-running
+
+# Keep it awake only while it is on mains power. Default: false.
+keepAwakeOnlyOnMains: false
 `;
 
 /**

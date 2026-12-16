@@ -2,9 +2,21 @@ import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import type { Schedule } from '@kramahq/contract';
 import { ArrowLeft, CalendarClock, Plus } from 'lucide-react';
 import { useMemo } from 'react';
-import { usePacks, useProjects, useSchedule, useScheduleRuns, useSchedules } from '@/api/queries';
+import {
+  useMe,
+  usePacks,
+  useProjects,
+  useSchedule,
+  useScheduleRuns,
+  useSchedules,
+} from '@/api/queries';
 import { RunStatusBadge } from '@/components/run-bits';
-import { ProposedNote, ScheduleActions, ScheduleStatusBadge } from '@/components/schedule-bits';
+import {
+  ProposedNote,
+  ScheduleActions,
+  ScheduleStatusBadge,
+  WaitingNote,
+} from '@/components/schedule-bits';
 import {
   Button,
   Card,
@@ -15,7 +27,16 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { formatMoney, pluralise, relativeTime } from '@/lib/format';
-import { describeTrigger, formatWhen, MISSED_LABEL, OVERLAP_LABEL } from '@/lib/schedule';
+import { isAdmin } from '@/lib/runners';
+import {
+  describeOffline,
+  describeTarget,
+  describeTrigger,
+  formatWhen,
+  MISSED_LABEL,
+  offlineDetails,
+  OVERLAP_LABEL,
+} from '@/lib/schedule';
 import { RUN_STATUS } from '@/lib/status';
 import { LoadError } from './errors';
 
@@ -84,6 +105,7 @@ function ScheduleRow({
         </div>
       </div>
       {s.status === 'proposed' && <ProposedNote />}
+      <WaitingNote schedule={s} />
       <ScheduleActions schedule={s} />
     </li>
   );
@@ -290,6 +312,7 @@ export function ScheduleDetailPage() {
   const query = useSchedule(scheduleId);
   const packs = usePacks();
   const projects = useProjects();
+  const me = useMe();
 
   if (query.isError) return <LoadError error={query.error} retry={() => void query.refetch()} />;
   if (!query.data)
@@ -363,6 +386,12 @@ export function ScheduleDetailPage() {
         </div>
       )}
 
+      {s.waiting && (
+        <div className="mx-4 mb-4 rounded-card border border-info/35 bg-info/10 p-3.5 md:mx-7">
+          <WaitingNote schedule={s} />
+        </div>
+      )}
+
       <div className="grid gap-5 px-4 pb-8 md:px-7 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <Card className="p-4">
@@ -392,6 +421,25 @@ export function ScheduleDetailPage() {
                 {MISSED_LABEL[s.policies.missedFire]}
               </Fact>
               <Fact label="Runs at the same time">{s.policies.maxConcurrent}</Fact>
+              <Fact label="Run on">{describeTarget(s.target)}</Fact>
+              {s.target?.type === 'runner' && (
+                <Fact label="If that computer is away">{describeOffline(s.offline)}</Fact>
+              )}
+              {isAdmin(me.data) && s.target && (
+                <details className="text-sm text-ink2">
+                  <summary className="cursor-pointer text-ink3">Details for administrators</summary>
+                  <dl className="m-0 mt-1.5 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+                    {offlineDetails(s).flatMap(([k, v]) => [
+                      <dt key={`${k}-k`} className="text-ink3">
+                        {k}
+                      </dt>,
+                      <dd key={`${k}-v`} className="m-0 break-all">
+                        {v}
+                      </dd>,
+                    ])}
+                  </dl>
+                </details>
+              )}
               {s.policies.decisionTimeout && (
                 <Fact label="Unanswered decisions">
                   {s.policies.decisionTimeout.action === 'expire' ? 'Expire' : 'Escalate'} after{' '}

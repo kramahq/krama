@@ -18,6 +18,17 @@ export const runnerState = z.enum(['connected', 'disconnected', 'reset']);
 export type RunnerState = z.infer<typeof runnerState>;
 
 /**
+ * Where a run, or the runs of a schedule, are asked to go (the smallest form of placement; ADR-0035). `runner`: that
+ * machine, which must be connected and, for a run nobody watches, accept unattended runs. `hosted`: a sandbox the
+ * service makes, for agents whose credentials allow it. Absent: the organisation's default placement.
+ */
+export const runTarget = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('runner'), runnerId: z.string().min(1).max(128) }),
+  z.object({ type: z.literal('hosted') }),
+]);
+export type RunTarget = z.infer<typeof runTarget>;
+
+/**
  * What a run knows of the runner its agents are on. It is set when the runner goes away and kept up to date until the run
  * is back to normal. End users get a sentence from `state` and `pause`; admins get every field.
  */
@@ -222,6 +233,11 @@ export const run = z.object({
   statusReason: z.string().optional(),
   /** The runner this run's agents are on, while it is away or the run was paused for it (ADR-0035). */
   runner: runRunner.optional(),
+  /**
+   * Where this run's agents were asked to go, when something other than the organisation's default placement chose
+   * (a schedule that targets a person's own machine, or fell back to a hosted sandbox). Placement per agent builds on it.
+   */
+  target: runTarget.optional(),
   /** Set while an agent of this run waits for its owner to approve it on the runner's machine. */
   consent: runConsent.optional(),
   /** Set while `waiting`: when the run wakes and the note its orchestrator left for itself. */
