@@ -2231,6 +2231,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2347,6 +2360,19 @@ export interface OperationTypes {
           | 'stopped'
           | 'interrupted';
         statusReason?: string;
+        runner?: {
+          id: string;
+          kind?: 'inprocess' | 'client' | 'hosted';
+          state: 'connected' | 'disconnected' | 'reset';
+          since: string;
+          lastSeen?: string;
+          session?: 'active' | 'resumable' | 'ended';
+          lease?: 'held' | 'lapsed' | 'released';
+          graceMs: number;
+          graceEndsAt?: string;
+          unattended?: boolean;
+          pause?: { at: string; options: ('resume' | 'move')[] };
+        };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
@@ -2452,6 +2478,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2559,6 +2598,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2661,6 +2713,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2763,6 +2828,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2865,6 +2943,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -2967,6 +3058,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -3069,6 +3173,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -3270,6 +3387,7 @@ export interface OperationTypes {
         status:
           | 'queued'
           | 'working'
+          | 'waiting_on_runner'
           | 'input_required'
           | 'completed'
           | 'failed'
@@ -3282,6 +3400,7 @@ export interface OperationTypes {
           messageId?: string;
           delivery?: 'pending' | 'sent' | 'uncertain';
         };
+        runner?: { id: string; since: string };
         startedAt?: string;
         endedAt?: string;
         cost?: { amount: number; currency: 'USD' } | null;
@@ -5593,6 +5712,19 @@ export interface OperationTypes {
           | 'stopped'
           | 'interrupted';
         statusReason?: string;
+        runner?: {
+          id: string;
+          kind?: 'inprocess' | 'client' | 'hosted';
+          state: 'connected' | 'disconnected' | 'reset';
+          since: string;
+          lastSeen?: string;
+          session?: 'active' | 'resumable' | 'ended';
+          lease?: 'held' | 'lapsed' | 'released';
+          graceMs: number;
+          graceEndsAt?: string;
+          unattended?: boolean;
+          pause?: { at: string; options: ('resume' | 'move')[] };
+        };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {
@@ -6362,6 +6494,7 @@ export interface OperationTypes {
         backend: string;
         model?: string;
         status: 'starting' | 'idle' | 'busy' | 'unhealthy' | 'stopped';
+        runnerId?: string;
         url: string;
         port?: number;
         pid?: number;
@@ -6396,6 +6529,7 @@ export interface OperationTypes {
       backend: string;
       model?: string;
       status: 'starting' | 'idle' | 'busy' | 'unhealthy' | 'stopped';
+      runnerId?: string;
       url: string;
       port?: number;
       pid?: number;
@@ -6427,6 +6561,7 @@ export interface OperationTypes {
       backend: string;
       model?: string;
       status: 'starting' | 'idle' | 'busy' | 'unhealthy' | 'stopped';
+      runnerId?: string;
       url: string;
       port?: number;
       pid?: number;
@@ -6460,6 +6595,7 @@ export interface OperationTypes {
       backend: string;
       model?: string;
       status: 'starting' | 'idle' | 'busy' | 'unhealthy' | 'stopped';
+      runnerId?: string;
       url: string;
       port?: number;
       pid?: number;
@@ -7515,6 +7651,19 @@ export interface OperationTypes {
         | 'stopped'
         | 'interrupted';
       statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
       orchestrator: {
@@ -7618,6 +7767,19 @@ export interface OperationTypes {
           | 'stopped'
           | 'interrupted';
         statusReason?: string;
+        runner?: {
+          id: string;
+          kind?: 'inprocess' | 'client' | 'hosted';
+          state: 'connected' | 'disconnected' | 'reset';
+          since: string;
+          lastSeen?: string;
+          session?: 'active' | 'resumable' | 'ended';
+          lease?: 'held' | 'lapsed' | 'released';
+          graceMs: number;
+          graceEndsAt?: string;
+          unattended?: boolean;
+          pause?: { at: string; options: ('resume' | 'move')[] };
+        };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
         orchestrator: {

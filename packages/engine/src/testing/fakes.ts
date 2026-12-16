@@ -988,6 +988,21 @@ export class FakeAgentRuntime implements AgentRuntime {
     this.agents.set(id, a);
     return structuredClone(a);
   }
+  /** Puts an agent under a runner (and, with `runId`, on a run), as a hub-backed runtime would report it. */
+  place(agent: Pick<AgentRef, 'id' | 'role' | 'backend'>, runnerId: string, runId?: string): void {
+    this.agents.set(agent.id, {
+      id: agent.id as Agent['id'],
+      definitionId: agent.role,
+      role: agent.role,
+      backend: agent.backend,
+      status: runId ? 'busy' : 'idle',
+      runnerId,
+      url: `http://${agent.id}.agents.krama.invalid`,
+      startedAt: '2026-10-03T09:00:00.000Z',
+      ...(runId ? { assignment: { runId: runId as never } } : {}),
+      links: {},
+    });
+  }
   async stop(id: string) {
     const a = this.agents.get(id);
     if (a) a.status = 'stopped';

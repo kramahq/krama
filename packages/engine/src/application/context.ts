@@ -89,7 +89,11 @@ export async function publish(
       data: e.data,
     });
     out.push(env);
-    if (e.type === 'decision.requested' || e.type === 'budget.exceeded')
+    if (
+      e.type === 'decision.requested' ||
+      e.type === 'budget.exceeded' ||
+      e.type === 'run.paused_runner_away'
+    )
       await c.p.notifier.notify(env);
   }
   // A run that ended frees its slot: tell whoever starts the runs waiting for one (after the events are on the log).

@@ -4,6 +4,7 @@ import {
   AlertOctagon,
   ArrowLeft,
   CheckCircle2,
+  CloudOff,
   Circle,
   CircleDot,
   Hourglass,
@@ -51,6 +52,7 @@ import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
 import { useRunView, type RunView } from '@/lib/run-view';
+import { runnerDetails, runnerNotice } from '@/lib/runner-status';
 import { RUN_STATUS } from '@/lib/status';
 import { LoadError } from './errors';
 
@@ -198,6 +200,27 @@ function Guardrails({ run }: { run: Run }) {
   );
 }
 
+/** What an administrator can see of the runner a run is on: every field, kept out of the way of everyone else. */
+function RunnerDetails({ run }: { run: Run }) {
+  const rows = runnerDetails(run);
+  if (rows.length === 0) return null;
+  return (
+    <section aria-label="Runner details" className="mt-3 max-w-3xl">
+      <h2 className="m-0 mb-1.5 text-[11px] font-normal tracking-wide text-ink3 uppercase">
+        Runner
+      </h2>
+      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-ink3">{label}</dt>
+            <dd className="m-0 break-words text-ink2">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function Banner({
   tone,
   icon,
@@ -246,6 +269,8 @@ function Actions({ run }: { run: Run }) {
   // An interrupted run has its own banner with Resume, so it is not offered twice.
   const canResume = ['paused', 'blocked'].includes(run.status);
   const live = RUN_STATUS[run.status].active;
+  // A run paused because its runner stayed away can be resumed once the runner is back, not before.
+  const runnerAway = run.runner?.pause !== undefined && run.runner.state === 'disconnected';
   return (
     <div className="flex items-center gap-2">
       {canPause && (
@@ -260,6 +285,8 @@ function Actions({ run }: { run: Run }) {
         <Button
           variant="primary"
           busy={resume.isPending}
+          disabled={runnerAway}
+          title={runnerAway ? 'You can resume once the runner is back online' : undefined}
           onClick={() => resume.mutate(run.id, { onError: fail('resume') })}
         >
           <Play className="size-4" aria-hidden /> Resume
@@ -399,6 +426,7 @@ export function RunDetailPage() {
   const r = run.data!;
   const project = projects.data?.items.find((p) => p.id === r.projectId);
   const pct = percentUsed(r.budget.max, r.budget.spent);
+  const notice = runnerNotice(r);
 
   return (
     <div className="flex min-h-full flex-col">
@@ -414,7 +442,7 @@ export function RunDetailPage() {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="m-0 font-serif text-[30px] leading-tight font-normal">{r.title}</h1>
-            <RunStatusBadge status={r.status} />
+            <RunStatusBadge status={r.status} run={r} />
             <Badge>{r.mode === 'review' ? 'Review mode' : 'Autopilot'}</Badge>
           </div>
           <dl className="m-0 mt-3 grid max-w-3xl grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-4">
@@ -455,6 +483,7 @@ export function RunDetailPage() {
       {view === 'details' && (
         <div className="px-4 pb-4 md:px-7">
           <Guardrails run={r} />
+          <RunnerDetails run={r} />
         </div>
       )}
 
@@ -469,6 +498,21 @@ export function RunDetailPage() {
               'Your organisation is at its limit of active runs; this one starts when one finishes',
           )}{' '}
           You do not need to do anything.
+        </Banner>
+      )}
+      {notice && (
+        <Banner
+          tone={notice.tone === 'warn' ? 'warn' : 'info'}
+          icon={
+            notice.tone === 'warn' ? (
+              <PauseCircle className="size-5 text-warn" aria-hidden />
+            ) : (
+              <CloudOff className="size-5 text-info" aria-hidden />
+            )
+          }
+          title={notice.title}
+        >
+          {notice.detail}
         </Banner>
       )}
       {r.status === 'interrupted' && (

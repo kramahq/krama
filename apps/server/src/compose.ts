@@ -31,6 +31,7 @@ import {
   type Policy,
   type PackRepository,
   type Ports,
+  type RunnerGracePolicy,
   type SecretResolver,
   type TenantEngine,
   type TenantPorts,
@@ -134,6 +135,8 @@ export interface KramaOptions {
    * (kind `client`) in preference to the in-process runner. When none is connected the in-process runner is used.
    */
   preferClientRunner?: boolean;
+  /** How long an organisation's runs wait for a runner that went away before they pause (default 15 minutes). */
+  runnerGrace?: (orgId: string) => Partial<RunnerGracePolicy> | undefined;
   /**
    * The key that encrypts identity secrets in the database (`KRAMA_IDENTITY_KEY`). Absent: `<home>/identity.key`, made on
    * first start. Replicas sharing a database must share it.
@@ -296,6 +299,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     },
     endpoints: () => ({ ...listening, artifacts: downloads.baseUrl }),
     ...(o.preferClientRunner ? { preferClientRunner: true } : {}),
+    ...(o.runnerGrace ? { runnerGrace: o.runnerGrace } : {}),
     // A runner fetches the files a run was given for itself, through its link, when it starts an agent in the workspace.
     inputs: async (runId) => {
       const found = await attachedTo(runId);
@@ -526,6 +530,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     }),
     backends,
     agents: runtime,
+    // Which runners are connected or away: steps wait for an absent runner and the run pauses past the grace period.
+    runners: runners.hub.registry,
     workspaces: runners.workspaces,
     // Time triggers are worked out by the scheduler package; the engine owns no calendar maths.
     fireTimes: { next: nextFireAt, validate: validateTrigger },

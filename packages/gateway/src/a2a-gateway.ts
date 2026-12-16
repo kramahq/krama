@@ -417,7 +417,7 @@ export class A2AGateway implements AgentGateway {
     reply: { taskId?: string; parts?: () => Record<string, unknown>[]; answered?: string },
   ): AsyncGenerator<GatewayEvent> {
     const total = message.timeoutMs ?? this.o.defaultTimeoutMs ?? 30 * 60_000;
-    const idle = this.o.inactivityMs ?? 15 * 60_000;
+    const idle = message.inactivityMs ?? this.o.inactivityMs ?? 15 * 60_000;
     const ctl = new AbortController();
     let why: 'timeout' | 'idle' | 'caller' | undefined;
     const abort = (r: typeof why) => {

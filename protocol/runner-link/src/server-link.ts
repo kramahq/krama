@@ -84,6 +84,8 @@ export const DEFAULT_HEARTBEAT = { intervalMs: 15_000, timeoutMs: 45_000 } as co
 interface ServerEvents extends Record<string, unknown> {
   /** A runner connected: a new session, a resumed one, or a new one after a reset. */
   session: { session: ServerSession; status: SessionStatus; reason?: string };
+  /** A runner's connection dropped (sleep, a network change, a close). Its session waits to be resumed until it expires. */
+  down: { session: ServerSession; reason: string };
   /** A session is over (reset, replaced by a new one, expired or closed). Its pending work failed. */
   ended: { session: ServerSession; reason: string };
   /** A runner was refused at the handshake. */
@@ -310,6 +312,11 @@ export class LinkServer {
   }
 
   /** @internal */
+  connectionDown(session: ServerSession, reason: string): void {
+    this.listeners.emit('down', { session, reason });
+  }
+
+  /** @internal */
   endSession(session: ServerSession, reason: string): void {
     if (session.ended) return;
     session.finish(reason);
@@ -454,6 +461,8 @@ export class ServerSession {
     this.link.detach();
     t.close(reason);
     if (this.ended) return;
+    // A connection replaced by the same runner's new one is a resume, not an absence.
+    if (reason !== 'replaced') this.server.connectionDown(this, reason);
     this.cancelExpiry();
     this.expiry = this.server.timers.setTimeout(() => this.server.expire(this), this.server.ttlMs);
   }

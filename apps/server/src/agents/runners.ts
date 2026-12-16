@@ -1,7 +1,7 @@
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
 import type { BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
-import type { AgentRef } from '@kramahq/engine';
+import type { AgentRef, RunnerGracePolicy } from '@kramahq/engine';
 import {
   RemoteAgentRuntime,
   type RemoteAgentRuntimeOptions,
@@ -88,6 +88,8 @@ export function createAgentRunners(o: {
   maskSecret?: (value: string, ref: string) => void;
   /** Told which references the broker issued to which agent (never a value). */
   onSecretsIssued?: (r: BrokerRecord) => void;
+  /** How long an organisation's runs wait for a runner that went away (defaults: 15 minutes, 2 hours when unattended). */
+  runnerGrace?: (orgId: string) => Partial<RunnerGracePolicy> | undefined;
   /** Development: a connected runner of a user's machine is chosen before the in-process one. */
   preferClientRunner?: boolean;
   /** Whether a runner may connect (its organisation's runner limit); a reason refuses it. */
@@ -95,6 +97,7 @@ export function createAgentRunners(o: {
   onError?: (e: unknown, where: string) => void;
 }): AgentRunners {
   const hub = new RunnerHub({
+    ...(o.runnerGrace ? { gracePolicy: o.runnerGrace } : {}),
     broker: new SecretBroker({
       store: o.secretStore,
       ...(o.maskSecret ? { mask: o.maskSecret } : {}),

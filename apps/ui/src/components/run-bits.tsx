@@ -1,10 +1,12 @@
 import type { Phase, Run } from '@kramahq/contract';
 import { cn } from '@/lib/cn';
+import { runnerBadge } from '@/lib/runner-status';
 import { RUN_STATUS } from '@/lib/status';
 import { Badge } from './ui/primitives';
 
-export function RunStatusBadge({ status }: { status: Run['status'] }) {
-  const s = RUN_STATUS[status];
+export function RunStatusBadge({ status, run }: { status: Run['status']; run?: Run }) {
+  // While the runner is away the run says it is waiting for it, instead of looking stuck on "Running".
+  const s = (run && runnerBadge(run)) ?? RUN_STATUS[status];
   return (
     <Badge tone={s.tone} dot>
       {s.label}

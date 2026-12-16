@@ -284,6 +284,8 @@ export const agent = z.object({
   backend: z.string(),
   model: z.string().optional(),
   status: z.enum(['starting', 'idle', 'busy', 'unhealthy', 'stopped']),
+  /** The runner this agent runs under (ADR-0035). */
+  runnerId: z.string().optional(),
   url: z.string(),
   port: z.number().optional(),
   pid: z.number().optional(),

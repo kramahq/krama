@@ -49,7 +49,7 @@ function RunRow({ run, pack, project }: { run: Run; pack: string; project: strin
         </div>
       </div>
       <div className="justify-self-end md:justify-self-start">
-        <RunStatusBadge status={run.status} />
+        <RunStatusBadge status={run.status} run={run} />
       </div>
       <PhaseBar phases={run.phases} className="col-span-2 md:col-span-1" />
       <div className="col-span-2 flex flex-col gap-1 md:col-span-1">
