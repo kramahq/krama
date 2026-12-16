@@ -76,6 +76,16 @@ export class FrameRefusedError extends LinkError {
   }
 }
 
+/** Something that exists only behind a feature was asked for, and the feature is not on for this session. Nothing was sent. */
+export class FeatureOffError extends LinkError {
+  override name = 'FeatureOffError';
+  constructor(readonly feature: string) {
+    super(
+      `The ${feature} feature is not on for this session; the other end would not know the frame`,
+    );
+  }
+}
+
 /** The link is closed for good (closed by the application, or refused by the other end without `reconnect`). */
 export class LinkClosedError extends LinkError {
   override name = 'LinkClosedError';

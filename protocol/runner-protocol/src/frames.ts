@@ -27,17 +27,18 @@ import {
 import { hello, reject, welcome, type Hello, type Reject, type Welcome } from './handshake.js';
 import {
   agentStreamOpen,
-  endpointStreamOpen,
   httpAbort,
   httpData,
   httpEnd,
   httpHead,
+  runnerStreamOpen,
   type AgentStreamOpen,
   type EndpointStreamOpen,
   type HttpAbort,
   type HttpData,
   type HttpEnd,
   type HttpHead,
+  type RelayStreamOpen,
 } from './http.js';
 
 /**
@@ -184,6 +185,7 @@ export type ToServerFrame =
   | ErrorFrame
   | EventFrame
   | EndpointStreamOpen
+  | RelayStreamOpen
   | HttpHead
   | HttpData
   | HttpEnd
@@ -244,7 +246,7 @@ export const toServerFrame = z.discriminatedUnion('t', [
   byMethod(responses(SERVER_METHODS)),
   failure,
   by('event', events),
-  endpointStreamOpen,
+  runnerStreamOpen,
   headFromRunner,
   httpData,
   httpEnd,

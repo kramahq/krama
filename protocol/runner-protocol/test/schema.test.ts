@@ -82,6 +82,8 @@ describe('JSON Schema export', () => {
     'http-open-path-absolute-url.json',
     'http-open-path-dot-segments.json',
     'http-open-path-other-host.json',
+    'http-open-relay-authorization.json',
+    'http-open-relay-wrong-method.json',
     'workspace-read-absolute.json',
     'workspace-read-escape.json',
   ]);

@@ -1,0 +1,23 @@
+{
+  "direction": "toServer",
+  "runnerKind": "hosted",
+  "frame": {
+    "t": "http.open",
+    "seq": 35,
+    "stream": 6,
+    "requestId": "r_01JRELAYCARD",
+    "replay": "idempotent",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_orch1"
+    },
+    "method": "GET",
+    "path": "/.well-known/agent-card.json",
+    "headers": [["accept", "application/json"]],
+    "noBody": true
+  }
+}

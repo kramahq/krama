@@ -47,6 +47,13 @@ export const featureName = z
  */
 export const SPAWN_INPUTS_FEATURE = 'spawn.inputs' as const;
 
+/**
+ * `relay.agent` (section 8.5, "Runner to control plane, to another agent"): the runner may open an HTTP stream whose
+ * target is an agent of the same run on another runner, and a spawn may mark a peer `relay`. The control plane relays
+ * the stream to the runner that holds the agent (ADR-0035, "Placement is per agent").
+ */
+export const RELAY_AGENT_FEATURE = 'relay.agent' as const;
+
 // ---- Identifiers -----------------------------------------------------------
 
 export const orgId = id('org');

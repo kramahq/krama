@@ -57,18 +57,17 @@ export function maskingPublish(mask: SecretMask, inner: Publish): Publish {
     }
     const r = frame.request;
     const body = mask.bytes(r.body);
-    const headers: [string, string][] = r.headers.map(([k, v]) => [k, mask.text(v)]);
-    const changed = body !== r.body;
-    return inner({
-      kind: 'endpoint.request',
-      request: {
-        ...r,
-        body,
-        headers: changed
-          ? headers.map(([k, v]) => (k === 'content-length' ? [k, String(body.length)] : [k, v]))
-          : headers,
-      },
-    });
+    const masked: [string, string][] = r.headers.map(([k, v]) => [k, mask.text(v)]);
+    const headers: [string, string][] =
+      body !== r.body
+        ? masked.map(([k, v]) => (k === 'content-length' ? [k, String(body.length)] : [k, v]))
+        : masked;
+    // What one agent says to another on another machine leaves this one too, and loses the same values.
+    return inner(
+      frame.kind === 'agent.call'
+        ? { kind: 'agent.call', request: { ...frame.request, body, headers } }
+        : { kind: 'endpoint.request', request: { ...frame.request, body, headers } },
+    );
   };
 }
 

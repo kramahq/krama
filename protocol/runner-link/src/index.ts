@@ -22,8 +22,10 @@ export {
   type IncomingStream,
   type OpenSpec,
   type OutgoingStream,
+  type RelayOpenSpec,
   type RequestInfo,
 } from './session.js';
+export * from './a2a.js';
 export * from './runner-link.js';
 export * from './server-link.js';
 export type {

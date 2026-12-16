@@ -1,0 +1,80 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 1,
+    "stream": 0,
+    "id": "s-1",
+    "method": "agent.spawn",
+    "params": {
+      "orgId": "org_acme",
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_dev2",
+      "bundle": {
+        "digest": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        "kind": "pack",
+        "agentId": "developer/default",
+        "source": {
+          "type": "git",
+          "url": "https://github.com/kramahq/krama-packs",
+          "ref": "v1.2.0",
+          "name": "aidlc"
+        }
+      },
+      "backend": "a2a-codex",
+      "role": "developer",
+      "workspace": {
+        "mode": "shared",
+        "key": "run_01J9AIDLC"
+      },
+      "overlay": {
+        "model": "gpt-5-codex",
+        "systemPrompt": "You are the developer of this run.",
+        "allowedTools": ["Read", "Write"],
+        "config": {
+          "events": {
+            "enabled": true,
+            "httpUrl": "krama-standin://endpoint/events/agent-events"
+          },
+          "mcp": {
+            "krama": {
+              "type": "http",
+              "url": "krama-standin://endpoint/mcp/mcp"
+            }
+          },
+          "subAgents": {
+            "agents": [
+              {
+                "name": "reviewer",
+                "agentCardUrl": "krama-standin://agent/agt_rev3/.well-known/agent-card.json"
+              }
+            ]
+          }
+        }
+      },
+      "endpoints": ["mcp", "events"],
+      "peers": [
+        {
+          "name": "reviewer",
+          "agentInstanceId": "agt_rev3",
+          "relay": true
+        }
+      ],
+      "secrets": [
+        {
+          "env": "OPENAI_API_KEY",
+          "ref": "secret:openai-api-key"
+        }
+      ],
+      "env": {
+        "KRAMA_RUN_ID": "run_01J9AIDLC",
+        "A2A_MCP_PARENT_AGENT_ID": "agt_orch1"
+      },
+      "unattended": false,
+      "lease": {
+        "ttlMs": 900000
+      }
+    }
+  }
+}

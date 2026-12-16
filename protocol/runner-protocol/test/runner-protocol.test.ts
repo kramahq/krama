@@ -329,6 +329,55 @@ describe('invariants', () => {
     });
   });
 
+  it('the control plane relays a call only between declared peers of one run and organisation', () => {
+    const party = (over: Partial<rp.RelayParty> = {}): rp.RelayParty => ({
+      runnerId: 'rnr_hosted',
+      orgId: 'org_acme',
+      runId: 'run_01J9AIDLC',
+      peers: [],
+      ...over,
+    });
+    const agents = new Map<string, rp.RelayParty>([
+      ['agt_orch1', party({ peers: ['agt_dev2', 'agt_other', 'agt_foreign', 'agt_gone'] })],
+      ['agt_dev2', party({ runnerId: 'rnr_laptop' })],
+      ['agt_rev3', party({ runnerId: 'rnr_laptop' })],
+      ['agt_other', party({ runnerId: 'rnr_laptop', runId: 'run_other' })],
+      ['agt_foreign', party({ runnerId: 'rnr_theirs', orgId: 'org_other' })],
+      ['agt_gone', party({ runnerId: 'rnr_laptop', stopped: true })],
+    ]);
+    const open = (callee: string, caller = 'agt_orch1', runId = 'run_01J9AIDLC') => ({
+      target: { kind: 'agent' as const, agentInstanceId: callee as `agt_${string}` },
+      binding: { runId: runId as `run_${string}`, agentInstanceId: caller as `agt_${string}` },
+    });
+    const from = { runnerId: 'rnr_hosted', orgId: 'org_acme' };
+    const check = (o: ReturnType<typeof open>, f = from) => rp.authorizeRelayStream(o, f, agents);
+
+    expect(check(open('agt_dev2'))).toEqual({ allowed: true });
+    // The caller must be an agent of the runner the stream came from, for the run it names.
+    expect(check(open('agt_dev2'), { ...from, runnerId: 'rnr_laptop' })).toMatchObject({
+      code: 'binding_invalid',
+      dispatched: false,
+    });
+    expect(check(open('agt_dev2'), { ...from, orgId: 'org_other' })).toMatchObject({
+      code: 'binding_invalid',
+    });
+    expect(check(open('agt_dev2', 'agt_orch1', 'run_other'))).toMatchObject({
+      code: 'binding_invalid',
+    });
+    expect(check(open('agt_dev2', 'agt_nobody'))).toMatchObject({ code: 'binding_invalid' });
+    // An agent of the same run that the spawn did not name as a peer is not called.
+    expect(check(open('agt_rev3'))).toMatchObject({ code: 'not_allowed', dispatched: false });
+    // Another run or another organisation reads exactly like an agent that does not exist, even when named as a peer.
+    expect(check(open('agt_other'))).toMatchObject({ code: 'agent_not_found' });
+    expect(check(open('agt_foreign'))).toMatchObject({ code: 'agent_not_found' });
+    expect(check(open('agt_unknown'))).toMatchObject({ code: 'agent_not_found' });
+    expect(check(open('agt_gone'))).toMatchObject({ code: 'agent_not_running', dispatched: false });
+    // A callee does not get to call back unless its own spawn says so.
+    expect(check(open('agt_orch1', 'agt_dev2'), { ...from, runnerId: 'rnr_laptop' })).toMatchObject(
+      { code: 'not_allowed' },
+    );
+  });
+
   it('every endpoint has a rule, and a rule admits only its own paths', () => {
     expect(Object.keys(rp.ENDPOINT_RULES).sort()).toEqual([...rp.logicalEndpoint.options].sort());
     expect(rp.ENDPOINT_RULES.artifacts.path.test('/api/v1/artifacts/art_1/content?ticket=t')).toBe(

@@ -1,4 +1,4 @@
-import type { AgentStatusEvent, EndpointRequest } from './upstream.js';
+import type { AgentCallRequest, AgentStatusEvent, EndpointRequest } from './upstream.js';
 
 /**
  * Everything that leaves the runner for the control plane, before it leaves. Answers coming back are not frames here:
@@ -6,6 +6,8 @@ import type { AgentStatusEvent, EndpointRequest } from './upstream.js';
  */
 export type OutgoingFrame =
   | { kind: 'endpoint.request'; request: EndpointRequest }
+  /** An agent's call to an agent on another runner, on its way to the control plane to be relayed. */
+  | { kind: 'agent.call'; request: AgentCallRequest }
   | { kind: 'agent.status'; event: AgentStatusEvent };
 
 /**

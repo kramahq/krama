@@ -28,6 +28,43 @@ export interface EndpointRequest {
   replay: ReplayPolicy;
 }
 
+/**
+ * One A2A request an agent made to the stand-in of a peer that runs on another runner, as it leaves this one for the
+ * control plane to relay (ADR-0035, "Placement is per agent").
+ */
+export interface AgentCallRequest {
+  /** Names the request on the link. A send is named by its A2A message id, so it is opened at most once. */
+  requestId: string;
+  /** The agent that calls: the one whose stand-in for the peer received the request. */
+  binding: Binding;
+  /** The agent that is called (an instance id). Where it runs is the control plane's business. */
+  agentInstanceId: string;
+  method: 'GET' | 'POST';
+  /** Path on the called agent's listener, in origin form. */
+  path: string;
+  headers: [string, string][];
+  body: Uint8Array;
+  replay: ReplayPolicy;
+}
+
+/**
+ * A call to an agent on another runner did not go through, and this is what is known of it. `not_delivered`: nothing
+ * reached the agent, so the call may be made again. `uncertain`: it may have been delivered, and it is not sent again
+ * (ADR-0030): the caller reads or follows the task. `duplicate`: the same message was already sent once. `failed`: a
+ * read failed; reading again is harmless.
+ */
+export class AgentCallError extends Error {
+  override name = 'AgentCallError';
+  constructor(
+    readonly outcome: 'not_delivered' | 'uncertain' | 'duplicate' | 'failed',
+    /** The stream abort code, or what stands for one. */
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** The control plane's answer. Headers are only those that cross the link. */
 export interface EndpointResponse {
   status: number;
@@ -62,6 +99,12 @@ export interface Upstream {
   request(req: EndpointRequest, signal?: AbortSignal): Promise<EndpointResponse>;
   /** Reports an agent's status. Best effort: after a drop the control plane asks for the list of agents. */
   event(event: AgentStatusEvent): Promise<void>;
+  /**
+   * Sends one agent's call to an agent on another runner, for the control plane to relay. Absent: this upstream cannot
+   * (a peer on another runner is then refused at spawn). Rejects with `UpstreamUnavailableError` when nothing of it was
+   * sent, and with `AgentCallError` when the call was refused, lost or of unknown outcome.
+   */
+  call?(req: AgentCallRequest, signal?: AbortSignal): Promise<EndpointResponse>;
 }
 
 /** The upstream cannot take a request now, and nothing of this one was sent. */
@@ -90,6 +133,8 @@ export class InProcessUpstream implements Upstream {
   constructor(
     private readonly o: {
       endpoints: Partial<Record<LogicalEndpoint, EndpointHandler>>;
+      /** Serves calls to agents on other runners, as the control plane's relay would. Without it there is no relay. */
+      agents?: (req: AgentCallRequest, signal?: AbortSignal) => Promise<EndpointResponse>;
       /** Where agent status goes. Default: kept in `events`. */
       onEvent?: (event: AgentStatusEvent) => void | Promise<void>;
       /** Start unavailable. */
@@ -97,7 +142,16 @@ export class InProcessUpstream implements Upstream {
     },
   ) {
     if (o.unavailable) this.up = false;
+    if (o.agents) {
+      const agents = o.agents;
+      this.call = async (req, signal) => {
+        if (!this.up) throw new UpstreamUnavailableError();
+        return agents(req, signal);
+      };
+    }
   }
+
+  call?: (req: AgentCallRequest, signal?: AbortSignal) => Promise<EndpointResponse>;
 
   get available(): boolean {
     return this.up;

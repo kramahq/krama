@@ -85,8 +85,15 @@ A request handler returns the result or throws `ControlFailure` (answered as `er
 - **Handshake.** Version by `negotiateProtocol`, features by `negotiateFeatures`, `reject` with `version_unsupported`,
   `unauthorized` or `runner_kind_not_allowed` (the kind comes from the control plane's records, not from `hello`).
 
-Authorization of streams (`authorizeAgentStream`, `authorizeEndpointStream`) is the application's: call it in the
-stream handler and abort with `dispatched: false` when it refuses.
+Authorization of streams (`authorizeAgentStream`, `authorizeEndpointStream`, `authorizeRelayStream`) is the
+application's: call it in the stream handler and abort with `dispatched: false` when it refuses.
+
+- **Features.** What exists only behind a feature is refused by the link itself when the feature is off: a runner's
+  `openStream` to an agent (`relay.agent`) throws `FeatureOffError` and sends nothing, and a control plane that receives
+  one aborts it with `not_allowed`, undelivered.
+- **A2A.** `classifyA2A` says whether an A2A request may ever be opened again and names it (a send by its message id);
+  `rewriteCard` puts the reader's address for an agent in its card. Both ends that open calls to agents use them, so a
+  call relayed across two links is one request on both.
 
 ## Testing
 

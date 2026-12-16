@@ -70,7 +70,12 @@ import { ServerPlacementPlanner, agentPlacer } from './agents/placement.js';
 import type { HostedConfig } from './agents/hosted-config.js';
 import { DockerProvisioner } from '@kramahq/provisioner-docker';
 import { KubernetesProvisioner } from '@kramahq/provisioner-kubernetes';
-import { runConsentOf, type OrgSecretStore, type RemoteAgentRuntime } from '@kramahq/runner-hub';
+import {
+  createRelayTap,
+  runConsentOf,
+  type OrgSecretStore,
+  type RemoteAgentRuntime,
+} from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
 import { migrateLocalStorage, orgStorePath } from './storage.js';
@@ -347,6 +352,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     endpoints: () => ({ ...listening, artifacts: downloads.baseUrl }),
     // Which runner an agent starts on is what its run's placement decided (the planner is wired once the engine exists).
     place: (spec, runnersNow, runId) => late.place!(spec, runnersNow, runId),
+    // A call one agent makes to an agent on another runner is relayed by the hub and written to the run's transcript
+    // there, in the organisation the hub has on record for the calling agent.
+    relay: {
+      tap: createRelayTap((_runId, orgId) =>
+        known(orgId as OrgId) ? transcripts.forOrg(orgId as OrgId) : undefined,
+      ),
+    },
     ...(o.runnerGrace ? { runnerGrace: o.runnerGrace } : {}),
     // A runner fetches the files a run was given for itself, through its link, when it starts an agent in the workspace.
     inputs: async (runId) => {

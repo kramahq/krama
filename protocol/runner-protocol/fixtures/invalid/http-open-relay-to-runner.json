@@ -1,0 +1,28 @@
+{
+  "why": "The control plane never sends a relayed open to a runner: the callee's runner gets an ordinary agent stream bound to the run.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["stream_binding", "schema"],
+  "frame": {
+    "t": "http.open",
+    "seq": 34,
+    "stream": 5,
+    "requestId": "m_01JRELAY0001",
+    "replay": "never",
+    "target": {
+      "kind": "agent",
+      "agentInstanceId": "agt_dev2"
+    },
+    "binding": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_orch1"
+    },
+    "method": "POST",
+    "path": "/",
+    "headers": [
+      ["content-type", "application/json"],
+      ["accept", "text/event-stream"],
+      ["a2a-version", "1.0"]
+    ]
+  }
+}

@@ -45,6 +45,11 @@ export interface SpawnMappingContext {
   inputs?: readonly SpawnInput[];
   /** The agent instance a hub address names (hub addresses are lower case; instance ids are not). */
   agentOfHost: (host: string) => string | undefined;
+  /**
+   * Whether a peer runs on another runner than the one this spawn goes to. Its stand-in then forwards over the link and
+   * the control plane relays the call (`relay.agent`). Default: every peer is on the same runner.
+   */
+  relayed?: (agentInstanceId: string) => boolean;
   /** The overlay keys this organisation lets a spawn set (default `*`). The deny-list applies whatever this says. */
   overlayAllow?: readonly string[];
   /** Nobody started this run at the machine (scheduled, webhook): the runner starts it only for a digest approved beforehand. */
@@ -240,6 +245,7 @@ export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnM
     peers: peerIds.map((id) => ({
       name: (peerNames.get(id) ?? id).slice(0, 128),
       agentInstanceId: id as never,
+      ...(ctx.relayed?.(id) ? { relay: true } : {}),
     })),
     secrets: secretRefs.map(([name, ref]) => ({ env: name, ref })),
     ...(inputs.length ? { inputs } : {}),

@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import {
   ControlFailure,
   LinkServer,
+  type AgentOpenSpec,
   type IncomingStream,
   type LinkServerOptions,
+  type OutgoingStream,
   type ParamsIn,
   type ResultOut,
   type RunnerIdentity,
@@ -12,9 +14,11 @@ import {
   type Transport,
 } from '@kramahq/runner-link';
 import {
+  RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   authorizeEndpointStream,
   type EndpointStreamOpen,
+  type RelayStreamOpen,
   type LogicalEndpoint,
   type RunnerAgent as ProtocolAgent,
   type RunnerCapabilities,
@@ -30,6 +34,7 @@ import {
 } from '@kramahq/engine';
 import { SecretBroker, type OrgSecretStore } from './broker.js';
 import { JoinTokenError, type JoinTokens } from './join-tokens.js';
+import { AgentRelay, type RelayOptions } from './relay.js';
 import { RunReplayGuard } from './replay.js';
 
 /** A runner the hub knows: who it is (from its credential), what it said it can do, and whether it is connected. */
@@ -59,6 +64,11 @@ export interface AgentBinding {
   orgId: string;
   runId: string;
   endpoints: readonly LogicalEndpoint[];
+  /**
+   * The agents its spawn named as peers: the only ones it may call. A call to one that runs on another runner is
+   * relayed (`relay.agent`) only if it is listed here.
+   */
+  peers?: readonly string[];
   /** The bundle it was started from. */
   digest: string;
   /** Secret references its spawn named: the only ones a hosted runner may ask values for. */
@@ -133,6 +143,11 @@ export interface RunnerHubOptions {
     identity: RunnerIdentity,
     connectedOthers: number,
   ) => string | undefined | Promise<string | undefined>;
+  /**
+   * Calls between agents on different runners (`relay.agent`): how long a call waits for a runner that is away, and
+   * the tap that writes relayed calls to the run's transcript.
+   */
+  relay?: RelayOptions;
   /** Checks the join tokens hosted sandboxes dial in with (`acceptJoin`). Without it, `acceptJoin` refuses everything. */
   joinTokens?: JoinTokens;
   onError?: (e: unknown, where: string) => void;
@@ -200,10 +215,16 @@ export class RunnerHub {
   readonly registry: RunnerRegistry;
   /** The run a runner was admitted for, by runner id. */
   private readonly scopes = new Map<string, string>();
+  /** Relays the calls agents make to agents on other runners. */
+  private readonly relay: AgentRelay;
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
     this.endpoints = { ...(o.endpoints ?? {}) };
+    this.relay = new AgentRelay(this, {
+      ...(o.relay ?? {}),
+      ...(o.onError ? { onError: o.onError } : {}),
+    });
     this.registry =
       o.registry ??
       new RunnerRegistry({
@@ -219,7 +240,9 @@ export class RunnerHub {
       // where it stopped instead of starting over.
       sessionTtlMs: Math.max(5 * 60_000, this.registry.policy('').graceMs),
       ...(o.link ?? {}),
-      features: [...new Set([SPAWN_INPUTS_FEATURE, ...(o.link?.features ?? [])])],
+      features: [
+        ...new Set([SPAWN_INPUTS_FEATURE, RELAY_AGENT_FEATURE, ...(o.link?.features ?? [])]),
+      ],
       replayGuards: (runnerId) => this.guardsOf(runnerId),
       handlers: {
         request: (session, req) => this.serveRequest(session, req.method, req.params),
@@ -433,6 +456,14 @@ export class RunnerHub {
     return s;
   }
 
+  /**
+   * Opens an A2A stream to an agent on the runner that holds it. Every call to an agent goes through here, the hub's own
+   * and the ones it relays, so there is one place that knows how a runner is reached.
+   */
+  openAgentStream(runnerId: string, spec: AgentOpenSpec): OutgoingStream {
+    return this.sessionOf(runnerId).openStream(spec);
+  }
+
   /** Sends a control request to a runner and waits for the result. */
   request<M extends ServerMethod>(
     runnerId: string,
@@ -631,16 +662,28 @@ export class RunnerHub {
   }
 
   /**
-   * The answer to a runner asking whether it still holds a run. Ownership is the hub's own record of where the run was
-   * placed; the run is `released` only when it was placed elsewhere or the engine said it is over or moves (`releaseRun`),
-   * never because the runner was quiet.
+   * Where the hub's records say a run is, as one runner asks: on that runner while it holds agents of the run, else
+   * wherever the run was last placed. Placement is per agent (ADR-0035), so a run may be on several runners at once
+   * (an orchestrator hosted, its coding agents on a laptop), and each of them holds it.
+   */
+  private placementFor(runnerId: string, runId: string): RunPlacement | undefined {
+    for (const b of this.bindings.values())
+      if (b.runId === runId && b.runnerId === runnerId)
+        return { runnerId: b.runnerId, orgId: b.orgId };
+    return this.placements.get(runId);
+  }
+
+  /**
+   * The answer to a runner asking whether it still holds a run. Ownership is the hub's own record of where the run's
+   * agents were placed; the run is `released` only when it was placed elsewhere or the engine said it is over or moves
+   * (`releaseRun`), never because the runner was quiet.
    */
   answerLease(runnerId: string, orgId: string, runId: string): ReturnType<typeof decideLease> {
     return decideLease({
       runId,
       runnerId,
       orgId,
-      placement: this.placements.get(runId),
+      placement: this.placementFor(runnerId, runId),
       released: this.released.has(runId),
       graceMs: this.leaseTtlFor(runnerId),
     });
@@ -658,7 +701,7 @@ export class RunnerHub {
 
   /** What an admin sees of a runner's lease on a run. */
   leaseOf(runnerId: string, runId: string): LeaseView | undefined {
-    const p = this.placements.get(runId);
+    const p = this.placementFor(runnerId, runId);
     if (!p) return undefined;
     if (p.runnerId !== runnerId || this.released.has(runId)) return 'released';
     const s = this.registry.get(runnerId);
@@ -672,12 +715,25 @@ export class RunnerHub {
     return !s || s.ended ? 'ended' : s.connected ? 'active' : 'resumable';
   }
 
-  /** An agent's call through its stand-in: checked against the hub's own record, then handed to the endpoint. */
+  /**
+   * An agent's call through a stand-in, checked against the hub's own record: to an endpoint of the control plane, which
+   * is handed to its handler, or to an agent on another runner, which is relayed.
+   */
   private async serveStream(
     session: ServerSession,
-    stream: IncomingStream & { open: EndpointStreamOpen },
+    stream: IncomingStream & { open: EndpointStreamOpen | RelayStreamOpen },
   ): Promise<void> {
-    const open = stream.open;
+    if (stream.open.target.kind === 'agent')
+      return this.relay
+        .serve(
+          { runnerId: session.runnerId, orgId: session.identity.orgId },
+          stream as IncomingStream & { open: RelayStreamOpen },
+        )
+        .catch((e: unknown) => {
+          this.o.onError?.(e, 'relay');
+          stream.abort('internal', { message: 'the control plane could not relay the call' });
+        });
+    const open = stream.open as EndpointStreamOpen;
     const b = this.bindings.get(open.binding.agentInstanceId);
     const mine =
       b && !b.stopped && b.runnerId === session.runnerId && b.orgId === session.identity.orgId
