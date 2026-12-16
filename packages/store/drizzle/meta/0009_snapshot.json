@@ -111,10 +111,7 @@
       "compositePrimaryKeys": {
         "artifacts_org_id_id_pk": {
           "name": "artifacts_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -275,10 +272,7 @@
       "compositePrimaryKeys": {
         "audit_heads_org_id_chain_pk": {
           "name": "audit_heads_org_id_chain_pk",
-          "columns": [
-            "org_id",
-            "chain"
-          ]
+          "columns": ["org_id", "chain"]
         }
       },
       "uniqueConstraints": {},
@@ -438,11 +432,7 @@
       "compositePrimaryKeys": {
         "audit_records_org_id_chain_seq_pk": {
           "name": "audit_records_org_id_chain_seq_pk",
-          "columns": [
-            "org_id",
-            "chain",
-            "seq"
-          ]
+          "columns": ["org_id", "chain", "seq"]
         }
       },
       "uniqueConstraints": {},
@@ -551,10 +541,7 @@
       "compositePrimaryKeys": {
         "decisions_org_id_id_pk": {
           "name": "decisions_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -777,12 +764,8 @@
           "name": "identity_connection_domains_connection_fk",
           "tableFrom": "identity_connection_domains",
           "tableTo": "identity_connections",
-          "columnsFrom": [
-            "connection_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["connection_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -790,11 +773,7 @@
       "compositePrimaryKeys": {
         "identity_connection_domains_domain_org_id_connection_id_pk": {
           "name": "identity_connection_domains_domain_org_id_connection_id_pk",
-          "columns": [
-            "domain",
-            "org_id",
-            "connection_id"
-          ]
+          "columns": ["domain", "org_id", "connection_id"]
         }
       },
       "uniqueConstraints": {},
@@ -959,10 +938,7 @@
       "compositePrimaryKeys": {
         "identity_memberships_org_id_user_id_pk": {
           "name": "identity_memberships_org_id_user_id_pk",
-          "columns": [
-            "org_id",
-            "user_id"
-          ]
+          "columns": ["org_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1339,10 +1315,7 @@
       "compositePrimaryKeys": {
         "jobs_org_id_id_pk": {
           "name": "jobs_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -1457,10 +1430,7 @@
       "compositePrimaryKeys": {
         "memory_records_org_id_id_pk": {
           "name": "memory_records_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -1655,10 +1625,7 @@
       "compositePrimaryKeys": {
         "org_counters_org_id_key_pk": {
           "name": "org_counters_org_id_key_pk",
-          "columns": [
-            "org_id",
-            "key"
-          ]
+          "columns": ["org_id", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -1836,10 +1803,7 @@
       "compositePrimaryKeys": {
         "org_secrets_org_id_key_pk": {
           "name": "org_secrets_org_id_key_pk",
-          "columns": [
-            "org_id",
-            "key"
-          ]
+          "columns": ["org_id", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -1918,10 +1882,7 @@
       "compositePrimaryKeys": {
         "projects_org_id_id_pk": {
           "name": "projects_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -2044,10 +2005,7 @@
       "compositePrimaryKeys": {
         "run_leases_org_id_run_id_pk": {
           "name": "run_leases_org_id_run_id_pk",
-          "columns": [
-            "org_id",
-            "run_id"
-          ]
+          "columns": ["org_id", "run_id"]
         }
       },
       "uniqueConstraints": {},
@@ -2474,10 +2432,7 @@
       "compositePrimaryKeys": {
         "runs_org_id_id_pk": {
           "name": "runs_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -2601,10 +2556,7 @@
       "compositePrimaryKeys": {
         "schedules_org_id_id_pk": {
           "name": "schedules_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -2674,10 +2626,7 @@
       "compositePrimaryKeys": {
         "steps_org_id_id_pk": {
           "name": "steps_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
+          "columns": ["org_id", "id"]
         }
       },
       "uniqueConstraints": {},

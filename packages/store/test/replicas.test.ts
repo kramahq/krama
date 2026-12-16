@@ -1,4 +1,5 @@
 import { ORG_LOCAL } from '@kramahq/contract';
+import { jobsAcrossOrgs } from '@kramahq/engine';
 import {
   replicaBusContract,
   replicaDirectoryContract,
@@ -63,6 +64,24 @@ describe('PGlite (in-memory)', () => {
     await settle();
     expect(seenOnB).toEqual(['run.created', 'run.updated']); // topic `runs` only; its own once
     expect(seenOnA).toEqual(['run.created', 'agent.idle', 'run.updated']);
+  });
+
+  it('hands each due job to one timer loop when several replicas claim at once', async () => {
+    const a = await track(openFresh());
+    const b = await openOnSame(a);
+    const jobs = a.store.forOrg(ORG_LOCAL).jobs!;
+    for (let i = 0; i < 12; i++)
+      await jobs.enqueue({ kind: 'test.job', dueAt: '2030-01-01T00:00:00.000Z', payload: { i } });
+    const now = new Date('2030-01-02T00:00:00.000Z');
+    const [fromA, fromB] = await Promise.all([
+      jobsAcrossOrgs(a.store).claimDue(now, 8, 60_000),
+      jobsAcrossOrgs(b.store).claimDue(now, 8, 60_000),
+    ]);
+    const ids = [...fromA, ...fromB].map((j) => j.id);
+    expect(new Set(ids).size).toBe(ids.length); // no job was handed to both
+    expect(ids).toHaveLength(12); // together they took all that was due
+    // A second round finds nothing left while the leases hold.
+    expect(await jobsAcrossOrgs(a.store).claimDue(now, 8, 60_000)).toEqual([]);
   });
 
   it('catches up on what it missed when the notification channel comes back', async () => {

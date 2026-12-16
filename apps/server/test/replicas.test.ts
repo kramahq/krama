@@ -40,6 +40,9 @@ const links: RunnerLink[] = [];
 let clock: ManualClock;
 let errors: [unknown, string][];
 let sent: { runId: string | undefined; text: string }[];
+/** Ends the open turns the way a model does when it has said what it had to. */
+const turnEnders: (() => void)[] = [];
+const endTurns = () => turnEnders.splice(0).forEach((end) => end());
 
 beforeEach(() => {
   clock = new ManualClock();
@@ -66,10 +69,17 @@ beforeEach(() => {
   vi.spyOn(A2AGateway.prototype, 'send').mockImplementation(async function* (_agent, message) {
     sent.push({ runId: message.correlation?.runId, text: message.text });
     yield { kind: 'state', state: 'working', taskId: `t${sent.length}`, contextId: 'ctx' } as never;
+    let finished = false;
     await new Promise<void>((resolve) => {
       if (message.signal?.aborted) return resolve();
       message.signal?.addEventListener('abort', () => resolve(), { once: true });
+      turnEnders.push(() => {
+        finished = true;
+        resolve();
+      });
     });
+    if (finished)
+      yield { kind: 'state', state: 'completed', text: 'done', taskId: `t${sent.length}` } as never;
   });
 });
 
@@ -251,6 +261,33 @@ describe('run ownership', () => {
     expect(sentTo(id)[1]!.text).toBe(firstMessage('resume'));
     expect(b.runner.isDriving(id)).toBe(false);
     expect(a.runner.isDriving(id)).toBe(true);
+    // A question the orchestrator asked is answered through B: its answer reaches the orchestrator on A.
+    const dec = await a.engine.decisions.request({
+      decision: {
+        id: a.ports.ids.next('dec'),
+        kind: 'input',
+        runId: id as Run['id'],
+        title: 'Which one?',
+        question: 'Which one?',
+        createdAt: clock.now().toISOString(),
+        links: {},
+        options: [
+          {
+            id: 'answer',
+            label: 'Answer',
+            style: 'primary',
+            input: { required: true, label: 'Your answer', kind: 'markdown' },
+            effect: 'Sent to the orchestrator, which continues',
+          },
+        ],
+      },
+    });
+    await b.engine.decisions.resolve(dec.id, { optionId: 'answer', input: 'the first' }, user);
+    endTurns(); // the orchestrator had asked, so its turn was over; the answer is its next message
+    await until(
+      () => sentTo(id).some((m) => m.text.includes('the first')),
+      'the answer to reach the orchestrator',
+    );
     expect(errors).toEqual([]);
   });
 
