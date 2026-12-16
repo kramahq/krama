@@ -192,7 +192,8 @@ export function agentPlacer(
     // A runner somebody named (a schedule's machine, or one chosen for the run) is never swapped for another: the agent
     // starts there or not at all, because another machine may not hold the right logins or files.
     const named =
-      decided.requested !== 'auto' && !(typeof decided.requested === 'object' && 'labels' in decided.requested);
+      decided.requested !== 'auto' &&
+      !(typeof decided.requested === 'object' && 'labels' in decided.requested);
     if (named && decided.where.type === 'runner')
       throw new RunnerUnavailableError(
         `Runner ${decided.where.runnerId}, which this run was asked to use, is not connected to start ${spec.definition.name}`,
