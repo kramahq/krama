@@ -321,6 +321,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     o.auditStorage === 'separate' ? await openPglite(join(o.home, 'audit-db')) : undefined;
   const identity = openIdentity(db, { home: o.home, key: o.identityKey });
   const clock = o.clock ?? new SystemClock();
+  let closed = false;
+  const remoteReads = new Set<Promise<void>>();
+  const stopHearing: (() => void)[] = [];
   // Other servers on this database: how to reach them, and which of them drives which run.
   const replicas = o.replicas
     ? await createReplicas(db, { ...o.replicas, ...(o.onError ? { onError: o.onError } : {}) })
@@ -332,12 +335,22 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         .publish('events', { orgId, seq })
         .catch((e: unknown) => o.onError?.(e, 'events'));
     });
-    replicas.bus.subscribe('events', (m) => {
-      const e = m as { orgId: OrgId; seq: number };
-      db.events.deliverRemote(e.orgId, e.seq).catch((err: unknown) => o.onError?.(err, 'events'));
-    });
-    replicas.bus.onResync(
-      () => void db.events.catchUp().catch((e: unknown) => o.onError?.(e, 'events')),
+    // Reads the database for each event another server announces; those reads are finished before the database closes.
+    const track = (p: Promise<void>): void => {
+      const t = p
+        .catch((err: unknown) => o.onError?.(err, 'events'))
+        .finally(() => remoteReads.delete(t));
+      remoteReads.add(t);
+    };
+    stopHearing.push(
+      replicas.bus.subscribe('events', (m) => {
+        if (closed) return;
+        const e = m as { orgId: OrgId; seq: number };
+        track(db.events.deliverRemote(e.orgId, e.seq));
+      }),
+      replicas.bus.onResync(() => {
+        if (!closed) track(db.events.catchUp());
+      }),
     );
   }
   const ids = new UlidIdGenerator();
@@ -1082,7 +1095,6 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     : undefined;
   ticker?.start();
 
-  let closed = false;
   return {
     tenant,
     orgs,
@@ -1142,13 +1154,24 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       if (closed) return;
       closed = true;
       await ticker?.stop(); // first: nothing new may start while the rest shuts down
+      await replicas?.quiesce(); // nor a run taken over from a server that just left
       await Promise.allSettled([...starting]);
       await runner.shutdown();
       // After the drives end and before the database goes: unfinished runs are handed to the other servers at once.
       await replicas?.close();
+      for (const stop of stopHearing) stop();
+      await Promise.allSettled([...remoteReads]);
       await mcp.close();
       await collector.close();
       await runners.close();
+      // Closing the runners reports them away: what the engine does about that (it reads and writes runs) is finished, and
+      // it stops listening, before the database goes. Left running it queries a closed database.
+      for (const orgId of orgs.list()) {
+        const away = engines.forOrg(orgId).away;
+        await away.settled().catch(() => undefined);
+        away.stop();
+        await away.settled().catch(() => undefined);
+      }
       await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
       if (!o.store) await db.close();
       await auditDb?.close();

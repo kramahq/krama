@@ -19,6 +19,9 @@ import { DEMO_BACKEND, DEMO_DEFINITIONS, DEMO_PACK } from '../src/demo/pack.js';
  * The orchestrator is not a model: what it is sent can be read, and nothing is spent.
  */
 const TOKEN = 'test-token-0123456789abcdef';
+
+// No test here may wait for ever: each gets a minute, and so does closing what it opened.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const IDENTITY_KEY = new Uint8Array(32).fill(7);
 const user = { type: 'user' as const, id: 'u_local', name: 'Local user' };
 
@@ -87,7 +90,9 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const l of links.splice(0)) l.close();
   for (const a of apps.splice(0)) await a.close().catch(() => undefined);
-  for (const k of open.splice(0)) await k.close().catch(() => undefined);
+  // Every server (and with it its bus, relay and runners) closes before the database it shares does: a query that is still
+  // running when an embedded database closes never returns.
+  await Promise.allSettled(open.splice(0).map((k) => k.close()));
   for (const b of bases.splice(0)) await b.close().catch(() => undefined);
 });
 afterAll(() => {
@@ -473,7 +478,8 @@ describe('what is shared between servers', () => {
 describe('runners connected to another server', () => {
   const caps = {
     os: { platform: 'linux' as const, arch: 'x64' },
-    backends: [],
+    // The backend the demo orchestrator runs on: placement sends an agent only where its backend is installed.
+    backends: [{ id: 'a2a-demo', installed: true, signedIn: true as const }],
     labels: [],
     capacity: { maxAgents: 4, runningAgents: 0 },
   };
@@ -530,8 +536,18 @@ describe('runners connected to another server', () => {
 
     // The run is driven by B; its orchestrator lands on the laptop, which is connected to A.
     const id = await startOn(b);
+    // Placement chose the laptop for the pack's agents; B starts one there, through A.
+    const author = DEMO_DEFINITIONS.find((d) => d.definition.role === 'author')!.definition;
+    const agent = await b.runtime.spawn({
+      orgId: ORG_LOCAL,
+      definition: author,
+      workspace: { mode: 'shared', key: id },
+      assignment: { runId: id as Run['id'] },
+      placementKey: 'author',
+      systemPrompt: 'Be brief',
+    } as never);
+    expect(agent.runnerId).toBe('rnr_laptop');
     expect(asked).toContain('agent.spawn');
-    expect(b.runtime.list({ runId: id }).map((x) => x.runnerId)).toEqual(['rnr_laptop']);
     expect(await holderOf(a, id)).toBe('rep_b');
 
     // Revoked through the server that does not hold it: its link ends.

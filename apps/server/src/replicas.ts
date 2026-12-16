@@ -51,6 +51,11 @@ export interface Replicas {
   hub: HubReplicas;
   /** The runner's way to drive a run on one server at a time. */
   gate: RunOwnershipGate;
+  /**
+   * Stops taking runs over and waits for a take-over in progress to finish. Called first when the server shuts down: nothing
+   * may start driving a run, or touch the database, once the rest of the shutdown has begun.
+   */
+  quiesce(): Promise<void>;
   /** Tells the others what this replica does for them, once the pieces it serves exist. */
   attach(o: {
     runner: OrchestratorRunner;
@@ -138,10 +143,12 @@ export async function createReplicas(
 
   // ---- taking over what a replica that is gone was driving ---------------------------------------
   let scanning: Promise<string[]> | undefined;
+  let quiet = false;
   const scanOnce = async (): Promise<string[]> => {
     const taken: string[] = [];
-    if (!served) return taken;
+    if (!served || quiet) return taken;
     for (const lapsed of await ownership.lapsed(50)) {
+      if (quiet) break;
       if (!served.knows(lapsed.orgId)) continue;
       const got = await ownership.acquire(lapsed.orgId, lapsed.runId);
       if (!got.mine) continue;
@@ -159,6 +166,7 @@ export async function createReplicas(
   const takeover = {
     scan: () => (scanning ??= scanOnce().finally(() => (scanning = undefined))),
   };
+  let offLeave = (): void => undefined;
   let timer: NodeJS.Timeout | undefined;
   const every = o.takeoverEveryMs ?? 10_000;
   if (every > 0) {
@@ -166,7 +174,7 @@ export async function createReplicas(
     timer.unref();
   }
   // A replica leaving is the usual reason a lease lapses: look at once instead of at the next round.
-  const offLeave = membership.onChange((c) => {
+  offLeave = membership.onChange((c) => {
     if (c.type === 'leave') void takeover.scan().catch((e) => onError(e, 'takeover'));
   });
 
@@ -191,9 +199,17 @@ export async function createReplicas(
     attach: (a) => {
       served = a;
     },
-    async close() {
+    async quiesce() {
+      quiet = true;
       clearInterval(timer);
       offLeave();
+      await scanning?.catch(() => undefined);
+    },
+    async close() {
+      quiet = true;
+      clearInterval(timer);
+      offLeave();
+      await scanning?.catch(() => undefined);
       // Leases of runs still unfinished are abandoned so another replica takes them now, not at their expiry.
       await ownership.stop();
       await membership.stop();
