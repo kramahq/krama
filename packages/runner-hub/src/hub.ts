@@ -167,6 +167,10 @@ export interface RunnerHubOptions {
   onError?: (e: unknown, where: string) => void;
 }
 
+/** A runner that is connected but takes no new work: older than the minimum version, or restarting to update. One rule for every placement. */
+export const takesNoWork = (r: Pick<RunnerInfo, 'updateRequired' | 'draining'>): boolean =>
+  r.updateRequired || r.draining;
+
 /** What a runner said with `runner.update`. */
 export interface RunnerUpdateReport {
   state: 'downloading' | 'draining' | 'updated' | 'rolled_back' | 'failed';

@@ -338,6 +338,102 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  listOrgSecrets: {
+    method: 'GET',
+    path: '/secrets',
+    tag: 'Secrets',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  createOrgSecret: {
+    method: 'POST',
+    path: '/secrets',
+    tag: 'Secrets',
+    perm: 'admin',
+    kind: 'json',
+    status: 201,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getOrgSecret: {
+    method: 'GET',
+    path: '/secrets/{name}',
+    tag: 'Secrets',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateOrgSecret: {
+    method: 'PUT',
+    path: '/secrets/{name}',
+    tag: 'Secrets',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  deleteOrgSecret: {
+    method: 'DELETE',
+    path: '/secrets/{name}',
+    tag: 'Secrets',
+    perm: 'admin',
+    kind: 'empty',
+    status: 204,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  testOrgSecret: {
+    method: 'POST',
+    path: '/secrets/{name}/test',
+    tag: 'Secrets',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getOrgSecretSettings: {
+    method: 'GET',
+    path: '/secret-settings',
+    tag: 'Secrets',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateOrgSecretSettings: {
+    method: 'PUT',
+    path: '/secret-settings',
+    tag: 'Secrets',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   streamEvents: {
     method: 'GET',
     path: '/events',
@@ -1889,6 +1985,7 @@ export interface OperationTypes {
           maxTotalBytes: number;
           delivery: 'workspace' | 'reference' | 'both';
         };
+        placement?: { hosted: boolean };
         eventReplay: boolean;
         multiProject: boolean;
         auth: { mode: 'token' | 'oidc'; roles: string[]; signIn?: boolean };
@@ -2280,10 +2377,19 @@ export interface OperationTypes {
         status: 'pending' | 'active' | 'revoked';
         attachedVia: 'browser' | 'device' | 'enrolment';
         ownerId: string;
+        shared?: boolean;
         ownerName?: string;
         os?: string;
         version?: string;
         connected: boolean;
+        acceptsUnattended?: boolean;
+        keepAwake?: {
+          mode: 'while-running' | 'always' | 'never';
+          onlyOnMains: boolean;
+          state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
+          method?: string;
+          reason?: string;
+        };
         update?: {
           state:
             | 'current'
@@ -2340,10 +2446,19 @@ export interface OperationTypes {
       status: 'pending' | 'active' | 'revoked';
       attachedVia: 'browser' | 'device' | 'enrolment';
       ownerId: string;
+      shared?: boolean;
       ownerName?: string;
       os?: string;
       version?: string;
       connected: boolean;
+      acceptsUnattended?: boolean;
+      keepAwake?: {
+        mode: 'while-running' | 'always' | 'never';
+        onlyOnMains: boolean;
+        state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
+        method?: string;
+        reason?: string;
+      };
       update?: {
         state:
           | 'current'
@@ -2397,10 +2512,19 @@ export interface OperationTypes {
       status: 'pending' | 'active' | 'revoked';
       attachedVia: 'browser' | 'device' | 'enrolment';
       ownerId: string;
+      shared?: boolean;
       ownerName?: string;
       os?: string;
       version?: string;
       connected: boolean;
+      acceptsUnattended?: boolean;
+      keepAwake?: {
+        mode: 'while-running' | 'always' | 'never';
+        onlyOnMains: boolean;
+        state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
+        method?: string;
+        reason?: string;
+      };
       update?: {
         state:
           | 'current'
@@ -2545,6 +2669,146 @@ export interface OperationTypes {
     body: { label?: string };
     response: { id: string; token: string; label?: string; createdAt: string; expiresAt: string };
   };
+  /** GET /secrets: The organisation's secrets (names, never values) */
+  listOrgSecrets: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      items: {
+        name: string;
+        kind: 'apiKey' | 'cloudCredential' | 'other';
+        description: string;
+        provider?: string;
+        env?: string;
+        location: 'internal' | 'vault';
+        createdBy: string;
+        createdAt: string;
+        updatedBy: string;
+        updatedAt: string;
+        lastUsedAt?: string;
+        lastUsedRunId?: string;
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** POST /secrets: Add a secret */
+  createOrgSecret: {
+    params: undefined;
+    query: undefined;
+    body: {
+      name: string;
+      kind: 'apiKey' | 'cloudCredential' | 'other';
+      description?: string;
+      provider?: string;
+      env?: string;
+      value: string;
+    };
+    response: {
+      name: string;
+      kind: 'apiKey' | 'cloudCredential' | 'other';
+      description: string;
+      provider?: string;
+      env?: string;
+      location: 'internal' | 'vault';
+      createdBy: string;
+      createdAt: string;
+      updatedBy: string;
+      updatedAt: string;
+      lastUsedAt?: string;
+      lastUsedRunId?: string;
+    };
+  };
+  /** GET /secrets/{name}: One secret (never its value) */
+  getOrgSecret: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      name: string;
+      kind: 'apiKey' | 'cloudCredential' | 'other';
+      description: string;
+      provider?: string;
+      env?: string;
+      location: 'internal' | 'vault';
+      createdBy: string;
+      createdAt: string;
+      updatedBy: string;
+      updatedAt: string;
+      lastUsedAt?: string;
+      lastUsedRunId?: string;
+    };
+  };
+  /** PUT /secrets/{name}: Replace a secret's value or change its notes */
+  updateOrgSecret: {
+    params: { name: string };
+    query: undefined;
+    body: { value?: string; description?: string; kind?: 'apiKey' | 'cloudCredential' | 'other' };
+    response: {
+      name: string;
+      kind: 'apiKey' | 'cloudCredential' | 'other';
+      description: string;
+      provider?: string;
+      env?: string;
+      location: 'internal' | 'vault';
+      createdBy: string;
+      createdAt: string;
+      updatedBy: string;
+      updatedAt: string;
+      lastUsedAt?: string;
+      lastUsedRunId?: string;
+    };
+  };
+  /** DELETE /secrets/{name}: Delete a secret */
+  deleteOrgSecret: { params: { name: string }; query: undefined; body: undefined; response: void };
+  /** POST /secrets/{name}/test: Check that a secret has a value */
+  testOrgSecret: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: { present: boolean; location: 'internal' | 'vault' };
+  };
+  /** GET /secret-settings: Where the organisation keeps its secrets */
+  getOrgSecretSettings: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      backend: 'internal' | 'vault';
+      vault?: {
+        address: string;
+        mount: string;
+        pathPrefix: string;
+        namespace?: string;
+        tokenSet: boolean;
+      };
+      updatedAt?: string;
+      updatedBy?: string;
+    };
+  };
+  /** PUT /secret-settings: Choose where secrets are kept */
+  updateOrgSecretSettings: {
+    params: undefined;
+    query: undefined;
+    body: {
+      backend: 'internal' | 'vault';
+      vault?: { address: string; mount?: string; pathPrefix?: string; namespace?: string };
+      token?: string;
+    };
+    response: {
+      backend: 'internal' | 'vault';
+      vault?: {
+        address: string;
+        mount: string;
+        pathPrefix: string;
+        namespace?: string;
+        tokenSet: boolean;
+      };
+      updatedAt?: string;
+      updatedBy?: string;
+    };
+  };
   /** GET /events: SSE stream; `?after=` with `Accept: application/json` replays a page */
   streamEvents: {
     params: undefined;
@@ -2597,6 +2861,11 @@ export interface OperationTypes {
         delegation?: 'krama' | 'native';
       };
       labels?: string[];
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
+      };
     };
     response: {
       id: string;
@@ -2631,6 +2900,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -2647,6 +2917,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -2777,6 +3075,7 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
         consent?: {
           runnerId: string;
           machine?: string;
@@ -2793,6 +3092,34 @@ export interface OperationTypes {
             secrets: string[];
           };
           since: string;
+        };
+        placement?: {
+          request: {
+            default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            agents?: {
+              [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            };
+          };
+          agents: {
+            [key: string]: {
+              agentId: string;
+              requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+              where:
+                | { type: 'hosted' }
+                | {
+                    type: 'runner';
+                    runnerId: string;
+                    name?: string;
+                    kind: 'inprocess' | 'client' | 'hosted';
+                  };
+              reason: string;
+              mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+              considered: { place: string; ok: boolean; why: string }[];
+              warnings: string[];
+            };
+          };
+          decidedAt: string;
         };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
@@ -2912,6 +3239,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -2928,6 +3256,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3049,6 +3405,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3065,6 +3422,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3181,6 +3566,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3197,6 +3583,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3313,6 +3727,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3329,6 +3744,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3445,6 +3888,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3461,6 +3905,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3577,6 +4049,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3593,6 +4066,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3709,6 +4210,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -3725,6 +4227,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -3823,6 +4353,11 @@ export interface OperationTypes {
         delegation?: 'krama' | 'native';
       };
       labels?: string[];
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
+      };
     };
     response: {
       phases: { id: string; label: string; agentRoles: string[]; dependsOn: string[] }[];
@@ -5055,6 +5590,13 @@ export interface OperationTypes {
             subAgents?: { agent: string; hint?: string }[];
           };
         };
+        placement?: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
         inputsSchema: { [key: string]: unknown };
         ui: {
           terminology?: { [key: string]: string };
@@ -5222,6 +5764,11 @@ export interface OperationTypes {
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
+      };
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
       };
       inputsSchema: { [key: string]: unknown };
       ui: {
@@ -5424,6 +5971,11 @@ export interface OperationTypes {
           subAgents?: { agent: string; hint?: string }[];
         };
       };
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
+      };
       inputsSchema: { [key: string]: unknown };
       ui: {
         terminology?: { [key: string]: string };
@@ -5625,6 +6177,11 @@ export interface OperationTypes {
           subAgents?: { agent: string; hint?: string }[];
         };
       };
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
+      };
       inputsSchema: { [key: string]: unknown };
       ui: {
         terminology?: { [key: string]: string };
@@ -5789,6 +6346,11 @@ export interface OperationTypes {
           secrets?: { [key: string]: string };
           subAgents?: { agent: string; hint?: string }[];
         };
+      };
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
       };
       inputsSchema: { [key: string]: unknown };
       ui: {
@@ -5955,6 +6517,11 @@ export interface OperationTypes {
           subAgents?: { agent: string; hint?: string }[];
         };
       };
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
+      };
       inputsSchema: { [key: string]: unknown };
       ui: {
         terminology?: { [key: string]: string };
@@ -6120,6 +6687,11 @@ export interface OperationTypes {
           subAgents?: { agent: string; hint?: string }[];
         };
       };
+      placement?: {
+        default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+        agents?: { [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] } };
+      };
       inputsSchema: { [key: string]: unknown };
       ui: {
         terminology?: { [key: string]: string };
@@ -6265,6 +6837,7 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
         consent?: {
           runnerId: string;
           machine?: string;
@@ -6281,6 +6854,34 @@ export interface OperationTypes {
             secrets: string[];
           };
           since: string;
+        };
+        placement?: {
+          request: {
+            default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            agents?: {
+              [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            };
+          };
+          agents: {
+            [key: string]: {
+              agentId: string;
+              requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+              where:
+                | { type: 'hosted' }
+                | {
+                    type: 'runner';
+                    runnerId: string;
+                    name?: string;
+                    kind: 'inprocess' | 'client' | 'hosted';
+                  };
+              reason: string;
+              mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+              considered: { place: string; ok: boolean; why: string }[];
+              warnings: string[];
+            };
+          };
+          decidedAt: string;
         };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
@@ -7824,6 +8425,8 @@ export interface OperationTypes {
           | { type: 'webhook'; url: string; secretRef: string; filter?: string }
           | { type: 'event'; source: string; filter: { [key: string]: unknown } };
         input: { [key: string]: unknown };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+        offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
         policies: {
           overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
           missedFire: 'catch_up' | 'drop';
@@ -7839,6 +8442,13 @@ export interface OperationTypes {
         };
         status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
         nextFireAt?: string;
+        waiting?: {
+          fireAt: string;
+          since: string;
+          until: string;
+          reason: 'offline' | 'not_accepting' | 'unknown_runner';
+          message: string;
+        };
         lastRun?: {
           runId: string;
           status:
@@ -7892,6 +8502,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -7907,6 +8519,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -7957,6 +8576,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -7972,6 +8593,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8022,6 +8650,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -8037,6 +8667,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8089,6 +8726,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -8104,6 +8743,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8154,6 +8800,8 @@ export interface OperationTypes {
         | { type: 'webhook'; url: string; secretRef: string; filter?: string }
         | { type: 'event'; source: string; filter: { [key: string]: unknown } };
       input: { [key: string]: unknown };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      offline?: { policy: 'wait' | 'skip' | 'hosted'; waitMinutes?: number };
       policies: {
         overlap: 'skip' | 'queue' | 'cancel_previous' | 'allow';
         missedFire: 'catch_up' | 'drop';
@@ -8169,6 +8817,13 @@ export interface OperationTypes {
       };
       status: 'proposed' | 'active' | 'paused' | 'error' | 'budget_exhausted';
       nextFireAt?: string;
+      waiting?: {
+        fireAt: string;
+        since: string;
+        until: string;
+        reason: 'offline' | 'not_accepting' | 'unknown_runner';
+        message: string;
+      };
       lastRun?: {
         runId: string;
         status:
@@ -8239,6 +8894,7 @@ export interface OperationTypes {
         unattended?: boolean;
         pause?: { at: string; options: ('resume' | 'move')[] };
       };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
       consent?: {
         runnerId: string;
         machine?: string;
@@ -8255,6 +8911,34 @@ export interface OperationTypes {
           secrets: string[];
         };
         since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
       };
       wake?: { at: string; note?: string; count: number };
       mode: 'autopilot' | 'review';
@@ -8372,6 +9056,7 @@ export interface OperationTypes {
           unattended?: boolean;
           pause?: { at: string; options: ('resume' | 'move')[] };
         };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
         consent?: {
           runnerId: string;
           machine?: string;
@@ -8388,6 +9073,34 @@ export interface OperationTypes {
             secrets: string[];
           };
           since: string;
+        };
+        placement?: {
+          request: {
+            default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            agents?: {
+              [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            };
+          };
+          agents: {
+            [key: string]: {
+              agentId: string;
+              requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+              where:
+                | { type: 'hosted' }
+                | {
+                    type: 'runner';
+                    runnerId: string;
+                    name?: string;
+                    kind: 'inprocess' | 'client' | 'hosted';
+                  };
+              reason: string;
+              mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+              considered: { place: string; ok: boolean; why: string }[];
+              warnings: string[];
+            };
+          };
+          decidedAt: string;
         };
         wake?: { at: string; note?: string; count: number };
         mode: 'autopilot' | 'review';
@@ -8482,7 +9195,7 @@ export interface OperationTypes {
     query: undefined;
     body: { [key: string]: unknown };
     response: {
-      outcome: 'started' | 'duplicate' | 'skipped' | 'ignored' | 'failed';
+      outcome: 'started' | 'duplicate' | 'skipped' | 'waiting' | 'ignored' | 'failed';
       runId?: string;
       reason?: string;
       status?: string;

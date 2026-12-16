@@ -16,6 +16,7 @@ import { placementSubjects, type OrgContext } from '@kramahq/orchestrator-mcp';
 import {
   RunnerUnavailableError,
   defaultRunner,
+  takesNoWork,
   type RemoteAgentRuntimeOptions,
   type RunnerHub,
 } from '@kramahq/runner-hub';
@@ -119,6 +120,7 @@ export class ServerPlacementPlanner implements PlacementPlanner {
           ...(rec?.ownerId ? { ownerId: rec.ownerId } : {}),
           ...(rec?.shared ? { shared: true } : {}),
           connected: info.connected,
+          ...(takesNoWork(info) ? { updating: true } : {}),
           backends: c.backends.map((b) => ({
             id: b.id,
             installed: b.installed,

@@ -144,6 +144,11 @@ describe('runner checks', () => {
       refused({ runId: 'run_1', runners: [runner('l', { runId: 'run_2' })] })[0]!.detail,
     ).toContain('another run');
   });
+  it('never chooses a runner that is updating or too old, and says so', () => {
+    expect(refused({ runners: [runner('l', { updating: true })] })[0]!.detail).toContain(
+      'is updating',
+    );
+  });
   it('respects the organisation allow-list and runner capacity', () => {
     expect(
       refused({

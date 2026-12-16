@@ -15,7 +15,7 @@ import {
   type SpawnInput,
 } from '@kramahq/runner-protocol';
 import { agentAddress, hubTransport, type HubTransport } from './a2a.js';
-import { RunnerUnavailableError, type RunnerHub, type RunnerInfo } from './hub.js';
+import { RunnerUnavailableError, takesNoWork, type RunnerHub, type RunnerInfo } from './hub.js';
 import { toSpawnParams } from './spawn-mapping.js';
 
 /** What happened to an agent, in the shape the event log records (`agent.spawned`, `agent.idle`, …). */
@@ -231,7 +231,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
     // A runner too old to work, or restarting to update, is given no new work.
     const runners = this.o.hub
       .runners({ orgId })
-      .filter((r) => (!r.runId || r.runId === runId) && !r.updateRequired && !r.draining);
+      .filter((r) => (!r.runId || r.runId === runId) && !takesNoWork(r));
     const runnerId = this.o.place
       ? await this.o.place(spec, runners, runId)
       : defaultRunner(runners, runId);
