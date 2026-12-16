@@ -19,7 +19,7 @@ export interface SandboxLeases {
   /** The sandbox a run holds, if a provisioner made one for it. */
   leaseOf(runId: string): Promise<RunnerLease | undefined>;
   /** Gives the run a sandbox (one that is there is kept) and resolves when its runner is connected. */
-  acquire(runId: string): Promise<void>;
+  acquire(runId: string, orgId?: string): Promise<void>;
   /** Removes the run's sandbox. One that is gone is not an error. */
   release(runId: string, reason?: string): Promise<void>;
 }
@@ -200,7 +200,8 @@ class OrgRunSandboxes implements RunSandboxes {
         .catch(() => undefined);
     }
     this.o.runtime.releaseRun(runId);
-    if (at?.lease) hub.forgetRunner(at.lease.runnerId);
+    // A runner shared by the organisation's other runs (the dense tier) stays: only this run's place is given back.
+    if (at?.lease && at.lease.tier !== 'dense') hub.forgetRunner(at.lease.runnerId);
     // Removing the sandbox is the provisioner's work; one it cannot remove now is removed by its own sweep of what
     // nothing holds. The run does not wait for that.
     await this.o.leases
@@ -210,7 +211,7 @@ class OrgRunSandboxes implements RunSandboxes {
 
   async acquire(runId: string): Promise<{ runnerId: string; provisioner: string }> {
     try {
-      await this.o.leases.acquire(runId);
+      await this.o.leases.acquire(runId, this.orgId);
     } catch (e) {
       throw asSnapshotError(e, 'getting a sandbox', 'unavailable');
     }

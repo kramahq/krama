@@ -76,6 +76,16 @@ export interface RunnerSettings {
   approvedVersion?: string;
   /** The release channel of the organisation's runners. */
   channel: 'stable' | 'beta';
+  /**
+   * How the organisation's hosted runs get their sandboxes (M13.6c). Absent: a sandbox per run, the deployment's default class.
+   * `dense` takes effect only where the platform offers the tier.
+   */
+  sandbox?: {
+    tier: 'run' | 'dense';
+    sandboxClass?: string;
+    updatedAt?: string;
+    updatedBy?: string;
+  };
   updatedAt?: string;
   updatedBy?: string;
 }

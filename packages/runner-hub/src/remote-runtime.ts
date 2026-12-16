@@ -15,7 +15,13 @@ import {
   type SpawnInput,
 } from '@kramahq/runner-protocol';
 import { agentAddress, hubTransport, type HubTransport } from './a2a.js';
-import { RunnerUnavailableError, takesNoWork, type RunnerHub, type RunnerInfo } from './hub.js';
+import {
+  RunnerUnavailableError,
+  servesRun,
+  takesNoWork,
+  type RunnerHub,
+  type RunnerInfo,
+} from './hub.js';
 import { toSpawnParams } from './spawn-mapping.js';
 
 /** What happened to an agent, in the shape the event log records (`agent.spawned`, `agent.idle`, …). */
@@ -238,7 +244,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
     // A runner too old to work, or restarting to update, is given no new work.
     const runners = this.o.hub
       .runners({ orgId })
-      .filter((r) => (!r.runId || r.runId === runId) && !takesNoWork(r));
+      .filter((r) => servesRun(this.o.hub, r, runId) && !takesNoWork(r));
     const runnerId = this.o.place
       ? await this.o.place(spec, runners, runId)
       : defaultRunner(runners, runId);
@@ -249,7 +255,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
     const hub = this.o.hub;
     // The engine's credential rule, before anything is sent or recorded: no subscription login on a hosted runner.
     const placed = hub.runners({ orgId }).find((r) => r.runnerId === runnerId);
-    if (placed?.runId && placed.runId !== runId)
+    if (placed && !servesRun(hub, placed, runId))
       throw new RemoteAgentError(
         'invalid_params',
         `Runner ${runnerId} was created for another run and does not take agents of ${runId}`,
