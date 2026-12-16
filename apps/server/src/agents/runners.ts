@@ -21,6 +21,7 @@ import {
   forwardToHttp,
   serveRunArtifacts,
   type RemoteAgentEvent,
+  type RelayOptions,
   type RunArtifact,
   type RunnerHubOptions,
   type ConsentWait,
@@ -111,6 +112,11 @@ export function createAgentRunners(o: {
   /** Whether a runner may connect (its organisation's runner limit); a reason refuses it. */
   admit?: RunnerHubOptions['admit'];
   /**
+   * Calls between agents on different runners, which the hub relays (ADR-0035): the tap that writes them to the run's
+   * transcript, and how long a call waits for a runner that is away.
+   */
+  relay?: RelayOptions;
+  /**
    * Hosted placement (M13.4a): a run for which `isHosted` is true gets a sandbox from the provisioner before its first
    * agent is placed, and loses it when `isRunOver` says so. Without it every agent runs on the in-process runner.
    */
@@ -147,6 +153,7 @@ export function createAgentRunners(o: {
         : forwardToHttp(() => o.endpoints().artifacts),
     },
     ...(o.admit ? { admit: o.admit } : {}),
+    ...(o.relay ? { relay: o.relay } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   const hosted = o.hosted

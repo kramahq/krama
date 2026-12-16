@@ -66,7 +66,7 @@ describe('placement through the server', () => {
   const setup = async (o: {
     records?: RunnerRecord[];
     laptop?: { owner?: string; signedIn?: boolean | 'unknown' } | false;
-    hosted?: boolean;
+    hosted?: boolean | { relay: false };
     preferClient?: boolean;
     serverRequest?: ConstructorParameters<typeof ServerPlacementPlanner>[0]['serverRequest'];
   }) => {
@@ -137,7 +137,7 @@ describe('placement through the server', () => {
       orgContext: () => org as never,
       records: async () => records,
       quotas: () => ({ sandboxRefusal: async () => undefined }),
-      ...(o.hosted ? { hosted: {} } : {}),
+      ...(o.hosted ? { hosted: o.hosted === true ? {} : o.hosted } : {}),
       ...(o.preferClient ? { preferClient: true } : {}),
       ...(o.serverRequest ? { serverRequest: o.serverRequest } : {}),
     });
@@ -178,8 +178,21 @@ describe('placement through the server', () => {
     expect(outcome.agents['coder']!.reason).toContain('subscription');
   });
 
-  it('refuses native delegation across the hosted/laptop split, naming both agents', async () => {
+  it('places native delegation across the hosted/laptop split and says the call is relayed', async () => {
     const { planner } = await setup({ hosted: true });
+    const { outcome } = await plan(planner, 'native', { orchestrator: 'hosted' });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.agents['lead']!.where).toEqual({ type: 'hosted' });
+    expect(outcome.agents['coder']!.where).toMatchObject({ runnerId: 'rnr_laptop' });
+    expect(outcome.agents['lead']!.reason).toContain(
+      'Its calls to coder (on Work laptop) are relayed through Krama',
+    );
+    expect(outcome.agents['coder']!.reason).toContain('It is called by lead (in a hosted sandbox)');
+  });
+
+  it('refuses that split, naming both agents, when the caller’s side cannot ask for the relay', async () => {
+    const { planner } = await setup({ hosted: { relay: false } });
     const { outcome } = await plan(planner, 'native', { orchestrator: 'hosted' });
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;

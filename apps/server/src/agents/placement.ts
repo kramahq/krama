@@ -19,6 +19,7 @@ import {
   type RemoteAgentRuntimeOptions,
   type RunnerHub,
 } from '@kramahq/runner-hub';
+import { RELAY_AGENT_FEATURE } from '@kramahq/runner-protocol';
 
 export interface PlacementPlannerOptions {
   hub: RunnerHub;
@@ -31,6 +32,11 @@ export interface PlacementPlannerOptions {
   hosted?: {
     /** Whether `auto` may choose hosted for an agent that has an organisation credential. Default no. */
     auto?: boolean;
+    /**
+     * Whether an agent in a sandbox can call agents on other runners. Default yes: a sandbox runs the runner this
+     * server was built with, which asks for the relay. Set it to false for sandbox images that are older than that.
+     */
+    relay?: boolean;
   };
   /**
    * What the server itself asks for a pack, below the pack's own wishes: the deprecated `--hosted-packs` flag is
@@ -121,6 +127,8 @@ export class ServerPlacementPlanner implements PlacementPlanner {
           labels: c.labels,
           ...(info.runId ? { runId: info.runId } : {}),
           capacity: { maxAgents: c.capacity.maxAgents, runningAgents: c.capacity.runningAgents },
+          // Its agents can call agents on other runners when its link has the relay on (ADR-0035).
+          relay: this.o.hub.supports(info.runnerId, RELAY_AGENT_FEATURE),
         };
       });
   }
@@ -139,6 +147,7 @@ export class ServerPlacementPlanner implements PlacementPlanner {
         allowed: !refusal,
         auto: !refusal && o.hosted?.auto === true,
         ...(refusal ? { refusal } : {}),
+        relay: o.hosted?.relay !== false,
       },
       ...(org?.allowedRunners ? { allowedRunners: org.allowedRunners } : {}),
       ...(o.preferClient ? { preferClient: true } : {}),
