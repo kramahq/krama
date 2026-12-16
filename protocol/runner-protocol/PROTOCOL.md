@@ -272,8 +272,8 @@ only to a runner that offered it in `hello`, and otherwise refuses to start an a
 There is no separate message for them in this version, so a file attached after the agents started reaches the
 workspace with the next spawn.
 
-Spawn errors a control plane must expect: `consent_required` (the digest is not approved on that machine; retry after
-`consent.updated`), `policy_denied` (the machine's policy forbids the backend, folder or MCP server),
+Spawn errors a control plane must expect: `consent_required` (the digest is not approved on that machine; the error carries `digest` and `consent`: the
+short code, the bundle's name and source and what it asks for, to show a person; retry after `consent.updated`), `policy_denied` (the machine's policy forbids the backend, folder or MCP server),
 `backend_unavailable`, `backend_signed_out`, `capacity_exhausted`, `bundle_unavailable`, `digest_mismatch`, `conflict`.
 
 ### 8.2 Control requests, runner to control plane
