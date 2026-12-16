@@ -32,7 +32,8 @@
     "@kramahq/runner-identity": "workspace:*",
     "@kramahq/runner-link": "workspace:*",
     "@kramahq/runner-protocol": "workspace:*",
-    "@kramahq/runner-ws": "workspace:*"
+    "@kramahq/runner-ws": "workspace:*",
+    "undici": "^8.11.2"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

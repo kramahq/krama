@@ -538,6 +538,9 @@ importers:
       '@kramahq/runner-ws':
         specifier: workspace:*
         version: link:../../protocol/runner-ws
+      undici:
+        specifier: ^8.11.2
+        version: 8.11.2
     devDependencies:
       esbuild:
         specifier: ^0.28.2

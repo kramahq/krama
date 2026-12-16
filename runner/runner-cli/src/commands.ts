@@ -1,0 +1,307 @@
+import { parseArgs } from 'node:util';
+import { consentClient } from './consent.js';
+import { EXIT_ATTACH_AGAIN, EXIT_FAILED, EXIT_USAGE } from './exit.js';
+import type { Host } from './host.js';
+import { createLoginItem, type LoginItem } from './login/index.js';
+import { createPrinter, table, type Printer } from './output.js';
+import { files } from './paths.js';
+import { readPolicyFile } from './policy-file.js';
+import { runRunner } from './runner-run.js';
+import { readSettings } from './settings.js';
+import { readState } from './state.js';
+import { supervise } from './supervisor.js';
+
+const loginItem = (host: Host): LoginItem =>
+  createLoginItem({
+    platform: host.platform,
+    run: host.run,
+    home: host.home,
+    ...(host.uid !== undefined ? { uid: host.uid } : {}),
+    user: host.user,
+    spawnDetached: (c, a) => host.spawnDetached(c, a),
+  });
+
+function parse<
+  T extends Record<string, { type: 'string' | 'boolean'; short?: string; multiple?: boolean }>,
+>(argv: readonly string[], options: T, host: Host, usage: string) {
+  try {
+    return parseArgs({
+      args: [...argv],
+      strict: true,
+      allowPositionals: true,
+      options: {
+        ...options,
+        verbose: { type: 'boolean', short: 'v' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+  } catch (e) {
+    host.err(`${(e as Error).message}\n\n${usage}`);
+    return undefined;
+  }
+}
+
+const NET_OPTIONS = { proxy: { type: 'string' }, 'ca-file': { type: 'string' } } as const;
+
+// ---- run, start ----------------------------------------------------------------------------------------------------
+
+const RUN_USAGE = `krama runner start [--verbose]
+
+Runs the runner in this terminal and keeps it running: if it stops unexpectedly it is started again.
+It is what starts when you sign in. Press Ctrl+C to stop it.
+
+  krama runner run     the same without the restarting (for testing)
+`;
+
+export async function runCommand(
+  argv: readonly string[],
+  host: Host,
+  supervised: boolean,
+): Promise<number> {
+  const a = parse(argv, NET_OPTIONS, host, RUN_USAGE);
+  if (!a) return EXIT_USAGE;
+  if (a.values.help) return (host.out(RUN_USAGE), 0);
+  const p = createPrinter(host, a.values.verbose === true);
+  const flags = {
+    ...(a.values['ca-file'] ? { caFile: a.values['ca-file'] } : {}),
+    ...(a.values.proxy ? { proxy: a.values.proxy } : {}),
+  };
+  if (!supervised) return runRunner(host, p, flags);
+
+  // The supervisor starts the runner as a child process of this program and starts it again if it dies.
+  const ac = new AbortController();
+  const off = host.onStopSignal(() => ac.abort());
+  const [cmd, ...args] = host.program();
+  const childArgs = [...args, 'runner', 'run', ...argv.filter((x) => x !== '--help')];
+  const logFile = host.interactive ? undefined : files(host.dirs).log;
+  try {
+    return await supervise({
+      start: () => host.spawnChild(cmd ?? '', childArgs, logFile),
+      signal: ac.signal,
+      sleep: (ms, s) => host.sleep(ms, s),
+      now: () => host.now().getTime(),
+      log: (l) => p.say(l),
+    });
+  } finally {
+    off();
+  }
+}
+
+// ---- status --------------------------------------------------------------------------------------------------------
+
+const STATUS_USAGE = `krama runner status [--verbose]
+
+Says whether this computer is attached to Krama and whether the runner is running.
+--verbose adds the details an administrator needs: server, session, leases, key, proxy and policy.
+`;
+
+export async function statusCommand(argv: readonly string[], host: Host): Promise<number> {
+  const a = parse(argv, {}, host, STATUS_USAGE);
+  if (!a) return EXIT_USAGE;
+  if (a.values.help) return (host.out(STATUS_USAGE), 0);
+  const p = createPrinter(host, a.values.verbose === true);
+  const paths = files(host.dirs);
+  const keyStore = host.keyStore();
+  let identity;
+  try {
+    identity = await keyStore.load();
+  } catch (e) {
+    p.problem(`Could not read this computer's key: ${(e as Error).message}`);
+    return EXIT_FAILED;
+  }
+  if (!identity) {
+    const s = await readSettings(paths.settings);
+    p.say('This computer is not attached to a Krama server.');
+    p.say(
+      `Attach it with: krama runner connect --server ${s?.server ?? '<address of your Krama server>'}`,
+    );
+    return EXIT_ATTACH_AGAIN;
+  }
+  const state = await readState(paths.state);
+  const alive = state !== undefined && host.isProcessAlive(state.pid);
+  const item = loginItem(host);
+  const atLogin = await item.installed().catch(() => false);
+
+  p.say(`Attached as "${identity.name}" to ${new URL(identity.issuer).host}.`);
+  if (!alive) p.say('The runner is not running. Start it with: krama runner start');
+  else if (state.connection === 'connected') p.say('The runner is running and connected.');
+  else
+    p.say(
+      `The runner is running but ${state.connection === 'offline' ? 'cannot reach the server right now; it keeps trying' : 'is still connecting'}.`,
+    );
+  if (alive && state.lastProblem && state.connection !== 'connected')
+    p.say(`Last problem: ${state.lastProblem.text}`);
+  if (!atLogin)
+    p.say(
+      'It is not set to start when you sign in. Run "krama runner connect --force" to set that up.',
+    );
+
+  if (p.verbose) {
+    const policy = await readPolicyFile(paths.policy).catch(() => undefined);
+    p.say();
+    for (const l of table([
+      ['Server', identity.issuer],
+      ['Runner id', identity.clientId],
+      ['Organisation', identity.orgId],
+      ['Kind', identity.kind],
+      ['Version', host.version],
+      ['Process', alive ? `pid ${state.pid}, since ${state.startedAt}` : 'not running'],
+      ['Connection', alive ? state.connection : '-'],
+      ['Session', state?.sessionId ? `${state.sessionId} (protocol ${state.protocol})` : '-'],
+      [
+        'Leases',
+        alive && state.leases.length
+          ? state.leases.map((l) => `${l.runId}: ${l.state}`).join(', ')
+          : 'none',
+      ],
+      ['Key', `${identity.key.alg} ${identity.key.thumbprint}, made ${identity.key.createdAt}`],
+      ['Key kept in', keyStore.where ?? 'unknown'],
+      ['Start at login', atLogin ? `${item.description} (${item.location})` : 'no'],
+      ['Proxy', state?.proxy ?? 'none'],
+      ['CA file', state?.caFile ?? 'none'],
+      ['Policy file', paths.policy],
+      ['Unattended runs', policy ? (policy.acceptUnattended ? 'yes' : 'no') : 'no policy written'],
+      ['Folders', policy ? policy.workspaceRoots.join(', ') : '-'],
+      ['Keep awake', policy ? (policy.keepAwake ? 'yes' : 'no') : '-'],
+      ['Log', paths.log],
+    ]))
+      p.say(l);
+  }
+  return 0;
+}
+
+// ---- pending, approve, deny ------------------------------------------------------------------------------------------
+
+const CONSENT_USAGE = `krama runner pending
+krama runner approve <code> [--yes]
+krama runner deny <code>
+
+Decide here what may run on this computer. The code is the one 'pending' shows.
+`;
+
+export async function consentCommand(
+  sub: 'pending' | 'approve' | 'deny',
+  argv: readonly string[],
+  host: Host,
+): Promise<number> {
+  const a = parse(argv, { yes: { type: 'boolean', short: 'y' } }, host, CONSENT_USAGE);
+  if (!a) return EXIT_USAGE;
+  if (a.values.help) return (host.out(CONSENT_USAGE), 0);
+  const p = createPrinter(host, a.values.verbose === true);
+  const client = consentClient(host);
+  if (!client) {
+    p.say('Approving from the terminal is not available in this version of the runner.');
+    return EXIT_FAILED;
+  }
+  if (sub === 'pending') {
+    const list = await client.pending();
+    if (!list.length) p.say('Nothing is waiting for your approval.');
+    for (const x of list) {
+      p.say(`${x.id}  ${x.summary}`);
+      if (x.digest) p.detail(`digest ${x.digest}${x.source ? `, from ${x.source}` : ''}`);
+    }
+    return 0;
+  }
+  const id = a.positionals[0];
+  if (!id) {
+    p.problem(`Say which one: krama runner ${sub} <code>`);
+    return EXIT_USAGE;
+  }
+  if (sub === 'approve') {
+    const match = (await client.pending()).find((x) => x.id === id);
+    if (match) p.say(`${match.summary}${match.digest ? `\n  digest ${match.digest}` : ''}`);
+    if (
+      !a.values.yes &&
+      host.interactive &&
+      !(await host.prompter.confirm('Allow this to run on this computer?', false))
+    ) {
+      p.say('Not approved.');
+      return 1;
+    }
+    await client.approve(id);
+    p.say('Approved.');
+  } else {
+    await client.deny(id);
+    p.say('Denied.');
+  }
+  return 0;
+}
+
+// ---- logout, uninstall -----------------------------------------------------------------------------------------------
+
+async function stopRunning(host: Host, p: Printer): Promise<void> {
+  const paths = files(host.dirs);
+  const state = await readState(paths.state);
+  if (state && host.isProcessAlive(state.pid)) {
+    host.stopProcess(state.pid);
+    p.detail(`Stopped the runner (pid ${state.pid})`);
+    await host.sleep(500);
+  }
+}
+
+const LOGOUT_USAGE = `krama runner logout [--yes]
+
+Detaches this computer: stops the runner, forgets its key and stops it starting at login. Your settings and policy stay.
+To remove the computer from your organisation, remove it in Krama too ("Machines").
+`;
+
+export async function logoutCommand(argv: readonly string[], host: Host): Promise<number> {
+  const a = parse(argv, { yes: { type: 'boolean', short: 'y' } }, host, LOGOUT_USAGE);
+  if (!a) return EXIT_USAGE;
+  if (a.values.help) return (host.out(LOGOUT_USAGE), 0);
+  const p = createPrinter(host, a.values.verbose === true);
+  if (
+    !a.values.yes &&
+    host.interactive &&
+    !(await host.prompter.confirm('Detach this computer from Krama?', false))
+  ) {
+    p.say('Nothing was changed.');
+    return 0;
+  }
+  await stopRunning(host, p);
+  await loginItem(host)
+    .remove()
+    .catch((e: Error) => p.detail(`Start-at-login entry: ${e.message}`));
+  await host.keyStore().delete();
+  p.say('This computer is detached. Its key was removed.');
+  p.say('To remove it from your organisation as well, remove it in Krama ("Machines").');
+  return 0;
+}
+
+const UNINSTALL_USAGE = `krama runner uninstall [--yes]
+
+Removes the runner from this computer: stops it, removes the start-at-login entry, the key, the settings, the policy and the logs.
+It asks first. The program itself stays: delete the folder it lives in when you no longer want it.
+`;
+
+export async function uninstallCommand(argv: readonly string[], host: Host): Promise<number> {
+  const a = parse(argv, { yes: { type: 'boolean', short: 'y' } }, host, UNINSTALL_USAGE);
+  if (!a) return EXIT_USAGE;
+  if (a.values.help) return (host.out(UNINSTALL_USAGE), 0);
+  const p = createPrinter(host, a.values.verbose === true);
+  p.say('This will remove the Krama runner from this computer:');
+  p.say('  - stop it, and stop it starting when you sign in');
+  p.say("  - delete this computer's key");
+  p.say(`  - delete its settings, policy and logs in ${host.dirs.config}`);
+  if (!a.values.yes) {
+    if (!host.interactive) {
+      p.problem('Not asking without a terminal: add --yes to go ahead.');
+      return EXIT_USAGE;
+    }
+    if (!(await host.prompter.confirm('Remove it?', false))) {
+      p.say('Nothing was removed.');
+      return 0;
+    }
+  }
+  await stopRunning(host, p);
+  await loginItem(host)
+    .remove()
+    .catch((e: Error) => p.detail(`Start-at-login entry: ${e.message}`));
+  await host.keyStore().delete();
+  const { rm } = await import('node:fs/promises');
+  await rm(host.dirs.config, { recursive: true, force: true });
+  p.say('Removed.');
+  p.say(`The program is still in ${host.dirs.bin}; delete that folder to finish.`);
+  p.say('To remove this computer from your organisation as well, remove it in Krama ("Machines").');
+  return 0;
+}
