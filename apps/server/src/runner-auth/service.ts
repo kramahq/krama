@@ -361,6 +361,7 @@ export class RunnerService {
       status: r.status,
       attachedVia: r.attachedVia,
       ownerId: r.ownerId,
+      ...(r.shared ? { shared: true } : {}),
       ...(r.ownerName ? { ownerName: r.ownerName } : {}),
       ...(r.os ? { os: r.os } : {}),
       ...(r.version ? { version: r.version } : {}),

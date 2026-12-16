@@ -42,6 +42,8 @@ export const runnerSummary = z.object({
   attachedVia: runnerAttachMethod,
   /** The person who attached it; the runner acts for no one else. */
   ownerId: z.string(),
+  /** Whether other people of the organisation may run agents on it. Default: only its owner's runs. */
+  shared: z.boolean().optional(),
   ownerName: z.string().optional(),
   os: z.string().optional(),
   version: z.string().optional(),

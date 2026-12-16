@@ -1,0 +1,253 @@
+import type { BackendAuth } from '@kramahq/contract';
+import { describe, expect, it } from 'vitest';
+import {
+  decidePlacement,
+  mergeRequests,
+  targetOf,
+  type PlacementAgent,
+  type PlacementInput,
+  type PlacementRunner,
+} from '../../src/index.js';
+
+const claudeAuth: BackendAuth = {
+  default: 'subscriptionLogin',
+  modes: [
+    { mode: 'subscriptionLogin', description: 'login', env: [], options: [], confirmed: true },
+    { mode: 'apiKey', description: 'key', env: ['K'], options: [], confirmed: true },
+  ],
+};
+const geminiAuth: BackendAuth = {
+  default: 'apiKey',
+  modes: [{ mode: 'apiKey', description: 'key', env: ['G'], options: [], confirmed: true }],
+};
+
+const agent = (id: string, o: Partial<PlacementAgent> = {}): PlacementAgent => ({
+  id,
+  name: id,
+  backend: { id: 'a2a-claude', auth: claudeAuth },
+  target: 'auto',
+  calls: [],
+  ...o,
+});
+const runner = (id: string, o: Partial<PlacementRunner> = {}): PlacementRunner => ({
+  id,
+  name: id,
+  kind: 'client',
+  ownerId: 'usr_me',
+  connected: true,
+  backends: [
+    { id: 'a2a-claude', installed: true, signedIn: true },
+    { id: 'a2a-gemini', installed: true, signedIn: true },
+  ],
+  labels: ['laptop'],
+  ...o,
+});
+const input = (o: Partial<PlacementInput> = {}): PlacementInput => ({
+  agents: [agent('a')],
+  runners: [runner('laptop')],
+  caller: { userId: 'usr_me' },
+  policy: { hosted: { allowed: true, auto: true } },
+  ...o,
+});
+const placed = (o: Partial<PlacementInput>, id = 'a') => {
+  const r = decidePlacement(input(o));
+  if (!r.ok) throw new Error(JSON.stringify(r.refusals));
+  return r.agents[id]!;
+};
+const refused = (o: Partial<PlacementInput>) => {
+  const r = decidePlacement(input(o));
+  if (r.ok) throw new Error('expected a refusal');
+  return r.refusals;
+};
+
+describe('targetOf', () => {
+  it('takes the most specific wish of the first layer that has one', () => {
+    const run = { agents: { w: 'hosted' as const } };
+    const pack = { orchestrator: 'hosted' as const, default: { runner: 'r' } };
+    expect(targetOf('w', false, [run, pack])).toBe('hosted');
+    expect(targetOf('o', true, [run, pack])).toBe('hosted');
+    expect(targetOf('x', false, [run, pack])).toEqual({ runner: 'r' });
+    // A run-wide choice beats what the pack says for its orchestrator.
+    expect(targetOf('o', true, [{ default: { labels: ['laptop'] } }, pack])).toEqual({
+      labels: ['laptop'],
+    });
+    expect(targetOf('x', false, [undefined, undefined])).toBe('auto');
+  });
+  it('merges layers for the record', () => {
+    expect(
+      mergeRequests([{ default: 'hosted' }, { default: 'auto', agents: { a: 'hosted' } }]),
+    ).toEqual({ default: 'hosted', agents: { a: 'hosted' } });
+  });
+});
+
+describe('credential rule', () => {
+  it('refuses hosted for a subscription login, naming the agent', () => {
+    const [r] = refused({ agents: [agent('coder', { target: 'hosted' })] });
+    expect(r!.message).toContain('coder');
+    expect(r!.message).toContain('API key');
+  });
+  it('allows hosted for an agent that states an API key', () => {
+    expect(placed({ agents: [agent('a', { target: 'hosted', mode: 'apiKey' })] }).where).toEqual({
+      type: 'hosted',
+    });
+  });
+  it('refuses a mode the backend does not offer', () => {
+    const [r] = refused({ agents: [agent('a', { mode: 'cloudCredential' })] });
+    expect(r!.message).toContain('does not support');
+  });
+});
+
+describe('runner checks', () => {
+  it('refuses hosted when the organisation does not allow it, with the reason', () => {
+    const [r] = refused({
+      agents: [agent('a', { target: 'hosted', mode: 'apiKey' })],
+      policy: { hosted: { allowed: false, auto: false, refusal: 'The sandbox quota is used up.' } },
+    });
+    expect(r!.message).toContain('sandbox quota');
+  });
+  it("keeps a personal runner to its owner's runs unless it is shared", () => {
+    const other = runner('theirs', { ownerId: 'usr_other' });
+    const [r] = refused({ runners: [other] });
+    expect(r!.detail).toContain('belongs to someone else');
+    expect(placed({ runners: [{ ...other, shared: true }] }).where).toMatchObject({
+      runnerId: 'theirs',
+    });
+  });
+  it('names a runner that was asked for and is someone else', () => {
+    const [r] = refused({
+      agents: [agent('a', { target: { runner: 'theirs' } })],
+      runners: [runner('theirs', { ownerId: 'usr_other' })],
+    });
+    expect(r!.message).toContain('belongs to someone else');
+  });
+  it('needs the backend installed', () => {
+    const [r] = refused({ runners: [runner('laptop', { backends: [] })] });
+    expect(r!.detail).toContain('not installed');
+  });
+  it('needs a login to be signed in, warns when that is unknown, and does not ask a key to be', () => {
+    const no = runner('l', { backends: [{ id: 'a2a-claude', installed: true, signedIn: false }] });
+    expect(refused({ runners: [no] })[0]!.detail).toContain('not signed in');
+    const unknown = runner('l', {
+      backends: [{ id: 'a2a-claude', installed: true, signedIn: 'unknown' }],
+    });
+    expect(placed({ runners: [unknown] }).warnings[0]).toContain('could not say');
+    expect(
+      placed({ agents: [agent('a', { mode: 'apiKey', target: { runner: 'l' } })], runners: [no] })
+        .where,
+    ).toMatchObject({ runnerId: 'l' });
+  });
+  it('never chooses a disconnected runner or one made for another run', () => {
+    expect(refused({ runners: [runner('l', { connected: false })] })[0]!.detail).toContain(
+      'not connected',
+    );
+    expect(
+      refused({ runId: 'run_1', runners: [runner('l', { runId: 'run_2' })] })[0]!.detail,
+    ).toContain('another run');
+  });
+  it('respects the organisation allow-list and runner capacity', () => {
+    expect(
+      refused({
+        runners: [runner('l')],
+        policy: { hosted: { allowed: false, auto: false }, allowedRunners: ['x'] },
+      })[0]!.detail,
+    ).toContain('allows');
+    expect(
+      refused({ runners: [runner('l', { capacity: { maxAgents: 1, runningAgents: 1 } })] })[0]!
+        .detail,
+    ).toContain('as many agents');
+  });
+  it('finds a runner by id or by labels', () => {
+    const runners = [
+      runner('one', { labels: ['gpu'] }),
+      runner('two', { labels: ['laptop', 'gpu'] }),
+    ];
+    expect(
+      placed({ agents: [agent('a', { target: { runner: 'one' } })], runners }).where,
+    ).toMatchObject({ runnerId: 'one' });
+    expect(
+      placed({ agents: [agent('a', { target: { labels: ['laptop', 'gpu'] } })], runners }).where,
+    ).toMatchObject({ runnerId: 'two' });
+    expect(
+      refused({ agents: [agent('a', { target: { runner: 'nope' } })], runners })[0]!.message,
+    ).toContain('not one of the runners');
+    expect(
+      refused({ agents: [agent('a', { target: { labels: ['tpu'] } })], runners })[0]!.message,
+    ).toContain('tpu');
+  });
+});
+
+describe('automatic placement', () => {
+  it("puts a subscription agent on the owner's connected machine", () => {
+    const p = placed({
+      runners: [runner('theirs', { ownerId: 'usr_other', shared: true }), runner('mine')],
+    });
+    expect(p.where).toMatchObject({ runnerId: 'mine' });
+    expect(p.reason).toContain('subscription');
+  });
+  it('puts an agent with an organisation credential hosted, else on a machine', () => {
+    const gem = agent('g', { backend: { id: 'a2a-gemini', auth: geminiAuth } });
+    expect(placed({ agents: [gem] }, 'g').where).toEqual({ type: 'hosted' });
+    expect(
+      placed({ agents: [gem], policy: { hosted: { allowed: false, auto: false } } }, 'g').where,
+    ).toMatchObject({ runnerId: 'laptop' });
+    expect(
+      placed({ agents: [gem], policy: { hosted: { allowed: true, auto: false } } }, 'g').where,
+    ).toMatchObject({ runnerId: 'laptop' });
+  });
+  it('prefers a machine to hosted when the install says so', () => {
+    const gem = agent('g', { backend: { id: 'a2a-gemini', auth: geminiAuth } });
+    expect(
+      placed(
+        { agents: [gem], policy: { hosted: { allowed: true, auto: true }, preferClient: true } },
+        'g',
+      ).where,
+    ).toMatchObject({ runnerId: 'laptop' });
+  });
+  it('falls back to the in-process runner, after the owner machine', () => {
+    const inproc = runner('inproc', { kind: 'inprocess', ownerId: undefined });
+    expect(placed({ runners: [inproc, runner('mine')] }).where).toMatchObject({ runnerId: 'mine' });
+    expect(placed({ runners: [inproc] }).where).toMatchObject({ runnerId: 'inproc' });
+  });
+  it('says what to do when a subscription agent has no machine', () => {
+    const [r] = refused({ runners: [] });
+    expect(r!.message).toContain('your own machine');
+  });
+});
+
+describe('agents that call each other', () => {
+  const tree = (extra: Partial<PlacementAgent> = {}) => [
+    agent('lead', { calls: ['coder'], ...extra }),
+    agent('coder'),
+  ];
+  it('keeps them together on the runner both can use', () => {
+    const r = decidePlacement(input({ agents: tree() }));
+    expect(r.ok && r.agents['lead']!.where).toEqual(r.ok && r.agents['coder']!.where);
+    expect(r.ok && r.agents['coder']!.reason).toContain('Kept together with lead');
+  });
+  it('refuses, naming both, when one is hosted and the other needs the laptop', () => {
+    const lead = agent('lead', {
+      calls: ['coder'],
+      target: 'hosted',
+      mode: 'apiKey',
+    });
+    const [r] = refused({ agents: [lead, agent('coder')] });
+    expect(r!.reason).toBe('cannot_share');
+    expect(r!.agents).toEqual(['lead', 'coder']);
+    expect(r!.message).toContain('lead and coder call each other directly');
+  });
+  it('moves an automatic caller to where its callee must be', () => {
+    const lead = agent('lead', { calls: ['coder'], mode: 'apiKey' });
+    const r = decidePlacement(input({ agents: [lead, agent('coder')] }));
+    expect(r.ok && r.agents['lead']!.where).toMatchObject({ runnerId: 'laptop' });
+  });
+  it('does not tie agents together when nobody calls anybody (relay delegation)', () => {
+    const lead = agent('lead', { target: 'hosted', mode: 'apiKey' });
+    const r = decidePlacement(input({ agents: [lead, agent('coder')] }));
+    expect(r.ok && r.agents['lead']!.where).toEqual({ type: 'hosted' });
+    expect(r.ok && r.agents['coder']!.where).toMatchObject({ runnerId: 'laptop' });
+  });
+  it('reports every refusal at once', () => {
+    const r = refused({ agents: [agent('a'), agent('b')], runners: [] });
+    expect(r.map((x) => x.agents[0])).toEqual(['a', 'b']);
+  });
+});

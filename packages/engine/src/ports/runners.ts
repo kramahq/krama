@@ -42,6 +42,8 @@ export interface RunnerRecord {
   /** The person who attached it (a `usr_` id), or who made the enrolment token. The runner acts for no one else. */
   ownerId: string;
   ownerName?: string;
+  /** Other people of the organisation may start agents on it (placement). Absent: only the owner's runs. */
+  shared?: boolean;
   /** Reported by the runner, for the Runners list: `windows`, `macos` or `linux`. */
   os?: string;
   version?: string;

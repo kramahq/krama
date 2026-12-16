@@ -14,6 +14,7 @@ import {
   effectiveLimits,
   monthOf,
   runnerRefusal,
+  sandboxRefusal,
   storageRefusal,
   type QuotaRefusal,
   type RunAdmission,
@@ -85,6 +86,16 @@ export class QuotaService {
     if (decision.action === 'refuse') throw quotaError(decision.refusal);
     await tx.counters.add(day, 1);
     return decision;
+  }
+
+  /** Whether this month's hosted sandbox time is used up, with the sentence for the person. */
+  async sandboxRefusal(): Promise<QuotaRefusal | undefined> {
+    const { limits } = await this.limits();
+    if (limits.sandboxMinutesPerMonth === null) return undefined;
+    const ms = await this.c.p.store.counters.get(
+      COUNTER.sandboxMonth(monthOf(this.c.p.clock.now())),
+    );
+    return sandboxRefusal(limits, ms);
   }
 
   /** Refuses when storing `bytes` more would pass the storage limit. */

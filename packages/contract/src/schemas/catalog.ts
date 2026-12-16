@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { decisionKind } from './work.js';
 import { backendAuthMode } from './backends.js';
+import { placementRequest } from './placement.js';
 import { id, iso, jsonSchema, links, money, spend } from './common.js';
 
 export const memoryScopeType = z.enum(['agent', 'role', 'project', 'pack', 'org', 'orchestrator']);
@@ -208,6 +209,8 @@ export const pack = z.object({
   /** The agent graph: one orchestrator and a catalogue of agents wired by `subAgents`. Takes precedence over `roster` for `native` delegation. */
   orchestrator: z.string().optional(),
   agents: z.record(z.string(), packAgent).optional(),
+  /** Where the pack's agents run unless the run says otherwise (ADR-0035). Absent: `auto`. */
+  placement: placementRequest.optional(),
   inputsSchema: jsonSchema,
   ui: packUi,
   artifactTypes: z.array(artifactTypeDef),
