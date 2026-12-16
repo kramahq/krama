@@ -34,7 +34,8 @@ metadata:
 rules:
   - apiGroups: ['']
     resources: [pods]
-    verbs: [get, list, create, delete]
+    # `update` takes and gives back a run's place in a dense sandbox (a compare-and-set on the pod's annotation).
+    verbs: [get, list, create, update, delete]
   {{- if $sandboxes }}
   # Writing a warm sandbox's join file (the token never passes through an API object).
   - apiGroups: ['']
@@ -50,6 +51,11 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [get, list, create, update]
+  {{- if .Values.provisioner.autoscaling.protectClaimed }}
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, create, update]
+  {{- end }}
   {{- if $sandboxes }}
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes]

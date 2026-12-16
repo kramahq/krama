@@ -7,6 +7,8 @@
 {{- if and (not .Values.persistence.existingClaim) (ne .Values.persistence.accessMode "ReadWriteMany") }}{{ fail "replicaCount above 1 needs a data volume every replica can write: set persistence.accessMode to ReadWriteMany, or name an existingClaim" }}{{ end }}
 {{- end }}
 {{- if and $p.enabled (not $p.runnerImage) }}{{ fail "provisioner.runnerImage is required (the runner image, pinned)" }}{{ end }}
+{{- if and .Values.metrics.enabled (not .Values.metrics.tokenSecret.existingSecret) }}{{ fail "metrics.enabled needs metrics.tokenSecret.existingSecret: the figures name organisations, so the scraper must present a token" }}{{ end }}
+{{- if and $p.enabled $p.dense.enabled (gt (int $p.dense.pods) 8) }}{{ fail "provisioner.dense.pods is at most 8: the dense tier is a small fixed set of pods" }}{{ end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -107,6 +109,42 @@ spec:
             - { name: KRAMA_K8S_IMAGE_PULL_POLICY, value: {{ $p.runnerImagePullPolicy | quote }} }
             - { name: KRAMA_K8S_DEFAULT_CONCURRENT_RUNS, value: {{ $p.defaultConcurrentRuns | quote }} }
             - { name: KRAMA_K8S_WARM_POOL, value: {{ $p.warmPoolSize | quote }} }
+            {{- with $p.tolerations }}
+            - { name: KRAMA_K8S_TOLERATIONS, value: {{ . | quote }} }
+            {{- end }}
+            {{- if $p.priorityClasses.create }}
+            - { name: KRAMA_K8S_PRIORITY_ACTIVE, value: {{ $p.priorityClasses.active.name | quote }} }
+            - { name: KRAMA_K8S_PRIORITY_WARM, value: {{ $p.priorityClasses.warm.name | quote }} }
+            {{- end }}
+            {{- if $p.autoscaling.enabled }}
+            - { name: KRAMA_POOL_AUTOSCALE, value: '1' }
+            - { name: KRAMA_POOL_WINDOW_MIN, value: {{ $p.autoscaling.windowMinutes | quote }} }
+            - { name: KRAMA_POOL_LEAD_MIN, value: {{ $p.autoscaling.leadMinutes | quote }} }
+            - { name: KRAMA_POOL_CAP, value: {{ $p.autoscaling.cap | quote }} }
+            - { name: KRAMA_POOL_SCALE_DOWN_MIN, value: {{ $p.autoscaling.scaleDownMinutes | quote }} }
+            - { name: KRAMA_POOL_INTERVAL_SEC, value: {{ $p.autoscaling.intervalSeconds | quote }} }
+            {{- end }}
+            {{- if $p.autoscaling.protectClaimed }}
+            - { name: KRAMA_K8S_PROTECT_CLAIMED, value: '1' }
+            {{- end }}
+            {{- with $p.classes }}
+            - { name: KRAMA_K8S_CLASSES, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.defaultClass }}
+            - { name: KRAMA_K8S_DEFAULT_CLASS, value: {{ . | quote }} }
+            {{- end }}
+            {{- if $p.dense.enabled }}
+            - { name: KRAMA_K8S_DENSE, value: '1' }
+            - { name: KRAMA_K8S_DENSE_RUNS_PER_POD, value: {{ $p.dense.runsPerPod | quote }} }
+            - { name: KRAMA_K8S_DENSE_PODS, value: {{ $p.dense.pods | quote }} }
+            - { name: KRAMA_K8S_DENSE_ORGS, value: {{ $p.dense.orgs | quote }} }
+            {{- with $p.dense.cpus }}
+            - { name: KRAMA_K8S_DENSE_CPUS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.dense.memoryMb }}
+            - { name: KRAMA_K8S_DENSE_MEMORY_MB, value: {{ . | quote }} }
+            {{- end }}
+            {{- end }}
             {{- with $p.runnerImagePullSecrets }}
             - { name: KRAMA_K8S_PULL_SECRETS, value: {{ join "," . | quote }} }
             {{- end }}
@@ -145,6 +183,11 @@ spec:
             {{- with $p.sandbox.lifetimeSec }}
             - { name: KRAMA_SANDBOX_LIFETIME_SEC, value: {{ . | quote }} }
             {{- end }}
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - { name: KRAMA_METRICS, value: '1' }
+            - name: KRAMA_METRICS_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .Values.metrics.tokenSecret.existingSecret }}, key: {{ .Values.metrics.tokenSecret.key }} } }
             {{- end }}
             {{- range $k, $v := .Values.env }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
