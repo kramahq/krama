@@ -25,5 +25,7 @@ export * from './ports/index.js';
 export * from './ports/identity.js';
 export * from './ports/runners.js';
 export * from './ports/org-secrets.js';
+export * from './ports/replicas.js';
 export * from './application/index.js';
+export * from './application/replicas/index.js';
 export * from './system.js';

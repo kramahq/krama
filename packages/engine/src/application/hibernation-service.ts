@@ -53,6 +53,17 @@ export interface HibernationQueue {
   idle(): Promise<void>;
 }
 
+/**
+ * Thrown by a queue that works only on the server that holds the run's lease, when another live server holds it. Whoever
+ * asked leaves the work to that server (it sees the same events and jobs), or has it done there.
+ */
+export class RunDrivenElsewhereError extends Error {
+  override name = 'RunDrivenElsewhereError';
+  constructor(readonly runId: string) {
+    super(`Run ${runId} is driven by another server, which does its hibernation work`);
+  }
+}
+
 /** A queue per run, in this process: right for one server. */
 export class LocalHibernationQueue implements HibernationQueue {
   private readonly tails = new Map<string, Promise<unknown>>();
@@ -645,9 +656,18 @@ export class HibernationService {
         for (const { value } of page.items) {
           const id = value.run.id;
           if (value.run.hibernation?.state === 'hibernating') {
-            await this.serial(id, () => this.carryOn(id));
-            const after = (await this.c.p.store.runs.get(id))?.value.run.hibernation?.state;
-            (after === 'hibernated' ? out.finished : out.abandoned).push(id);
+            // A run another server drives is its business: it settles it when it starts, or takes the run over.
+            const ran = await this.serial(id, () => this.carryOn(id)).then(
+              () => true,
+              (e: unknown) => {
+                if (e instanceof RunDrivenElsewhereError) return false;
+                throw e;
+              },
+            );
+            if (ran) {
+              const after = (await this.c.p.store.runs.get(id))?.value.run.hibernation?.state;
+              (after === 'hibernated' ? out.finished : out.abandoned).push(id);
+            }
           }
           if (HIBERNATABLE_STATUSES.includes(status)) {
             await this.arm(id);
@@ -661,8 +681,14 @@ export class HibernationService {
     for (const runId of await sandboxes.stored()) {
       const rec = (await this.c.p.store.runs.get(runId))?.value;
       if (rec && !isTerminalRun(rec.run.status) && rec.run.hibernation) continue;
-      await this.forget(runId);
-      out.discarded.push(runId);
+      const gone = await this.forget(runId).then(
+        () => true,
+        (e: unknown) => {
+          if (e instanceof RunDrivenElsewhereError) return false;
+          throw e;
+        },
+      );
+      if (gone) out.discarded.push(runId);
     }
     return out;
   }

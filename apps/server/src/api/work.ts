@@ -440,7 +440,7 @@ export function workHandlers(o: WorkOptions): Handlers {
       assertMayControl((await loadRun(orgOf(req), id)).value.run, req.principal, req.orgId);
       const body = req.body as { reason?: string } | undefined;
       const run = await orgOf(req).runs.stop(id, actorOf(req.principal, req.orgId), body?.reason);
-      await krama.runner.stop(id);
+      await krama.runner.stop(id, req.orgId);
       return presentRun(run, true);
     },
 

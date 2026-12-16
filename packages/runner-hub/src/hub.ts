@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   ControlFailure,
   LinkServer,
+  ReplayRefusedError,
   type AgentOpenSpec,
   type IncomingStream,
   type LinkServerOptions,
@@ -37,7 +38,14 @@ import {
   type RunnerGracePolicy,
   type RunnerStatus,
 } from '@kramahq/engine';
+import { RelayError } from '@kramahq/engine';
 import { SecretBroker, type OrgSecretStore } from './broker.js';
+import {
+  HubFederation,
+  type HubReplicas,
+  type PresenceEntry,
+  type RemoteRunner,
+} from './federation.js';
 import { JoinTokenError, type JoinTokens } from './join-tokens.js';
 import { AgentRelay, type RelayOptions } from './relay.js';
 import { RunReplayGuard } from './replay.js';
@@ -181,6 +189,11 @@ export interface RunnerHubOptions {
   joinTokens?: JoinTokens;
   /** Version policy: which version each runner of a user's machine is steered to (M13.3i). */
   updates?: RunnerUpdates;
+  /**
+   * This hub is one of several replicas (M13.6b): runners held by the others are visible and reachable through it, and what
+   * it holds is visible to them. Absent (the default, and every local install): the hub knows only its own runners.
+   */
+  replicas?: HubReplicas;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -269,6 +282,8 @@ export class RunnerHub {
   private readonly bindings = new Map<string, AgentBinding>();
   private readonly byHost = new Map<string, string>();
   private readonly placements = new Map<string, RunPlacement>();
+  /** Where other replicas placed their runs. */
+  private readonly remotePlacements = new Map<string, RunPlacement>();
   private readonly bundles = new Map<string, { bytes: Buffer; runners: Set<string> }>();
   private readonly guards = new Map<string, { opened: RunReplayGuard; received: RunReplayGuard }>();
   private readonly listeners = new Map<keyof HubEvents, Set<(v: never) => void>>();
@@ -286,6 +301,8 @@ export class RunnerHub {
   private readonly announced = new Map<string, string>();
   /** Snapshots being put back: the runner that was asked, and how its parts are read. By runner id. */
   private readonly restores = new Map<string, SnapshotOffer>();
+  /** The other replicas, when there are some. */
+  private fed: HubFederation | undefined;
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
@@ -326,18 +343,24 @@ export class RunnerHub {
         request: (session, req) => this.serveRequest(session, req.method, req.params),
         event: (session, evt) => {
           this.registry.touch(session.runnerId);
-          if (evt.event === 'agent.status')
-            this.emit('agent.status', { runnerId: session.runnerId, ...evt.data });
-          else if (evt.event === 'consent.updated')
-            this.emit('consent.updated', { runnerId: session.runnerId, ...evt.data });
-          else if (evt.event === 'runner.update') {
+          if (evt.event === 'agent.status') {
+            const value = { runnerId: session.runnerId, ...evt.data };
+            this.emit('agent.status', value);
+            this.fed?.event('agent.status', value);
+          } else if (evt.event === 'consent.updated') {
+            const value = { runnerId: session.runnerId, ...evt.data };
+            this.emit('consent.updated', value);
+            this.fed?.event('consent.updated', value);
+          } else if (evt.event === 'runner.update') {
             const info = this.infos.get(session.runnerId);
             const report = evt.data as RunnerUpdateReport;
             if (info) {
               info.lastUpdate = report;
               info.draining = report.state === 'draining';
             }
-            this.emit('runner.update', { runnerId: session.runnerId, ...report });
+            const value = { runnerId: session.runnerId, ...report };
+            this.emit('runner.update', value);
+            this.fed?.event('runner.update', value);
           } else if (evt.event === 'runner.capabilities') {
             const info = this.infos.get(session.runnerId);
             if (info) info.capabilities = evt.data.capabilities;
@@ -381,9 +404,12 @@ export class RunnerHub {
       });
       this.emit('session', { runnerId: session.runnerId, status });
       this.announceUpdate(session.runnerId);
+      const entry = this.presenceOf(session);
+      if (entry) this.fed?.up(entry, status);
     });
     this.server.on('down', ({ session }) => {
       if (this.server.session(session.runnerId) !== session) return;
+      if (session.identity.kind !== 'inprocess') this.fed?.linkDown(session.runnerId, session.id);
       this.registry.report({
         runnerId: session.runnerId,
         orgId: session.identity.orgId,
@@ -397,7 +423,108 @@ export class RunnerHub {
     this.server.on('ended', ({ session }) => {
       const info = this.infos.get(session.runnerId);
       if (info?.sessionId === session.id) info.connected = false;
+      if (session.identity.kind !== 'inprocess') this.fed?.gone(session.runnerId, session.id);
     });
+    if (o.replicas) this.fed = new HubFederation(o.replicas, this.federationHost(), o.onError);
+  }
+
+  // ---- other replicas ----------------------------------------------------------------
+
+  /** What this hub says of a runner session it holds. The server's own in-process runner is each replica's own and is never said. */
+  private presenceOf(session: ServerSession): PresenceEntry | undefined {
+    if (session.identity.kind === 'inprocess') return undefined;
+    const runId = this.scopes.get(session.runnerId);
+    const info = this.infos.get(session.runnerId);
+    return {
+      runnerId: session.runnerId,
+      orgId: session.identity.orgId,
+      kind: session.identity.kind,
+      capabilities: session.hello.capabilities,
+      sessionId: session.id,
+      version: info?.version ?? session.hello.runner.version,
+      updateRequired: info?.updateRequired ?? false,
+      draining: info?.draining ?? false,
+      ...(info?.update ? { update: info.update } : {}),
+      ...(info?.lastUpdate ? { lastUpdate: info.lastUpdate } : {}),
+      connected: session.connected,
+      features: [...session.link.features],
+      unattended: session.hello.capabilities.acceptsUnattended ?? false,
+      ...(runId ? { runId } : {}),
+    };
+  }
+
+  private federationHost(): import('./federation.js').FederationHost {
+    return {
+      localPresence: () =>
+        [...this.infos.keys()]
+          .map((id) => this.session(id))
+          .filter((s): s is ServerSession => !!s)
+          .map((s) => this.presenceOf(s))
+          .filter((e): e is PresenceEntry => !!e),
+      hasLocalSession: (runnerId) => this.session(runnerId) !== undefined,
+      dropLocal: (runnerId) =>
+        this.session(runnerId)?.close('replaced', 'the runner connected to another replica'),
+      localRequest: (runnerId, method, params, options) =>
+        this.sessionOf(runnerId).request(method as never, params as never, options),
+      openLocalStream: (runnerId, spec) => this.sessionOf(runnerId).openStream(spec),
+      serveForwarded: (who, stream) =>
+        this.serveLocal({ runnerId: who.runnerId, orgId: who.orgId }, stream),
+      answerLease: (runnerId, orgId, runId) => {
+        const a = this.answerLease(runnerId, orgId, runId);
+        return a.state === 'held' ? { state: 'held', ttlMs: a.ttlMs } : { state: 'released' };
+      },
+      remoteUp: (e, status) => {
+        const known = this.registry.get(e.info.runnerId);
+        if (e.info.connected)
+          this.registry.report({
+            runnerId: e.info.runnerId,
+            orgId: e.info.orgId,
+            signal:
+              status === 'resumed' || status === 'known' || !known ? 'link_up' : 'session_reset',
+            kind: e.info.kind,
+            unattended: e.unattended,
+          });
+        if (e.info.connected)
+          this.emit('session', {
+            runnerId: e.info.runnerId,
+            status: status === 'known' ? 'new' : status,
+          });
+      },
+      remoteDown: (e) =>
+        this.registry.report({
+          runnerId: e.info.runnerId,
+          orgId: e.info.orgId,
+          signal: 'link_down',
+          kind: e.info.kind,
+          unattended: e.unattended,
+        }),
+      remoteGone: () => undefined,
+      remoteEvent: (name, value) => {
+        const runnerId = (value as { runnerId?: string }).runnerId;
+        if (runnerId) this.registry.touch(runnerId);
+        // What a runner held elsewhere says of its update: kept with its record, so `takesNoWork` agrees on every replica.
+        if (name === 'runner.update' && runnerId) {
+          const held = this.fed?.remoteRunner(runnerId);
+          const report = { ...(value as { runnerId?: string } & RunnerUpdateReport) };
+          delete report.runnerId;
+          if (held) {
+            held.info.lastUpdate = report;
+            held.info.draining = report.state === 'draining';
+          }
+        }
+        this.emit(name as keyof HubEvents, value as never);
+      },
+      remoteRevoke: (runnerId, message) => void this.revokeLocal(runnerId, message),
+      remotePlace: (runId, placement) => this.place(runId, placement, true),
+      serveChanges: (who, changes) => this.acceptChangesFrom(who, changes),
+      remoteRefresh: (orgId) =>
+        void this.refreshUpdates(orgId, true).catch((e: unknown) => this.o.onError?.(e, 'updates')),
+    };
+  }
+
+  /** The runner is held by another replica: it is not ours to serve, and its drops and returns are theirs to report. */
+  private remote(runnerId: string): RemoteRunner | undefined {
+    return this.session(runnerId) ? undefined : this.fed?.remoteRunner(runnerId);
   }
 
   // ---- runners -------------------------------------------------------------
@@ -488,9 +615,11 @@ export class RunnerHub {
    * Decides again for every connected runner (of one organisation, or all): a policy or a rollout changed. A runner whose
    * target is new is told; one that became too old is restricted at once.
    */
-  async refreshUpdates(orgId?: string): Promise<void> {
+  async refreshUpdates(orgId?: string, fromPeer = false): Promise<void> {
     const updates = this.o.updates;
     if (!updates) return;
+    // The other replicas decide again for the runners they hold: the policy and the rollout are the deployment's.
+    if (!fromPeer) this.fed?.refresh(orgId);
     const orgs = new Set(
       [...this.infos.values()].filter((i) => !orgId || i.orgId === orgId).map((i) => i.orgId),
     );
@@ -503,6 +632,8 @@ export class RunnerHub {
       info.updateRequired = update?.notice.belowMinimum === true;
       if (this.session(info.runnerId)?.connected) this.announceUpdate(info.runnerId);
     }
+    // Who takes no work now is part of what the others know of these runners.
+    this.fed?.announce();
   }
 
   /** How many runners of the identity's organisation are connected, not counting itself or the server's own runner. */
@@ -523,6 +654,13 @@ export class RunnerHub {
    * Returns whether there was a session to end.
    */
   revoke(runnerId: string, message = 'revoked'): boolean {
+    // Every replica ends the link it may hold: the runner may be connected to any of them.
+    this.fed?.revoke(runnerId, message);
+    return this.revokeLocal(runnerId, message);
+  }
+
+  /** Ends this replica's link to the runner, if it holds one. */
+  private revokeLocal(runnerId: string, message: string): boolean {
     const s = this.session(runnerId);
     this.infos.delete(runnerId);
     if (!s) return false;
@@ -538,7 +676,10 @@ export class RunnerHub {
   acceptJoin(transport: Transport, token: string): RunnerIdentity & { runId: string } {
     try {
       if (!this.o.joinTokens) throw new JoinTokenError('malformed');
-      const scope = this.o.joinTokens.redeem(token);
+      // Tokens are checked by every replica but used up by one: a runner already held somewhere is not let in again.
+      const scope = this.o.joinTokens.peek(token);
+      if (this.runner(scope.runnerId)?.connected) throw new JoinTokenError('used');
+      this.o.joinTokens.redeem(token);
       const identity: RunnerIdentity = {
         orgId: scope.orgId,
         runnerId: scope.runnerId,
@@ -599,13 +740,19 @@ export class RunnerHub {
 
   /** The runners the hub knows, connected or not. */
   runners(filter: { orgId?: string; connected?: boolean } = {}): RunnerInfo[] {
-    return [...this.infos.values()]
+    // A runner held by another replica is listed as that replica reports it, unless this one holds it too.
+    const local = [...this.infos.values()]
       .map((i) => ({ ...i, connected: this.session(i.runnerId)?.connected ?? false }))
-      .filter(
-        (i) =>
-          (!filter.orgId || i.orgId === filter.orgId) &&
-          (filter.connected === undefined || i.connected === filter.connected),
-      );
+      .filter((i) => i.connected || !this.fed?.remoteRunner(i.runnerId));
+    const have = new Set(local.map((i) => i.runnerId));
+    const remote = (this.fed?.remoteRunners() ?? [])
+      .filter((r) => !have.has(r.info.runnerId))
+      .map((r) => ({ ...r.info }));
+    return [...local, ...remote].filter(
+      (i) =>
+        (!filter.orgId || i.orgId === filter.orgId) &&
+        (filter.connected === undefined || i.connected === filter.connected),
+    );
   }
 
   runner(runnerId: string): RunnerInfo | undefined {
@@ -614,7 +761,9 @@ export class RunnerHub {
 
   /** Whether the runner's live session has turned a feature on (it offered it, and this hub knows it). */
   supports(runnerId: string, feature: string): boolean {
-    return this.session(runnerId)?.link.features.includes(feature) ?? false;
+    const s = this.session(runnerId);
+    if (s) return s.link.features.includes(feature);
+    return this.fed?.remoteRunner(runnerId)?.features.includes(feature) ?? false;
   }
 
   private session(runnerId: string): ServerSession | undefined {
@@ -629,22 +778,44 @@ export class RunnerHub {
     return s;
   }
 
-  /**
-   * Opens an A2A stream to an agent on the runner that holds it. Every call to an agent goes through here, the hub's own
-   * and the ones it relays, so there is one place that knows how a runner is reached.
-   */
-  openAgentStream(runnerId: string, spec: AgentOpenSpec): OutgoingStream {
-    return this.sessionOf(runnerId).openStream(spec);
-  }
-
-  /** Sends a control request to a runner and waits for the result. */
-  request<M extends ServerMethod>(
+  /** Sends a control request to a runner (through the replica that holds its socket, when it is not this one) and waits for the result. */
+  async request<M extends ServerMethod>(
     runnerId: string,
     method: M,
     params: ParamsIn<M>,
     options: { deadlineMs?: number } = {},
   ): Promise<ResultOut<M>> {
-    return this.sessionOf(runnerId).request(method, params, options);
+    const s = this.session(runnerId);
+    if (s) return s.request(method, params, options);
+    if (this.remote(runnerId)) {
+      try {
+        return (await this.fed!.request(runnerId, method, params, options)) as ResultOut<M>;
+      } catch (e) {
+        if (e instanceof RelayError)
+          throw new RunnerUnavailableError(`Runner ${runnerId} is not reachable: ${e.message}`);
+        throw e;
+      }
+    }
+    throw new RunnerUnavailableError(`Runner ${runnerId} is not connected`);
+  }
+
+  /**
+   * Opens an A2A stream to an agent of a runner: on this hub's own link, or, for a runner another replica holds, over the
+   * replicas' relay, as the same stream. A `replay: never` request is claimed here either way, so it is opened at most once.
+   */
+  openAgentStream(runnerId: string, spec: AgentOpenSpec): OutgoingStream {
+    const s = this.session(runnerId);
+    if (s) return s.openStream(spec);
+    if (!this.remote(runnerId))
+      throw new RunnerUnavailableError(`Runner ${runnerId} is not connected`);
+    if (spec.replay === 'never' && !this.guardsOf(runnerId).opened.claim(spec.requestId))
+      throw new ReplayRefusedError(spec.requestId);
+    try {
+      return this.fed!.openAgentStream(runnerId, spec);
+    } catch (e) {
+      if (spec.replay === 'never') this.guardsOf(runnerId).opened.release(spec.requestId);
+      throw e;
+    }
   }
 
   setEndpoint(endpoint: StreamEndpoint, handler: HubEndpointHandler | undefined): void {
@@ -682,7 +853,16 @@ export class RunnerHub {
    * Remembers where a run is, so its workspaces can be browsed after its agents are gone. Kept (oldest forgotten first)
    * when the agents' own records are swept.
    */
-  place(runId: string, placement: RunPlacement): void {
+  place(runId: string, placement: RunPlacement, fromPeer = false): void {
+    if (fromPeer) {
+      // Where another replica placed a run: good for browsing its workspaces, never for answering a runner's lease.
+      this.remotePlacements.delete(runId);
+      this.remotePlacements.set(runId, placement);
+      if (this.remotePlacements.size > PLACEMENT_LIMIT)
+        this.remotePlacements.delete(this.remotePlacements.keys().next().value!);
+      return;
+    }
+    this.fed?.place(runId, placement);
     // A run placed (again) belongs to its runner: an earlier release was for the placement before.
     if (this.placements.get(runId)?.runnerId !== placement.runnerId) this.released.delete(runId);
     this.placements.delete(runId);
@@ -692,7 +872,7 @@ export class RunnerHub {
   }
 
   placementOf(runId: string): RunPlacement | undefined {
-    return this.placements.get(runId);
+    return this.placements.get(runId) ?? this.remotePlacements.get(runId);
   }
 
   /** The agents of a run the hub has a record of. */
@@ -760,13 +940,33 @@ export class RunnerHub {
     return digest;
   }
 
-  /** Passes on a runner's report of a turn's changes, if the agent it names is one this hub started there for that run. */
+  /**
+   * Passes on a runner's report of a turn's changes, if the agent it names is one this hub started there for that run. The
+   * record of the agent is the replica's that drives the run: a report that arrives on another replica goes there.
+   */
   private acceptChanges(session: ServerSession, changes: WorkspaceChanges): void {
+    const who = { runnerId: session.runnerId, orgId: session.identity.orgId };
+    if (this.fed && !this.bindings.has(changes.agentInstanceId)) {
+      this.fed.forwardChanges(who, changes).then(
+        (sent) => {
+          if (!sent) this.acceptChangesFrom(who, changes);
+        },
+        (e: unknown) => this.o.onError?.(e, 'hub:workspace.changes'),
+      );
+      return;
+    }
+    this.acceptChangesFrom(who, changes);
+  }
+
+  private acceptChangesFrom(
+    session: { runnerId: string; orgId: string },
+    changes: WorkspaceChanges,
+  ): void {
     const b = this.bindings.get(changes.agentInstanceId);
     if (
       !b ||
       b.runnerId !== session.runnerId ||
-      b.orgId !== session.identity.orgId ||
+      b.orgId !== session.orgId ||
       b.runId !== changes.runId
     ) {
       this.o.onError?.(
@@ -779,7 +979,7 @@ export class RunnerHub {
     }
     this.emit('workspace.changes', {
       runnerId: session.runnerId,
-      orgId: session.identity.orgId,
+      orgId: session.orgId,
       changes,
     });
   }
@@ -893,14 +1093,20 @@ export class RunnerHub {
       }
       case 'lease.renew': {
         const p = params as { runIds: string[] };
-        return {
-          leases: p.runIds.map((runId) => {
-            const a = this.answerLease(session.runnerId, session.identity.orgId, runId);
+        const orgId = session.identity.orgId;
+        const leases = await Promise.all(
+          p.runIds.map(async (runId) => {
+            // A run another replica drives is answered there, from its record of where it placed the run.
+            const a = this.placementFor(session.runnerId, runId)
+              ? this.answerLease(session.runnerId, orgId, runId)
+              : ((await this.fed?.leaseOf(session.runnerId, orgId, runId)) ??
+                this.answerLease(session.runnerId, orgId, runId));
             return a.state === 'held'
               ? { runId, state: 'held' as const, ttlMs: a.ttlMs }
               : { runId, state: 'released' as const };
           }),
-        };
+        );
+        return { leases };
       }
       default:
         throw new ControlFailure({ code: 'method_not_found', message: method, retryable: false });
@@ -971,7 +1177,11 @@ export class RunnerHub {
 
   private sessionState(runnerId: string): RunnerStatus['session'] {
     const s = this.server.session(runnerId);
-    return !s || s.ended ? 'ended' : s.connected ? 'active' : 'resumable';
+    if (!s || s.ended) {
+      const r = this.fed?.remoteRunner(runnerId);
+      return r ? (r.info.connected ? 'active' : 'resumable') : 'ended';
+    }
+    return s.connected ? 'active' : 'resumable';
   }
 
   /**
@@ -982,20 +1192,47 @@ export class RunnerHub {
     session: ServerSession,
     stream: IncomingStream & { open: EndpointStreamOpen | RelayStreamOpen },
   ): Promise<void> {
+    const open = stream.open;
+    // An agent this hub never started: its run may be driven by another replica, which holds the record of it.
+    if (this.fed && !this.bindings.has(open.binding.agentInstanceId)) {
+      const who = {
+        runnerId: session.runnerId,
+        orgId: session.identity.orgId,
+        kind: session.identity.kind,
+      };
+      try {
+        if (await this.fed.forwardEndpointStream(who, stream)) return;
+      } catch (e) {
+        this.o.onError?.(e, 'forward-stream');
+      }
+    }
+    return this.serveLocal({ runnerId: session.runnerId, orgId: session.identity.orgId }, stream);
+  }
+
+  /** What an agent's call is: to an endpoint of the control plane, or to an agent on another runner (relayed). */
+  private async serveLocal(
+    session: { runnerId: string; orgId: string },
+    stream: IncomingStream & { open: EndpointStreamOpen | RelayStreamOpen },
+  ): Promise<void> {
     if (stream.open.target.kind === 'agent')
       return this.relay
-        .serve(
-          { runnerId: session.runnerId, orgId: session.identity.orgId },
-          stream as IncomingStream & { open: RelayStreamOpen },
-        )
+        .serve(session, stream as IncomingStream & { open: RelayStreamOpen })
         .catch((e: unknown) => {
           this.o.onError?.(e, 'relay');
           stream.abort('internal', { message: 'the control plane could not relay the call' });
         });
-    const open = stream.open as EndpointStreamOpen;
+    return this.serveEndpoint(session, stream as IncomingStream & { open: EndpointStreamOpen });
+  }
+
+  /** Serves an agent's call from the hub's own record of the agents it started: the caller is the runner named. */
+  private async serveEndpoint(
+    session: { runnerId: string; orgId: string },
+    stream: IncomingStream & { open: EndpointStreamOpen },
+  ): Promise<void> {
+    const open = stream.open;
     const b = this.bindings.get(open.binding.agentInstanceId);
     const mine =
-      b && !b.stopped && b.runnerId === session.runnerId && b.orgId === session.identity.orgId
+      b && !b.stopped && b.runnerId === session.runnerId && b.orgId === session.orgId
         ? new Map([[b.agentInstanceId, { runId: b.runId, endpoints: b.endpoints }]])
         : new Map<string, { runId: string; endpoints: readonly LogicalEndpoint[] }>();
     const decision = authorizeEndpointStream(open, mine);
@@ -1043,6 +1280,7 @@ export class RunnerHub {
 
   /** Closes every runner connection (they may come back) and ends their sessions. */
   close(): void {
+    this.fed?.close();
     this.server.close();
   }
 }

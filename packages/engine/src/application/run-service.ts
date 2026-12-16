@@ -729,12 +729,16 @@ export class RunService {
     return this.control(runId, actor, 'stop', 'run.stopped', reason ?? 'Stopped');
   }
 
-  /** On engine start: runs left `running` are marked `interrupted` (durable state makes resuming safe). */
-  async markInterrupted(): Promise<string[]> {
+  /**
+   * On engine start: runs left `running` are marked `interrupted` (durable state makes resuming safe). With several
+   * servers, `mine` says which runs this one may take: a run another server drives is left alone.
+   */
+  async markInterrupted(mine?: (runId: string) => Promise<boolean>): Promise<string[]> {
     const { c } = this;
     const { items } = await c.p.store.runs.list({ status: ['running', 'planning'] });
     const ids: string[] = [];
     for (const { value } of items) {
+      if (mine && !(await mine(value.run.id))) continue;
       await this.mutate(value.run.id, SYSTEM, (rec) => {
         rec.run.status = transitionRun(rec.run.status, 'interrupt');
         rec.run.statusReason = 'Engine restarted; resume to continue';

@@ -95,24 +95,108 @@ function matches(e: EventEnvelope, topics: string[] | undefined): boolean {
 
 type Listener = { orgId: OrgId; fn: (e: EventEnvelope) => void; topics?: string[] };
 
+/** What the logs of several replicas on one database share: who is listening here, and how this replica tells the others. */
+interface Shared {
+  listeners: Set<Listener>;
+  appends: Map<OrgId, number>;
+  /** Tells the other replicas an event was appended (set by `connectReplicas`). */
+  remote: { publish?: (orgId: OrgId, seq: number) => void };
+  /** Event numbers already handed to this replica's listeners, per organisation, newest last (bounded). */
+  delivered: Map<OrgId, Set<number>>;
+}
+
+const DELIVERED_KEPT = 2000;
+
+const row2env = (r: typeof events.$inferSelect): EventEnvelope => {
+  const body = r.data as { data: unknown; actor?: EventEnvelope['actor'] };
+  return {
+    id: cursorOf(r.seq),
+    type: r.type,
+    at: r.at,
+    schema: 1,
+    ...(r.runId ? { runId: r.runId as EventEnvelope['runId'] } : {}),
+    subject: { type: r.subjectType, id: r.subjectId },
+    ...(body.actor ? { actor: body.actor } : {}),
+    data: body.data,
+  };
+};
+
 /**
  * The event logs of every organisation on one database (ADR-0036). `forOrg` hands out one organisation's log: it reads,
  * counts, prunes and delivers that organisation's events only.
  */
 export class PgEventLogs implements OrgScoped<PgEventLog> {
-  private readonly listeners = new Set<Listener>();
-  private readonly appends = new Map<OrgId, number>();
+  private readonly shared: Shared = {
+    listeners: new Set(),
+    appends: new Map(),
+    remote: {},
+    delivered: new Map(),
+  };
   constructor(
     private readonly db: Db,
     private readonly access: RlsAccess,
     private readonly o: PgEventLogOptions = {},
   ) {}
   forOrg(orgId: OrgId): PgEventLog {
-    return new PgEventLog(new OrgDb(this.db, orgId, this.access), this.o, {
-      listeners: this.listeners,
-      appends: this.appends,
-    });
+    return new PgEventLog(new OrgDb(this.db, orgId, this.access), this.o, this.shared);
   }
+
+  /**
+   * Several replicas share this database (M13.6b): `publish` is told of every event this replica appends, so it can tell the
+   * others, and `deliverRemote` hands an event another replica appended to the subscribers here. A subscriber on any replica
+   * then sees events appended by any other, in the order they arrive, each once.
+   */
+  connectReplicas(publish: (orgId: OrgId, seq: number) => void): void {
+    this.shared.remote.publish = publish;
+  }
+
+  /** An event another replica appended: reads it and delivers it to the subscribers of its organisation here. */
+  async deliverRemote(orgId: OrgId, seq: number): Promise<void> {
+    if (!this.hasListeners(orgId) || this.wasDelivered(orgId, seq)) return;
+    const row = await this.forOrg(orgId).readSeq(seq);
+    if (row) this.deliver(orgId, row);
+  }
+
+  /**
+   * After the notification channel dropped and came back: reads what was appended since the newest event delivered here
+   * and delivers it. Only organisations with subscribers are read.
+   */
+  async catchUp(): Promise<void> {
+    const orgs = new Set([...this.shared.listeners].map((l) => l.orgId));
+    for (const orgId of orgs) {
+      const seen = this.shared.delivered.get(orgId);
+      const newest = seen && seen.size ? Math.max(...seen) : undefined;
+      if (newest === undefined) continue;
+      // One batch: a longer gap is closed by the next resync, or by clients resuming with their cursor.
+      for (const e of await this.forOrg(orgId).readAfterSeq(newest, 500)) this.deliver(orgId, e);
+    }
+  }
+
+  private hasListeners(orgId: OrgId): boolean {
+    for (const l of this.shared.listeners) if (l.orgId === orgId) return true;
+    return false;
+  }
+
+  private wasDelivered(orgId: OrgId, seq: number): boolean {
+    return this.shared.delivered.get(orgId)?.has(seq) ?? false;
+  }
+
+  private deliver(orgId: OrgId, env: EventEnvelope): void {
+    const seq = Number(env.id);
+    if (markDelivered(this.shared, orgId, seq)) return;
+    for (const l of this.shared.listeners)
+      if (l.orgId === orgId && matches(env, l.topics)) l.fn(structuredClone(env));
+  }
+}
+
+/** Notes that an event was delivered here. Returns whether it already had been. */
+function markDelivered(shared: Shared, orgId: OrgId, seq: number): boolean {
+  let set = shared.delivered.get(orgId);
+  if (!set) shared.delivered.set(orgId, (set = new Set()));
+  if (set.has(seq)) return true;
+  set.add(seq);
+  if (set.size > DELIVERED_KEPT) set.delete(set.values().next().value!);
+  return false;
 }
 
 /**
@@ -124,6 +208,7 @@ export class PgEventLogs implements OrgScoped<PgEventLog> {
 export class PgEventLog implements EventLog {
   private readonly listeners: Set<Listener>;
   private readonly appends: Map<OrgId, number>;
+  private readonly shared: Shared;
   private readonly retainCount: number;
   private readonly retainMs: number;
   private readonly pruneEvery: number;
@@ -133,12 +218,15 @@ export class PgEventLog implements EventLog {
   constructor(
     private readonly s: OrgDb,
     o: PgEventLogOptions = {},
-    shared: { listeners: Set<Listener>; appends: Map<OrgId, number> } = {
+    shared: Shared = {
       listeners: new Set(),
       appends: new Map(),
+      remote: {},
+      delivered: new Map(),
     },
   ) {
     this.orgId = s.orgId;
+    this.shared = shared;
     this.listeners = shared.listeners;
     this.appends = shared.appends;
     this.retainCount = o.retainCount ?? 100_000;
@@ -168,8 +256,10 @@ export class PgEventLog implements EventLog {
         .returning({ seq: events.seq }),
     );
     const env: EventEnvelope = { ...structuredClone(d), id: cursorOf(row!.seq), at, schema: 1 };
+    markDelivered(this.shared, this.orgId, row!.seq);
     for (const l of this.listeners)
       if (l.orgId === this.orgId && matches(env, l.topics)) l.fn(structuredClone(env));
+    this.shared.remote.publish?.(this.orgId, row!.seq);
     const n = (this.appends.get(this.orgId) ?? 0) + 1;
     this.appends.set(this.orgId, n);
     if (n % this.pruneEvery === 0 || this.retainCount < 1000)
@@ -209,6 +299,31 @@ export class PgEventLog implements EventLog {
         };
       });
     });
+  }
+
+  /** One event by its number, or `undefined` when it is not there (pruned). */
+  async readSeq(seq: number): Promise<EventEnvelope | undefined> {
+    const rows = await this.s.run((db) =>
+      db
+        .select()
+        .from(events)
+        .where(and(this.mine(), eq(events.seq, seq)))
+        .limit(1),
+    );
+    return rows[0] ? row2env(rows[0]) : undefined;
+  }
+
+  /** The events after a number, oldest first, whatever their topic. */
+  async readAfterSeq(seq: number, limit: number): Promise<EventEnvelope[]> {
+    const rows = await this.s.run((db) =>
+      db
+        .select()
+        .from(events)
+        .where(and(this.mine(), gt(events.seq, seq)))
+        .orderBy(asc(events.seq))
+        .limit(limit),
+    );
+    return rows.map(row2env);
   }
 
   subscribe(fn: (e: EventEnvelope) => void, topics?: string[]): () => void {

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApi, packageVersion } from './api/app.js';
 import { hasUi } from './api/ui.js';
@@ -68,6 +69,16 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     ...(config.devRunnerConnect ? { preferClientRunner: true } : {}),
     ...(config.identityKey ? { identityKey: config.identityKey } : {}),
     ...(config.hosted ? { hosted: config.hosted } : {}),
+    ...(config.replicas
+      ? {
+          replicas: {
+            // A new process is a new replica, even in a pod that restarted: its id says so.
+            id: `${config.replicas.name}-${randomBytes(3).toString('hex')}`,
+            ...(config.replicas.leaseMs ? { leaseMs: config.replicas.leaseMs } : {}),
+            ...(config.replicas.heartbeatMs ? { heartbeatMs: config.replicas.heartbeatMs } : {}),
+          },
+        }
+      : {}),
   });
   let app: FastifyInstance | undefined;
   try {

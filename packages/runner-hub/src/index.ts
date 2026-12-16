@@ -12,3 +12,4 @@ export * from './workspaces.js';
 export * from './join-tokens.js';
 export * from './updates.js';
 export * from './sandboxes.js';
+export * from './federation.js';

@@ -565,3 +565,46 @@ export const orgSecretSettings = pgTable('org_secret_settings', {
   data: jsonb('data').notNull(),
   sealedToken: text('sealed_token'),
 });
+
+/**
+ * The control-plane replicas that are running, each with the time of its last heartbeat (M13.6b). Not tenant data, so it
+ * has no row-level security: it says which processes are alive, nothing about any organisation.
+ */
+export const replicas = pgTable('replicas', {
+  id: text('id').primaryKey(),
+  startedAt: text('started_at').notNull(),
+  seenAt: text('seen_at').notNull(),
+  info: jsonb('info').notNull(),
+});
+
+/**
+ * Which replica drives a run, until `expires_at` (M13.6b). One row per run, kept after the run is released so the token only
+ * grows. Tenant data under row-level security like `jobs`: the takeover scan sees the lapsed leases of every organisation
+ * through `app.all_orgs = 'run_leases'`, which only this table honours.
+ */
+export const runLeases = pgTable(
+  'run_leases',
+  {
+    orgId: orgId(),
+    runId: text('run_id').notNull(),
+    replicaId: text('replica_id').notNull(),
+    token: bigint('token', { mode: 'number' }).notNull(),
+    expiresAt: text('expires_at').notNull(),
+    released: boolean('released').notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.orgId, t.runId] }),
+    index('run_leases_replica_idx').on(t.replicaId),
+    index('run_leases_expiry_idx').on(t.expiresAt),
+  ],
+);
+
+/**
+ * Settings of the deployment itself, one document each (M13.6b): the staged rollout of runner versions is the first. Not
+ * tenant data, so no row-level security: it belongs to the platform, and every replica must read and write the same one.
+ */
+export const deploymentSettings = pgTable('deployment_settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});

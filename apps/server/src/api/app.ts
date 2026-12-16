@@ -343,8 +343,8 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     return { principal: p, orgId };
   };
 
-  const ticketPrincipal = (ticket: string, scope?: string): Principal => {
-    const principal = tickets.consume(ticket, scope);
+  const ticketPrincipal = async (ticket: string, scope?: string): Promise<Principal> => {
+    const principal = await tickets.consumeAnywhere(ticket, scope);
     if (!principal)
       throw new ApiProblem('unauthenticated', 'The ticket is invalid, expired or already used', {
         headers: { 'www-authenticate': 'Bearer' },
@@ -362,6 +362,15 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   await registerUpload(app, { ctx: () => ctx, authorize, perm: upload.perm });
   registerSignIn(app, identity);
   registerInstallScripts(app, config);
+  // For a load balancer or Kubernetes: no credential, and nothing about any organisation. `healthz`: the process is up.
+  // `readyz`: it can take requests (the database answers; it has joined the replicas; it is not shutting down).
+  app.get('/healthz', async () => ({ status: 'ok' }));
+  app.get('/readyz', async (_req, reply) => {
+    const r = await krama.readiness().catch(() => ({ ready: false, checks: { server: 'error' } }));
+    return reply
+      .code(r.ready ? 200 : 503)
+      .send({ status: r.ready ? 'ready' : 'not ready', checks: r.checks });
+  });
   runnerAuth?.register(app);
   app.addHook('onClose', async () => runnerAuth?.close());
   // Runners connect with the identity they attached with (ADR-0038). Development adds an admin bearer token
@@ -416,9 +425,9 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
             : undefined;
         const fromTicket =
           ticket !== undefined
-            ? ticketPrincipal(ticket)
+            ? await ticketPrincipal(ticket)
             : fileTicket !== undefined
-              ? ticketPrincipal(fileTicket, `artifact:${(req.params as { id: string }).id}`)
+              ? await ticketPrincipal(fileTicket, `artifact:${(req.params as { id: string }).id}`)
               : undefined;
         const { principal, orgId } = await authorize(req, r.perm, fromTicket);
         (req as unknown as { principal: Principal; orgId: OrgId }).principal = principal;

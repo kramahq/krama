@@ -35,6 +35,36 @@ import { mcpEntryFor } from './tokens.js';
 
 export type RunnerOptions = OrgAccess & RunnerSettings;
 
+/** A command for a run's orchestrator, as it is handed to the replica that drives the run. */
+export type RunCommand =
+  | { type: 'resume'; actor: { type: 'user' | 'system'; id: string; name?: string } }
+  | { type: 'stop' }
+  | {
+      type: 'decision';
+      signal: {
+        runId: string;
+        orgId: OrgId;
+        decisionId: string;
+        effect: string;
+        optionId: string;
+        input?: string;
+      };
+    };
+
+/**
+ * Who drives a run, when there are several servers (M13.6b). A run is driven by one server at a time: it takes the run
+ * before it starts an orchestrator for it, and gives it back when the drive ends. A command for a run another server drives
+ * is handed to that server instead of being carried out here.
+ */
+export interface RunOwnershipGate {
+  /** Takes the run for this server, or says that another live server drives it. Asking again for a run it holds is `mine`. */
+  acquire(orgId: OrgId, runId: string): Promise<'mine' | 'other'>;
+  /** This server no longer drives the run. */
+  release(runId: string): Promise<void>;
+  /** Hands the command to the server that drives the run and waits until it was carried out there. `false`: nobody does. */
+  forward(orgId: OrgId, runId: string, command: RunCommand): Promise<boolean>;
+}
+
 interface RunnerSettings {
   /**
    * Called before the runner first acts for an organisation (starting, resuming or recovering one of its runs), so a
@@ -57,6 +87,8 @@ interface RunnerSettings {
    * gets this long to read the tool result and do so. Default 30 s.
    */
   sleepGraceMs?: number;
+  /** Several servers share the runs: which one drives a run. Absent (a local install): this server drives every run. */
+  ownership?: RunOwnershipGate;
   onError?: (e: unknown, where: string) => void;
 }
 
@@ -93,6 +125,8 @@ interface Drive {
    * the same moment sees it and gives way (`turnInFlight`).
    */
   busy?: boolean;
+  /** The run's lease was lost: this drive writes nothing more and leaves the run to its new owner. */
+  lost?: boolean;
 }
 
 /** What the engine's `run.woken` event carries. */
@@ -116,6 +150,7 @@ const WAITING = new Set(['awaiting_decision', 'paused', 'blocked', 'interrupted'
  */
 export class OrchestratorRunner implements RunExecutor {
   private readonly drives = new Map<string, Drive>();
+  private closing = false;
   /** Runs that were waiting for a person when this process started: nobody is driving them until an answer arrives. */
   private readonly undriven = new Set<string>();
   private readonly forOrg: OrgResolver;
@@ -130,9 +165,69 @@ export class OrchestratorRunner implements RunExecutor {
   async start(runId: string, orgId: OrgId = this.home): Promise<void> {
     await this.o.prepare?.(orgId);
     const org = this.forOrg(orgId);
-    const run = await this.run(org, runId);
-    if (run.status === 'planning') await org.engine.runs.plan(runId);
-    this.begin(org, runId, firstMessage('start'));
+    // Another server already drives this run: nothing to start.
+    if (this.o.ownership && (await this.o.ownership.acquire(orgId, runId)) === 'other') return;
+    try {
+      const run = await this.run(org, runId);
+      if (run.status === 'planning') await org.engine.runs.plan(runId);
+      this.begin(org, runId, firstMessage('start'));
+    } catch (e) {
+      await this.o.ownership?.release(runId).catch(() => undefined);
+      throw e;
+    }
+  }
+
+  /**
+   * Whether this server may act on a run now: it drives it already, or it takes it. When another server drives it, the
+   * command goes there and `forwarded` is returned. Without ownership every run is this server's.
+   */
+  private async gate(
+    orgId: OrgId,
+    runId: string,
+    command: RunCommand,
+  ): Promise<'mine' | 'forwarded'> {
+    const own = this.o.ownership;
+    if (!own) return 'mine';
+    const d = this.drives.get(runId);
+    if (d && !d.ended) return 'mine';
+    if ((await own.acquire(orgId, runId)) === 'mine') return 'mine';
+    if (await own.forward(orgId, runId, command)) return 'forwarded';
+    throw new DomainError(
+      'runner_unavailable',
+      'The server that drives this run did not answer, so nothing was changed. Try again in a moment.',
+    );
+  }
+
+  /** Gives the run back if no drive is running for it (what was asked of it left nothing to drive). */
+  private async settle(runId: string): Promise<void> {
+    const d = this.drives.get(runId);
+    if (this.o.ownership && !(d && !d.ended))
+      await this.o.ownership.release(runId).catch(() => undefined);
+  }
+
+  /** A command another server handed over: carried out here, where the run is driven. */
+  async carryOut(orgId: OrgId, runId: string, command: RunCommand): Promise<void> {
+    switch (command.type) {
+      case 'resume':
+        return this.resume(runId, command.actor, orgId);
+      case 'stop':
+        return this.stop(runId, orgId);
+      case 'decision':
+        return this.onDecisionResolved(command.signal);
+    }
+  }
+
+  /**
+   * The lease on this run was lost (it lapsed, or another server took the run): stop driving it now and write nothing more.
+   * The server that has it recovers it as after a crash.
+   */
+  lose(runId: string): void {
+    const d = this.drives.get(runId);
+    if (!d || d.ended) return;
+    d.lost = true;
+    d.abort.abort();
+    d.turn?.abort();
+    this.notify(d);
   }
 
   /** Continues a run after a pause, a block or a restart: orphaned steps are failed (so they can be retried), then driving resumes. */
@@ -145,6 +240,19 @@ export class OrchestratorRunner implements RunExecutor {
     orgId: OrgId = this.home,
   ): Promise<void> {
     await this.o.prepare?.(orgId);
+    if ((await this.gate(orgId, runId, { type: 'resume', actor })) === 'forwarded') return;
+    try {
+      await this.resumeHere(runId, actor, orgId);
+    } finally {
+      await this.settle(runId);
+    }
+  }
+
+  private async resumeHere(
+    runId: string,
+    actor: { type: 'user' | 'system'; id: string; name?: string },
+    orgId: OrgId,
+  ): Promise<void> {
     const org = this.forOrg(orgId);
     await org.engine.steps.failOrphaned(runId);
     const run = await this.run(org, runId);
@@ -180,31 +288,51 @@ export class OrchestratorRunner implements RunExecutor {
    * runs until it is woken, and then its orchestrator is told it is a new process, with the note it left. With
    * `interrupted: false` the interrupted runs are left for a person to resume (the sleeping ones are still watched).
    */
-  async recoverAll(opts: { interrupted?: boolean; orgId?: OrgId } = {}): Promise<string[]> {
+  async recoverAll(
+    opts: {
+      interrupted?: boolean;
+      orgId?: OrgId;
+      /**
+       * Several servers: which runs are this server's to recover. A run it does not hold is another server's, or is
+       * recovered when its lease lapses. Without it every run is.
+       */
+      mine?: (runId: string) => Promise<boolean>;
+    } = {},
+  ): Promise<string[]> {
     await this.o.prepare?.(opts.orgId ?? this.home);
     const org = this.forOrg(opts.orgId ?? this.home);
+    const mine = opts.mine ?? (async () => true);
     const { items } =
       opts.interrupted === false
         ? { items: [] }
         : await org.ports.store.runs.list({ status: ['interrupted'] });
-    for (const { value } of items) await this.resume(value.run.id, undefined, org.orgId);
+    const resumed: string[] = [];
+    for (const { value } of items) {
+      if (!(await mine(value.run.id))) continue;
+      await this.resume(value.run.id, undefined, org.orgId);
+      resumed.push(value.run.id);
+    }
     const deciding = await org.ports.store.runs.list({ status: ['awaiting_decision'] });
     for (const { value } of deciding.items) this.undriven.add(value.run.id);
     const asleep = await org.ports.store.runs.list({ status: ['waiting'] });
     for (const { value } of asleep.items) {
       const live = this.drives.get(value.run.id);
-      if (!live || live.ended)
+      if ((!live || live.ended) && (await mine(value.run.id)))
         this.begin(org, value.run.id, undefined, {
           asleep: { note: value.run.wake?.note },
           afterRestart: true,
         });
     }
-    return items.map((i) => i.value.run.id);
+    return resumed;
   }
 
-  async stop(runId: string): Promise<void> {
+  async stop(runId: string, orgId: OrgId = this.home): Promise<void> {
     const d = this.drives.get(runId);
-    if (!d) return;
+    if (!d) {
+      // Driven by another server: it stops there (a run nobody drives has nothing to stop).
+      await this.o.ownership?.forward(orgId, runId, { type: 'stop' }).catch(() => false);
+      return;
+    }
     d.abort.abort();
     d.turn?.abort();
     this.notify(d);
@@ -217,6 +345,9 @@ export class OrchestratorRunner implements RunExecutor {
   }
 
   async shutdown(): Promise<void> {
+    // The drives end because this server does, not because the runs did: their leases are left for the server to abandon, so
+    // another server takes the runs over at once.
+    this.closing = true;
     await Promise.allSettled([...this.drives.keys()].map((id) => this.stop(id)));
   }
 
@@ -238,6 +369,12 @@ export class OrchestratorRunner implements RunExecutor {
     };
   }
 
+  /** Whether an orchestrator is being driven for the run here. */
+  isDriving(runId: string): boolean {
+    const d = this.drives.get(runId);
+    return !!d && !d.ended;
+  }
+
   // ---- RunExecutor: always told when a decision settles -------------------------
 
   async onDecisionResolved(sig: {
@@ -249,6 +386,23 @@ export class OrchestratorRunner implements RunExecutor {
     input?: string;
   }): Promise<void> {
     await this.o.prepare?.(sig.orgId);
+    if ((await this.gate(sig.orgId, sig.runId, { type: 'decision', signal: sig })) === 'forwarded')
+      return;
+    try {
+      await this.decideHere(sig);
+    } finally {
+      await this.settle(sig.runId);
+    }
+  }
+
+  private async decideHere(sig: {
+    runId: string;
+    orgId: OrgId;
+    decisionId: string;
+    effect: string;
+    optionId: string;
+    input?: string;
+  }): Promise<void> {
     const org = this.forOrg(sig.orgId);
     const dec = (await org.ports.store.decisions.get(sig.decisionId))?.value.decision;
     // A schedule an agent proposed takes effect (or goes) here, whether or not a drive is watching the run.
@@ -273,9 +427,11 @@ export class OrchestratorRunner implements RunExecutor {
     if (!d) {
       // The run was waiting for this answer when the server restarted, so nobody is driving it. It is running now: start an
       // orchestrator, and tell it both that it is a new process and what was decided.
-      const run = this.undriven.has(sig.runId)
-        ? await this.run(org, sig.runId).catch(() => undefined)
-        : undefined;
+      // With several servers any one may find the run undriven; its lease says that nobody else drives it.
+      const run =
+        this.undriven.has(sig.runId) || this.o.ownership
+          ? await this.run(org, sig.runId).catch(() => undefined)
+          : undefined;
       if (run?.status === 'running') {
         this.undriven.delete(sig.runId);
         this.begin(
@@ -798,6 +954,9 @@ export class OrchestratorRunner implements RunExecutor {
         await d.org.ports.agents?.stop(id).catch(() => undefined);
     }
     if (this.drives.get(d.runId) === d) this.drives.delete(d.runId);
+    // Not while a newer drive of the same run holds it (a run lost and taken again here).
+    if (!this.closing && !this.drives.has(d.runId))
+      await this.o.ownership?.release(d.runId).catch(() => undefined);
   }
 
   private async run(org: OrgContext, runId: string): Promise<Run> {

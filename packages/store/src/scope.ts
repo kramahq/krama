@@ -28,6 +28,7 @@ export const TENANT_TABLES = [
   'runner_settings',
   'org_secrets',
   'org_secret_settings',
+  'run_leases',
 ] as const;
 
 /**
@@ -147,9 +148,22 @@ export class OrgDb {
  * by the policy of the `jobs` table and of no other, so it cannot widen what anything else sees.
  */
 export function acrossOrgJobs<T>(root: Db, access: RlsAccess, fn: (db: Db) => Promise<T>) {
+  return acrossOrgs(root, access, 'jobs', fn);
+}
+
+/**
+ * A transaction that sees one table's rows of every organisation: `app.all_orgs` names the table, and only that table's
+ * policy honours it (`jobs` for the timer loop, `run_leases` for the takeover scan).
+ */
+export function acrossOrgs<T>(
+  root: Db,
+  access: RlsAccess,
+  table: 'jobs' | 'run_leases',
+  fn: (db: Db) => Promise<T>,
+) {
   return root.transaction(async (t) => {
     const db = t as unknown as Db;
-    await enter(db, access, { 'app.all_orgs': 'jobs' });
+    await enter(db, access, { 'app.all_orgs': table });
     return fn(db);
   });
 }

@@ -5,6 +5,11 @@ metadata:
   labels: {{- include "krama.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
+  {{- if eq (default "None" .Values.service.sessionAffinity) "ClientIP" }}
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP: { timeoutSeconds: 10800 }
+  {{- end }}
   selector: {{- include "krama.selectorLabels" . | nindent 4 }}
   ports:
     - name: http

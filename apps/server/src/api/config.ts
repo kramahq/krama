@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_MAX_ATTACHMENTS, type StoredConnection } from '@kramahq/engine';
@@ -86,6 +86,19 @@ export interface ServerConfig {
    */
   identityKey?: Uint8Array;
   /**
+   * Several servers share one Postgres database (`--replicas`, `KRAMA_REPLICAS=1`; M13.6b): each drives the runs it started,
+   * holds the runners that connected to it, and reaches what the others hold. Absent (the default): this server is alone.
+   * Needs `databaseUrl`.
+   */
+  replicas?: {
+    /** Names this server in the logs and its replica id (the pod name on Kubernetes). Default: the host name. */
+    name: string;
+    /** How long a run's lease lasts without a renewal, in milliseconds (`KRAMA_REPLICA_LEASE_SECONDS`, default 30 s). */
+    leaseMs?: number;
+    /** How often this server says it is alive (`KRAMA_REPLICA_HEARTBEAT_SECONDS`, default 5 s). */
+    heartbeatMs?: number;
+  };
+  /**
    * Hosted placement (M13.4a): runs of the chosen packs get a sandbox each, through the Docker or Kubernetes provisioner.
    * Absent (the default): every agent runs on the in-process runner.
    */
@@ -151,6 +164,7 @@ const OPTIONS = {
   'public-url': { type: 'string' },
   'runner-release-url': { type: 'string' },
   'dev-runner-connect': { type: 'boolean' },
+  replicas: { type: 'boolean' },
   identity: { type: 'string' },
   provisioner: { type: 'string' },
   'runner-image': { type: 'string' },
@@ -323,6 +337,31 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
       throw new ConfigError('KRAMA_IDENTITY_KEY must be 32 bytes written as base64');
     }
 
+  let replicas: ServerConfig['replicas'];
+  if (args.replicas === true || env['KRAMA_REPLICAS']?.trim() === '1') {
+    if (!databaseUrl)
+      throw new ConfigError(
+        'Several servers need a shared Postgres database: set --database-url (or KRAMA_DATABASE_URL) with --replicas',
+      );
+    const seconds = (name: string): number | undefined => {
+      const raw = env[name]?.trim();
+      if (!raw) return undefined;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0)
+        throw new ConfigError(`Invalid ${name}: "${raw}" is not a positive number of seconds`);
+      return Math.round(n * 1000);
+    };
+    const leaseMs = seconds('KRAMA_REPLICA_LEASE_SECONDS');
+    const heartbeatMs = seconds('KRAMA_REPLICA_HEARTBEAT_SECONDS');
+    replicas = {
+      name: (env['KRAMA_REPLICA_NAME']?.trim() || hostname())
+        .replace(/[^A-Za-z0-9_-]/g, '-')
+        .slice(0, 48),
+      ...(leaseMs ? { leaseMs } : {}),
+      ...(heartbeatMs ? { heartbeatMs } : {}),
+    };
+  }
+
   let hosted: HostedConfig | undefined;
   try {
     hosted = readHostedConfig(args, env, { port, publicUrl });
@@ -336,6 +375,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     host,
     packs,
     ...(hosted ? { hosted } : {}),
+    ...(replicas ? { replicas } : {}),
     ...(identity ? { identity } : {}),
     ...(identityKey ? { identityKey } : {}),
     attachments: {

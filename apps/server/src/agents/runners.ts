@@ -26,6 +26,7 @@ import {
   type RunArtifact,
   type RunnerHubOptions,
   type ConsentWait,
+  type HubReplicas,
 } from '@kramahq/runner-hub';
 import type { SpawnInput } from '@kramahq/runner-protocol';
 import { memoryConnector } from '@kramahq/runner-link';
@@ -125,6 +126,10 @@ export function createAgentRunners(o: {
    * transcript, and how long a call waits for a runner that is away.
    */
   relay?: RelayOptions;
+  /** Several servers share the runners (M13.6b): how this hub sees and reaches the runners the others hold. */
+  replicas?: HubReplicas;
+  /** The key join tokens are signed with. Servers that share runners share it, so any of them can check a token another made. */
+  joinKey?: Uint8Array;
   /**
    * Hosted placement (M13.4a): a run for which `isHosted` is true gets a sandbox from the provisioner before its first
    * agent is placed, and loses it when `isRunOver` says so. Without it every agent runs on the in-process runner.
@@ -149,7 +154,7 @@ export function createAgentRunners(o: {
   instanceFor?: RemoteAgentRuntimeOptions['instanceFor'];
   onError?: (e: unknown, where: string) => void;
 }): AgentRunners {
-  const joinTokens = new JoinTokens();
+  const joinTokens = new JoinTokens(o.joinKey ? { key: o.joinKey } : {});
   const hub = new RunnerHub({
     ...(o.runnerGrace ? { gracePolicy: o.runnerGrace } : {}),
     joinTokens,
@@ -178,6 +183,7 @@ export function createAgentRunners(o: {
     ...(o.admit ? { admit: o.admit } : {}),
     ...(o.relay ? { relay: o.relay } : {}),
     ...(o.updates ? { updates: o.updates } : {}),
+    ...(o.replicas ? { replicas: o.replicas } : {}),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   if (o.changes)

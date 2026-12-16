@@ -32,6 +32,8 @@ try {
       'Runner connections: ON, development only (an admin token connects a runner at /api/v1/runners/connect)',
     );
   console.log(`Recovery after a restart: ${s.config.recovery}`);
+  if (s.krama.replicas)
+    console.log(`Replica: ${s.krama.replicas.id} (several servers share this database)`);
   console.log(`Policy: ${s.config.policySources.join(' < ')}`);
   if (s.config.tokenGenerated)
     console.log(`A new access token was written to ${s.config.home}/token`);
