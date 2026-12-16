@@ -59,6 +59,7 @@ import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
 import { useRunView, type RunView } from '@/lib/run-view';
 import { runnerDetails, runnerNotice, unattendedNote } from '@/lib/runner-status';
 import { RunPlacement } from '@/components/run-placement';
+import { RunSandboxInfo } from '@/components/run-sandbox';
 import { hibernationDetails, hibernationNotice } from '@/lib/hibernation';
 import { RUN_STATUS } from '@/lib/status';
 import { LoadError } from './errors';
@@ -527,6 +528,7 @@ export function RunDetailPage() {
         <div className="px-4 pb-4 md:px-7">
           <Guardrails run={r} />
           <RunPlacement run={r} />
+          <RunSandboxInfo run={r} />
           <RunnerDetails run={r} />
           <HibernationDetails run={r} />
         </div>

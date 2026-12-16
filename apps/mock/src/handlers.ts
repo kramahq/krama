@@ -8,6 +8,8 @@ import {
   type OrgSandboxes,
   type OrgUsage,
   type Pack,
+  type PackSandbox,
+  type PackSandboxSetting,
   type QuotaLimits,
   type Run,
   type RunCost,
@@ -307,6 +309,23 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     return op;
   };
 
+  const packSandboxes = new Map<string, PackSandboxSetting>();
+  const packSandboxOf = (id: string): PackSandbox => {
+    const p = find(s.packs, id, 'Pack');
+    const setting = packSandboxes.get(id) ?? 'auto';
+    const off = setting === 'off';
+    return {
+      packId: p.id,
+      setting,
+      canChange: true,
+      resolves: [
+        { where: 'this_server', sandboxed: !off, reason: 'Demo data.' },
+        { where: 'hosted_run', sandboxed: setting === 'on', reason: 'Demo data.' },
+        { where: 'hosted_shared', sandboxed: !off, reason: 'Demo data.' },
+        { where: 'remote_runner', sandboxed: true, reason: 'Demo data.' },
+      ],
+    };
+  };
   return {
     // Platform
     getCapabilities: () => s.capabilities,
@@ -632,6 +651,12 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       ),
     getPack: (req) => find(s.packs, req.params.id!, 'Pack'),
     getPackManifest: (req) => find(s.packs, req.params.id!, 'Pack'),
+    getPackSandbox: (req) => packSandboxOf(req.params.id!),
+    setPackSandbox: (req) => {
+      find(s.packs, req.params.id!, 'Pack');
+      packSandboxes.set(req.params.id!, (req.body as { setting: PackSandboxSetting }).setting);
+      return packSandboxOf(req.params.id!);
+    },
     listPackRuns: (req) =>
       page(
         s.runs.filter((r) => r.pack.id === req.params.id),
