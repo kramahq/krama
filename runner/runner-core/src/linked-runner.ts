@@ -27,6 +27,7 @@ import { toLocalPolicy, type PolicyFile, type PolicyStore } from './local-policy
 import type { LocalPolicy } from './policy.js';
 import { publishAsIs } from './publish.js';
 import { LeaseKeeper } from './leases.js';
+import { KeepAwake } from './keep-awake.js';
 import { WorkspaceFiles, workspaceIdOf } from './workspaces.js';
 import { RunnerCore, type RunnerAgent, type RunnerCoreOptions } from './runner-core.js';
 import { BrokeredSecrets, SecretMask, maskingPublish } from './secrets.js';
@@ -146,6 +147,11 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
   local?: { policy: PolicyStore; consent: ConsentStore; machine?: string };
   /** Waits between attempts to connect. */
   backoff?: RunnerLinkOptions['backoff'];
+  /**
+   * Keeps the machine awake while an agent runs, as the policy says. With `local` one is made from the policy (the
+   * operating system's own inhibitor, released when the runner ends); a test or an embedding can give its own or `false`.
+   */
+  keepAwake?: KeepAwake | false;
   /** A run's lease was renewed, lapsed or released by the control plane. */
   onLease?: (e: { runId: string; state: 'renewed' | 'lapsed' | 'released' }) => void;
 }
@@ -185,6 +191,8 @@ export class LinkedRunner {
   /** Digests this runner held a spawn for and has not yet told the control plane the answer to. */
   private readonly held = new Set<string>();
   private readonly stops: (() => void)[] = [];
+  private readonly awake: KeepAwake | undefined;
+  private awakeTimer: ReturnType<typeof setInterval> | undefined;
   private localPolicyOf: PolicyFile | undefined;
   private localPolicy: LocalPolicy = {};
 
@@ -196,8 +204,24 @@ export class LinkedRunner {
         consent: o.local.consent,
         ...(o.local.machine ? { machine: o.local.machine } : {}),
       });
+    const awake =
+      o.keepAwake === false
+        ? undefined
+        : (o.keepAwake ??
+          (o.local
+            ? new KeepAwake({
+                mode: o.local.policy.policy.keepAwake,
+                onlyOnMains: o.local.policy.policy.keepAwakeOnlyOnMains,
+                onChange: () => this.announceCapabilities(),
+              })
+            : undefined));
+    this.awake = awake;
     this.capabilities = o.local
-      ? { ...o.capabilities, acceptsUnattended: o.local.policy.policy.acceptUnattended }
+      ? {
+          ...o.capabilities,
+          acceptsUnattended: o.local.policy.policy.acceptUnattended,
+          ...(awake ? { keepAwake: awake.status() } : {}),
+        }
       : o.capabilities;
     this.overlayAllow = narrowOverlayAllow(o.overlayAllow ?? OVERLAY_ALLOW_ALL);
     this.hosted = o.runner.kind === 'hosted';
@@ -247,7 +271,8 @@ export class LinkedRunner {
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
       handlers: {
-        request: (req) => this.serve(req.method, req.params as never),
+        request: (req) =>
+          this.serve(req.method, req.params as never).finally(() => this.syncAwake()),
         stream: (s) => void this.forwardToAgent(s),
       },
     });
@@ -282,17 +307,41 @@ export class LinkedRunner {
         if (this.held.has(digest)) void this.announceConsent();
       }),
       local.policy.onChange(() => {
-        const accepts = local.policy.policy.acceptUnattended;
-        if (accepts === this.capabilities.acceptsUnattended) return;
-        this.capabilities = { ...this.capabilities, acceptsUnattended: accepts };
-        void this.link
-          .emit('runner.capabilities', {
-            capabilities: this.capabilities as never,
-            at: new Date().toISOString(),
-          })
-          .catch(() => undefined);
+        const p = local.policy.policy;
+        this.awake?.setPolicy(p.keepAwake, p.keepAwakeOnlyOnMains);
+        this.announceCapabilities();
       }),
     );
+  }
+
+  /** Tells the control plane what this machine accepts and how it is kept awake, when either changed. */
+  private announceCapabilities(): void {
+    const local = this.local;
+    if (!local) return;
+    const accepts = local.policy.policy.acceptUnattended;
+    const keepAwake = this.awake?.status();
+    const was = this.capabilities;
+    if (
+      accepts === was.acceptsUnattended &&
+      JSON.stringify(keepAwake) === JSON.stringify(was.keepAwake)
+    )
+      return;
+    this.capabilities = { ...was, acceptsUnattended: accepts, keepAwake: keepAwake! };
+    if (!keepAwake) delete this.capabilities.keepAwake;
+    void this.link
+      .emit('runner.capabilities', {
+        capabilities: this.capabilities as never,
+        at: new Date().toISOString(),
+      })
+      .catch(() => undefined);
+  }
+
+  /** Whether any agent is running now: the machine is needed awake exactly then. */
+  private syncAwake(): void {
+    if (!this.awake) return;
+    void this.awake
+      .update(this.core.list().some((a) => a.status !== 'stopped'))
+      .catch(() => undefined);
   }
 
   /** Tells the control plane what was decided about the digests it was told to wait for. */
@@ -322,13 +371,21 @@ export class LinkedRunner {
     }
     const r = await this.core.start();
     await this.link.start();
+    // An agent that ends by itself changes nothing the control plane asks about, so the machine is looked at now and then.
+    if (this.awake) {
+      this.syncAwake();
+      this.awakeTimer = setInterval(() => this.syncAwake(), 10_000);
+      this.awakeTimer.unref();
+    }
     return r;
   }
 
   async shutdown(): Promise<void> {
     for (const stop of this.stops.splice(0)) stop();
     this.leases.close();
+    if (this.awakeTimer) clearInterval(this.awakeTimer);
     await this.core.shutdown();
+    this.awake?.close();
     this.link.close();
   }
 

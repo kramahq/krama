@@ -15,5 +15,6 @@ export * from './stand-in.js';
 export * from './runner-core.js';
 export * from './linked-runner.js';
 export * from './leases.js';
+export * from './keep-awake.js';
 export * from './workspaces.js';
 export * from './inputs.js';

@@ -11,7 +11,7 @@ import {
   type ServerSession,
 } from '@kramahq/runner-link';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LinkedRunner, LocalTrust, bundleDigestOf } from '../src/index.js';
+import { KeepAwake, LinkedRunner, LocalTrust, bundleDigestOf } from '../src/index.js';
 import { definition, fakeBackend } from './fixtures/agent.js';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
@@ -37,7 +37,7 @@ const until = async (cond: () => boolean, ms = 5000) => {
  * command cannot be found, so a spawn that gets past the local checks fails at the start: fast, and still proof that
  * nothing stopped it. With `real`, it starts the fake agent process (slow).
  */
-async function rig(o: { policy?: unknown; real?: boolean } = {}) {
+async function rig(o: { policy?: unknown; real?: boolean; awake?: KeepAwake } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'krama local consent '));
   const trust = LocalTrust.open(join(dir, 'config'));
   trust.writePolicy(o.policy ?? {});
