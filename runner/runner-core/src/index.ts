@@ -12,6 +12,7 @@ export * from './summary.js';
 export * from './local-trust.js';
 export * from './stand-in-refs.js';
 export * from './stand-in.js';
+export * from './peer-stand-in.js';
 export * from './runner-core.js';
 export * from './linked-runner.js';
 export * from './leases.js';

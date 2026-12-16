@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import type { RuntimeDefinition, RuntimeSpawnSpec, SecretSource } from '@kramahq/agent-runtime';
 import {
   ControlFailure,
+  FeatureOffError,
   LinkClosedError,
   OutcomeUnknownError,
+  ReplayRefusedError,
   RunnerLink,
+  StreamAbortedError,
   type Clock,
   type Connector,
   type IncomingStream,
@@ -12,6 +15,7 @@ import {
 } from '@kramahq/runner-link';
 import {
   OVERLAY_ALLOW_ALL,
+  RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   narrowOverlayAllow,
   overlayConfigViolations,
@@ -32,7 +36,9 @@ import { WorkspaceFiles, workspaceIdOf } from './workspaces.js';
 import { RunnerCore, type RunnerAgent, type RunnerCoreOptions } from './runner-core.js';
 import { BrokeredSecrets, SecretMask, maskingPublish } from './secrets.js';
 import {
+  AgentCallError,
   UpstreamUnavailableError,
+  type AgentCallRequest,
   type AgentStatusEvent,
   type EndpointRequest,
   type EndpointResponse,
@@ -118,6 +124,87 @@ export class LinkUpstream implements Upstream {
       throw e;
     } finally {
       signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /**
+   * An agent's call to an agent on another runner: one stream to the control plane whose target is the called agent
+   * and whose binding is the calling one (`relay.agent`). What the link says of a failure becomes what the calling
+   * agent is told: not delivered, uncertain, or already sent.
+   */
+  async call(req: AgentCallRequest, signal?: AbortSignal): Promise<EndpointResponse> {
+    const link = this.link;
+    if (!link || !this.up) throw new UpstreamUnavailableError();
+    const never = req.replay === 'never';
+    let stream;
+    try {
+      stream = link.openStream({
+        target: { kind: 'agent', agentInstanceId: req.agentInstanceId as never },
+        binding: req.binding as never,
+        method: req.method,
+        path: req.path,
+        headers: req.headers,
+        requestId: req.requestId,
+        replay: req.replay,
+        noBody: req.body.length === 0,
+      });
+    } catch (e) {
+      if (e instanceof LinkClosedError) throw new UpstreamUnavailableError(e.message);
+      if (e instanceof ReplayRefusedError)
+        throw new AgentCallError(
+          'duplicate',
+          'duplicate_request',
+          'This message was already sent to the other agent once.',
+        );
+      if (e instanceof FeatureOffError)
+        throw new AgentCallError(
+          'not_delivered',
+          'not_allowed',
+          'Krama does not relay calls between runners on this connection.',
+        );
+      throw e;
+    }
+    let canceled = false;
+    const onAbort = () => {
+      canceled = true;
+      stream.abort('canceled');
+    };
+    if (signal?.aborted) onAbort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    void stream.done.then(
+      () => signal?.removeEventListener('abort', onAbort),
+      () => signal?.removeEventListener('abort', onAbort),
+    );
+    const failure = (e: unknown): unknown => {
+      if (canceled) return e;
+      // Never written to any connection: certainly not sent, so the core may send it again.
+      if (e instanceof OutcomeUnknownError)
+        return e.uncertain
+          ? new AgentCallError(
+              never ? 'uncertain' : 'failed',
+              'stream_lost',
+              'The connection to Krama was reset while the other agent was being called.',
+            )
+          : new UpstreamUnavailableError(e.message);
+      if (e instanceof StreamAbortedError)
+        return new AgentCallError(
+          e.dispatched === false ? 'not_delivered' : never ? 'uncertain' : 'failed',
+          e.code,
+          e.byPeer && e.message && !e.message.startsWith('stream aborted')
+            ? e.message
+            : `The call to the other agent was aborted (${e.code}).`,
+        );
+      return e;
+    };
+    try {
+      if (req.body.length) {
+        await stream.write(req.body);
+        await stream.end();
+      }
+      const res = await stream.response;
+      return { status: res.status, headers: res.headers, body: res.body };
+    } catch (e) {
+      throw failure(e);
     }
   }
 
@@ -267,7 +354,7 @@ export class LinkedRunner {
       connect: o.connect,
       runner: o.runner,
       capabilities: this.capabilities,
-      features: [SPAWN_INPUTS_FEATURE],
+      features: [SPAWN_INPUTS_FEATURE, RELAY_AGENT_FEATURE],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
       handlers: {
@@ -537,6 +624,13 @@ export class LinkedRunner {
       ...(Object.keys(overrides).length ? { overrides } : {}),
       ...(Object.keys(p.env).length ? { env: p.env } : {}),
     };
+    // A peer on another runner is reached through the control plane, which must have turned the relay on.
+    const relayPeers = p.peers.filter((x) => x.relay).map((x) => x.agentInstanceId);
+    if (relayPeers.length && !this.link.supports(RELAY_AGENT_FEATURE))
+      throw new RunnerError(
+        'unavailable',
+        `Agent ${relayPeers[0]} runs on another runner, and ${RELAY_AGENT_FEATURE} is not on for this connection.`,
+      );
     const secretRefs = [...new Set(Object.values(secrets))];
     const release = await this.holdSecrets(secretRefs, p.runId, p.agentInstanceId);
     let agent;
@@ -546,6 +640,7 @@ export class LinkedRunner {
         spec,
         endpoints: p.endpoints,
         peers: p.peers.map((x) => x.agentInstanceId),
+        ...(relayPeers.length ? { relayPeers } : {}),
         inputs: p.inputs,
       });
     } finally {
@@ -664,41 +759,7 @@ export class LinkedRunner {
       stream.abort(target.allowed ? 'agent_not_running' : target.code, { dispatched: false });
       return;
     }
-    const ctl = new AbortController();
-    void stream.done.catch(() => ctl.abort());
-    let res: Response;
-    try {
-      const body = open.noBody ? undefined : await stream.body.bytes();
-      const headers = new Headers();
-      for (const [k, v] of open.headers) headers.append(k, v);
-      res = await fetch(`${target.url}${open.path}`, {
-        method: open.method,
-        headers,
-        ...(body && body.length ? { body } : {}),
-        redirect: 'manual',
-        signal: ctl.signal,
-      });
-    } catch (e) {
-      // A refused connection means nothing reached the agent.
-      const refused = /ECONNREFUSED/.test(String((e as { cause?: unknown }).cause ?? e));
-      stream.abort('upstream_unreachable', {
-        ...(refused ? { dispatched: false } : {}),
-        message: 'the agent could not be reached',
-      });
-      return;
-    }
-    try {
-      const headers: [string, string][] = [];
-      res.headers.forEach((v, k) => headers.push([k, v]));
-      await stream.respond(res.status, headers);
-      if (res.body)
-        for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>)
-          await stream.write(chunk);
-      await stream.end();
-    } catch {
-      ctl.abort();
-      stream.abort('upstream_reset', { message: 'the agent closed the response' });
-    }
+    await forwardAgentStream(stream, target.url);
   }
 
   // ---- shapes --------------------------------------------------------------
@@ -731,6 +792,53 @@ export class LinkedRunner {
       status: e.status,
       ...(e.detail ? { detail: e.detail.slice(0, 2000) } : {}),
     };
+  }
+}
+
+/**
+ * Forwards one A2A stream from the control plane to an agent's own loopback listener at `url`, and the agent's answer
+ * back, piece by piece. Once a byte may have reached the agent the request is never made again here; a refused
+ * connection means nothing reached it, and says so (`dispatched: false`).
+ */
+export async function forwardAgentStream(
+  stream: IncomingStream & { open: AgentStreamOpen },
+  url: string,
+): Promise<void> {
+  const open = stream.open;
+  const ctl = new AbortController();
+  void stream.done.catch(() => ctl.abort());
+  let res: Response;
+  try {
+    const body = open.noBody ? undefined : await stream.body.bytes();
+    const headers = new Headers();
+    for (const [k, v] of open.headers) headers.append(k, v);
+    res = await fetch(`${url}${open.path}`, {
+      method: open.method,
+      headers,
+      ...(body && body.length ? { body } : {}),
+      redirect: 'manual',
+      signal: ctl.signal,
+    });
+  } catch (e) {
+    // A refused connection means nothing reached the agent.
+    const refused = /ECONNREFUSED/.test(String((e as { cause?: unknown }).cause ?? e));
+    stream.abort('upstream_unreachable', {
+      ...(refused ? { dispatched: false } : {}),
+      message: 'the agent could not be reached',
+    });
+    return;
+  }
+  try {
+    const headers: [string, string][] = [];
+    res.headers.forEach((v, k) => headers.push([k, v]));
+    await stream.respond(res.status, headers);
+    if (res.body)
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>)
+        await stream.write(chunk);
+    await stream.end();
+  } catch {
+    ctl.abort();
+    stream.abort('upstream_reset', { message: 'the agent closed the response' });
   }
 }
 

@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BackendRegistry, type RuntimeSpawnSpec } from '@kramahq/agent-runtime';
+import { classifyA2A } from '@kramahq/runner-link';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   InProcessUpstream,
   RunnerCore,
   RunnerError,
   json,
+  type AgentCallRequest,
   type EndpointRequest,
   type OutgoingFrame,
   type RunnerCoreOptions,
@@ -169,6 +171,88 @@ describe('runner core', () => {
     expect(call.headers.map(([k]) => k)).not.toContain('authorization');
     expect(call.headers.map(([k]) => k)).not.toContain('cookie');
     expect(JSON.parse(new TextDecoder().decode(call.body))).toMatchObject({ method: 'tools/call' });
+  });
+
+  it('gives an agent a loopback stand-in for a peer on another runner, and sends its calls to the control plane to relay', async () => {
+    const calls: AgentCallRequest[] = [];
+    const frames: OutgoingFrame[] = [];
+    const { core } = rig({
+      upstream: new InProcessUpstream({
+        endpoints: {},
+        // The control plane's relay, standing in for the peer's runner.
+        agents: async (r) => {
+          calls.push(r);
+          return r.method === 'GET'
+            ? json(200, { name: 'Reviewer', url: 'http://127.0.0.1:4777/a2a' })
+            : json(200, { jsonrpc: '2.0', id: 1, result: { kind: 'message' } });
+        },
+      }),
+      publish: (f) => {
+        frames.push(f);
+        return f;
+      },
+    });
+    const peer = 'agt_Reviewer9';
+    const agent = await core.spawn({
+      runId: 'run_1',
+      spec: spec({
+        overrides: {
+          subAgents: {
+            agents: [
+              {
+                name: 'reviewer',
+                agentCardUrl: `krama-standin://agent/${peer}/.well-known/agent-card.json`,
+              },
+            ],
+          },
+        },
+      }),
+      peers: [peer],
+      relayPeers: [peer],
+    });
+    const address = core.peerStandIns(agent.id)[peer]!;
+    expect(address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const { config } = await debug(agent.url);
+    expect((config.subAgents!.agents as { agentCardUrl: string }[])[0]!.agentCardUrl).toBe(
+      `${address}/.well-known/agent-card.json`,
+    );
+
+    // The agent reads the peer's card and sends it a message at the address the card gives: both come here.
+    const did = (await debug(agent.url, '/debug/peer?messageId=m-77')) as unknown as {
+      target: string;
+      send: { status: number };
+    };
+    expect(did.target).toBe(`${address}/a2a`);
+    expect(did.send.status).toBe(200);
+    expect(calls.map((c) => [c.method, c.path, c.replay])).toEqual([
+      ['GET', '/.well-known/agent-card.json', 'idempotent'],
+      ['POST', '/a2a', 'never'],
+    ]);
+    expect(calls[1]).toMatchObject({
+      binding: { runId: 'run_1', agentInstanceId: agent.id },
+      agentInstanceId: peer,
+      requestId: classifyA2A(peer, 'POST', '/a2a', new TextDecoder().decode(calls[1]!.body))
+        .requestId,
+    });
+    expect(calls[1]!.headers.map(([k]) => k)).not.toContain('authorization');
+    // What one agent says to another leaves through the one publishing function too.
+    expect(frames.filter((f) => f.kind === 'agent.call')).toHaveLength(2);
+
+    await core.stop(agent.id);
+    await expect(fetch(`${address}/`)).rejects.toThrow();
+  });
+
+  it('refuses a peer on another runner when its control plane cannot relay', async () => {
+    const { core } = rig();
+    await expect(
+      core.spawn({
+        runId: 'run_1',
+        spec: spec(),
+        endpoints: ['mcp', 'events'],
+        peers: ['agt_Far1'],
+        relayPeers: ['agt_Far1'],
+      }),
+    ).rejects.toMatchObject({ code: 'unavailable' });
   });
 
   it("reads an artifact by reference through the agent's stand-in, as a read that may be repeated, and only if granted", async () => {

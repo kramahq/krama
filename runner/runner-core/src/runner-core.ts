@@ -8,6 +8,7 @@ import {
   type RuntimeSpawnSpec,
 } from '@kramahq/agent-runtime';
 import { join } from 'node:path';
+import { classifyA2A } from '@kramahq/runner-link';
 import {
   authorizeAgentStream,
   primitives,
@@ -22,6 +23,7 @@ import { publishAsIs, type Publish } from './publish.js';
 import { Spool, type SpoolOptions, type SpoolStats } from './spool.js';
 import { checkStandIns, resolveStandIns } from './stand-in-refs.js';
 import { StandIn, type StandInRequest } from './stand-in.js';
+import { PeerStandIn, type PeerRequest } from './peer-stand-in.js';
 import {
   UpstreamUnavailableError,
   json,
@@ -59,8 +61,14 @@ export interface RunnerSpawn {
   spec: RuntimeSpawnSpec;
   /** The control-plane endpoints this agent may call. The runner serves a stand-in for each, and for nothing else. */
   endpoints?: readonly LogicalEndpoint[];
-  /** Agents of the same run, on this runner, that this agent may call (by instance id). */
+  /** Agents of the same run that this agent may call (by instance id). */
   peers?: readonly string[];
+  /**
+   * The peers that run on another runner. Each gets a loopback stand-in here that forwards the agent's calls to the
+   * control plane, which relays them; the others are on this runner and are reached directly. Needs an upstream that
+   * can relay (`Upstream.call`).
+   */
+  relayPeers?: readonly string[];
   /**
    * Files the run was given (ADR-0034), to fetch through the control plane's `artifacts` endpoint and place under
    * `inputs/` in the run's shared workspace before the agent starts. Needs a shared workspace and the `artifacts` grant.
@@ -87,7 +95,12 @@ interface Placed {
   runId: string;
   endpoints: readonly LogicalEndpoint[];
   standIn?: StandIn;
+  /** The stand-ins of its peers on other runners. */
+  peerStandIns?: PeerStandIn[];
 }
+
+const closeStandIns = (p: Placed | undefined): Promise<unknown> =>
+  Promise.allSettled([p?.standIn?.close(), ...(p?.peerStandIns ?? []).map((s) => s.close())]);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -140,7 +153,7 @@ export class RunnerCore {
     this.stopAvailability();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     await this.runtime.shutdown();
-    await Promise.allSettled([...this.placed.values()].map((p) => p.standIn?.close()));
+    await Promise.allSettled([...this.placed.values()].map((p) => closeStandIns(p)));
     this.placed.clear();
   }
 
@@ -160,8 +173,15 @@ export class RunnerCore {
     const endpoints = [...new Set(req.endpoints ?? [])];
     const peers = [...new Set(req.peers ?? [])];
     checkStandIns(req.spec, { endpoints, agents: peers });
+    const relayed = peers.filter((p) => req.relayPeers?.includes(p));
+    if (relayed.length && !this.upstream.call)
+      throw new RunnerError(
+        'unavailable',
+        `Agent ${relayed[0]} runs on another runner, and this runner cannot relay calls to it.`,
+      );
     const agentAddresses: Record<string, string> = {};
     for (const peer of peers) {
+      if (relayed.includes(peer)) continue;
       const where = this.placed.get(peer);
       const ref = this.runtime.ref(peer);
       if (where?.runId === req.runId && ref) agentAddresses[peer] = ref.url;
@@ -188,20 +208,41 @@ export class RunnerCore {
           onError: (e) => this.o.onError?.(e, 'stand-in'),
         })
       : undefined;
+    // A peer on another runner has a loopback address here all the same: a stand-in that sends the call to be relayed.
+    const peerStandIns = relayed.map(
+      (callee) =>
+        new PeerStandIn({
+          callee,
+          handle: (r, signal) => this.forwardToPeer(binding, callee, r, signal),
+          ...(this.o.maxRequestBytes ? { maxBodyBytes: this.o.maxRequestBytes } : {}),
+          onError: (e) => this.o.onError?.(e, 'peer stand-in'),
+        }),
+    );
     const prior = this.placed.get(id);
     try {
       const origin = standIn ? await standIn.listen() : undefined;
+      for (const s of peerStandIns) agentAddresses[s.callee] = await s.listen();
       const spec = resolveStandIns(req.spec, {
         endpoints: Object.fromEntries(endpoints.map((e) => [e, origin!])),
         agents: agentAddresses,
       });
       // Placed before the runtime starts it, so its first status event already knows its run.
-      this.placed.set(id, { runId: req.runId, endpoints, ...(standIn ? { standIn } : {}) });
+      this.placed.set(id, {
+        runId: req.runId,
+        endpoints,
+        ...(standIn ? { standIn } : {}),
+        ...(peerStandIns.length ? { peerStandIns } : {}),
+      });
       const agent = await this.runtime.spawn({ ...spec, instanceId: id });
-      await prior?.standIn?.close();
+      await closeStandIns(prior);
       return { ...agent, runId: req.runId, ...(origin ? { standIn: origin } : {}) };
     } catch (e) {
-      await standIn?.close();
+      await closeStandIns({
+        runId: req.runId,
+        endpoints,
+        ...(standIn ? { standIn } : {}),
+        peerStandIns,
+      });
       if (prior) this.placed.set(id, prior);
       else this.placed.delete(id);
       throw e;
@@ -256,9 +297,15 @@ export class RunnerCore {
   /** Stops one agent and its stand-in. Not an error when it is already stopped. */
   async stop(id: string): Promise<void> {
     await this.runtime.stop(id);
-    const p = this.placed.get(id);
-    await p?.standIn?.close();
+    await closeStandIns(this.placed.get(id));
     this.placed.delete(id);
+  }
+
+  /** The loopback origins of an agent's stand-ins for its peers on other runners, by peer. */
+  peerStandIns(id: string): Record<string, string> {
+    return Object.fromEntries(
+      (this.placed.get(id)?.peerStandIns ?? []).map((s) => [s.callee, s.origin]),
+    );
   }
 
   /** Stops and starts an agent from what it was spawned with. Its stand-in stays where it was. */
@@ -372,6 +419,43 @@ export class RunnerCore {
         if (!(e instanceof UpstreamUnavailableError) || signal.aborted) throw e;
         if (Date.now() >= deadline)
           return json(503, { error: 'the control plane is not reachable' }, [['retry-after', '5']]);
+        // Nothing was sent: wait for the connection and try again.
+        if (this.upstream.available) await sleep(100);
+      }
+    }
+  }
+
+  /**
+   * What the stand-in of a peer on another runner received, on its way to the control plane to be relayed. The request
+   * is classified here as the control plane classifies its own calls to agents: a send is named by its A2A message id
+   * and leaves at most once; a read may be asked again. Like any call that does something, it waits for the control
+   * plane up to a limit while nothing of it was sent.
+   */
+  private async forwardToPeer(
+    binding: Binding,
+    callee: string,
+    r: PeerRequest,
+    signal: AbortSignal,
+  ): Promise<EndpointResponse> {
+    const text = r.body.length ? Buffer.from(r.body).toString('utf8') : undefined;
+    const { replay, requestId } = classifyA2A(callee, r.method, r.path, text);
+    const frame = this.publish({
+      kind: 'agent.call',
+      request: { ...r, requestId, binding, agentInstanceId: callee, replay },
+    });
+    if (frame.kind !== 'agent.call') throw new Error('publish changed the kind of a frame');
+    const request = frame.request;
+    const call = this.upstream.call?.bind(this.upstream);
+    if (!call) throw new UpstreamUnavailableError('this runner cannot relay calls');
+    const deadline = Date.now() + (this.o.upstreamWaitMs ?? 60_000);
+    for (;;) {
+      if (!this.upstream.available && !(await this.waitForUpstream(deadline, signal)))
+        throw new UpstreamUnavailableError();
+      try {
+        return await call(request, signal);
+      } catch (e) {
+        if (!(e instanceof UpstreamUnavailableError) || signal.aborted) throw e;
+        if (Date.now() >= deadline) throw e;
         // Nothing was sent: wait for the connection and try again.
         if (this.upstream.available) await sleep(100);
       }
