@@ -223,13 +223,19 @@ describe('what a turn changed in a folder that is not a repository', () => {
     expect(r.draft!.bodies.has('.env')).toBe(false);
   });
 
-  it('lists at most as many files as the protocol allows and counts the rest', async () => {
+  it('lists at most as many files as it may and counts the rest', async () => {
     const dir = tmp();
-    const r = await turn(dir, () => {
-      for (let i = 0; i < 2003; i++) put(dir, `f/${String(i).padStart(4, '0')}.txt`, `${i}`);
-    });
-    expect(r.draft!.data.files).toHaveLength(2000);
-    expect(r.draft!.data.omittedFiles).toBe(3);
+    const r = await turn(
+      dir,
+      () => {
+        for (let i = 0; i < 7; i++) put(dir, `f/${i}.txt`, `${i}`);
+      },
+      { maxListedFiles: 5 },
+    );
+    expect(r.draft!.data.files).toHaveLength(5);
+    expect(r.draft!.data.omittedFiles).toBe(2);
+    // The protocol's own limit is the most it can be set to.
+    expect(resolveChangeLimits({ maxListedFiles: 5000 }).maxListedFiles).toBe(2000);
   });
 
   it('does not follow a link out of the folder', async () => {

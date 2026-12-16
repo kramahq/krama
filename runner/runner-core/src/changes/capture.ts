@@ -49,6 +49,8 @@ export interface ChangeCaptureOptions {
   spoolEntries?: number;
   /** What this machine allows (the local policy file's upload limits). */
   policy?: ChangeUploadPolicy;
+  /** Most files one turn lists; the rest are counted. Default and largest: what the protocol allows (2000). */
+  maxListedFiles?: number;
   /** Longest wait for one git command. Default 20 s. */
   gitTimeoutMs?: number;
   /** How long a message to an agent waits for its workspace to be looked at. Default 15 s. */
@@ -63,6 +65,7 @@ export interface ChangeLimits {
   cacheBytes: number;
   spoolBytes: number;
   spoolEntries: number;
+  maxListedFiles: number;
 }
 
 /** The limits in force: the options, narrowed by the machine's policy, and never beyond what the control plane takes. */
@@ -80,6 +83,7 @@ export function resolveChangeLimits(o: ChangeCaptureOptions = {}): ChangeLimits 
     cacheBytes: o.cacheBytes ?? 64 * 1024 * 1024,
     spoolBytes: o.spoolBytes ?? 64 * 1024 * 1024,
     spoolEntries: o.spoolEntries ?? 500,
+    maxListedFiles: Math.min(Math.max(1, o.maxListedFiles ?? MAX_CHANGE_FILES), MAX_CHANGE_FILES),
   };
 }
 
@@ -219,7 +223,7 @@ export class ChangeCapture {
     if (raws.length === 0 && !gitChanged) return { reason: 'unchanged' };
     raws.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-    const listed = raws.slice(0, MAX_CHANGE_FILES);
+    const listed = raws.slice(0, this.limits.maxListedFiles);
     const files: WorkspaceFileChange[] = [];
     const bodies = new Map<string, Uint8Array>();
     const patches: string[] = [];
