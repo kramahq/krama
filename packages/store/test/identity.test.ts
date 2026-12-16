@@ -445,7 +445,7 @@ describe.skipIf(!slow)('migration to identity in the database', () => {
       values ('org_local', 'proj_old', 1, 'Old', '{"id":"proj_old","name":"Old"}'::jsonb)`);
     const o = await openOn(db, () => client.close());
     open.push(o);
-    expect(o.applied).toEqual(['0005_identity', '0006_quotas', '0007_runner_identity']);
+    expect(o.applied).toEqual(MIGRATIONS.map((m) => m.name).filter((n) => n >= '0005'));
     expect((await o.store.local().projects.get('proj_old'))?.version).toBe(1);
     const id = identityOn(o);
     await id.directory.connections('org_local').put(sampleConnection('idp_m1', 'org_local'));
