@@ -1,0 +1,10 @@
+Krama is installed as {{ include "krama.fullname" . }} in {{ .Release.Namespace }}.
+
+Reach it from your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "krama.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+{{- if .Values.provisioner.enabled }}
+
+Hosted runs get one {{ .Values.provisioner.mode }} sandbox each, in a namespace per organisation named {{ .Values.provisioner.namespacePrefix }}-<org>-<hash>,
+with runtime class "{{ .Values.provisioner.runtimeClassName }}". Check that the RuntimeClass exists: kubectl get runtimeclass {{ .Values.provisioner.runtimeClassName }}
+Sandboxes dial {{ include "krama.controlUrl" . }}
+{{- end }}

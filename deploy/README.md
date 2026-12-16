@@ -1,13 +1,15 @@
 # deploy/
 
-Deployment assets for Krama (ADR-0037): the container images, and later the Helm chart.
+Deployment assets for Krama (ADR-0037): the container images and the Helm chart for Kubernetes.
 
-| Path                              | What it is                                                                                             |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `images/runner/`                  | The runner image: the runner program, the `a2a-claude` and `a2a-codex` wrappers and the CLIs they use. |
-| `images/server/`                  | The server image: the control plane and the web app.                                                   |
-| `images/versions.json`            | Every pinned version: Node (with its image digest), pnpm and the wrappers.                             |
-| `images/scripts/build-images.mjs` | Builds the images for `linux/amd64` and `linux/arm64`. Plain Node: the release pipeline calls it.      |
+| Path                              | What it is                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `images/runner/`                  | The runner image: the runner program, the `a2a-claude` and `a2a-codex` wrappers and the CLIs they use.                           |
+| `images/server/`                  | The server image: the control plane and the web app.                                                                             |
+| `helm/krama/`                     | The Helm chart for the Krama server on Kubernetes, with the RBAC the sandbox provisioner needs (least privilege).                |
+| `kubernetes/RUNBOOK.md`           | Hosted sandboxes on Kubernetes: gVisor, loading the runner image, agent-sandbox (pinned), MicroK8s and k3s notes, the first run. |
+| `images/versions.json`            | Every pinned version: Node (with its image digest), pnpm and the wrappers.                                                       |
+| `images/scripts/build-images.mjs` | Builds the images for `linux/amd64` and `linux/arm64`. Plain Node: the release pipeline calls it.                                |
 
 ## The images
 
@@ -134,7 +136,16 @@ iptables -I DOCKER-USER -s <sandbox-subnet> -d <host-ip> -p tcp ! --dport 4747 -
 
 Granting the server access to the Docker socket is granting it root on that host. For anything beyond a single trusted
 machine use rootless Podman, a socket proxy that allows only the container, volume and network calls, or the Kubernetes
-provisioner (M13.4b).
+provisioner (`--provisioner kubernetes`, below).
+
+## Running the server with Kubernetes provisioning
+
+`--provisioner kubernetes` creates one sandbox per hosted run in a namespace per organisation (a ResourceQuota, a LimitRange and a
+default-deny NetworkPolicy that allows DNS, the control plane and what you name; the cloud metadata address is always blocked),
+with `runtimeClassName: gvisor`, non-root, a read-only root, no service-account token and resource limits. The join token is in
+a Secret the pod mounts as a file, never in a label, an annotation, the pod's environment or a log. Two modes: `pod` (a plain
+Pod) and `agent-sandbox` (the Kubernetes SIG Apps project, with optional per-organisation warm pools). The settings, the Helm
+chart, the RBAC and the first run on MicroK8s or k3s are in [`kubernetes/RUNBOOK.md`](kubernetes/RUNBOOK.md).
 
 ### Tests
 
