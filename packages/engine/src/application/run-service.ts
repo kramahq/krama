@@ -3,6 +3,7 @@ import type {
   Artifact,
   CreateRun,
   Pack,
+  PlacementRequest,
   PhaseOutcome,
   Run,
   RunConsent,
@@ -129,7 +130,7 @@ export class RunService {
 
     // Where each agent will run is decided before the run exists, so a run that cannot be placed is refused with the
     // reason instead of failing at its first agent.
-    const placement = await this.placeAgents(cmd, actor, pack, orch);
+    const placement = await this.placeAgents(cmd, actor, pack, orch, opts);
 
     const created = await c.p.store.transaction(async (tx) => {
       if (opts.idempotencyKey) {
@@ -253,6 +254,7 @@ export class RunService {
     actor: ActorRef,
     pack: Pack,
     orchestrator: Run['orchestrator'],
+    opts: CreateRunOptions,
   ): Promise<Run['placement']> {
     const { c } = this;
     const planner = c.p.placement;
@@ -263,13 +265,26 @@ export class RunService {
         });
       return undefined;
     }
+    // A schedule's target is a placement request like any other: its machine, or the hosted sandbox it fell back to.
+    const fromTarget: PlacementRequest | undefined = opts.target
+      ? { default: opts.target.type === 'hosted' ? 'hosted' : { runner: opts.target.runnerId } }
+      : undefined;
     const { request, outcome } = await planner.plan({
       orgId: c.p.orgId,
       pack,
-      request: cmd.placement,
+      request: cmd.placement ?? fromTarget,
       orchestrator,
       caller: actor,
     });
+    // A run a schedule, a webhook or an event starts is not refused because a runner is away: its agents wait for the runner
+    // as they always did (a schedule that targets a machine is held before it gets here, ADR-0035).
+    if (
+      !outcome.ok &&
+      outcome.runnerOffline &&
+      opts.trigger &&
+      ['schedule', 'webhook', 'event'].includes(opts.trigger.type)
+    )
+      return undefined;
     if (!outcome.ok)
       throw new DomainError('placement_refused', outcome.refusals.map((r) => r.message).join(' '), {
         refusals: outcome.refusals,

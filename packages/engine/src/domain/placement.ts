@@ -91,7 +91,15 @@ export interface PlacementRefusal {
 
 export type PlacementOutcome =
   | { ok: true; agents: Record<string, AgentPlacement>; warnings: string[] }
-  | { ok: false; refusals: PlacementRefusal[] };
+  | {
+      ok: false;
+      refusals: PlacementRefusal[];
+      /**
+       * Whether the run could be placed if the runners that are away were connected. A schedule or webhook may wait for
+       * them (up to its own deadline) instead of failing; a person starting a run by hand is told now.
+       */
+      runnerOffline: boolean;
+    };
 
 // ---- What was asked ----------------------------------------------------------------------------------------------
 
@@ -396,6 +404,19 @@ function groups(agents: readonly PlacementAgent[]): string[][] {
  * across runners are relayed (M13.5b).
  */
 export function decidePlacement(input: PlacementInput): PlacementOutcome {
+  const r = decideNow(input);
+  if (r.ok) return r;
+  // Would it work with every runner that is away back? Then the only thing in the way is that they are offline.
+  const away = input.runners.some((x) => !x.connected && x.kind !== 'hosted');
+  if (!away) return r;
+  const again = decideNow({
+    ...input,
+    runners: input.runners.map((x) => ({ ...x, connected: true })),
+  });
+  return again.ok ? { ...r, runnerOffline: true } : r;
+}
+
+function decideNow(input: PlacementInput): PlacementOutcome {
   const byId = new Map(input.agents.map((a) => [a.id, a]));
   const evaluated = new Map(input.agents.map((a) => [a.id, evaluate(a, input)]));
   const refusals: PlacementRefusal[] = [];
@@ -403,7 +424,7 @@ export function decidePlacement(input: PlacementInput): PlacementOutcome {
     const e = evaluated.get(a.id)!;
     if (e.refusal) refusals.push({ reason: 'no_place', agents: [a.id], ...e.refusal });
   }
-  if (refusals.length) return { ok: false, refusals };
+  if (refusals.length) return { ok: false, refusals, runnerOffline: false };
 
   const chosen = new Map<string, { choice: Choice; together: string[] }>();
   for (const group of groups(input.agents)) {
@@ -454,7 +475,7 @@ export function decidePlacement(input: PlacementInput): PlacementOutcome {
         together: group.filter((g) => g !== id).map((g) => byId.get(g)!.name),
       });
   }
-  if (refusals.length) return { ok: false, refusals };
+  if (refusals.length) return { ok: false, refusals, runnerOffline: false };
 
   const agents: Record<string, AgentPlacement> = {};
   const warnings = new Set<string>();

@@ -251,3 +251,17 @@ describe('agents that call each other', () => {
     expect(r.map((x) => x.agents[0])).toEqual(['a', 'b']);
   });
 });
+
+describe('runners that are away', () => {
+  it('says when only an offline runner stands in the way', () => {
+    const r = decidePlacement(input({ runners: [runner('l', { connected: false })] }));
+    expect(!r.ok && r.runnerOffline).toBe(true);
+  });
+  it('does not, when the runner would not do anyway', () => {
+    const r = decidePlacement(
+      input({ runners: [runner('l', { connected: false, backends: [] })] }),
+    );
+    expect(!r.ok && r.runnerOffline).toBe(false);
+    expect(!decidePlacement(input({ runners: [] })).ok).toBe(true);
+  });
+});
