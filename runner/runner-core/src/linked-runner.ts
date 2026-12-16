@@ -376,7 +376,11 @@ export class LinkedRunner {
       connect: o.connect,
       runner: o.runner,
       capabilities: this.capabilities,
-      features: [SPAWN_INPUTS_FEATURE, RELAY_AGENT_FEATURE, ...(o.updates ? [UPDATE_POLICY_FEATURE] : [])],
+      features: [
+        SPAWN_INPUTS_FEATURE,
+        RELAY_AGENT_FEATURE,
+        ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
+      ],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
       handlers: {

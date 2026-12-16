@@ -41,11 +41,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "name",
-        "bin",
-        "install"
-      ]
+      "required": ["name", "bin", "install"]
     },
     "providerCli": {
       "type": "object",
@@ -66,10 +62,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "name",
-        "bin"
-      ]
+      "required": ["name", "bin"]
     },
     "launch": {
       "type": "object",
@@ -97,9 +90,7 @@
           }
         }
       },
-      "required": [
-        "defaultPort"
-      ]
+      "required": ["defaultPort"]
     },
     "providerKey": {
       "type": "string"
@@ -121,9 +112,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspace"
-      ]
+      "required": ["workspace"]
     },
     "options": {
       "type": "array",
@@ -136,15 +125,7 @@
           },
           "type": {
             "type": "string",
-            "enum": [
-              "string",
-              "number",
-              "boolean",
-              "enum",
-              "string[]",
-              "object",
-              "any"
-            ]
+            "enum": ["string", "number", "boolean", "enum", "string[]", "object", "any"]
           },
           "values": {
             "type": "array",
@@ -164,21 +145,13 @@
           },
           "risk": {
             "type": "string",
-            "enum": [
-              "low",
-              "medium",
-              "high"
-            ]
+            "enum": ["low", "medium", "high"]
           },
           "secret": {
             "type": "boolean"
           }
         },
-        "required": [
-          "key",
-          "type",
-          "description"
-        ]
+        "required": ["key", "type", "description"]
       }
     },
     "env": {
@@ -205,10 +178,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "description"
-        ]
+        "required": ["name", "description"]
       }
     },
     "prerequisites": {
@@ -224,12 +194,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": [
-              "binary",
-              "service",
-              "runtime",
-              "account"
-            ]
+            "enum": ["binary", "service", "runtime", "account"]
           },
           "check": {
             "anyOf": [
@@ -247,9 +212,7 @@
                     "type": "string"
                   }
                 },
-                "required": [
-                  "command"
-                ]
+                "required": ["command"]
               },
               {
                 "type": "object",
@@ -258,9 +221,7 @@
                     "type": "string"
                   }
                 },
-                "required": [
-                  "url"
-                ]
+                "required": ["url"]
               },
               {
                 "type": "object",
@@ -270,9 +231,7 @@
                     "const": true
                   }
                 },
-                "required": [
-                  "manual"
-                ]
+                "required": ["manual"]
               }
             ]
           },
@@ -297,12 +256,7 @@
             }
           }
         },
-        "required": [
-          "id",
-          "description",
-          "kind",
-          "check"
-        ]
+        "required": ["id", "description", "kind", "check"]
       }
     },
     "capabilities": {
@@ -313,12 +267,7 @@
         },
         "cost": {
           "type": "string",
-          "enum": [
-            "reported",
-            "partial",
-            "not_reported",
-            "unknown"
-          ]
+          "enum": ["reported", "partial", "not_reported", "unknown"]
         },
         "sideband": {
           "type": "boolean"
@@ -327,23 +276,14 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "canOrchestrate",
-        "cost",
-        "sideband",
-        "resumableSessions"
-      ]
+      "required": ["canOrchestrate", "cost", "sideband", "resumableSessions"]
     },
     "auth": {
       "type": "object",
       "properties": {
         "default": {
           "type": "string",
-          "enum": [
-            "apiKey",
-            "cloudCredential",
-            "subscriptionLogin"
-          ]
+          "enum": ["apiKey", "cloudCredential", "subscriptionLogin"]
         },
         "modes": {
           "minItems": 1,
@@ -353,11 +293,7 @@
             "properties": {
               "mode": {
                 "type": "string",
-                "enum": [
-                  "apiKey",
-                  "cloudCredential",
-                  "subscriptionLogin"
-                ]
+                "enum": ["apiKey", "cloudCredential", "subscriptionLogin"]
               },
               "description": {
                 "type": "string"
@@ -381,17 +317,11 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "mode",
-              "description"
-            ]
+            "required": ["mode", "description"]
           }
         }
       },
-      "required": [
-        "default",
-        "modes"
-      ]
+      "required": ["default", "modes"]
     },
     "models": {
       "default": [],
@@ -402,11 +332,7 @@
     },
     "origin": {
       "type": "string",
-      "enum": [
-        "builtin",
-        "user",
-        "pack"
-      ]
+      "enum": ["builtin", "user", "pack"]
     }
   },
   "required": [
