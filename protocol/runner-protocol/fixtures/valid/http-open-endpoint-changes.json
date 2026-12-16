@@ -1,0 +1,16 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "http.open",
+    "seq": 36,
+    "stream": 6,
+    "requestId": "chg_01JCHANGE01",
+    "replay": "idempotent",
+    "target": { "kind": "endpoint", "endpoint": "changes" },
+    "binding": { "runId": "run_01J9AIDLC", "agentInstanceId": "agt_dev2" },
+    "method": "POST",
+    "path": "/workspace-changes/objects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "headers": [["content-type", "text/plain; charset=utf-8"]]
+  }
+}

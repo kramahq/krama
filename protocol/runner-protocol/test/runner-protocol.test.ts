@@ -379,7 +379,9 @@ describe('invariants', () => {
   });
 
   it('every endpoint has a rule, and a rule admits only its own paths', () => {
-    expect(Object.keys(rp.ENDPOINT_RULES).sort()).toEqual([...rp.logicalEndpoint.options].sort());
+    expect(Object.keys(rp.ENDPOINT_RULES).sort()).toEqual(
+      [...rp.logicalEndpoint.options, ...rp.RUNNER_ONLY_ENDPOINTS].sort(),
+    );
     expect(rp.ENDPOINT_RULES.artifacts.path.test('/api/v1/artifacts/art_1/content?ticket=t')).toBe(
       true,
     );

@@ -1,0 +1,60 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "evt",
+    "seq": 16,
+    "stream": 0,
+    "event": "workspace.changes",
+    "data": {
+      "runId": "run_01J9AIDLC",
+      "agentInstanceId": "agt_dev2",
+      "workspaceId": "shared",
+      "turn": {
+        "turnId": "trn_01JTURN0001",
+        "startedAt": "2026-12-16T09:04:00Z",
+        "endedAt": "2026-12-16T09:05:00Z",
+        "messageId": "msg-1",
+        "taskId": "task-1",
+        "state": "completed",
+        "endedBy": "task_state"
+      },
+      "method": "git",
+      "git": {
+        "before": "1111111111111111111111111111111111111111",
+        "after": "2222222222222222222222222222222222222222"
+      },
+      "files": [
+        {
+          "path": "README.md",
+          "change": "modified",
+          "size": 120,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previousSize": 80,
+          "previousSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "binary": false,
+          "body": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 120
+          }
+        },
+        {
+          "path": "assets/logo.png",
+          "change": "added",
+          "size": 2048,
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "binary": true,
+          "omitted": "binary"
+        }
+      ],
+      "omittedFiles": 0,
+      "patch": {
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "size": 310,
+        "truncated": false
+      },
+      "limits": { "maxFileBytes": 1048576 },
+      "at": "2026-12-16T09:05:00Z"
+    }
+  }
+}

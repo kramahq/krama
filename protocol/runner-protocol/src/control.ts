@@ -14,6 +14,7 @@ import {
   workspacePath,
 } from './common.js';
 import { runnerCapabilities } from './handshake.js';
+import { workspaceChanges } from './changes.js';
 
 /**
  * Control messages: the typed requests, responses and events on stream 0. The catalogue is closed. A method that is
@@ -381,6 +382,11 @@ export const RUNNER_EVENTS = {
     state: z.enum(['approved', 'denied']),
     at: iso,
   }),
+  /**
+   * What one agent turn changed in its workspace (feature `workspace.changes`, see `changes.ts`). Sent after the bodies it
+   * names have gone up on the `changes` endpoint; the control plane records it in the run's transcript.
+   */
+  'workspace.changes': workspaceChanges,
 } as const;
 export type RunnerEvent = keyof typeof RUNNER_EVENTS;
 export const RUNNER_EVENT_NAMES = Object.keys(RUNNER_EVENTS) as RunnerEvent[];
