@@ -67,7 +67,14 @@ const newRunRoute = createRoute({
   component: NewRunPage,
 });
 
-const TABS: readonly RunTab[] = ['overview', 'activity', 'artifacts', 'workspace', 'cost'];
+const TABS: readonly RunTab[] = [
+  'overview',
+  'activity',
+  'changes',
+  'artifacts',
+  'workspace',
+  'cost',
+];
 export const runRoute = createRoute({
   getParentRoute: () => root,
   path: '/runs/$runId',
