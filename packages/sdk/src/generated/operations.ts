@@ -1886,6 +1886,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: true,
   },
+  getOrgSandboxes: {
+    method: 'GET',
+    path: '/orgs/{orgId}/sandboxes',
+    tag: 'Governance',
+    perm: 'any',
+    kind: 'json',
+    status: 200,
+    params: ['orgId'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
+  setOrgSandboxes: {
+    method: 'PUT',
+    path: '/orgs/{orgId}/sandboxes',
+    tag: 'Governance',
+    perm: 'any',
+    kind: 'json',
+    status: 200,
+    params: ['orgId'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
   listAudit: {
     method: 'GET',
     path: '/audit',
@@ -9689,6 +9713,62 @@ export interface OperationTypes {
       period: { day: string; month: string };
       storageCovers: string[];
       canEdit: boolean;
+      updatedAt?: string;
+    };
+  };
+  /** GET /orgs/{orgId}/sandboxes: An organisation's sandboxes and warm pool */
+  getOrgSandboxes: {
+    params: { orgId: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      orgId: string;
+      hosted: boolean;
+      tier: 'run' | 'dense';
+      effectiveTier: 'run' | 'dense';
+      denseAllowed: boolean;
+      sandboxClass?: string;
+      classes: string[];
+      warm: { supported: boolean; count: number; target: number };
+      active: number;
+      pending: number;
+      queuedRuns: number;
+      autoscaling?: {
+        wanted: number;
+        bound: 'demand' | 'quota' | 'platform' | 'organisation';
+        reason: 'grow' | 'hold' | 'shrink' | 'capped' | 'steady';
+      };
+      dense?: { pods: number; ready: number; runs: number; runsPerPod: number; maxPods: number };
+      canChooseTier: boolean;
+      canEditClass: boolean;
+      updatedAt?: string;
+    };
+  };
+  /** PUT /orgs/{orgId}/sandboxes: Choose an organisation's sandbox tier or class */
+  setOrgSandboxes: {
+    params: { orgId: string };
+    query: undefined;
+    body: { tier?: 'run' | 'dense'; sandboxClass?: string | null };
+    response: {
+      orgId: string;
+      hosted: boolean;
+      tier: 'run' | 'dense';
+      effectiveTier: 'run' | 'dense';
+      denseAllowed: boolean;
+      sandboxClass?: string;
+      classes: string[];
+      warm: { supported: boolean; count: number; target: number };
+      active: number;
+      pending: number;
+      queuedRuns: number;
+      autoscaling?: {
+        wanted: number;
+        bound: 'demand' | 'quota' | 'platform' | 'organisation';
+        reason: 'grow' | 'hold' | 'shrink' | 'capped' | 'steady';
+      };
+      dense?: { pods: number; ready: number; runs: number; runsPerPod: number; maxPods: number };
+      canChooseTier: boolean;
+      canEditClass: boolean;
       updatedAt?: string;
     };
   };

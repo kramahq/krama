@@ -32,7 +32,7 @@ import type { SpawnInput } from '@kramahq/runner-protocol';
 import { memoryConnector } from '@kramahq/runner-link';
 import { LinkedRunner } from '@kramahq/runner-core';
 import type { WorkspaceChangesSink } from '../changes.js';
-import { HostedRunners } from './hosted.js';
+import { HostedRunners, type HostedRunnersOptions } from './hosted.js';
 
 /** The in-process runner's identity. It is the built-in organisation's, and its kind is fixed (PROTOCOL.md 1). */
 export const IN_PROCESS_RUNNER_ID = 'rnr_inprocess';
@@ -144,6 +144,10 @@ export function createAgentRunners(o: {
     isRunOver: (runId: string) => Promise<boolean>;
     request?: Pick<RunnerRequest, 'resources' | 'labels'>;
     sweepEveryMs?: number;
+    /** The sandbox class an organisation chose, and what became of each request for a sandbox (M13.6c). */
+    tierOf?: HostedRunnersOptions['tierOf'];
+    onStart?: HostedRunnersOptions['onStart'];
+    onStartFailed?: HostedRunnersOptions['onStartFailed'];
   };
   /**
    * Called before any agent of a run is placed, and before its sandbox is asked for: a run that was hibernated is put
@@ -198,6 +202,23 @@ export function createAgentRunners(o: {
         isRunOver: o.hosted.isRunOver,
         ...(o.hosted.request ? { request: o.hosted.request } : {}),
         ...(o.hosted.sweepEveryMs !== undefined ? { sweepEveryMs: o.hosted.sweepEveryMs } : {}),
+        ...(o.hosted.tierOf ? { tierOf: o.hosted.tierOf } : {}),
+        ...(o.hosted.onStart ? { onStart: o.hosted.onStart } : {}),
+        ...(o.hosted.onStartFailed ? { onStartFailed: o.hosted.onStartFailed } : {}),
+        // A run that ends in a dense sandbox: its runner stops that run's agents and cleans its workspace, the pod stays.
+        releaseShared: async (lease, reason) => {
+          hub.releaseRun(lease.runId);
+          await hub
+            .request(
+              lease.runnerId,
+              'run.release',
+              { runId: lease.runId as never, workspace: 'delete', reason },
+              // A runner that is gone is not waited for: the pod's own end cleans what it held.
+              { deadlineMs: 10_000 },
+            )
+            .catch(() => undefined);
+          runtime.releaseRun(lease.runId);
+        },
         ...(o.onError ? { onError: o.onError } : {}),
       })
     : undefined;
@@ -224,8 +245,13 @@ export function createAgentRunners(o: {
     ...(hosted || o.awake
       ? {
           beforePlace: async (spec, runId) => {
-            await o.awake?.(runId, spec.orgId ?? o.orgId);
-            await hosted?.ensure(runId, spec.placementKey);
+            const orgId = spec.orgId ?? o.orgId;
+            await o.awake?.(runId, orgId);
+            await hosted?.ensure(runId, spec.placementKey, orgId);
+            // A run in the organisation's dense sandbox is placed on that runner, which serves it and no other run by default.
+            const lease = await hosted?.leaseOf(runId);
+            if (lease?.tier === 'dense')
+              hub.place(runId, { runnerId: lease.runnerId, orgId: lease.orgId });
           },
         }
       : {}),

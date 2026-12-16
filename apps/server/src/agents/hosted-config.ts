@@ -23,6 +23,25 @@ export interface KubernetesHostedConfig {
   imagePullPolicy?: 'Always' | 'IfNotPresent' | 'Never';
   imagePullSecrets?: string[];
   nodeSelector?: Record<string, string>;
+  /** Taints of the dedicated sandbox node pool, which sandbox pods tolerate (`KRAMA_K8S_TOLERATIONS`). */
+  tolerations?: { key?: string; operator: 'Exists' | 'Equal'; value?: string; effect?: string }[];
+  /** PriorityClasses of pods that hold a run and of warm ones (`KRAMA_K8S_PRIORITY_ACTIVE`, `KRAMA_K8S_PRIORITY_WARM`). */
+  priorityClass?: { active?: string; warm?: string };
+  /** A PodDisruptionBudget over pods that hold a run (`KRAMA_K8S_PROTECT_CLAIMED=1`). */
+  protectClaimed?: boolean;
+  /** Named sandbox classes an organisation can be given (`KRAMA_K8S_CLASSES`): resources a sandbox gets by default. */
+  classes?: Record<string, { cpus: number; memoryMb: number; workspaceMb?: number }>;
+  /** The class an organisation that chose none gets (`KRAMA_K8S_DEFAULT_CLASS`); absent: the deployment's own defaults. */
+  defaultClass?: string;
+  /** The dense tier the platform offers (`KRAMA_K8S_DENSE=1`): see ADR-0035. Off unless set. */
+  dense?: {
+    runsPerPod: number;
+    maxPods: number;
+    /** `*` or the organisations that may choose it. */
+    orgs: '*' | string[];
+    cpus?: number;
+    memoryMb?: number;
+  };
   defaultConcurrentRuns?: number;
   warmPoolSize?: number;
   sandboxApi?: string;
@@ -61,6 +80,22 @@ export interface HostedConfig {
   /** Whether automatic placement may host an agent that has an organisation credential (`--hosted-auto`). Default no. */
   auto?: boolean;
   resources: RunnerResources;
+  /**
+   * Sizing warm pools from demand (`KRAMA_POOL_AUTOSCALE=1`, M13.6c). Absent: pools keep the size configured (or none). The
+   * controller runs on one replica at a time.
+   */
+  pool?: {
+    /** How far back run starts are counted (minutes). Default 10. */
+    windowMin: number;
+    /** How much demand to keep warm ahead (minutes). Default 3. */
+    leadMin: number;
+    /** The most warm sandboxes any organisation gets. Default 10. */
+    cap: number;
+    /** Demand must stay low this long before a pool shrinks (minutes). Default 5. */
+    scaleDownMin: number;
+    /** How often pools are looked at (seconds). Default 15. */
+    intervalSec: number;
+  };
 }
 
 export interface HostedArgs {
@@ -146,6 +181,7 @@ export function readHostedConfig(
       hostedPacks,
       ...auto,
       kubernetes: readKubernetesConfig(args, env),
+      ...readPoolConfig(env),
       resources: {
         ...(cpus ? { cpus } : {}),
         ...(memoryMb ? { memoryMb } : {}),
@@ -184,6 +220,28 @@ export function readHostedConfig(
       ...(memoryMb ? { memoryMb } : {}),
       ...(pids ? { pids } : {}),
       ...(lifetimeSec ? { lifetimeSec } : {}),
+    },
+  };
+}
+
+/** `KRAMA_POOL_AUTOSCALE=1` and its tuning (`KRAMA_POOL_WINDOW_MIN`, `_LEAD_MIN`, `_CAP`, `_SCALE_DOWN_MIN`, `_INTERVAL_SEC`). */
+function readPoolConfig(env: NodeJS.ProcessEnv): { pool?: NonNullable<HostedConfig['pool']> } {
+  if (!/^(1|true|yes)$/i.test(env['KRAMA_POOL_AUTOSCALE']?.trim() ?? '')) return {};
+  const n = (key: string, fallback: number, min: number, max: number): number => {
+    const raw = env[key]?.trim();
+    if (!raw) return fallback;
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < min || v > max)
+      throw new HostedConfigError(`${key} must be a number from ${min} to ${max}`);
+    return v;
+  };
+  return {
+    pool: {
+      windowMin: n('KRAMA_POOL_WINDOW_MIN', 10, 1, 1440),
+      leadMin: n('KRAMA_POOL_LEAD_MIN', 3, 0.5, 120),
+      cap: Math.floor(n('KRAMA_POOL_CAP', 10, 0, 1000)),
+      scaleDownMin: n('KRAMA_POOL_SCALE_DOWN_MIN', 5, 0, 1440),
+      intervalSec: n('KRAMA_POOL_INTERVAL_SEC', 15, 1, 3600),
     },
   };
 }
@@ -256,6 +314,60 @@ export function readKubernetesConfig(
   };
   const opt = <K extends string, V>(k: K, v: V | undefined) =>
     (v === undefined || (Array.isArray(v) && !v.length) ? {} : { [k]: v }) as Record<K, V>;
+  const tolerations = csv(env['KRAMA_K8S_TOLERATIONS']).map((item) => {
+    // `key=value:Effect` (the value is matched) or `key:Effect` (any value); the effect may be left out.
+    const [what, effect] = item.split(':');
+    const [key, value] = (what ?? '').split('=');
+    if (effect && !['NoSchedule', 'PreferNoSchedule', 'NoExecute'].includes(effect))
+      throw new HostedConfigError(
+        'KRAMA_K8S_TOLERATIONS entries look like key=value:NoSchedule or key:NoSchedule',
+      );
+    return {
+      ...(key ? { key } : {}),
+      operator: value !== undefined ? ('Equal' as const) : ('Exists' as const),
+      ...(value !== undefined ? { value } : {}),
+      ...(effect ? { effect } : {}),
+    };
+  });
+  const classes: NonNullable<KubernetesHostedConfig['classes']> = {};
+  for (const item of csv(env['KRAMA_K8S_CLASSES'])) {
+    // `name:cpus:memoryMb[:workspaceMb]`, e.g. `small:1:1024,large:4:8192:10240`.
+    const [name, cpus, memoryMb, workspaceMb] = item.split(':');
+    const c = Number(cpus);
+    const m = Number(memoryMb);
+    const w = workspaceMb === undefined ? undefined : Number(workspaceMb);
+    if (
+      !name ||
+      !/^[a-z][a-z0-9-]{0,30}$/.test(name) ||
+      !(c > 0) ||
+      !(m > 0) ||
+      (w !== undefined && !(w > 0))
+    )
+      throw new HostedConfigError(
+        'KRAMA_K8S_CLASSES entries look like name:cpus:memoryMb[:workspaceMb], for example small:1:1024',
+      );
+    classes[name] = { cpus: c, memoryMb: m, ...(w !== undefined ? { workspaceMb: w } : {}) };
+  }
+  const defaultClass = env['KRAMA_K8S_DEFAULT_CLASS']?.trim();
+  if (defaultClass && !classes[defaultClass])
+    throw new HostedConfigError('KRAMA_K8S_DEFAULT_CLASS names a class not in KRAMA_K8S_CLASSES');
+  let dense: KubernetesHostedConfig['dense'];
+  if (/^(1|true|yes)$/i.test(env['KRAMA_K8S_DENSE']?.trim() ?? '')) {
+    const orgs = csv(env['KRAMA_K8S_DENSE_ORGS']);
+    const cpus = num(env, 'KRAMA_K8S_DENSE_CPUS');
+    const memoryMb = num(env, 'KRAMA_K8S_DENSE_MEMORY_MB');
+    dense = {
+      runsPerPod: count('KRAMA_K8S_DENSE_RUNS_PER_POD', 1) ?? 8,
+      maxPods: count('KRAMA_K8S_DENSE_PODS', 1) ?? 1,
+      orgs: !orgs.length || orgs.includes('*') ? '*' : orgs,
+      ...(cpus ? { cpus } : {}),
+      ...(memoryMb ? { memoryMb } : {}),
+    };
+    if (dense.maxPods > 8)
+      throw new HostedConfigError(
+        'KRAMA_K8S_DENSE_PODS is at most 8: the tier is a small fixed set of pods',
+      );
+  }
   const controlNamespace = env['KRAMA_K8S_CONTROL_NAMESPACE']?.trim();
   const controlLabels = pairs(env, 'KRAMA_K8S_CONTROL_LABELS');
   if (!!controlNamespace !== !!controlLabels)
@@ -290,6 +402,24 @@ export function readKubernetesConfig(
     ...opt('imagePullPolicy', pull as KubernetesHostedConfig['imagePullPolicy']),
     ...opt('imagePullSecrets', csv(env['KRAMA_K8S_PULL_SECRETS'])),
     ...opt('nodeSelector', pairs(env, 'KRAMA_K8S_NODE_SELECTOR')),
+    ...opt('tolerations', tolerations),
+    ...opt(
+      'priorityClass',
+      env['KRAMA_K8S_PRIORITY_ACTIVE']?.trim() || env['KRAMA_K8S_PRIORITY_WARM']?.trim()
+        ? {
+            ...(env['KRAMA_K8S_PRIORITY_ACTIVE']?.trim()
+              ? { active: env['KRAMA_K8S_PRIORITY_ACTIVE'].trim() }
+              : {}),
+            ...(env['KRAMA_K8S_PRIORITY_WARM']?.trim()
+              ? { warm: env['KRAMA_K8S_PRIORITY_WARM'].trim() }
+              : {}),
+          }
+        : undefined,
+    ),
+    ...(env['KRAMA_K8S_PROTECT_CLAIMED']?.trim() === '1' ? { protectClaimed: true } : {}),
+    ...(Object.keys(classes).length ? { classes } : {}),
+    ...opt('defaultClass', defaultClass || undefined),
+    ...opt('dense', dense),
     ...opt('defaultConcurrentRuns', count('KRAMA_K8S_DEFAULT_CONCURRENT_RUNS', 1)),
     ...opt('warmPoolSize', count('KRAMA_K8S_WARM_POOL', 0)),
     ...opt('sandboxApi', env['KRAMA_K8S_SANDBOX_API']?.trim() || undefined),

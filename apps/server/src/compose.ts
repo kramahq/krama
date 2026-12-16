@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
@@ -21,7 +22,10 @@ import {
   UlidIdGenerator,
   DEFAULT_MAX_ATTACHMENTS,
   DEFAULT_MAX_ATTACHMENT_BYTES,
+  COUNTER,
   DomainError,
+  LeaderElection,
+  PoolController,
   checkCredentialPlacement,
   createGatewayTap,
   createTenantEngine,
@@ -41,10 +45,13 @@ import {
   type RunnerConnections,
   type RunnerGracePolicy,
   type RunnerProvisioner,
+  type SandboxPools,
   type SecretResolver,
   type TenantEngine,
   type TenantPorts,
 } from '@kramahq/engine';
+import { SandboxService } from './sandboxes.js';
+import { SandboxMetrics } from './metrics.js';
 import {
   AgentEventCollector,
   type OrgContext,
@@ -260,6 +267,12 @@ export interface Krama {
   runnerUpdates: RunnerUpdateService;
   /** Writes what the server itself did to an organisation's control chain (never a secret). */
   control(orgId: OrgId): ControlRecorder;
+  /** Each organisation's sandbox tier and warm pool: what it chose, what the platform offers, where the pool stands (M13.6c). */
+  sandboxes: SandboxService;
+  /** Prometheus text for `GET /metrics`, when the operator turned that route on. */
+  metrics: SandboxMetrics;
+  /** The controller that sizes warm pools from demand, on the replica that holds its lease; absent unless turned on. */
+  poolController: PoolController | undefined;
   /** Each organisation's secrets: named values that hosted agents use, write-only (ADR-0036). */
   orgSecrets: OrgSecretService;
   /** The built-in organisation's packs: those shipped with this build, those named at start-up and those installed from git. */
@@ -425,6 +438,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   };
   // The hub is built just below; the version policy reaches back to it for the runners that are connected.
   const hubOf: { current?: AgentRunners['hub'] } = {};
+  // The sandbox service needs the provisioner the hub's runners make, and the provisioner needs its answers: it is bound after.
+  const sandboxLate: { service?: SandboxService } = {};
+  const sandboxMetrics = new SandboxMetrics(
+    async () => (await sandboxLate.service?.states()) ?? [],
+  );
   const runnerUpdates = new RunnerUpdateService({
     runners: identity.runners,
     // One document for the deployment: in the database when several servers share it, else a file in the home.
@@ -530,6 +548,40 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
                   ...(k.imagePullPolicy ? { imagePullPolicy: k.imagePullPolicy } : {}),
                   ...(k.imagePullSecrets ? { imagePullSecrets: k.imagePullSecrets } : {}),
                   ...(k.nodeSelector ? { nodeSelector: k.nodeSelector } : {}),
+                  ...(k.tolerations
+                    ? {
+                        tolerations: k.tolerations.map((t) => ({
+                          ...(t.key ? { key: t.key } : {}),
+                          operator: t.operator,
+                          ...(t.value !== undefined ? { value: t.value } : {}),
+                          ...(t.effect
+                            ? {
+                                effect: t.effect as 'NoSchedule' | 'PreferNoSchedule' | 'NoExecute',
+                              }
+                            : {}),
+                        })),
+                      }
+                    : {}),
+                  ...(k.priorityClass ? { priorityClass: k.priorityClass } : {}),
+                  ...(k.protectClaimed ? { protectClaimed: true } : {}),
+                  // With the pool controller on, it owns the size of each organisation's warm pool.
+                  ...(hosted.pool ? { autoscaledWarmPools: true } : {}),
+                  ...(k.dense
+                    ? {
+                        dense: {
+                          runsPerPod: k.dense.runsPerPod,
+                          maxPods: k.dense.maxPods,
+                          ...(k.dense.cpus || k.dense.memoryMb
+                            ? {
+                                resources: {
+                                  ...(k.dense.cpus ? { cpus: k.dense.cpus } : {}),
+                                  ...(k.dense.memoryMb ? { memoryMb: k.dense.memoryMb } : {}),
+                                },
+                              }
+                            : {}),
+                        },
+                      }
+                    : {}),
                   ...(k.defaultConcurrentRuns
                     ? { defaultConcurrentRuns: k.defaultConcurrentRuns }
                     : {}),
@@ -545,10 +597,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
                     ...(k.egress.dnsCidrs ? { dns: { cidrs: k.egress.dnsCidrs } } : {}),
                   },
                   // The organisation's own quota sets how many sandboxes its namespace may hold at once.
-                  org: async (orgId) => ({
-                    concurrentRuns: (await engines.forOrg(orgId as OrgId).quotas.limits()).limits
-                      .concurrentRuns,
-                  }),
+                  org: async (orgId) => {
+                    const resources = await sandboxLate.service?.classResources(orgId as OrgId);
+                    return {
+                      concurrentRuns: (await engines.forOrg(orgId as OrgId).quotas.limits()).limits
+                        .concurrentRuns,
+                      ...(resources ? { resources } : {}),
+                    };
+                  },
                   log,
                 });
                 provisioner.startReaper(60_000, (e) => o.onError?.(e, 'sandbox-reaper'));
@@ -581,6 +637,29 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
               return !rec || isTerminalRun(rec.value.run.status);
             },
             request: { resources: o.hosted.resources },
+            // The organisation's own choice of sandbox tier, and what became of each request (M13.6c).
+            tierOf: async (orgId) => (await sandboxLate.service?.tierOf(orgId as OrgId)) ?? 'run',
+            onStart: (e) => {
+              sandboxMetrics.record({
+                tier: e.granted,
+                warm: e.warm,
+                outcome: 'ok',
+                seconds: e.ms / 1000,
+              });
+              // Only a sandbox of the run's own is new demand on the pool; a place in a dense one is not.
+              if (e.granted === 'run')
+                void engines
+                  .forOrg(e.orgId as OrgId)
+                  .ports.store.counters.add(COUNTER.sandboxStarts, 1)
+                  .catch((err: unknown) => o.onError?.(err, 'sandbox-starts'));
+            },
+            onStartFailed: (e) =>
+              sandboxMetrics.record({
+                tier: e.requested,
+                warm: false,
+                outcome: 'failed',
+                seconds: e.ms / 1000,
+              }),
           },
         }
       : {}),
@@ -646,6 +725,81 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         payload: { subject, ...(actor.name ? { actorName: actor.name } : {}), detail },
       });
     };
+  // Sandbox pools (M13.6c): what each organisation chose, what the platform offers, and the controller that sizes warm pools.
+  const kubernetes = o.hosted?.kind === 'kubernetes' ? o.hosted.kubernetes : undefined;
+  const provisioner = runners.hosted?.provisioner as
+    (RunnerProvisioner & Partial<SandboxPools>) | undefined;
+  const pools: SandboxPools | undefined =
+    provisioner?.observe && provisioner.resizeWarmPool
+      ? {
+          observe: () => provisioner.observe!(),
+          resizeWarmPool: (id, n) => provisioner.resizeWarmPool!(id, n),
+        }
+      : undefined;
+  const poolDemand = {
+    async demandOf(orgId: string) {
+      if (!orgs.has(orgId as OrgId)) return undefined;
+      const engine = engines.forOrg(orgId as OrgId);
+      const usage = await engine.quotas.usage(0);
+      return {
+        startsTotal: await engine.ports.store.counters.get(COUNTER.sandboxStarts),
+        queuedRuns: usage.queuedRuns,
+        activeRuns: usage.usage.concurrentRuns,
+        concurrentRuns: usage.limits.concurrentRuns,
+        tier: (await sandboxLate.service?.tierOf(orgId as OrgId)) ?? 'run',
+      };
+    },
+  };
+  let poolElection: LeaderElection | undefined;
+  let poolController: PoolController | undefined;
+  if (o.hosted?.pool && pools) {
+    const p = o.hosted.pool;
+    poolElection = new LeaderElection({
+      store: db.leader,
+      name: 'sandbox-pools',
+      replicaId: replicas?.id ?? `srv_${randomBytes(6).toString('hex')}`,
+      // Renewed every round: a leader that stops is replaced after a few rounds, not after a long wait.
+      ttlMs: Math.max(30_000, p.intervalSec * 3000),
+      ...(o.onError ? { onError: o.onError } : {}),
+    });
+    poolController = new PoolController({
+      pools,
+      demand: poolDemand,
+      election: poolElection,
+      policy: {
+        windowMs: p.windowMin * 60_000,
+        leadMs: p.leadMin * 60_000,
+        platformCap: p.cap,
+        scaleDownAfterMs: p.scaleDownMin * 60_000,
+      },
+      everyMs: p.intervalSec * 1000,
+      ...(o.onError ? { onError: o.onError } : {}),
+    });
+  }
+  sandboxMetrics.isLeader(() => poolElection?.isLeader() ?? false);
+  const sandboxes = new SandboxService({
+    store: identity.runners,
+    hosted: o.hosted !== undefined,
+    ...(kubernetes?.dense
+      ? {
+          dense: {
+            enabled: true,
+            runsPerPod: kubernetes.dense.runsPerPod,
+            maxPods: kubernetes.dense.maxPods,
+            orgs: kubernetes.dense.orgs,
+          },
+        }
+      : {}),
+    ...(kubernetes?.classes ? { classes: kubernetes.classes } : {}),
+    ...(kubernetes?.defaultClass ? { defaultClass: kubernetes.defaultClass } : {}),
+    ...(pools ? { pools } : {}),
+    ...(poolController ? { controller: poolController } : {}),
+    demand: poolDemand,
+    record: (orgId, kind, actor, subject, detail) =>
+      controlFor(orgId)(kind, actor, subject, detail),
+    ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
+  });
+  sandboxLate.service = sandboxes;
   // Each organisation's secrets are sealed under a key derived for it from the deployment's identity key (ADR-0036).
   const secretBoxes = new Map<OrgId, SecretBox>();
   const secretBox = (orgId: OrgId): SecretBox => {
@@ -1139,6 +1293,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       })
     : undefined;
   ticker?.start();
+  poolController?.start();
 
   return {
     tenant,
@@ -1157,6 +1312,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     runners,
     runnerUpdates,
     control: controlFor,
+    sandboxes,
+    metrics: sandboxMetrics,
+    poolController,
     orgSecrets,
     ticker,
     replicas,
@@ -1208,6 +1366,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       await Promise.allSettled([...remoteReads]);
       await mcp.close();
       await collector.close();
+      // Sizing pools stops before the runners and their sandboxes go, and the lease is given up so another server leads at once.
+      await poolController?.stop();
+      await poolElection?.resign();
       await runners.close();
       // Closing the runners reports them away: what the engine does about that (it reads and writes runs) is finished, and
       // it stops listening, before the database goes. Left running it queries a closed database.

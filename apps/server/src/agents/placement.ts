@@ -16,6 +16,7 @@ import { placementSubjects, type OrgContext } from '@kramahq/orchestrator-mcp';
 import {
   RunnerUnavailableError,
   defaultRunner,
+  servesRun,
   takesNoWork,
   type RemoteAgentRuntimeOptions,
   type RunnerHub,
@@ -191,7 +192,9 @@ export function agentPlacer(
     if (!found || !decided) return defaultRunner(runners, runId);
     const pick = (where: AgentPlacement['where']): string | undefined =>
       where.type === 'hosted'
-        ? runners.find((r) => r.kind === 'hosted' && r.runId === runId && r.connected)?.runnerId
+        ? runners.find(
+            (r) => r.kind === 'hosted' && r.connected && servesRun(o.hub, r, runId) && !!r.runId,
+          )?.runnerId
         : runners.find((r) => r.runnerId === where.runnerId && r.connected)?.runnerId;
     const first = pick(decided.where);
     if (first) return first;
