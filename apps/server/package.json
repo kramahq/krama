@@ -40,12 +40,14 @@
     "@kramahq/runner-core": "workspace:*",
     "@kramahq/runner-hub": "workspace:*",
     "@kramahq/runner-link": "workspace:*",
+    "@kramahq/runner-protocol": "workspace:*",
     "@kramahq/runner-ws": "workspace:*",
     "@kramahq/scheduler": "workspace:*",
     "@kramahq/store": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.0",
     "fastify": "^5.12.5",
     "jose": "^6.3.1",
+    "oidc-provider": "^9.16.1",
     "openid-client": "^6.9.1",
     "undici": "^8.11.2",
     "ws": "^8.23.2",
@@ -53,10 +55,9 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@kramahq/runner-protocol": "workspace:*",
+    "@kramahq/runner-identity": "workspace:*",
     "@kramahq/sdk": "workspace:*",
     "@types/oidc-provider": "^9.16.1",
-    "@types/ws": "^8.18.2",
-    "oidc-provider": "^9.16.1"
+    "@types/ws": "^8.18.2"
   }
 }

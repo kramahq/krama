@@ -303,6 +303,19 @@ export class RunnerHub {
     return this.runners({ orgId, connected: true }).filter((r) => r.kind !== 'inprocess').length;
   }
 
+  /**
+   * Ends a runner's link because its identity was revoked: the connection is closed with `revoked` (the runner may not
+   * reconnect or resume), its session ends, and what this hub holds for it is dropped. Safe when it is not connected.
+   * Returns whether there was a session to end.
+   */
+  revoke(runnerId: string, message = 'revoked'): boolean {
+    const s = this.session(runnerId);
+    this.infos.delete(runnerId);
+    if (!s) return false;
+    s.close('revoked', message);
+    return true;
+  }
+
   /** The runners the hub knows, connected or not. */
   runners(filter: { orgId?: string; connected?: boolean } = {}): RunnerInfo[] {
     return [...this.infos.values()]

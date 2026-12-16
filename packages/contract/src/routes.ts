@@ -33,6 +33,15 @@ import {
 } from './schemas/catalog.js';
 import { orgUsage, setQuotas } from './schemas/quotas.js';
 import {
+  createEnrolmentToken,
+  enrolmentTokenCreated,
+  enrolmentTokenSummary,
+  listRunnersQuery,
+  runnerSettings,
+  runnerSummary,
+  updateRunnerSettings,
+} from './schemas/runners.js';
+import {
   authSession,
   createIdentityConnection,
   identityConnection,
@@ -288,6 +297,62 @@ const asyncOp: Opts = { status: 202, response: operation };
     'admin',
     {
       status: 204,
+    },
+  );
+}
+
+// ---- Runners (ADR-0038, ADR-0035) -------------------------------------------
+{
+  // A runner attaches through the authorization server's own endpoints (`/oauth/...`, RFC 8252 and RFC 8628) and the
+  // approval page, not through this API; this is how it is listed, revoked and governed afterwards.
+  const d0 = def('Runners');
+  const d: typeof d0 = (method, path, operationId, summary, perm, o = {}) =>
+    d0(method, path, operationId, summary, perm, later(o));
+  d('GET', '/runners', 'listRunners', 'The runners of the organisation', 'operator', {
+    query: listRunnersQuery,
+    response: page(runnerSummary),
+    description:
+      'An administrator sees every runner of the organisation; anyone else sees the runners they attached.',
+  });
+  d('GET', '/runners/{id}', 'getRunner', 'One runner', 'operator', {
+    response: runnerSummary,
+    description: 'Administrators, and the person who attached it.',
+  });
+  d('POST', '/runners/{id}/revoke', 'revokeRunner', 'Revoke a runner', 'operator', {
+    response: runnerSummary,
+    description:
+      'Ends the runner for good: its key stops authenticating, its tokens stop being accepted and its connection is closed. Administrators, and the person who attached it. Revoking twice is not an error.',
+  });
+  d('GET', '/runner-settings', 'getRunnerSettings', "The organisation's runner settings", 'admin', {
+    response: runnerSettings,
+  });
+  d('PUT', '/runner-settings', 'updateRunnerSettings', 'Change the runner settings', 'admin', {
+    body: updateRunnerSettings,
+    response: runnerSettings,
+  });
+  d(
+    'GET',
+    '/runner-enrolments',
+    'listEnrolmentTokens',
+    'Enrolment tokens made for the organisation',
+    'admin',
+    {
+      response: page(enrolmentTokenSummary),
+      description: 'Never includes a token value.',
+    },
+  );
+  d(
+    'POST',
+    '/runner-enrolments',
+    'createEnrolmentToken',
+    'Make a one-time enrolment token',
+    'admin',
+    {
+      body: createEnrolmentToken,
+      response: enrolmentTokenCreated,
+      status: 201,
+      description:
+        "For unattended machines and fleets. Single use, valid for about an hour, and usable only together with the registering runner's new public key. Refused (`409`) until enrolment is turned on in the runner settings. The value is shown once.",
     },
   );
 }

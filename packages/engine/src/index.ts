@@ -20,5 +20,6 @@ export * from './domain/credential-placement.js';
 export * from './domain/runner-presence.js';
 export * from './ports/index.js';
 export * from './ports/identity.js';
+export * from './ports/runners.js';
 export * from './application/index.js';
 export * from './system.js';

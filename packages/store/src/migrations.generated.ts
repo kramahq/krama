@@ -270,5 +270,39 @@ export const MIGRATIONS: Migration[] = [
       "CREATE POLICY \"org_counters_org_isolation\" ON \"org_counters\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));",
       "INSERT INTO \"org_counters\" (\"org_id\", \"key\", \"value\") SELECT \"org_id\", 'storage.bytes', COALESCE(SUM((\"data\"->>'size')::bigint), 0) FROM \"artifacts\" GROUP BY \"org_id\";"
     ]
+  },
+  {
+    "name": "0007_runner_identity",
+    "statements": [
+      "CREATE TABLE \"oauth_artifacts\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"model\" text NOT NULL,\n\t\"grant_id\" text,\n\t\"uid\" text,\n\t\"user_code\" text,\n\t\"sealed\" text NOT NULL,\n\t\"expires_at\" bigint\n);",
+      "CREATE TABLE \"oauth_signing_keys\" (\n\t\"kid\" text PRIMARY KEY NOT NULL,\n\t\"alg\" text NOT NULL,\n\t\"sealed\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"retire_at\" bigint\n);",
+      "CREATE TABLE \"runner_enrolments\" (\n\t\"org_id\" text NOT NULL,\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"digest\" text NOT NULL,\n\t\"created_at\" text NOT NULL,\n\t\"expires_at\" text NOT NULL,\n\t\"used_at\" text,\n\t\"data\" jsonb NOT NULL\n);",
+      "CREATE TABLE \"runner_records\" (\n\t\"org_id\" text NOT NULL,\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"seq\" bigserial NOT NULL,\n\t\"status\" text NOT NULL,\n\t\"owner_id\" text NOT NULL,\n\t\"grant_id\" text,\n\t\"created_at\" text NOT NULL,\n\t\"data\" jsonb NOT NULL\n);",
+      "CREATE TABLE \"runner_settings\" (\n\t\"org_id\" text PRIMARY KEY NOT NULL,\n\t\"data\" jsonb NOT NULL\n);",
+      "CREATE INDEX \"oauth_artifacts_grant_idx\" ON \"oauth_artifacts\" USING btree (\"grant_id\");",
+      "CREATE INDEX \"oauth_artifacts_uid_idx\" ON \"oauth_artifacts\" USING btree (\"uid\");",
+      "CREATE INDEX \"oauth_artifacts_user_code_idx\" ON \"oauth_artifacts\" USING btree (\"user_code\");",
+      "CREATE INDEX \"oauth_artifacts_expires_idx\" ON \"oauth_artifacts\" USING btree (\"expires_at\");",
+      "CREATE UNIQUE INDEX \"runner_enrolments_digest_idx\" ON \"runner_enrolments\" USING btree (\"digest\");",
+      "CREATE INDEX \"runner_enrolments_org_idx\" ON \"runner_enrolments\" USING btree (\"org_id\",\"created_at\");",
+      "CREATE INDEX \"runner_records_org_idx\" ON \"runner_records\" USING btree (\"org_id\",\"created_at\",\"seq\");",
+      "CREATE INDEX \"runner_records_owner_idx\" ON \"runner_records\" USING btree (\"org_id\",\"owner_id\");",
+      "CREATE UNIQUE INDEX \"runner_records_grant_idx\" ON \"runner_records\" USING btree (\"grant_id\") WHERE \"runner_records\".\"grant_id\" is not null;",
+      "-- Runner identity (ADR-0038): runners, enrolment tokens and settings are tenant data under forced row-level security,\n-- like every tenant table. The authorization server finds a runner by the client id of a request before it knows the\n-- organisation, so the one policy also shows the one row a transaction names, and nothing more.\nALTER TABLE \"runner_records\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"runner_records\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"runner_records_org_isolation\" ON \"runner_records\" USING (\"org_id\" = current_setting('app.org_id', true) OR \"id\" = current_setting('app.runner_id', true) OR \"grant_id\" = current_setting('app.runner_grant', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));",
+      "ALTER TABLE \"runner_enrolments\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"runner_enrolments\" FORCE ROW LEVEL SECURITY;",
+      "-- Exception: a token is spent by its digest before anything else is known. It can be seen and marked used that way; a\n-- row is only ever written under the organisation's own setting or by that digest.\nCREATE POLICY \"runner_enrolments_org_isolation\" ON \"runner_enrolments\" USING (\"org_id\" = current_setting('app.org_id', true) OR \"digest\" = current_setting('app.enrol_digest', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true) OR \"digest\" = current_setting('app.enrol_digest', true));",
+      "ALTER TABLE \"runner_settings\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"runner_settings\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"runner_settings_org_isolation\" ON \"runner_settings\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));",
+      "ALTER TABLE \"oauth_artifacts\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"oauth_artifacts\" FORCE ROW LEVEL SECURITY;",
+      "-- The authorization server's artifacts belong to no organisation: each lookup names the one artifact (or grant, uid, user\n-- code) it needs, and the sweep sees only what has expired by the time it names. Everything in them is sealed.\nCREATE POLICY \"oauth_artifacts_lookup\" ON \"oauth_artifacts\" USING (\"id\" = current_setting('app.oauth_key', true) OR \"grant_id\" = current_setting('app.oauth_grant', true) OR \"uid\" = current_setting('app.oauth_uid', true) OR \"user_code\" = current_setting('app.oauth_user_code', true) OR \"expires_at\" <= NULLIF(current_setting('app.oauth_sweep', true), '')::bigint) WITH CHECK (\"id\" = current_setting('app.oauth_key', true));",
+      "ALTER TABLE \"oauth_signing_keys\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"oauth_signing_keys\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"oauth_signing_keys_lookup\" ON \"oauth_signing_keys\" USING (current_setting('app.oauth_keys', true) = 'all') WITH CHECK (current_setting('app.oauth_keys', true) = 'all');"
+    ]
   }
 ];

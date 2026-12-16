@@ -230,6 +230,90 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  listRunners: {
+    method: 'GET',
+    path: '/runners',
+    tag: 'Runners',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getRunner: {
+    method: 'GET',
+    path: '/runners/{id}',
+    tag: 'Runners',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  revokeRunner: {
+    method: 'POST',
+    path: '/runners/{id}/revoke',
+    tag: 'Runners',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getRunnerSettings: {
+    method: 'GET',
+    path: '/runner-settings',
+    tag: 'Runners',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateRunnerSettings: {
+    method: 'PUT',
+    path: '/runner-settings',
+    tag: 'Runners',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  listEnrolmentTokens: {
+    method: 'GET',
+    path: '/runner-enrolments',
+    tag: 'Runners',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  createEnrolmentToken: {
+    method: 'POST',
+    path: '/runner-enrolments',
+    tag: 'Runners',
+    perm: 'admin',
+    kind: 'json',
+    status: 201,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   streamEvents: {
     method: 'GET',
     path: '/events',
@@ -2157,6 +2241,146 @@ export interface OperationTypes {
     query: undefined;
     body: undefined;
     response: void;
+  };
+  /** GET /runners: The runners of the organisation */
+  listRunners: {
+    params: undefined;
+    query: { limit?: number; cursor?: string; status?: 'pending' | 'active' | 'revoked' };
+    body: undefined;
+    response: {
+      items: {
+        id: string;
+        orgId: string;
+        name: string;
+        kind: 'client' | 'hosted';
+        status: 'pending' | 'active' | 'revoked';
+        attachedVia: 'browser' | 'device' | 'enrolment';
+        ownerId: string;
+        ownerName?: string;
+        os?: string;
+        version?: string;
+        connected: boolean;
+        keyThumbprint?: string;
+        keyAlg?: 'EdDSA' | 'ES256';
+        createdAt: string;
+        attachedAt?: string;
+        keyRotatedAt?: string;
+        lastTokenAt?: string;
+        revokedAt?: string;
+        revokedBy?: string;
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** GET /runners/{id}: One runner */
+  getRunner: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      id: string;
+      orgId: string;
+      name: string;
+      kind: 'client' | 'hosted';
+      status: 'pending' | 'active' | 'revoked';
+      attachedVia: 'browser' | 'device' | 'enrolment';
+      ownerId: string;
+      ownerName?: string;
+      os?: string;
+      version?: string;
+      connected: boolean;
+      keyThumbprint?: string;
+      keyAlg?: 'EdDSA' | 'ES256';
+      createdAt: string;
+      attachedAt?: string;
+      keyRotatedAt?: string;
+      lastTokenAt?: string;
+      revokedAt?: string;
+      revokedBy?: string;
+    };
+  };
+  /** POST /runners/{id}/revoke: Revoke a runner */
+  revokeRunner: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      id: string;
+      orgId: string;
+      name: string;
+      kind: 'client' | 'hosted';
+      status: 'pending' | 'active' | 'revoked';
+      attachedVia: 'browser' | 'device' | 'enrolment';
+      ownerId: string;
+      ownerName?: string;
+      os?: string;
+      version?: string;
+      connected: boolean;
+      keyThumbprint?: string;
+      keyAlg?: 'EdDSA' | 'ES256';
+      createdAt: string;
+      attachedAt?: string;
+      keyRotatedAt?: string;
+      lastTokenAt?: string;
+      revokedAt?: string;
+      revokedBy?: string;
+    };
+  };
+  /** GET /runner-settings: The organisation's runner settings */
+  getRunnerSettings: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      enrolmentEnabled: boolean;
+      attachRole: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      updatedAt?: string;
+      updatedBy?: string;
+    };
+  };
+  /** PUT /runner-settings: Change the runner settings */
+  updateRunnerSettings: {
+    params: undefined;
+    query: undefined;
+    body: {
+      enrolmentEnabled?: boolean;
+      attachRole?: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+    };
+    response: {
+      enrolmentEnabled: boolean;
+      attachRole: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      updatedAt?: string;
+      updatedBy?: string;
+    };
+  };
+  /** GET /runner-enrolments: Enrolment tokens made for the organisation */
+  listEnrolmentTokens: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      items: {
+        id: string;
+        label?: string;
+        createdBy: string;
+        createdByName?: string;
+        createdAt: string;
+        expiresAt: string;
+        usedAt?: string;
+        runnerId?: string;
+        state: 'unused' | 'used' | 'expired';
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** POST /runner-enrolments: Make a one-time enrolment token */
+  createEnrolmentToken: {
+    params: undefined;
+    query: undefined;
+    body: { label?: string };
+    response: { id: string; token: string; label?: string; createdAt: string; expiresAt: string };
   };
   /** GET /events: SSE stream; `?after=` with `Accept: application/json` replays a page */
   streamEvents: {

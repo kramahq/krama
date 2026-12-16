@@ -7,6 +7,7 @@
     { "path": "runner/agent-runtime" },
     { "path": "runner/runner-core" },
     { "path": "runner/runner-cli" },
+    { "path": "runner/runner-identity" },
     { "path": "packages/contract" },
     { "path": "packages/engine" },
     { "path": "packages/store" },
