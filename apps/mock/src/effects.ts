@@ -1,4 +1,4 @@
-import type { Decision, ResolveDecision, Run } from '@kramahq/contract';
+import type { ActivityItem, Decision, ResolveDecision, Run } from '@kramahq/contract';
 import type { EventBus } from './bus.js';
 import { ProblemError } from './problems.js';
 import type { MockState } from './state.js';
@@ -230,5 +230,95 @@ export function controlRun(
     run.endedAt = nowIso();
   }
   touchRun(s, bus, run, action === 'stop' ? 'run.stopped' : 'run.updated');
+  return run;
+}
+
+/**
+ * A person asks a completed run for more. The run reopens with a phase of its own ("Follow-up 1"), the lead says what it
+ * is doing, and (when the mock runs by itself) the work finishes a few seconds later and the run completes again.
+ */
+export function followUpRun(
+  s: MockState,
+  bus: EventBus,
+  run: Run,
+  text: string,
+  autoProgress: boolean,
+): Run {
+  if (run.status !== 'completed')
+    throw new ProblemError(
+      'conflict',
+      'Only a completed run can take a follow-up',
+      `This run is ${run.status.replace(/_/g, ' ')}. Ask again once it has completed.`,
+    );
+  const spent = run.budget.spent?.amount ?? 0;
+  if (spent >= run.budget.max.amount)
+    throw new ProblemError(
+      'conflict',
+      'This run has used its whole budget',
+      'Start a new run to ask for a change.',
+    );
+  const n = (run.followUps?.length ?? 0) + 1;
+  const phaseId = `follow-up-${n}`;
+  const at = nowIso();
+  run.followUps = [...(run.followUps ?? []), { text, by: ME, at, phaseId }];
+  const phase: NonNullable<Run['phases']>[number] = {
+    id: phaseId,
+    label: `Follow-up ${n}`,
+    agentRoles: [],
+    dependsOn: [],
+    status: 'active',
+    iteration: 1,
+    startedAt: at,
+  };
+  run.phases = [...(run.phases ?? []), phase];
+  run.status = 'running';
+  run.currentPhaseIds = [phaseId];
+  delete run.statusReason;
+  delete run.endedAt;
+  bus.emit('phase.started', { type: 'phase', id: phaseId }, { phaseId, iteration: 1 }, run.id, ME);
+  touchRun(s, bus, run, 'run.updated', { followUp: n });
+
+  const agent = {
+    id: 'agt_orchestrator',
+    role: 'orchestrator',
+    backend: run.orchestrator.backend ?? 'a2a-codex',
+  };
+  const say = (words: string) => {
+    if (run.status !== 'running') return;
+    const e = bus.emit(
+      'activity.message',
+      { type: 'run', id: run.id },
+      { kind: 'message', agent, text: words, phaseId },
+      run.id,
+    );
+    const item: ActivityItem = {
+      id: e.id,
+      at: e.at,
+      type: 'message',
+      runId: run.id,
+      agent,
+      phaseId,
+      text: words,
+    };
+    s.activity.push(item);
+  };
+  const finish = () => {
+    if (run.status !== 'running' || !run.currentPhaseIds.includes(phaseId)) return;
+    phase.status = 'completed';
+    phase.endedAt = nowIso();
+    bus.emit('phase.completed', { type: 'phase', id: phaseId }, { phaseId, iteration: 1 }, run.id);
+    run.status = 'completed';
+    run.currentPhaseIds = [];
+    run.endedAt = nowIso();
+    touchRun(s, bus, run, 'run.completed');
+  };
+  say('I have your change. I am asking the team to make it now.');
+  if (autoProgress) {
+    setTimeout(
+      () => say('The change is being made. I will check it before I hand it back.'),
+      2500,
+    ).unref();
+    setTimeout(finish, 6000).unref();
+  }
   return run;
 }

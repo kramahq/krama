@@ -31,7 +31,7 @@ function talking(
   beat: Beat | undefined,
 ): { from: string; to: string; tone: 'info' | 'warn' } | undefined {
   if (!beat?.to) return undefined;
-  if (!['ask', 'handback', 'need_you', 'you_answered', 'note'].includes(beat.kind))
+  if (!['ask', 'handback', 'need_you', 'you_answered', 'you_asked', 'note'].includes(beat.kind))
     return undefined;
   return { from: beat.from, to: beat.to, tone: beat.kind === 'need_you' ? 'warn' : 'info' };
 }

@@ -276,7 +276,7 @@ describe('coalescing and noise', () => {
         } as ActivityItem,
       ],
     });
-    expect(m.beats.map((b) => b.caption)).toEqual(['Lead says: “Hello there”']);
+    expect(m.beats.map((b) => b.caption)).toEqual(['Lead: Hello there']);
   });
 });
 

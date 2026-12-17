@@ -19,7 +19,7 @@ import {
 } from '@kramahq/contract';
 import type { FastifyReply } from 'fastify';
 import type { EventBus } from './bus.js';
-import { controlRun, resolveDecision, touchRun } from './effects.js';
+import { controlRun, followUpRun, resolveDecision, touchRun } from './effects.js';
 import { ProblemError, notFound } from './problems.js';
 import type { MockState } from './state.js';
 import { rolloutView, rulesOf, runnerWithUpdate, validateSettingsPatch } from './runner-updates.js';
@@ -483,6 +483,8 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     pauseRun: (req) => controlRun(s, bus, run(req.params.id!), 'pause'),
     resumeRun: (req) => controlRun(s, bus, run(req.params.id!), 'resume'),
     stopRun: (req) => controlRun(s, bus, run(req.params.id!), 'stop', req.body?.reason),
+    followUpRun: (req) =>
+      followUpRun(s, bus, run(req.params.id!), req.body.text as string, autoProgress),
     estimateRun: (req) => {
       const pack = find(s.packs, req.body.packId, 'Pack');
       return {

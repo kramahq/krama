@@ -98,6 +98,35 @@ describe('flows', () => {
     expect(again.json().code).toBe('decision_resolved');
   });
 
+  it('a completed run takes a follow-up, reopens with a phase of its own, and refuses one while it works', async () => {
+    const ask = (text: string) =>
+      mock.app.inject({
+        method: 'POST',
+        url: '/api/v1/runs/run_01J9SCAN/follow-ups',
+        payload: { text },
+      });
+    const res = await ask('Also check the dev dependencies');
+    expect(res.statusCode, res.body).toBe(200);
+    const run = await getRun('run_01J9SCAN');
+    expect(run.status).toBe('running');
+    expect(run.followUps).toHaveLength(1);
+    expect(run.followUps[0]).toMatchObject({
+      text: 'Also check the dev dependencies',
+      phaseId: 'follow-up-1',
+    });
+    expect(run.phases.at(-1)).toMatchObject({
+      id: 'follow-up-1',
+      label: 'Follow-up 1',
+      status: 'active',
+    });
+    const said = (await mock.app.inject({ url: '/api/v1/runs/run_01J9SCAN/activity' })).json()
+      .items;
+    expect(said.at(-1)).toMatchObject({ type: 'message', agent: { role: 'orchestrator' } });
+    const again = await ask('And the lockfile');
+    expect(again.statusCode).toBe(409);
+    expect((await ask('   ')).statusCode).toBe(422);
+  });
+
   it('multi-approver gate needs `need` approvals', async () => {
     const first = (await resolve('dec_PROD', { optionId: 'approve' })).json();
     expect(first.status).toBe('pending');

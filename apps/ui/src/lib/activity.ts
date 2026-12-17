@@ -283,6 +283,7 @@ const WORDS: Record<string, [string, string]> = {
   schedule_list: ['Looked at the schedules', 'Looking at the schedules'],
   schedule_cancel: ['Cancelled a schedule', 'Cancelling a schedule'],
   sleep_until: ['Went to sleep', 'Going to sleep'],
+  tell_person: ['Sent you a note', 'Sending you a note'],
   delegate_to_agent: ['Handed a task to a teammate', 'Handing a task to a teammate'],
   task_result: ['Checked on a task', 'Checking on a task'],
   task_cancel: ['Stopped a task', 'Stopping a task'],
@@ -446,6 +447,9 @@ function words(
   }
   if (!tool)
     return { title: running ? 'Using a tool' : 'Used a tool', icon: 'tool', technical: false };
+  // The note itself is its own row (a message); the call that sent it is plumbing.
+  if (tool === 'tell_person')
+    return { title: tense(WORDS[tool]!), icon: 'message', technical: true };
   if (TECHNICAL_TOOLS.has(tool))
     return {
       title: running ? 'Loading its tools' : 'Loaded its tools',
@@ -501,6 +505,9 @@ function words(
 }
 
 // ---- Building the rows ----------------------------------------------------------------------------------------------
+
+/** A message up to this long, on one line, is shown whole as its row's title. */
+const SHORT_MESSAGE = 240;
 
 /** How long apart two items may be and still be one action (a saved file and the call that saved it). */
 const FOLD_MS = 60_000;
@@ -851,18 +858,20 @@ export function buildEntries(items: readonly ActivityItem[], opts: EntryOptions 
       }
       case 'message': {
         const text = item.text?.trim();
+        // A short note (the lead telling the person how it is going) is the row itself, read whole on any screen.
+        const short = !!text && text.length <= SHORT_MESSAGE && !text.includes('\n');
         out.push({
           id: item.id,
           at: item.at,
           kind: 'message',
           types: new Set<ItemType>(['message']),
           ...(item.agent ? { agent: item.agent } : {}),
-          title: 'Said',
+          title: short ? text : 'Said',
           icon: 'message',
-          ...(text ? { preview: firstLine(text) } : {}),
+          ...(text && !short ? { preview: firstLine(text) } : {}),
           state: 'done',
           technical: !text,
-          details: text ? [{ label: 'Message', text }] : [],
+          details: text && !short ? [{ label: 'Message', text }] : [],
           items: [item],
         });
         break;

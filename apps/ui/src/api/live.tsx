@@ -117,9 +117,70 @@ export function activityFromEvent(e: EventEnvelope): ActivityItem | undefined {
   };
 }
 
+/** One connection per run, however many parts of the screen follow it (the header's note, the Live view, the feed). */
+interface SharedStream {
+  stream: EventStream;
+  state: LiveState;
+  subs: Set<(s: LiveState) => void>;
+}
+const streams = new WeakMap<QueryClient, Map<string, SharedStream>>();
+
+function followRun(
+  qc: QueryClient,
+  runId: string,
+  key: readonly unknown[],
+  onState: (s: LiveState) => void,
+): () => void {
+  let byRun = streams.get(qc);
+  if (!byRun) {
+    byRun = new Map();
+    streams.set(qc, byRun);
+  }
+  let shared = byRun.get(runId);
+  if (!shared) {
+    const s: SharedStream = {
+      state: { status: 'connecting' },
+      subs: new Set(),
+      stream: undefined as unknown as EventStream,
+    };
+    s.stream = api.events({
+      topics: [`run:${runId}`],
+      onEvent: (e) => {
+        const item = activityFromEvent(e);
+        if (!item) return;
+        qc.setQueryData<Page<ActivityItem>>(key, (old) => {
+          const items = old?.items ?? [];
+          return items.some((i) => i.id === item.id)
+            ? old
+            : { ...(old ?? {}), items: [...items, item] };
+        });
+      },
+      onStatus: (status, info) => {
+        s.state = { status, reason: info?.reason };
+        for (const f of s.subs) f(s.state);
+      },
+      onGone: () => void qc.invalidateQueries({ queryKey: key }),
+    });
+    byRun.set(runId, s);
+    shared = s;
+  }
+  const s = shared;
+  s.subs.add(onState);
+  if (s.state.status !== 'connecting')
+    queueMicrotask(() => s.subs.has(onState) && onState(s.state));
+  return () => {
+    s.subs.delete(onState);
+    if (s.subs.size === 0) {
+      s.stream.close();
+      if (byRun.get(runId) === s) byRun.delete(runId);
+    }
+  };
+}
+
 /**
  * A run's activity: what has happened so far, plus what arrives while the screen is open. It has its own connection, so it
- * can show "reconnecting" for this run alone, and it resumes from where it left off.
+ * can show "reconnecting" for this run alone, and it resumes from where it left off. Parts of a screen that follow the same
+ * run share that connection.
  */
 export function useActivity(runId: string): {
   items: ActivityItem[];
@@ -140,24 +201,7 @@ export function useActivity(runId: string): {
   });
   const [conn, setConn] = useState<LiveState>({ status: 'connecting' });
 
-  useEffect(() => {
-    const stream = api.events({
-      topics: [`run:${runId}`],
-      onEvent: (e) => {
-        const item = activityFromEvent(e);
-        if (!item) return;
-        qc.setQueryData<Page<ActivityItem>>(key, (old) => {
-          const items = old?.items ?? [];
-          return items.some((i) => i.id === item.id)
-            ? old
-            : { ...(old ?? {}), items: [...items, item] };
-        });
-      },
-      onStatus: (status, info) => setConn({ status, reason: info?.reason }),
-      onGone: () => void qc.invalidateQueries({ queryKey: key }),
-    });
-    return () => stream.close();
-  }, [qc, runId, key]);
+  useEffect(() => followRun(qc, runId, key, setConn), [qc, runId, key]);
 
   const items = useMemo(() => snapshot.data?.items ?? [], [snapshot.data]);
   return {

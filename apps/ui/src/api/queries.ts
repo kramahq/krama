@@ -156,6 +156,26 @@ export function useRunAction(action: 'pause' | 'resume' | 'stop') {
   });
 }
 
+/**
+ * Asks a completed run for more ("make the title bigger"). The run comes back running, so the page shows that at once,
+ * before the refetch brings the new phase.
+ */
+export function useFollowUp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, text }: { id: string; text: string }) =>
+      api.api.followUpRun({ params: { id }, body: { text } }),
+    onSuccess: (run) =>
+      qc.setQueryData(keys.run(run.id), (old: typeof run | undefined) =>
+        old ? { ...old, ...run } : run,
+      ),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['runs'] });
+      void qc.invalidateQueries({ queryKey: ['run'] });
+    },
+  });
+}
+
 export function useCreateRun() {
   const qc = useQueryClient();
   return useMutation({

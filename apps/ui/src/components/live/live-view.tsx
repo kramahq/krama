@@ -8,9 +8,12 @@ import { usePack, useRunDecisionHistory } from '@/api/queries';
 import { AttachmentStrip } from '@/components/run-attachments';
 import { DecisionCard } from '@/components/decision-card';
 import { RunDeliverables } from '@/components/run-deliverables';
+import { FollowUpComposer } from '@/components/run-follow-up';
+import { ProgressLine } from '@/components/run-progress';
 import { Button, Card, Notice, Segmented, Skeleton } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
 import { clockTime } from '@/lib/format';
+import { followUpGate, progressNote } from '@/lib/follow-ups';
 import { RUN_STATUS } from '@/lib/status';
 import {
   YOU,
@@ -173,7 +176,11 @@ function LiveStage({
       : 'Waking up…'
     : '';
   const done = !open[0] && !active;
+  const canAsk = followUpGate(run).show;
   const below = !!open[0] || done || open.length > 1;
+  // What the lead last said is going on. Under the caption, unless the caption is already saying it.
+  const note = useMemo(() => progressNote(items, run), [items, run]);
+  const noteShown = !!note && !(beat && pb.following && beat.itemIds.includes(note.id));
 
   return (
     <div
@@ -200,12 +207,16 @@ function LiveStage({
 
         <div className="flex flex-col items-center gap-1 px-4 pt-4 pb-3">
           <Caption id={beat?.id ?? 'none'} text={caption} />
-          <p
-            className="measured m-0 min-h-5 text-center text-[13px] text-ink3"
-            data-testid="countdown"
-          >
-            {countdown}
-          </p>
+          {countdown || !noteShown ? (
+            <p
+              className="measured m-0 min-h-5 text-center text-[13px] text-ink3"
+              data-testid="countdown"
+            >
+              {countdown}
+            </p>
+          ) : (
+            <ProgressLine note={note!} bare className="min-h-5 max-w-3xl text-balance" />
+          )}
           {onShowDetails && <AttachmentStrip ids={run.input.attachments} onShow={onShowDetails} />}
         </div>
 
@@ -288,6 +299,11 @@ function LiveStage({
         <div className="flex flex-col gap-4 pt-4">
           {open[0] && <DecisionCard key={open[0].id} decision={open[0]} />}
           {done && <RunDeliverables runId={run.id} />}
+          {canAsk && (
+            <Card className="p-4">
+              <FollowUpComposer run={run} />
+            </Card>
+          )}
           {open.length > 1 && (
             <p className="m-0 text-sm text-ink2">
               {open.length - 1} more {open.length === 2 ? 'question is' : 'questions are'} waiting
