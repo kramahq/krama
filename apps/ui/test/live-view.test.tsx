@@ -380,8 +380,8 @@ describe('Live view: answering and details', () => {
       'Writer is not doing anything right now.',
     );
     // Only the writer's rows, with the tool read from the recorded payload.
-    expect(await within(panel).findByText('Read')).toBeTruthy();
-    expect(within(panel).queryByText('set_plan')).toBeNull();
+    expect(await within(panel).findByText(/^Read(ing)? a file$/)).toBeTruthy();
+    expect(within(panel).queryByText('Planned the work')).toBeNull();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
   });

@@ -1,5 +1,6 @@
 import type { Decision, Pack, Run } from '@kramahq/contract';
 import type { ActivityItem } from '@kramahq/sdk';
+import { shellAction } from './activity';
 
 /**
  * The Live view's story of a run. This turns what the platform recorded (a run, its team, its activity feed and its
@@ -89,12 +90,18 @@ export const titleCase = (s: string): string =>
     .trim()
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
-/** One line of plain words: no markdown marks, no run of spaces, never JSON. Undefined when nothing readable is left. */
+/**
+ * One line of plain words: no markdown marks, no run of spaces, never JSON. Undefined when nothing readable is left.
+ * An underscore is a mark only around words (`_this_`, `__this__`); inside a name (`run_01`, `my_file.md`) it stays.
+ */
 export function plain(text: string | undefined): string | undefined {
   if (!text) return undefined;
   if (/^\s*[[{]/.test(text)) return undefined;
   const t = text
-    .replace(/[`*_#>]+/g, '')
+    .replace(/(^|[^\w])(_{1,2})(?=[^\s_])([^_\n]*?[^\s_])\2(?!\w)/g, '$1$3')
+    .replace(/[`*]+/g, '')
+    .replace(/(^|\n)[ \t]*#{1,6}[ \t]+/g, '$1')
+    .replace(/(^|\n)[ \t]*>[ \t]?/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
   return t || undefined;
@@ -231,6 +238,10 @@ interface Info {
   paths: string[];
   /** The words of a request or reply, when the feed records them. The real feed does not. */
   said?: string | undefined;
+  /** A shell command, for a call that runs one. */
+  command?: string | undefined;
+  /** The name a saved file was given, from `store_artifact`'s answer. */
+  savedName?: string | undefined;
 }
 
 const SAID_KEYS = ['message', 'text', 'prompt', 'task', 'instruction', 'description', 'content'];
@@ -292,6 +303,8 @@ function readInfo(item: ActivityItem): Info {
     note: outObj ? str(outObj['note']) : undefined,
     paths: changes.map((c) => str(rec(c)?.['path'])).filter((p): p is string => !!p),
     said,
+    command: g('command') ?? str(inputObj?.['command']),
+    savedName: outObj ? str(outObj['name']) : undefined,
   };
 }
 
@@ -438,16 +451,39 @@ export function buildStage(input: StageInput): StageModel {
   let openDecisions = 0;
   const calls = new Map<
     string,
-    { target?: string; sleep?: Beat; actor: string; delegation: boolean }
+    { target?: string; sleep?: Beat; actor: string; delegation: boolean; save?: boolean }
   >();
+  /** When each file name was last said to be saved, so one save is one moment whichever record comes first. */
+  const saved = new Map<string, number>();
+  const save = (actor: string, name: string | undefined, item: ActivityItem) => {
+    const t = Date.parse(item.at);
+    if (name) {
+      const before = saved.get(name);
+      if (before !== undefined && Math.abs(t - before) < 120_000) return;
+      saved.set(name, t);
+    }
+    set(actor, 'working');
+    emit({
+      id: `b:${item.id}`,
+      at: item.at,
+      from: actor,
+      to: actor === lead.id ? YOU : lead.id,
+      kind: 'note',
+      caption: name ? `${nameOf(actor)} saved ${name}.` : `${nameOf(actor)} saved a file.`,
+      say: name ?? 'a file',
+      itemIds: [item.id],
+    });
+  };
   let lastSleep: Beat | undefined;
   let lastSleepNote: string | undefined;
 
   const work = (actor: string, caption: string, item: ActivityItem) => {
     set(actor, 'working');
     const last = beats[beats.length - 1];
-    if (last && last.kind === 'work' && last.from === actor) {
+    if (last && last.kind === 'work' && last.from === actor && !last.say) {
+      // The beat says what the agent is doing now, so it is stamped when that started.
       last.caption = caption;
+      last.at = item.at;
       last.itemIds.push(item.id);
       snaps[snaps.length - 1] = { ...state };
     } else
@@ -537,25 +573,36 @@ export function buildStage(input: StageInput): StageModel {
             itemIds: [item.id],
           });
         } else if (info.eventType === 'decision') {
-          // A worker asks for leave to do something; here, to change files.
           const names = [...new Set(info.paths.map(base))];
-          if (names[0]) lastFile.set(actor, names[0]);
-          const what = names.length
-            ? `${names[0]}${names.length > 1 ? ` and ${names.length - 1} more` : ''}`
-            : 'something';
-          emit({
-            id: `b:${item.id}`,
-            at: item.at,
-            from: actor,
-            to: lead.id,
-            kind: 'note',
-            caption:
-              names.length || info.kind === 'file_change'
-                ? `${who} asks to write to ${what}.`
-                : `${who} asks permission to go on.`,
-            say: names.length ? `May I write to ${what}?` : 'May I go on?',
-            itemIds: [item.id],
-          });
+          if (names.length || info.kind === 'file_change') {
+            // A record of files the worker has already changed: it reports what it did, it does not ask.
+            if (names[0]) lastFile.set(actor, names[0]);
+            const what = names.length
+              ? `${names[0]}${names.length > 1 ? ` and ${names.length - 1} more` : ''}`
+              : 'some files';
+            set(actor, 'working');
+            emit({
+              id: `b:${item.id}`,
+              at: item.at,
+              from: actor,
+              kind: 'work',
+              caption: `${who} wrote ${what}.`,
+              say: `Wrote ${what}`,
+              itemIds: [item.id],
+            });
+          } else if (info.kind && /permission|approv|access|consent/i.test(info.kind)) {
+            // A real request for leave to go on.
+            emit({
+              id: `b:${item.id}`,
+              at: item.at,
+              from: actor,
+              to: lead.id,
+              kind: 'note',
+              caption: `${who} asks permission to go on.`,
+              say: 'May I go on?',
+              itemIds: [item.id],
+            });
+          }
         } else if (info.state && /lifecycle/.test(item.text ?? '')) {
           if (info.state === 'started') {
             const m = byId(actor);
@@ -591,6 +638,32 @@ export function buildStage(input: StageInput): StageModel {
       }
       case 'tool_call': {
         const tool = info.tool;
+        if (!tool && (info.toolKind === 'shell' || info.command)) {
+          // A shell command: what it does is read from the command when that is safe, else it is "a command".
+          const act = shellAction(info.command);
+          if (act.file) lastFile.set(actor, act.file);
+          work(
+            actor,
+            act.verb === 'write'
+              ? `${who} is writing ${act.file}…`
+              : act.verb === 'read'
+                ? `${who} is reading ${act.file}…`
+                : `${who} is running a command…`,
+            item,
+          );
+          break;
+        }
+        if (tool === 'request_decision') {
+          // The question itself is the moment ("Lead needs you"); preparing it is not another one.
+          set(actor, 'working');
+          break;
+        }
+        if (tool === 'store_artifact') {
+          // The saved file's own record says which file it was, at the moment it was saved.
+          set(actor, 'working');
+          if (info.itemId) calls.set(info.itemId, { actor, delegation: false, save: true });
+          break;
+        }
         if (!tool || HIDDEN_TOOLS.has(tool)) {
           if (state[actor] === 'idle') set(actor, 'working');
           break;
@@ -706,6 +779,11 @@ export function buildStage(input: StageInput): StageModel {
       case 'tool_result': {
         const call = info.itemId ? calls.get(info.itemId) : undefined;
         if (!call) break;
+        if (call.save) {
+          // Only when the file's own record has not said it already.
+          if (info.savedName && !saved.has(info.savedName)) save(call.actor, info.savedName, item);
+          break;
+        }
         if (call.sleep) {
           const b = call.sleep;
           const until = info.until;
@@ -757,17 +835,7 @@ export function buildStage(input: StageInput): StageModel {
         break;
       }
       case 'artifact': {
-        const name = plain(item.text);
-        emit({
-          id: `b:${item.id}`,
-          at: item.at,
-          from: actor,
-          to: actor === lead.id ? YOU : lead.id,
-          kind: 'note',
-          caption: name ? `${who} saved ${name}.` : `${who} saved a file.`,
-          say: name ?? 'a file',
-          itemIds: [item.id],
-        });
+        save(actor, item.text?.trim() || undefined, item);
         break;
       }
       case 'decision': {

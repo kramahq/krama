@@ -105,16 +105,19 @@ export function diffLines(diff: string): { kind: DiffLineKind; text: string }[] 
 }
 
 export interface StepGroup {
-  /** `undefined`: turns the control plane could not tie to a step. */
+  /** `undefined`: a turn the control plane could not tie to a step; each such turn is a group of its own. */
   stepId: string | undefined;
   sets: RunChangeSet[];
 }
 
-/** Change sets grouped by the step they belong to, in the order the first of each was recorded. */
+/**
+ * Change sets grouped by the step they belong to, in the order the first of each was recorded. A turn with no step is
+ * its own group, so it can be named by what it changed and when.
+ */
 export function groupByStep(sets: readonly RunChangeSet[]): StepGroup[] {
   const groups = new Map<string, StepGroup>();
   for (const s of sets) {
-    const key = s.stepId ?? '';
+    const key = s.stepId ?? `turn:${s.id}`;
     const g = groups.get(key) ?? { stepId: s.stepId, sets: [] };
     g.sets.push(s);
     groups.set(key, g);
@@ -127,4 +130,53 @@ export function mergedFiles(sets: readonly RunChangeSet[]): ChangedFile[] {
   const byPath = new Map<string, ChangedFile>();
   for (const s of sets) for (const f of s.files) byPath.set(f.path, f);
   return [...byPath.values()];
+}
+
+const LOWER: Record<ChangedFile['change'], string> = {
+  added: 'added',
+  modified: 'changed',
+  deleted: 'removed',
+  renamed: 'moved',
+};
+
+/**
+ * A title for changes that belong to no step, from what they changed: "Added briefing.md and outline.md", "Changed
+ * app.ts, added 2 files", "Changed 5 files".
+ */
+export function changeTitle(
+  files: readonly Pick<ChangedFile, 'path' | 'change'>[],
+  omitted = 0,
+): string {
+  if (files.length === 0)
+    return omitted ? `Changed ${omitted} ${omitted === 1 ? 'file' : 'files'}` : 'No files changed';
+  const kinds = [...new Set(files.map((f) => f.change))];
+  const names = (fs: readonly Pick<ChangedFile, 'path'>[]) =>
+    fs.length === 1
+      ? fileName(fs[0]!.path)
+      : fs.length === 2
+        ? `${fileName(fs[0]!.path)} and ${fileName(fs[1]!.path)}`
+        : `${fs.length} files`;
+  const more = omitted ? `, and ${omitted} more` : '';
+  if (kinds.length === 1) return `${CHANGE_LABEL[kinds[0]!]} ${names(files)}${more}`;
+  if (kinds.length > 2 || files.length > 4) return `Changed ${files.length + omitted} files`;
+  const parts = kinds.map((k) => {
+    const fs = files.filter((f) => f.change === k);
+    return `${LOWER[k]} ${names(fs)}`;
+  });
+  const t = parts.join(', ');
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}${more}`;
+}
+
+/** When a group of turns ran: "17 Dec, 11:30 to 11:32", one time when they started and ended in the same minute. */
+export function turnSpan(sets: readonly Pick<RunChangeSet, 'turn' | 'at'>[]): string {
+  const starts = sets
+    .map((s) => Date.parse(s.turn?.startedAt ?? s.at))
+    .filter((n) => !Number.isNaN(n));
+  const ends = sets.map((s) => Date.parse(s.turn?.endedAt ?? s.at)).filter((n) => !Number.isNaN(n));
+  if (!starts.length || !ends.length) return '';
+  const a = new Date(Math.min(...starts));
+  const b = new Date(Math.max(...ends));
+  const day = a.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const hm = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return hm(a) === hm(b) ? `${day}, ${hm(a)}` : `${day}, ${hm(a)} to ${hm(b)}`;
 }

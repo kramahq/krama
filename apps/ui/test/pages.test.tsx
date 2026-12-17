@@ -254,13 +254,109 @@ describe('Run detail', () => {
     await waitFor(() => expect(runs().resume).toHaveBeenCalledWith('run_1'));
   });
 
-  it('shows the cost of a phase that spent nothing yet as blank, not "not reported"', async () => {
+  it('says how long a finished run took, each phase’s length, and the time it waited for you', async () => {
+    const T = Date.parse('2026-12-17T11:30:36Z');
+    const iso = (s: number) => new Date(T + s * 1000).toISOString();
+    const phase = (id: string, label: string, from: number, to: number) =>
+      ({
+        id,
+        label,
+        agentRoles: [],
+        dependsOn: [],
+        status: 'completed',
+        iteration: 1,
+        cost: null,
+        startedAt: iso(from),
+        endedAt: iso(to),
+      }) as Phase;
+    runs().get!.mockResolvedValue(
+      run({
+        status: 'completed',
+        startedAt: iso(0),
+        endedAt: iso(644),
+        phases: [phase('research', 'Research', 14, 48), phase('outline', 'Outline', 48, 561)],
+      }),
+    );
+    const asked = decision({
+      id: 'dec_story',
+      runId: 'run_1',
+      phaseId: 'outline',
+      status: 'resolved',
+      title: 'Approve the storyline?',
+      question: 'The whole storyline, line by line.',
+      createdAt: iso(84),
+      options: [
+        { id: 'four', label: 'Keep all four lines', style: 'primary' },
+        { id: 'change', label: 'Request changes', style: 'neutral' },
+      ],
+      resolution: {
+        optionId: 'four',
+        input: 'Looks right.',
+        by: { id: 'u_1', name: 'Priya', type: 'user' },
+        at: iso(550),
+      },
+    } as never);
+    const gone = decision({
+      id: 'dec_old',
+      runId: 'run_1',
+      status: 'expired',
+      title: 'Use the web?',
+      createdAt: iso(20),
+    } as never);
+    runs().decisions!.mockImplementation(async (_id: string, q?: { status?: string }) =>
+      page(q?.status === 'pending' ? [] : [asked, gone]),
+    );
+    const user = userEvent.setup();
+    renderApp('/runs/run_1');
+    expect(await screen.findByText('10 min 44 s')).toBeTruthy();
+    expect(screen.queryByText('Updated')).toBeNull();
+    const outline = screen.getByText('Outline').closest('li')!;
+    expect(within(outline).getByText('8 min 33 s')).toBeTruthy();
+    expect(
+      await within(outline).findByText('Of that, 7 min 46 s was waiting for you'),
+    ).toBeTruthy();
+    const research = screen.getByText('Research').closest('li')!;
+    expect(within(research).getByText('34 s')).toBeTruthy();
+    expect(within(research).queryByText(/waiting/)).toBeNull();
+
+    const approvals = await screen.findByRole('region', { name: 'Approvals' });
+    expect(within(approvals).getByText('Approve the storyline?')).toBeTruthy();
+    expect(within(approvals).getByText('Keep all four lines')).toBeTruthy();
+    expect(within(approvals).getByText('Looks right.')).toBeTruthy();
+    expect(within(approvals).getByText(/Priya,/)).toBeTruthy();
+    expect(within(approvals).getByText('Expired without an answer')).toBeTruthy();
+    // The whole question is one step away.
+    const full = within(approvals).getAllByRole('button', { name: 'The full question' })[1]!;
+    expect(full.getAttribute('aria-expanded')).toBe('false');
+    await user.click(full);
+    expect(full.getAttribute('aria-expanded')).toBe('true');
+    expect(within(approvals).getByText('The whole storyline, line by line.')).toBeTruthy();
+  });
+
+  it('shows no Approvals section while nothing has been answered', async () => {
     renderApp('/runs/run_1');
     await screen.findByText('Construction');
-    const operations = screen.getByText('Operations').closest('li')!;
-    expect(within(operations).queryByText('not reported')).toBeNull();
-    const construction = screen.getByText('Construction').closest('li')!;
-    expect(within(construction).getByText('not reported')).toBeTruthy(); // started, provider reported nothing
+    expect(screen.queryByRole('region', { name: 'Approvals' })).toBeNull();
+  });
+
+  it('lays out a long summary with its sections, below the files', async () => {
+    runs().get!.mockResolvedValue(
+      run({
+        status: 'completed',
+        summary:
+          '## What was made\n\n- **deck.html**: the slide\n- **outline.md**: the plan\n\n## Worth checking\n\nContrast is not checked.',
+      }),
+    );
+    renderApp('/runs/run_1');
+    expect(await screen.findByRole('heading', { name: 'What was made' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Worth checking' })).toBeTruthy();
+    expect(screen.queryByText(/##/)).toBeNull();
+  });
+
+  it('shows a phase’s spend only where it was reported, so missing figures do not repeat on every row', async () => {
+    renderApp('/runs/run_1');
+    await screen.findByText('Construction');
+    expect(screen.queryByText('not reported')).toBeNull();
   });
 
   it('says so when no plan has been declared and the run is one implicit phase, and not when it is planned', async () => {

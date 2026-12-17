@@ -670,6 +670,7 @@ export function Disclosure({
   defaultOpen = false,
   open: controlled,
   onOpenChange,
+  quiet,
   children,
   className,
 }: {
@@ -679,6 +680,8 @@ export function Disclosure({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** A small one, inside a row or a card: the third level (the raw event, the full question). */
+  quiet?: boolean;
   children: ReactNode;
   className?: string;
 }) {
@@ -696,23 +699,33 @@ export function Disclosure({
         aria-expanded={open}
         aria-controls={id}
         onClick={toggle}
-        className="group -mx-2 flex min-h-10 items-center gap-2 rounded-control px-2 text-left transition-colors duration-150 hover:bg-hover"
+        className={cn(
+          'group flex items-center text-left transition-colors duration-150',
+          quiet
+            ? '-mx-1 min-h-7 gap-1 self-start rounded-md px-1 text-[13px] text-ink2 hover:text-ink pointer-coarse:min-h-10'
+            : '-mx-2 min-h-10 gap-2 rounded-control px-2 hover:bg-hover',
+        )}
       >
         <ChevronDown
           className={cn(
-            'size-4 shrink-0 text-ink3 transition-transform duration-200 ease-out',
+            'shrink-0 text-ink3 transition-transform duration-200 ease-out',
+            quiet ? 'size-3.5' : 'size-4',
             !open && '-rotate-90',
           )}
           aria-hidden
         />
-        <span className="text-sm font-medium">{title}</span>
+        <span className={quiet ? undefined : 'text-sm font-medium'}>{title}</span>
         {summary && !open && (
           <span className="min-w-0 flex-1 truncate text-right text-[13px] text-ink3">
             {summary}
           </span>
         )}
       </button>
-      <div id={id} inert={!open} className={cn(open ? 'animate-fade pt-3' : 'hidden')}>
+      <div
+        id={id}
+        inert={!open}
+        className={cn(open ? (quiet ? 'animate-fade pt-1.5' : 'animate-fade pt-3') : 'hidden')}
+      >
         {children}
       </div>
     </div>

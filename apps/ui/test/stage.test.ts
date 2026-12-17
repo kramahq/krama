@@ -3,7 +3,9 @@ import type { ActivityItem } from '@kramahq/sdk';
 import { describe, expect, it } from 'vitest';
 import {
   YOU,
+  bubbleText,
   buildStage,
+  plain,
   doingNow,
   formatSpan,
   statesAt,
@@ -26,6 +28,9 @@ import {
   notePack,
   realItems,
   result,
+  row,
+  savedFile,
+  shell,
   secondsIn,
   workerStarted,
 } from './stage-fixtures';
@@ -65,7 +70,7 @@ describe('the beats of the real two-agent run', () => {
       ['plan', 'lead', undefined],
       ['ask', 'lead', 'writer'],
       ['work', 'writer', undefined],
-      ['note', 'writer', 'lead'], // asks to write note.txt
+      ['work', 'writer', undefined], // wrote note.txt (already written: it does not ask)
       ['ask', 'lead', 'writer'], // answers it (task_reply)
       ['handback', 'writer', 'lead'],
       ['work', 'lead', undefined],
@@ -91,10 +96,12 @@ describe('the beats of the real two-agent run', () => {
     expect(ask.caption).not.toMatch(/[“”]/);
   });
 
-  it('puts what the worker asked for in plain words, using the file it named', () => {
-    expect(m.beats.find((b) => b.kind === 'note')!.caption).toBe(
-      'Writer asks to write to note.txt.',
-    );
+  it('says the worker wrote the file it named, in the past: the file is already written', () => {
+    const wrote = m.beats.find((b) => b.caption.includes('note.txt') && b.from === 'writer')!;
+    expect(wrote).toMatchObject({ kind: 'work', caption: 'Writer wrote note.txt.' });
+    expect(wrote.to).toBeUndefined();
+    expect(bubbleText(wrote)).toBe('Wrote note.txt');
+    expect(m.beats.some((b) => /asks|May I/.test(`${b.caption} ${b.say ?? ''}`))).toBe(false);
   });
 
   it('hands back what the worker answered, from the lead’s result of the call', () => {
@@ -525,5 +532,89 @@ describe('ordering, and a team nobody told us about', () => {
     expect(formatSpan(60_000)).toBe('1 min');
     expect(formatSpan(12 * 60_000)).toBe('12 min');
     expect(formatSpan(3 * 3_600_000)).toBe('3 hr');
+  });
+});
+
+describe('what the real deck run showed wrong', () => {
+  it('keeps underscores inside names and paths, and still drops real emphasis', () => {
+    expect(plain('Saved to run_01MA1W9C/shared/my_file.md')).toBe(
+      'Saved to run_01MA1W9C/shared/my_file.md',
+    );
+    expect(plain('This is _really_ done and __very__ good, **bold** and `code`')).toBe(
+      'This is really done and very good, bold and code',
+    );
+    expect(plain('## Heading\n> quoted line')).toBe('Heading quoted line');
+    expect(plain('snake_case_name stays')).toBe('snake_case_name stays');
+  });
+
+  it('shows one save as one moment, when it happened and with the file’s name, and leaves a read a read', () => {
+    const m = buildStage({
+      run: run(),
+      team: team(),
+      items: [
+        builtin(10, 'Read'),
+        result(10.1, LEAD, 'toolu_Read10', '1\t# Briefing'),
+        kramaTool(20, 'store_artifact', 'toolu_save'),
+        savedFile(20.5, 'briefing.md'),
+        result(
+          20.6,
+          LEAD,
+          'toolu_save',
+          JSON.stringify({ id: 'art_1', name: 'briefing.md', version: 1 }),
+        ),
+      ],
+    });
+    expect(m.beats.map((b) => [b.caption, b.at])).toEqual([
+      ['Lead is reading a file…', secondsIn(10)],
+      ['Lead saved briefing.md.', secondsIn(20.5)],
+    ]);
+  });
+
+  it('says a save from the tool’s answer when the run has no record of the file', () => {
+    const m = buildStage({
+      run: run(),
+      team: team(),
+      items: [
+        kramaTool(20, 'store_artifact', 'toolu_save'),
+        result(20.6, LEAD, 'toolu_save', JSON.stringify({ id: 'art_1', name: 'deck.html' })),
+      ],
+    });
+    expect(m.beats.map((b) => b.caption)).toEqual(['Lead saved deck.html.']);
+  });
+
+  it('shows a shell command, and what it writes when that can be read safely', () => {
+    const m = buildStage({
+      run: run(),
+      team: team(),
+      items: [
+        shell(1, 'cat deck/outline.md; ls deck'),
+        kramaTool(2, 'get_run'),
+        shell(3, "cat > deck/slides.md <<'EOF'\n# Title\nEOF"),
+      ],
+    });
+    expect(m.beats.map((b) => b.caption)).toEqual([
+      'Writer is running a command…',
+      'Lead checked the run status.',
+      'Writer is writing slides.md…',
+    ]);
+  });
+
+  it('keeps the permission wording only for a real request for permission', () => {
+    const m = buildStage({
+      run: run(),
+      team: team(),
+      items: [row('status', 1, WRITER, 'decision', { eventType: 'decision', kind: 'permission' })],
+    });
+    expect(m.beats[0]).toMatchObject({ caption: 'Writer asks permission to go on.', to: 'lead' });
+  });
+
+  it('does not add a moment for preparing a question: the question is the moment', () => {
+    const m = buildStage({
+      run: run(),
+      team: team(),
+      items: [kramaTool(1, 'request_decision')],
+      decisions: [FINAL_DECISION],
+    });
+    expect(m.beats.map((b) => b.kind)).toEqual(['need_you']);
   });
 });

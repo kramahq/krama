@@ -6,8 +6,10 @@ import { me } from './fixtures';
 import { renderApp } from './render';
 import {
   diffLines,
+  changeTitle,
   groupByStep,
   mergedFiles,
+  turnSpan,
   omittedText,
   splitPatch,
   summariseFiles,
@@ -204,11 +206,39 @@ describe('the Changes tab: full detail for an administrator', () => {
     renderApp('/runs/run_1?tab=changes');
     const group = await screen.findByRole('region', { name: 'Write the readme' });
     expect(within(group).getByText('2 turns')).toBeTruthy();
-    expect(await screen.findByRole('region', { name: 'Work outside any step' })).toBeTruthy();
+    // A turn with no step is named by what it changed, not "outside any step".
+    expect(screen.queryByRole('region', { name: /outside any step/ })).toBeNull();
+    const loose = await screen.findByRole('region', {
+      name: 'Changed README.md, added app.ts and big.bin',
+    });
+    expect(within(loose).getByText(/^\d+ \w+, \d\d:\d\d/)).toBeTruthy();
   });
 });
 
 describe('helpers', () => {
+  it('names changes that belong to no step by what they changed', () => {
+    const f = (path: string, change: 'added' | 'modified' | 'deleted' = 'added') => ({
+      path,
+      change,
+    });
+    expect(changeTitle([f('deck/briefing.md'), f('deck/outline.md')])).toBe(
+      'Added briefing.md and outline.md',
+    );
+    expect(changeTitle([f('a.md', 'modified')])).toBe('Changed a.md');
+    expect(changeTitle([f('a.md', 'modified'), f('b.md'), f('c.md')])).toBe(
+      'Changed a.md, added b.md and c.md',
+    );
+    expect(changeTitle([f('a'), f('b'), f('c')], 2)).toBe('Added 3 files, and 2 more');
+    expect(changeTitle([], 0)).toBe('No files changed');
+  });
+
+  it('says when a group of turns ran', () => {
+    const at = (h: number, m: number) => new Date(2026, 11, 17, h, m).toISOString();
+    const turn = (a: string, b: string) => ({ at: b, turn: { startedAt: a, endedAt: b } }) as never;
+    expect(turnSpan([turn(at(11, 30), at(11, 32))])).toBe('17 Dec, 11:30 to 11:32');
+    expect(turnSpan([turn(at(11, 30), at(11, 30))])).toBe('17 Dec, 11:30');
+  });
+
   it('summarises the files in a plain sentence', () => {
     expect(summariseFiles([])).toBe('No files changed');
     expect(summariseFiles([{ path: 'a' }])).toBe('1 file changed: a');

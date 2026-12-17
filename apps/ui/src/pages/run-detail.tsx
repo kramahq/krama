@@ -1,10 +1,11 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import type { Phase, Run } from '@kramahq/contract';
+import type { Decision, Phase, Run } from '@kramahq/contract';
 import {
   CheckCircle2,
   ChevronRight,
   Circle,
   CircleDot,
+  Clock,
   Loader2,
   MinusCircle,
   Pause,
@@ -23,19 +24,23 @@ import {
   useProjects,
   useRun,
   useRunAction,
+  useRunDecisionHistory,
   useRunDecisions,
 } from '@/api/queries';
 import { ActivityFeed } from '@/components/activity-feed';
 import { AttachedFiles } from '@/components/run-attachments';
 import { RunArtifacts } from '@/components/run-artifacts';
 import { RunChanges } from '@/components/run-changes';
+import { RunApprovals } from '@/components/run-approvals';
 import { RunCost } from '@/components/run-cost';
 import { RunDeliverables } from '@/components/run-deliverables';
 import { RunWorkspace } from '@/components/run-workspace';
 import { LiveView } from '@/components/live/live-view';
 import { RunStatusBadge } from '@/components/run-bits';
 import { TeamPanel } from '@/components/team-panel';
+import { Markdown } from '@/components/markdown';
 import { RichText } from '@/components/text';
+import { useNow } from '@/components/live/use-now';
 import { ConfirmDialog } from '@/components/ui/overlay';
 import {
   BackLink,
@@ -55,6 +60,7 @@ import {
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
+import { formatElapsed, phaseTiming, runSpan, waitingWorthSaying } from '@/lib/run-timing';
 import { useRunView, type RunView } from '@/lib/run-view';
 import { runnerDetails, runnerNotice, unattendedNote } from '@/lib/runner-status';
 import { RunPlacement } from '@/components/run-placement';
@@ -97,9 +103,18 @@ const words = (v: string) => {
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
-function PhaseList({ phases, runStatus }: { phases: readonly Phase[]; runStatus: Run['status'] }) {
+function PhaseList({
+  phases,
+  runStatus,
+  decisions,
+}: {
+  phases: readonly Phase[];
+  runStatus: Run['status'];
+  decisions: readonly Decision[];
+}) {
   // A phase that was working is not working while the whole run is stopped or waiting.
   const stalled = !['running', 'planning'].includes(runStatus);
+  const now = useNow(30_000, RUN_STATUS[runStatus].active);
   return (
     <ol className="m-0 flex list-none flex-col p-0">
       {phases.map((p) => {
@@ -115,7 +130,11 @@ function PhaseList({ phases, runStatus }: { phases: readonly Phase[]; runStatus:
                     : `Stopped here (${RUN_STATUS[runStatus].label.toLowerCase()})`,
               }
             : PHASE_ICON[p.status];
-        const more = p.agentRoles.length > 0 || p.outcome;
+        const timing = phaseTiming(p, decisions, now);
+        const waiting = timing && waitingWorthSaying(timing);
+        // Spend is shown only when it was reported for this phase; a missing figure is not news on every row.
+        const cost = p.status !== 'pending' && p.cost ? formatSpend(p.cost) : undefined;
+        const more = p.agentRoles.length > 0 || p.outcome || waiting;
         return (
           <li
             key={p.id}
@@ -127,11 +146,22 @@ function PhaseList({ phases, runStatus }: { phases: readonly Phase[]; runStatus:
               <span className="text-[13px] text-ink3">{s.label}</span>
               {p.iteration > 1 && <Badge tone="info">round {p.iteration}</Badge>}
             </div>
-            <span className="measured pt-0.5 text-[13px] text-ink3">
-              {p.status === 'pending' || p.cost === undefined ? '' : formatSpend(p.cost)}
+            <span className="measured flex flex-col items-end pt-0.5 text-right text-[13px] text-ink3">
+              {timing && (
+                <span title={timing.ongoing ? 'So far' : 'How long this phase took'}>
+                  {formatElapsed(timing.ms)}
+                </span>
+              )}
+              {cost && <span className="text-ink2">{cost}</span>}
             </span>
             {more && (
               <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-2">
+                {waiting && (
+                  <div className="flex items-center gap-1.5 text-[13px] text-ink2">
+                    <Clock className="size-3.5 shrink-0 text-warn" aria-hidden />
+                    <span>Of that, {formatElapsed(timing.waitingMs)} was waiting for you</span>
+                  </div>
+                )}
                 {p.agentRoles.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     {p.agentRoles.map((r) => (
@@ -273,6 +303,49 @@ function MachineLink({ runner }: { runner: NonNullable<Run['runner']> }) {
   );
 }
 
+const fullTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+/**
+ * How long the run took, or how long it has been going: what a person wants to know at the top of a run. When it ran,
+ * and when it last changed, are in the title for whoever needs them.
+ */
+function RunTime({ run }: { run: Run }) {
+  const active = RUN_STATUS[run.status].active;
+  const now = useNow(15_000, active && !!run.startedAt);
+  const span = runSpan(run, now);
+  const detail = [
+    run.startedAt && `Started ${fullTime(run.startedAt)}`,
+    run.endedAt && `Ended ${fullTime(run.endedAt)}`,
+    `Last updated ${fullTime(run.updatedAt)}`,
+  ]
+    .filter(Boolean)
+    .join('. ');
+  if (!span)
+    return (
+      <Fact label="Updated">
+        <span title={detail}>{relativeTime(run.updatedAt)}</span>
+      </Fact>
+    );
+  return (
+    <Fact label={span.ended ? 'Took' : 'Running for'}>
+      <span title={detail}>
+        {formatElapsed(span.ms)}
+        {span.ended && run.endedAt && (
+          <span className="text-[13px] text-ink3">, ended {relativeTime(run.endedAt)}</span>
+        )}
+      </span>
+    </Fact>
+  );
+}
+
 function Actions({ run }: { run: Run }) {
   const pause = useRunAction('pause');
   const resume = useRunAction('resume');
@@ -342,7 +415,9 @@ function Actions({ run }: { run: Run }) {
 function Overview({ run }: { run: Run }) {
   const pack = usePack(run.pack.id);
   const pending = useRunDecisions(run.id);
+  const history = useRunDecisionHistory(run.id);
   const ds = pending.data?.items ?? [];
+  const all = history.data?.items ?? [];
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
       <div className="flex min-w-0 flex-col gap-6">
@@ -373,14 +448,17 @@ function Overview({ run }: { run: Run }) {
         {run.summary && (
           <Card className="flex flex-col gap-2 p-4">
             <div className="label">What the orchestrator says</div>
-            <RichText text={run.summary} className="text-[15px] leading-relaxed" />
+            {/* Headings in a summary are its sections, not the page's: they stay the size of a card title. */}
+            <div className="[&_h3]:mt-4 [&_h3]:mb-1 [&_h3]:text-base [&_h4]:mt-4 [&_h4]:mb-1 [&_h4]:text-[15px] [&_h5]:text-sm [&_h6]:text-sm [&>div]:text-[15px]">
+              <Markdown text={run.summary} />
+            </div>
           </Card>
         )}
         <Card className="p-4">
           <div className="label mb-1">Phases</div>
           {run.phases?.length ? (
             <>
-              <PhaseList phases={run.phases} runStatus={run.status} />
+              <PhaseList phases={run.phases} runStatus={run.status} decisions={all} />
               {!pack.data?.methodology &&
                 run.phases.length === 1 &&
                 run.phases[0]!.id === 'run' && (
@@ -402,6 +480,7 @@ function Overview({ run }: { run: Run }) {
           <div className="label">Request</div>
           <RichText text={run.input.text ?? 'No request text.'} className="text-sm" />
         </Card>
+        <RunApprovals decisions={all} />
         <AttachedFiles ids={run.input.attachments} />
         <TeamPanel pack={pack.data} run={run} />
       </div>
@@ -570,7 +649,7 @@ export function RunDetailPage() {
               </Fact>
               <Fact label="Project">{project?.name ?? 'No project'}</Fact>
               <Fact label="Started by">{r.createdBy.name ?? r.createdBy.id}</Fact>
-              <Fact label="Updated">{relativeTime(r.updatedAt)}</Fact>
+              <RunTime run={r} />
             </dl>
           </div>
           <div className="flex flex-col gap-4 lg:w-72 lg:shrink-0 lg:items-end">

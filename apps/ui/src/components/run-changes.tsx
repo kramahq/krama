@@ -15,6 +15,8 @@ import { formatBytes } from '@/lib/attachments';
 import {
   CHANGE_LABEL,
   bytesText,
+  changeTitle,
+  turnSpan,
   diffLines,
   groupByStep,
   hashOnly,
@@ -302,9 +304,15 @@ interface StepInfo {
   agent: { role: string };
 }
 
-/** A name for a step a person recognises. */
-const stepTitle = (step: StepInfo | undefined, set: RunChangeSet): string =>
-  step?.summary?.trim() || (set.stepId ? 'A step of this run' : 'Work outside any step');
+/** A name for a group a person recognises: the step's own summary, else what the turns changed. */
+const stepTitle = (step: StepInfo | undefined, sets: readonly RunChangeSet[]): string =>
+  step?.summary?.trim() ||
+  (sets[0]!.stepId
+    ? 'A step of this run'
+    : changeTitle(
+        mergedFiles(sets),
+        sets.reduce((n, s) => n + s.omittedFiles, 0),
+      ));
 
 /** The run's file changes, step by step. Everyone sees what changed; administrators also see the fingerprints and what was held back. */
 export function RunChanges({ runId }: { runId: string }) {
@@ -354,18 +362,24 @@ export function RunChanges({ runId }: { runId: string }) {
         const omitted = g.sets.reduce((n, s) => n + s.omittedFiles, 0);
         return (
           <section
-            key={g.stepId ?? 'none'}
-            aria-label={stepTitle(step, g.sets[0]!)}
+            key={g.stepId ?? g.sets[0]!.id}
+            aria-label={stepTitle(step, g.sets)}
             className="flex flex-col gap-3"
           >
             <div className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="m-0 text-base font-medium">{stepTitle(step, g.sets[0]!)}</h3>
+                <h3 className="m-0 text-base font-medium [overflow-wrap:anywhere]">
+                  {stepTitle(step, g.sets)}
+                </h3>
+                {/* An agent is named only when the record says which one; a turn of the lead covers its helpers too. */}
                 {(step?.agent.role ?? g.sets[0]!.agent.role) && (
                   <RoleChip role={(step?.agent.role ?? g.sets[0]!.agent.role)!} />
                 )}
                 {admin && g.sets.length > 1 && <Badge>{g.sets.length} turns</Badge>}
               </div>
+              {!g.stepId && turnSpan(g.sets) && (
+                <p className="m-0 text-[13px] text-ink3">{turnSpan(g.sets)}</p>
+              )}
               {g.sets.length > 1 && (
                 <p className="m-0 text-[13px] text-ink2">{summariseFiles(files, omitted)}</p>
               )}

@@ -19,7 +19,7 @@ let n = 0;
 const nextId = () => String(++n).padStart(9, '0');
 
 type Agent = typeof LEAD;
-function row(
+export function row(
   type: ActivityItem['type'],
   s: number,
   agent: Agent | undefined,
@@ -115,6 +115,17 @@ export const workerAsksToWrite = (s: number) =>
     nextId(),
     'http',
   );
+/** A shell command as the real feed records it: no tool name, `toolKind: "shell"` and the command. */
+export const shell = (s: number, command: string, agent: Agent = WRITER, itemId = `toolu_sh${s}`) =>
+  row('tool_call', s, agent, 'tool call', {
+    backend: 'claude',
+    toolKind: 'shell',
+    command,
+    itemId,
+  });
+/** The run's own record of a saved file: no agent, the name as its text. */
+export const savedFile = (s: number, name: string) =>
+  row('artifact', s, undefined, name, undefined);
 export const thinking = (s: number) =>
   row('thinking', s, LEAD, undefined, { ...lead, content: 'I will allow it.' });
 

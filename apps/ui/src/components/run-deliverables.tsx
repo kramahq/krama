@@ -8,16 +8,37 @@ const SHOWN = 6;
 /**
  * Links to what a run has produced so far, for the places where a person is asked about it (an approval) or comes back
  * for it (a finished run). Nothing is shown while there is nothing to open.
+ *
+ * `artifactIds` are the exact saved versions a question is about (`decision.context.artifacts`): when there are any,
+ * those are listed, not whatever the workspace holds now, so a person approves what they were asked to approve.
  */
-export function RunDeliverables({ runId, className }: { runId: string; className?: string }) {
+export function RunDeliverables({
+  runId,
+  artifactIds,
+  className,
+}: {
+  runId: string;
+  artifactIds?: readonly string[] | undefined;
+  className?: string;
+}) {
   const { files, artifacts } = useProducedFiles(runId);
+  const pinned = artifactIds?.length ? artifactIds : undefined;
+  const all = artifacts.data?.items ?? [];
   const made = files.data ?? [];
-  const saved = (artifacts.data?.items ?? []).filter((a) => a.status !== 'superseded');
-  const list = made.length ? made : saved.map(artifactRef);
+  const saved = all.filter((a) => a.status !== 'superseded');
+  const list = pinned
+    ? pinned
+        .map((id) => all.find((a) => a.id === id))
+        .filter((a): a is (typeof all)[number] => !!a)
+        .map(artifactRef)
+    : made.length
+      ? made
+      : saved.map(artifactRef);
   if (list.length === 0) return null;
+  const title = pinned ? 'Files to approve' : 'Files from this run';
   return (
-    <section aria-label="Files from this run" className={cn('flex flex-col gap-2', className)}>
-      <div className="label">Files from this run</div>
+    <section aria-label={title} className={cn('flex flex-col gap-2', className)}>
+      <div className="label">{title}</div>
       <ul className="m-0 flex list-none flex-wrap items-center gap-2 p-0">
         {list.slice(0, SHOWN).map((f) => (
           <li key={f.key} className="max-w-full min-w-0">
