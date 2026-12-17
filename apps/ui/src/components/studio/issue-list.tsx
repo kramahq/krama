@@ -64,7 +64,12 @@ export function IssueList({
                   )}
                 </div>
                 {onOpen && (
-                  <Button variant="ghost" size="sm" onClick={() => onOpen(issue)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="pointer-coarse:h-11"
+                    onClick={() => onOpen(issue)}
+                  >
                     Open
                   </Button>
                 )}

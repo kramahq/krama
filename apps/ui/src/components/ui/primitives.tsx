@@ -437,6 +437,8 @@ export interface TabOption<T extends string> {
   value: T;
   label: string;
   count?: number | undefined;
+  /** The count's tone when it means something is wrong (errors to fix). */
+  countTone?: 'bad' | undefined;
 }
 
 /**
@@ -508,7 +510,13 @@ export function Tabs<T extends string>({
             )}
           >
             {o.label}
-            {o.count !== undefined && <span className="measured text-xs text-ink3">{o.count}</span>}
+            {o.count !== undefined && (
+              <span
+                className={cn('measured text-xs', o.countTone === 'bad' ? 'text-bad' : 'text-ink3')}
+              >
+                {o.count}
+              </span>
+            )}
           </button>
         );
       })}

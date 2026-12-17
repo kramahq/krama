@@ -65,7 +65,7 @@ function showCard(id: string) {
 
 export interface TeamTreeProps {
   outline: StudioOutline;
-  /** Problems of the draft; an agent any of them is about says "Needs fixing". */
+  /** Problems of the draft; an agent an error is about says "Needs fixing" (warnings do not flag it). */
   issues?: readonly StudioIssue[];
   /** `edit`: cards are links to the agent page, with pencils and add buttons. `read`: cards open details. */
   mode: 'read' | 'edit';
@@ -182,7 +182,7 @@ function Branch({ node, tree }: { node: Node; tree: TeamTreeProps }) {
             <Button
               variant="ghost"
               size="sm"
-              className={cn('self-start', node.children.length > 0 && 'ml-2 md:ml-3')}
+              className={cn('hit self-start', node.children.length > 0 && 'ml-2 md:ml-3')}
               onClick={() => tree.onAddAgent?.(node.id)}
             >
               <Plus className="size-4" aria-hidden />
@@ -232,7 +232,10 @@ const cardClass =
 
 /** An agent: its role, what it does, and what it runs on. A bordered row, never a card inside a card. */
 function AgentCard({ agent, tree }: { agent: StudioOutlineAgent; tree: TeamTreeProps }) {
-  const problems = (tree.issues ?? []).filter((i) => i.target?.agent === agent.id);
+  // Only an error flags the card: a warning is worth reading on the Check tab, not a reason to open the agent.
+  const problems = (tree.issues ?? []).filter(
+    (i) => i.severity === 'error' && i.target?.agent === agent.id,
+  );
   const body: ReactNode = (
     <>
       <span className="flex min-w-0 flex-1 flex-col gap-1">

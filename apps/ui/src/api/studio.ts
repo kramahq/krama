@@ -59,6 +59,8 @@ export const studioKeys = {
   catalog: (packId: string) => ['studio', 'catalog', packId] as const,
   /** The result of the last "Will it run here" check, kept for the session. */
   check: (name: string) => ['studio', 'check', name] as const,
+  /** A file beside the pack file, in the draft. */
+  file: (name: string, path: string) => ['studio', 'file', name, path] as const,
 };
 
 // ---- reading -------------------------------------------------------------------------------------------------------
@@ -133,6 +135,26 @@ export const useCatalogPackDocument = (packId: string) =>
     queryFn: () =>
       api.api.getCatalogPackDocument({ params: { id: packId } }) as Promise<StudioDocument>,
     staleTime: 60_000,
+  });
+
+/** What a file beside the pack file holds, in the draft. `content` is absent for a binary file. */
+export interface StudioFileContent {
+  path: string;
+  size: number;
+  content?: string;
+  binary?: boolean;
+  truncated?: boolean;
+}
+
+export const useStudioFile = (name: string, path: string | undefined) =>
+  useQuery({
+    queryKey: studioKeys.file(name, path ?? ''),
+    queryFn: () =>
+      api.api.getStudioFile({
+        params: { name },
+        query: { path: path ?? '' },
+      }) as unknown as Promise<StudioFileContent>,
+    enabled: path !== undefined,
   });
 
 /** The result of the last check of this pack in this session, if there was one. */
@@ -461,18 +483,25 @@ export class ChangeQueue {
     });
     // Nobody has to listen: a refusal is reported by the queue (a toast, the save state) when the caller does not.
     p.catch(() => undefined);
-    const then = p.then.bind(p);
-    Object.defineProperty(p, 'then', {
-      value: (...args: Parameters<typeof p.then>) => {
+    // A thenable of our own, not the promise itself: `await` on a real promise never calls its `then`, so a caller that
+    // awaits would not be seen to be listening, and a refusal would be reported twice.
+    const watched = {
+      then: (...args: Parameters<typeof p.then>) => {
         observed = true;
-        return then(...args);
+        return p.then(...args);
       },
-    });
+      catch: (...args: Parameters<typeof p.catch>) => {
+        observed = true;
+        return p.catch(...args);
+      },
+      finally: (...args: Parameters<typeof p.finally>) => p.finally(...args),
+      [Symbol.toStringTag]: 'Promise',
+    } as Promise<StudioChangeResult>;
     this.waiters.set(entry.id, [...carried, { resolve, reject, observed: () => observed }]);
     this.persist();
     this.emit();
     this.pump();
-    return p;
+    return watched;
   };
 
   /** Sends what the text fields hold now, then waits until nothing is left to send. */
@@ -837,4 +866,23 @@ export function useQueuedText({
       editing.current = true;
     },
   };
+}
+
+/**
+ * Becomes true once every change of this pack has reached the server: the publish and try pages read the preview or
+ * start only then, and say "Sending your last changes" until it is (UI-SPEC section 8).
+ */
+export function useStudioQueueSent(changes: Pick<StudioChanges, 'flush'>): boolean {
+  const [sent, setSent] = useState(false);
+  const { flush } = changes;
+  useEffect(() => {
+    let live = true;
+    void flush().then(() => {
+      if (live) setSent(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [flush]);
+  return sent;
 }

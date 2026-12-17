@@ -1,30 +1,1519 @@
-import { Link, useParams } from '@tanstack/react-router';
-import { useStudioChanges, useStudioDocument } from '@/api/studio';
-import { BackLink, Page, PageHeader, RoleChip, Skeleton } from '@/components/ui/primitives';
+import { Link, useNavigate, useParams, useRouterState } from '@tanstack/react-router';
+import type {
+  StudioChange,
+  StudioDocument,
+  StudioIssue,
+  StudioOptions,
+  StudioOutlineAgent,
+} from '@kramahq/contract';
+import { Pencil, Plus } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import {
+  useStudioChanges,
+  useStudioDocument,
+  useStudioOptions,
+  useQueuedText,
+  type StudioChanges,
+} from '@/api/studio';
+import { AddAgentDialog } from '@/components/studio/add-agent-dialog';
+import { ConnectionDialog } from '@/components/studio/connection-dialog';
+import { GrowingTextarea } from '@/components/ui/growing-textarea';
+import { ConfirmDialog, Dialog, Menu } from '@/components/ui/overlay';
+import {
+  BackLink,
+  Badge,
+  Button,
+  Card,
+  Disclosure,
+  EmptyState,
+  Field,
+  IconButton,
+  Notice,
+  Page,
+  PageHeader,
+  RoleChip,
+  Section,
+  Segmented,
+  Skeleton,
+  buttonStyle,
+} from '@/components/ui/primitives';
 import { SaveState } from '@/components/ui/save-state';
-import { roleOf } from '@/lib/studio';
+import { useToast } from '@/components/ui/toast';
+import { cn } from '@/lib/cn';
+import { pluralise } from '@/lib/format';
+import {
+  agentIdProblem,
+  agentOf,
+  roleOf,
+  sortIssues,
+  studioFieldErrors,
+  variableFrom,
+} from '@/lib/studio';
+import { LoadError } from '../errors';
+
+/** The parts of the agent page that live inside "More options": a link to one of them opens it. */
+const IN_MORE = ['tools', 'skills', 'secrets', 'source'];
+
+type Errors = { fields: Record<string, string>; other?: string };
+const noErrors: Errors = { fields: {} };
+function errorsOf(e: unknown): Errors {
+  const r = studioFieldErrors(e);
+  return { fields: r.fields, ...(r.other ? { other: r.other } : {}) };
+}
+
+/** Everything a part of the agent page is given. */
+interface Part {
+  name: string;
+  agent: StudioOutlineAgent;
+  document: StudioDocument;
+  options: StudioOptions;
+  changes: StudioChanges;
+}
+
+/** A dialog with a form, a main button and Cancel; it waits for the change and shows the server's refusal. */
+function FormDialog({
+  title,
+  action,
+  busy,
+  onClose,
+  onSubmit,
+  error,
+  children,
+}: {
+  title: string;
+  action: string;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: () => void;
+  error: string | undefined;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog
+      open
+      onClose={() => !busy && onClose()}
+      title={title}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="primary" busy={busy} onClick={onSubmit}>
+            {action}
+          </Button>
+        </>
+      }
+    >
+      <form
+        noValidate
+        className="flex flex-col gap-4 pb-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSubmit();
+        }}
+      >
+        {error && <Notice tone="bad">{error}</Notice>}
+        {children}
+      </form>
+    </Dialog>
+  );
+}
+
+/** Sends one change from a dialog: busy while it goes, errors kept for the form, `done` after it is saved. */
+function useDialogSend(changes: StudioChanges) {
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Errors>(noErrors);
+  const run = async (c: StudioChange | StudioChange[], done: () => void) => {
+    if (busy) return;
+    setBusy(true);
+    setErrors(noErrors);
+    try {
+      await changes.send(c);
+      done();
+    } catch (e) {
+      setErrors(errorsOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, errors, run };
+}
+
+// ---- what it does -----------------------------------------------------------------------------------------------------
+
+function WhatItDoes({ agent, changes }: Part) {
+  const id = useId();
+  const role = useQueuedText({
+    changes,
+    key: `role:${agent.id}`,
+    value: agent.role,
+    change: (t) => (t.trim() ? { op: 'describeAgent', id: agent.id, role: t.trim() } : undefined),
+  });
+  const description = useQueuedText({
+    changes,
+    key: `description:${agent.id}`,
+    value: agent.description,
+    change: (t) => ({ op: 'describeAgent', id: agent.id, description: t.trim() }),
+  });
+  const [leftRole, setLeftRole] = useState(false);
+  return (
+    <div className="flex flex-col gap-4">
+      <Field
+        label="Name"
+        htmlFor={`${id}-role`}
+        error={
+          leftRole && !role.value.trim() ? 'Give it a name, for example Fact checker' : undefined
+        }
+      >
+        <input
+          id={`${id}-role`}
+          value={role.value}
+          maxLength={80}
+          onFocus={role.focus}
+          onChange={(e) => role.set(e.target.value)}
+          onBlur={() => {
+            setLeftRole(true);
+            role.commit();
+          }}
+          aria-invalid={leftRole && !role.value.trim()}
+          className="w-full"
+        />
+      </Field>
+      <Field
+        label="What it does"
+        htmlFor={`${id}-what`}
+        hint="Shown to the agents that call it, and wherever the team is listed."
+      >
+        <textarea
+          id={`${id}-what`}
+          rows={2}
+          maxLength={500}
+          value={description.value}
+          onFocus={description.focus}
+          onChange={(e) => description.set(e.target.value)}
+          onBlur={description.commit}
+          className="w-full"
+        />
+      </Field>
+    </div>
+  );
+}
+
+// ---- instructions -----------------------------------------------------------------------------------------------------
+
+function InstructionsField({
+  agent,
+  changes,
+  where,
+  label,
+  value,
+  path,
+  hint,
+}: {
+  agent: StudioOutlineAgent;
+  changes: StudioChanges;
+  where: 'inline' | 'file' | undefined;
+  label: string;
+  value: string;
+  path?: string | undefined;
+  hint: string;
+}) {
+  const id = useId();
+  const text = useQueuedText({
+    changes,
+    key: `instructions:${agent.id}:${where ?? 'own'}`,
+    value,
+    delay: 1200,
+    change: (t) => ({
+      op: 'setInstructions',
+      agent: agent.id,
+      text: t,
+      ...(where ? { where } : {}),
+    }),
+  });
+  return (
+    <Field label={label} htmlFor={`${id}-i`} hint={hint}>
+      {path && <span className="measured -mt-1 text-xs break-all text-ink3">{path}</span>}
+      <GrowingTextarea
+        id={`${id}-i`}
+        minRows={12}
+        maxLength={200_000}
+        value={text.value}
+        onFocus={text.focus}
+        onChange={(e) => text.set(e.target.value)}
+        onBlur={text.commit}
+        className="font-sans text-sm leading-6"
+      />
+    </Field>
+  );
+}
+
+/** "Replace it with an agent of this pack": an agent from git or run by someone else becomes one written here. */
+function ReplaceButton({ agent, changes, label }: Part & { label: string }) {
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function replace() {
+    setBusy(true);
+    try {
+      await changes.send({
+        op: 'replaceAgent',
+        id: agent.id,
+        agent: {
+          kind: 'new',
+          ...(agent.role ? { role: agent.role } : {}),
+          ...(agent.description ? { description: agent.description } : {}),
+        },
+      });
+      toast.ok(`${agent.role || agent.id} is now an agent of this pack`);
+      setAsking(false);
+    } catch (e) {
+      setAsking(false);
+      toast.error('It was not replaced', e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Button size="sm" className="self-start" onClick={() => setAsking(true)}>
+        {label}
+      </Button>
+      <ConfirmDialog
+        open={asking}
+        tone="primary"
+        title={`Replace ${agent.role || agent.id} with an agent of this pack?`}
+        confirmLabel="Replace it"
+        busy={busy}
+        onCancel={() => !busy && setAsking(false)}
+        onConfirm={() => void replace()}
+      >
+        <p className="m-0">
+          It keeps its name, what it does and who calls it. Its instructions start empty, for you to
+          write; where it came from is no longer used.
+        </p>
+      </ConfirmDialog>
+    </>
+  );
+}
+
+function Instructions(part: Part) {
+  const { agent, changes } = part;
+  if (agent.kind !== 'own')
+    return (
+      <div className="flex flex-col gap-3">
+        <Notice>
+          {agent.kind === 'git'
+            ? 'This agent comes from a git repository, so its instructions are set there.'
+            : 'Someone else runs this agent, so its instructions are theirs.'}
+        </Notice>
+        {agent.kind === 'git' && (agent.instructions?.text || agent.playbookText) && (
+          <Disclosure title="Read its instructions">
+            <pre className="scroll-thin m-0 max-h-96 overflow-auto rounded-control border border-line bg-panel p-3 font-sans text-[13px] leading-5 break-words whitespace-pre-wrap text-ink">
+              {agent.instructions?.text ?? agent.playbookText}
+            </pre>
+          </Disclosure>
+        )}
+        <ReplaceButton {...part} label="Replace it with an agent of this pack" />
+      </div>
+    );
+  const help = 'What this agent is told, in your words. Markdown is fine.';
+  if (agent.instructions && agent.playbook)
+    return (
+      <div className="flex flex-col gap-6">
+        <InstructionsField
+          agent={agent}
+          changes={changes}
+          where="inline"
+          label="Instructions"
+          value={agent.instructions.text}
+          hint={help}
+        />
+        <InstructionsField
+          agent={agent}
+          changes={changes}
+          where="file"
+          label="Playbook"
+          path={agent.playbook}
+          value={agent.playbookText ?? ''}
+          hint="A file this agent also reads."
+        />
+      </div>
+    );
+  if (agent.playbook)
+    return (
+      <InstructionsField
+        agent={agent}
+        changes={changes}
+        where="file"
+        label="Instructions"
+        value={agent.playbookText ?? ''}
+        hint={help}
+      />
+    );
+  return (
+    <InstructionsField
+      agent={agent}
+      changes={changes}
+      where={agent.instructions ? 'inline' : undefined}
+      label="Instructions"
+      value={agent.instructions?.text ?? ''}
+      hint={help}
+    />
+  );
+}
+
+// ---- runs on ----------------------------------------------------------------------------------------------------------
+
+const OTHER = '\u0000other';
+
+function ModelInput({
+  agent,
+  changes,
+  id,
+}: {
+  agent: StudioOutlineAgent;
+  changes: StudioChanges;
+  id: string;
+}) {
+  const model = useQueuedText({
+    changes,
+    key: `model:${agent.id}`,
+    value: agent.model ?? '',
+    change: (t) => (t.trim() ? { op: 'setModel', agent: agent.id, model: t.trim() } : undefined),
+  });
+  return (
+    <input
+      id={id}
+      value={model.value}
+      placeholder="claude-opus-5-5"
+      autoCapitalize="none"
+      autoCorrect="off"
+      spellCheck={false}
+      onFocus={model.focus}
+      onChange={(e) => model.set(e.target.value)}
+      onBlur={model.commit}
+      className="measured w-full"
+    />
+  );
+}
+
+function RunsOn({ agent, options, changes }: Part) {
+  const id = useId();
+  const toast = useToast();
+  const [asking, setAsking] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  // What the person chose shows until the draft changes (it then says the same, or the change was refused).
+  const [pickedBackend, setPickedBackend] = useState<{ to: string; from: string | undefined }>();
+  const [pickedModel, setPickedModel] = useState<{ to: string; from: string | undefined }>();
+  const [other, setOther] = useState(false);
+  const backendId =
+    (pickedBackend && pickedBackend.from === agent.backend?.id ? pickedBackend.to : undefined) ??
+    agent.backend?.id ??
+    '';
+  const model =
+    (pickedModel && pickedModel.from === agent.model ? pickedModel.to : undefined) ??
+    agent.model ??
+    '';
+
+  if (agent.kind === 'external')
+    return <p className="m-0 text-sm text-ink2">Someone else runs it, on what they choose.</p>;
+  if (agent.kind === 'git')
+    return (
+      <p className="m-0 text-sm text-ink2">
+        {agent.backend?.label ?? 'What it runs on'}
+        {agent.model && (
+          <>
+            , <span className="measured break-all">{agent.model}</span>
+          </>
+        )}
+        . Set in its git repository.
+      </p>
+    );
+
+  const backend = options.backends.find((b) => b.id === backendId);
+  const models = backend?.models ?? [];
+  const listed = models.includes(model);
+  const showInput = models.length === 0 || other || (!!model && !listed);
+  const oldLabel = agent.backend?.label ?? 'the one it runs on now';
+  const newLabel = options.backends.find((b) => b.id === asking)?.label ?? asking ?? '';
+
+  async function changeBackend() {
+    if (!asking) return;
+    const to = asking;
+    setBusy(true);
+    setPickedBackend({ to, from: agent.backend?.id });
+    setPickedModel(undefined);
+    setOther(false);
+    try {
+      await changes.send({ op: 'setBackend', agent: agent.id, backend: to });
+      setAsking(undefined);
+    } catch (e) {
+      setPickedBackend(undefined);
+      setAsking(undefined);
+      toast.error('What it runs on was not changed', e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function chooseModel(v: string) {
+    if (v === OTHER) {
+      setOther(true);
+      return;
+    }
+    setOther(false);
+    setPickedModel({ to: v, from: agent.model });
+    changes
+      .send({ op: 'setModel', agent: agent.id, model: v }, { key: `model:${agent.id}` })
+      .catch((e: unknown) => {
+        setPickedModel(undefined);
+        toast.error('The model was not changed', e instanceof Error ? e.message : undefined);
+      });
+  }
+
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <Field
+        label="Runs on"
+        htmlFor={`${id}-backend`}
+        hint={agent.lead ? 'The lead can run only on what can lead a team.' : undefined}
+      >
+        <select
+          id={`${id}-backend`}
+          value={backendId}
+          onChange={(e) => e.target.value !== backendId && setAsking(e.target.value)}
+          className="w-full"
+        >
+          {!backend && <option value={backendId}>{agent.backend?.label ?? 'Not set'}</option>}
+          {options.backends.map((b) => {
+            const off = !b.allowed || (agent.lead && !b.canLead);
+            return (
+              <option key={b.id} value={b.id} disabled={off}>
+                {b.label}
+                {!b.allowed
+                  ? ' (not allowed here)'
+                  : agent.lead && !b.canLead
+                    ? ' (cannot lead)'
+                    : ''}
+              </option>
+            );
+          })}
+        </select>
+      </Field>
+      <Field label="Model" htmlFor={`${id}-model`}>
+        {models.length > 0 && (
+          <select
+            id={showInput ? `${id}-model-list` : `${id}-model`}
+            aria-label={showInput ? 'Model' : undefined}
+            value={showInput ? OTHER : model}
+            onChange={(e) => chooseModel(e.target.value)}
+            className="measured w-full"
+          >
+            {!model && <option value="">Its default</option>}
+            {models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+            <option value={OTHER}>Another model…</option>
+          </select>
+        )}
+        {showInput && <ModelInput agent={agent} changes={changes} id={`${id}-model`} />}
+      </Field>
+      <ConfirmDialog
+        open={asking !== undefined}
+        tone="primary"
+        title={`Run ${agent.role || agent.id} on ${newLabel}?`}
+        confirmLabel={`Run it on ${newLabel}`}
+        busy={busy}
+        onCancel={() => !busy && setAsking(undefined)}
+        onConfirm={() => void changeBackend()}
+      >
+        <p className="m-0">
+          Its instructions move with it. Settings that only {oldLabel} understands are dropped.
+        </p>
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+// ---- who it works with ------------------------------------------------------------------------------------------------
+
+function Connection({
+  name,
+  other,
+  role,
+  hint,
+  editLabel,
+  onEdit,
+}: {
+  name: string;
+  other: string;
+  role: string;
+  hint: string | undefined;
+  editLabel: string;
+  onEdit: () => void;
+}) {
+  return (
+    <li className="flex items-start gap-2 p-3 md:p-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <Link
+          to="/studio/p/$name/agent/$agentId"
+          params={{ name, agentId: other }}
+          className="self-start text-sm font-medium break-words text-ink no-underline hover:underline"
+        >
+          {role}
+        </Link>
+        <p className="m-0 flex min-w-0 items-baseline gap-2 text-[13px] text-ink2">
+          <span className="label shrink-0">When</span>
+          <span className="min-w-0 break-words">
+            {hint?.trim() ? hint : <span className="text-ink3">No guidance yet</span>}
+          </span>
+        </p>
+      </div>
+      <IconButton label={editLabel} onClick={onEdit}>
+        <Pencil />
+      </IconButton>
+    </li>
+  );
+}
+
+function WorksWith({ name, agent, document, options, changes }: Part) {
+  const outline = document.outline;
+  const role = agent.role || agent.id;
+  const [hint, setHint] = useState<{ caller: string; agent: string }>();
+  const [adding, setAdding] = useState(false);
+  const [letting, setLetting] = useState(false);
+  const callers = agent.calledBy.map((c) => ({
+    id: c,
+    hint: agentOf(outline, c)?.calls.find((x) => x.agent === agent.id)?.hint,
+  }));
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <h3 className="m-0 text-sm font-medium">It can call</h3>
+        {agent.calls.length === 0 ? (
+          <p className="m-0 text-[13px] text-ink3">Nobody yet.</p>
+        ) : (
+          <Card className="overflow-hidden">
+            <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
+              {agent.calls.map((c) => (
+                <Connection
+                  key={c.agent}
+                  name={name}
+                  other={c.agent}
+                  role={roleOf(outline, c.agent)}
+                  hint={c.hint}
+                  editLabel={`Edit when ${role} calls ${roleOf(outline, c.agent)}`}
+                  onEdit={() => setHint({ caller: agent.id, agent: c.agent })}
+                />
+              ))}
+            </ul>
+          </Card>
+        )}
+        {agent.kind !== 'external' && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ml-1 self-start"
+            onClick={() => setAdding(true)}
+          >
+            <Plus className="size-4" aria-hidden />
+            Add an agent {role} can call
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-col gap-2">
+        <h3 className="m-0 text-sm font-medium">Called by</h3>
+        {agent.lead ? (
+          <p className="m-0 text-[13px] text-ink2">The lead is started by the run itself.</p>
+        ) : (
+          <>
+            {callers.length === 0 ? (
+              <p className="m-0 text-[13px] text-ink2">Nobody calls it yet, so it never starts.</p>
+            ) : (
+              <Card className="overflow-hidden">
+                <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
+                  {callers.map((c) => (
+                    <Connection
+                      key={c.id}
+                      name={name}
+                      other={c.id}
+                      role={roleOf(outline, c.id)}
+                      hint={c.hint}
+                      editLabel={`Edit when ${roleOf(outline, c.id)} calls ${role}`}
+                      onEdit={() => setHint({ caller: c.id, agent: agent.id })}
+                    />
+                  ))}
+                </ul>
+              </Card>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-1 self-start"
+              onClick={() => setLetting(true)}
+            >
+              <Plus className="size-4" aria-hidden />
+              Let another agent call it
+            </Button>
+          </>
+        )}
+      </div>
+      <ConnectionDialog
+        open={!!hint}
+        onClose={() => setHint(undefined)}
+        document={document}
+        changes={changes}
+        agent={hint?.agent ?? ''}
+        {...(hint ? { caller: hint.caller } : {})}
+      />
+      <ConnectionDialog
+        open={letting}
+        onClose={() => setLetting(false)}
+        document={document}
+        changes={changes}
+        agent={agent.id}
+      />
+      <AddAgentDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        name={name}
+        document={document}
+        options={options}
+        changes={changes}
+        caller={agent.id}
+      />
+    </div>
+  );
+}
+
+// ---- more options -----------------------------------------------------------------------------------------------------
+
+/** A titled part inside "More options", with its rows and its one add button. */
+function Sub({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section id={id} className="flex scroll-mt-6 flex-col gap-2">
+      <h3 className="m-0 text-sm font-medium">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Rows({ children }: { children: ReactNode }) {
+  return (
+    <Card className="overflow-hidden">
+      <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">{children}</ul>
+    </Card>
+  );
+}
+
+/** A row's "Remove", asked first. */
+function useRemove(changes: StudioChanges) {
+  const toast = useToast();
+  const [asking, setAsking] = useState<{
+    title: string;
+    body: string;
+    change: StudioChange;
+    done: string;
+  }>();
+  const [busy, setBusy] = useState(false);
+  const dialog = (
+    <ConfirmDialog
+      open={!!asking}
+      title={asking?.title ?? ''}
+      confirmLabel="Remove"
+      busy={busy}
+      onCancel={() => !busy && setAsking(undefined)}
+      onConfirm={() => {
+        if (!asking) return;
+        setBusy(true);
+        changes
+          .send(asking.change)
+          .then(() => toast.ok(asking.done))
+          .catch((e: unknown) =>
+            toast.error('It was not removed', e instanceof Error ? e.message : undefined),
+          )
+          .finally(() => {
+            setBusy(false);
+            setAsking(undefined);
+          });
+      }}
+    >
+      <p className="m-0">{asking?.body}</p>
+    </ConfirmDialog>
+  );
+  return { ask: setAsking, dialog };
+}
+
+function ToolDialog({
+  agent,
+  changes,
+  onClose,
+}: {
+  agent: StudioOutlineAgent;
+  changes: StudioChanges;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const toast = useToast();
+  const [toolName, setToolName] = useState('');
+  const [at, setAt] = useState<'url' | 'command'>('url');
+  const [url, setUrl] = useState('');
+  const [type, setType] = useState<'http' | 'sse'>('http');
+  const [command, setCommand] = useState('');
+  const [args, setArgs] = useState('');
+  const [tried, setTried] = useState(false);
+  const send = useDialogSend(changes);
+  const local = {
+    name: !/^[A-Za-z0-9_-]+$/.test(toolName)
+      ? 'Use letters, digits and hyphens'
+      : agent.tools.some((t) => t.name === toolName)
+        ? `It already has a tool called ${toolName}`
+        : undefined,
+    url: at === 'url' && !url.trim() ? 'Give the address of the tool server' : undefined,
+    command: at === 'command' && !command.trim() ? 'Give the command that starts it' : undefined,
+  };
+  const problem = (f: keyof typeof local) =>
+    send.errors.fields[f] ?? (tried ? local[f] : undefined);
+  const submit = () => {
+    setTried(true);
+    if (Object.values(local).some(Boolean)) return;
+    const list = args
+      .split('\n')
+      .map((a) => a.trim())
+      .filter(Boolean);
+    void send.run(
+      {
+        op: 'setTool',
+        agent: agent.id,
+        name: toolName,
+        server:
+          at === 'url'
+            ? { url: url.trim(), type }
+            : { command: command.trim(), ...(list.length ? { args: list } : {}) },
+      },
+      () => {
+        toast.ok(`${toolName} added`);
+        onClose();
+      },
+    );
+  };
+  return (
+    <FormDialog
+      title="Add a tool"
+      action="Add tool"
+      busy={send.busy}
+      onClose={onClose}
+      onSubmit={submit}
+      error={send.errors.other}
+    >
+      <p className="m-0 text-[13px]">
+        A tool server (MCP). Adding one is new access: a person who may allow it is asked when you
+        publish.
+      </p>
+      <Field label="Name" htmlFor={`${id}-name`} error={problem('name')}>
+        <input
+          id={`${id}-name`}
+          value={toolName}
+          data-autofocus
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => setToolName(e.target.value)}
+          aria-invalid={!!problem('name')}
+          className="measured w-full"
+        />
+      </Field>
+      <Segmented
+        label="Where the tool is"
+        value={at}
+        onChange={setAt}
+        options={[
+          { value: 'url', label: 'It is at an address' },
+          { value: 'command', label: 'It is a command to run' },
+        ]}
+      />
+      {at === 'url' ? (
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
+          <Field label="Address" htmlFor={`${id}-url`} error={problem('url')}>
+            <input
+              id={`${id}-url`}
+              type="url"
+              inputMode="url"
+              value={url}
+              placeholder="https://"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              onChange={(e) => setUrl(e.target.value)}
+              aria-invalid={!!problem('url')}
+              className="measured w-full"
+            />
+          </Field>
+          <Field label="Kind" htmlFor={`${id}-type`}>
+            <select
+              id={`${id}-type`}
+              value={type}
+              onChange={(e) => setType(e.target.value as 'http' | 'sse')}
+              className="w-full"
+            >
+              <option value="http">http</option>
+              <option value="sse">sse</option>
+            </select>
+          </Field>
+        </div>
+      ) : (
+        <>
+          <Field label="Command" htmlFor={`${id}-cmd`} error={problem('command')}>
+            <input
+              id={`${id}-cmd`}
+              value={command}
+              placeholder="npx"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              onChange={(e) => setCommand(e.target.value)}
+              aria-invalid={!!problem('command')}
+              className="measured w-full"
+            />
+          </Field>
+          <Field label="Arguments" htmlFor={`${id}-args`} hint="One per line." optional>
+            <textarea
+              id={`${id}-args`}
+              rows={3}
+              value={args}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              onChange={(e) => setArgs(e.target.value)}
+              className="measured w-full"
+            />
+          </Field>
+        </>
+      )}
+    </FormDialog>
+  );
+}
+
+function SkillDialog({
+  agent,
+  changes,
+  onClose,
+}: {
+  agent: StudioOutlineAgent;
+  changes: StudioChanges;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const toast = useToast();
+  const [skill, setSkill] = useState('');
+  const [when, setWhen] = useState('');
+  const [body, setBody] = useState('');
+  const [tried, setTried] = useState(false);
+  const send = useDialogSend(changes);
+  const local = {
+    name: !/^[a-z0-9][a-z0-9-]*$/.test(skill)
+      ? 'Use lowercase letters, digits and hyphens'
+      : undefined,
+    description: !when.trim() ? 'Say when the agent should use it' : undefined,
+  };
+  const problem = (f: keyof typeof local) =>
+    send.errors.fields[f] ?? (tried ? local[f] : undefined);
+  const submit = () => {
+    setTried(true);
+    if (Object.values(local).some(Boolean)) return;
+    void send.run(
+      { op: 'addSkill', agent: agent.id, name: skill, description: when.trim(), body },
+      () => {
+        toast.ok(`${skill} added`);
+        onClose();
+      },
+    );
+  };
+  return (
+    <FormDialog
+      title="Add a skill"
+      action="Add skill"
+      busy={send.busy}
+      onClose={onClose}
+      onSubmit={submit}
+      error={send.errors.other}
+    >
+      <Field label="Name" htmlFor={`${id}-name`} error={problem('name')}>
+        <input
+          id={`${id}-name`}
+          value={skill}
+          data-autofocus
+          placeholder="check-sources"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => setSkill(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
+          aria-invalid={!!problem('name')}
+          className="measured w-full"
+        />
+      </Field>
+      <Field label="When to use it" htmlFor={`${id}-when`} error={problem('description')}>
+        <input
+          id={`${id}-when`}
+          value={when}
+          maxLength={1000}
+          onChange={(e) => setWhen(e.target.value)}
+          aria-invalid={!!problem('description')}
+          className="w-full"
+        />
+      </Field>
+      <Field
+        label="What it says"
+        htmlFor={`${id}-body`}
+        hint="Markdown is fine."
+        error={send.errors.fields.body}
+      >
+        <textarea
+          id={`${id}-body`}
+          rows={10}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          className="w-full"
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
+function SecretDialog({
+  agent,
+  options,
+  changes,
+  onClose,
+}: {
+  agent: StudioOutlineAgent;
+  options: StudioOptions;
+  changes: StudioChanges;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const toast = useToast();
+  const known = options.secrets;
+  const [picked, setPicked] = useState(known[0] ?? OTHER);
+  const [typed, setTyped] = useState('');
+  const [ownVariable, setOwnVariable] = useState<string>();
+  const [tried, setTried] = useState(false);
+  const send = useDialogSend(changes);
+  const secret = picked === OTHER ? typed.trim() : picked;
+  const variable = ownVariable ?? variableFrom(secret);
+  const local = {
+    secret: !secret ? 'Give the name of the secret' : undefined,
+    variable: !/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)
+      ? 'Use capital letters, digits and underscores, for example GITHUB_TOKEN'
+      : undefined,
+  };
+  const problem = (f: keyof typeof local) =>
+    send.errors.fields[f] ?? (tried ? local[f] : undefined);
+  const submit = () => {
+    setTried(true);
+    if (Object.values(local).some(Boolean)) return;
+    void send.run({ op: 'setSecret', agent: agent.id, variable, secret }, () => {
+      toast.ok(`${variable} is given the secret ${secret}`);
+      onClose();
+    });
+  };
+  return (
+    <FormDialog
+      title="Give it a secret"
+      action="Give the secret"
+      busy={send.busy}
+      onClose={onClose}
+      onSubmit={submit}
+      error={send.errors.other}
+    >
+      <p className="m-0 text-[13px]">
+        Only the secret's name is stored in the pack. Its value stays in{' '}
+        <Link to="/settings/credentials">Credentials</Link>.
+      </p>
+      <Field
+        label="Secret"
+        htmlFor={picked === OTHER && known.length === 0 ? `${id}-typed` : `${id}-secret`}
+        error={problem('secret')}
+      >
+        {known.length > 0 && (
+          <select
+            id={`${id}-secret`}
+            value={picked}
+            onChange={(e) => setPicked(e.target.value)}
+            className="w-full"
+          >
+            {known.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+            <option value={OTHER}>Another name…</option>
+          </select>
+        )}
+        {picked === OTHER && (
+          <input
+            id={`${id}-typed`}
+            aria-label={known.length > 0 ? 'The secret’s name' : undefined}
+            value={typed}
+            data-autofocus
+            placeholder="github-token"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(e) => setTyped(e.target.value)}
+            aria-invalid={!!problem('secret')}
+            className="measured w-full"
+          />
+        )}
+      </Field>
+      <Field
+        label="As the variable"
+        htmlFor={`${id}-var`}
+        hint="The name the agent reads it by."
+        error={problem('variable')}
+      >
+        <input
+          id={`${id}-var`}
+          value={variable}
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => setOwnVariable(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))}
+          aria-invalid={!!problem('variable')}
+          className="measured w-full"
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
+function RenameDialog({ name, agent, document, changes, onClose }: Part & { onClose: () => void }) {
+  const id = useId();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [to, setTo] = useState(agent.id);
+  const [tried, setTried] = useState(false);
+  const send = useDialogSend(changes);
+  const taken = to !== agent.id && document.outline.agents.some((a) => a.id === to);
+  const problem =
+    send.errors.fields.to ??
+    (tried ? (taken ? `There is already an agent called ${to}` : agentIdProblem(to)) : undefined);
+  const submit = async () => {
+    setTried(true);
+    if (to === agent.id) return onClose();
+    if (taken || agentIdProblem(to)) return;
+    // What is still on its way names the agent by its old id: send it first.
+    await changes.flush();
+    void send.run({ op: 'renameAgent', id: agent.id, to }, () => {
+      toast.ok(`Renamed to ${to}`);
+      onClose();
+      void navigate({
+        to: '/studio/p/$name/agent/$agentId',
+        params: { name, agentId: to },
+        replace: true,
+      });
+    });
+  };
+  return (
+    <FormDialog
+      title={`Rename ${agent.id}`}
+      action="Rename"
+      busy={send.busy}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+      error={send.errors.other}
+    >
+      <Field
+        label="New id"
+        htmlFor={`${id}-to`}
+        hint="It is renamed everywhere it is called. Start with a letter; use lowercase letters, digits and hyphens."
+        error={problem}
+      >
+        <input
+          id={`${id}-to`}
+          value={to}
+          data-autofocus
+          maxLength={63}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => setTo(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
+          aria-invalid={!!problem}
+          className="measured w-full"
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
+function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { name, agent, document, options, changes } = part;
+  const toast = useToast();
+  const navigate = useNavigate();
+  const role = agent.role || agent.id;
+  const remove = useRemove(changes);
+  const [dialog, setDialog] = useState<'tool' | 'skill' | 'secret' | 'rename'>();
+  const [asking, setAsking] = useState<'lead' | 'remove'>();
+  const [busy, setBusy] = useState(false);
+  const own = agent.kind === 'own';
+  const leadRole = roleOf(document.outline, document.outline.lead);
+
+  const summary =
+    [
+      agent.tools.length > 0 && pluralise(agent.tools.length, 'tool'),
+      agent.skills.length > 0 && pluralise(agent.skills.length, 'skill'),
+      agent.secrets.length > 0 && pluralise(agent.secrets.length, 'secret'),
+    ]
+      .filter(Boolean)
+      .join(', ') || 'No tools, skills or secrets';
+
+  async function act(change: StudioChange, done: string, then?: () => void) {
+    setBusy(true);
+    try {
+      await changes.flush();
+      await changes.send(change);
+      toast.ok(done);
+      setAsking(undefined);
+      then?.();
+    } catch (e) {
+      setAsking(undefined);
+      toast.error('That was not done', e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Disclosure
+      title="More options"
+      summary={summary}
+      open={part.open}
+      onOpenChange={part.onOpenChange}
+    >
+      <div className="flex flex-col gap-8 pb-2">
+        {own && (
+          <Sub id="tools" title="Tools">
+            {agent.tools.length > 0 && (
+              <Rows>
+                {agent.tools.map((t) => (
+                  <li key={t.name} className="flex items-start gap-2 p-3 md:p-4">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="measured text-sm break-all">{t.name}</span>
+                      <span className="text-[13px] break-all text-ink2">
+                        {t.runs === 'remote' ? 'Reaches ' : 'Runs '}
+                        <span className="measured">{t.target}</span>
+                      </span>
+                    </div>
+                    <Menu
+                      label={`More for ${t.name}`}
+                      items={[
+                        {
+                          label: 'Remove',
+                          danger: true,
+                          onSelect: () =>
+                            remove.ask({
+                              title: `Remove the tool ${t.name}?`,
+                              body: `${role} can no longer use it.`,
+                              change: { op: 'removeTool', agent: agent.id, name: t.name },
+                              done: `${t.name} removed`,
+                            }),
+                        },
+                      ]}
+                    />
+                  </li>
+                ))}
+              </Rows>
+            )}
+            <Button size="sm" className="self-start" onClick={() => setDialog('tool')}>
+              <Plus className="size-4" aria-hidden />
+              Add a tool
+            </Button>
+          </Sub>
+        )}
+        {own && (
+          <Sub id="skills" title="Skills">
+            {agent.skills.length > 0 && (
+              <Rows>
+                {agent.skills.map((s) => (
+                  <li key={s.path} className="flex items-start gap-2 p-3 md:p-4">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="text-sm break-words">{s.name}</span>
+                      <span className="measured text-xs break-all text-ink3">{s.path}</span>
+                    </div>
+                    <Menu
+                      label={`More for ${s.name}`}
+                      items={[
+                        {
+                          label: 'Remove',
+                          danger: true,
+                          onSelect: () =>
+                            remove.ask({
+                              title: `Remove the skill ${s.name}?`,
+                              body: `${role} no longer uses it. Its files stay in the pack.`,
+                              change: { op: 'removeSkill', agent: agent.id, path: s.path },
+                              done: `${s.name} removed`,
+                            }),
+                        },
+                      ]}
+                    />
+                  </li>
+                ))}
+              </Rows>
+            )}
+            <Button size="sm" className="self-start" onClick={() => setDialog('skill')}>
+              <Plus className="size-4" aria-hidden />
+              Add a skill
+            </Button>
+          </Sub>
+        )}
+        {own && (
+          <Sub id="secrets" title="Secrets">
+            {agent.secrets.length > 0 && (
+              <Rows>
+                {agent.secrets.map((s) => (
+                  <li key={s.variable} className="flex items-start gap-2 p-3 md:p-4">
+                    <span className="min-w-0 flex-1 pt-2 text-sm break-words">
+                      <span className="measured break-all">{s.variable}</span> is given the secret{' '}
+                      <span className="measured break-all">{s.secret}</span>
+                    </span>
+                    <Menu
+                      label={`More for ${s.variable}`}
+                      items={[
+                        {
+                          label: 'Remove',
+                          danger: true,
+                          onSelect: () =>
+                            remove.ask({
+                              title: `Stop giving ${s.variable} to ${role}?`,
+                              body: `${role} no longer gets the secret ${s.secret}. The secret itself stays in Credentials.`,
+                              change: { op: 'removeSecret', agent: agent.id, variable: s.variable },
+                              done: `${s.variable} removed`,
+                            }),
+                        },
+                      ]}
+                    />
+                  </li>
+                ))}
+              </Rows>
+            )}
+            <Button size="sm" className="self-start" onClick={() => setDialog('secret')}>
+              <Plus className="size-4" aria-hidden />
+              Give it a secret
+            </Button>
+          </Sub>
+        )}
+        {!own && (
+          <Sub id="source" title="Where it comes from">
+            {agent.kind === 'git' ? (
+              <p className="measured m-0 text-[13px] break-all">{agent.source}</p>
+            ) : (
+              <div className="flex flex-col gap-1 text-[13px]">
+                <span className="measured break-all">{agent.external?.agentCardUrl}</span>
+                {agent.external?.auth && (
+                  <span className="text-ink2">Sign-in: {agent.external.auth}</span>
+                )}
+              </div>
+            )}
+            <ReplaceButton {...part} label="Replace this agent…" />
+          </Sub>
+        )}
+        <Sub id="manage" title="Rename, lead, remove">
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => setDialog('rename')}>
+              Rename
+            </Button>
+            {!agent.lead && (
+              <Button size="sm" onClick={() => setAsking('lead')}>
+                Make it the lead
+              </Button>
+            )}
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={agent.lead}
+              aria-describedby={agent.lead ? 'studio-lead-stays' : undefined}
+              onClick={() => setAsking('remove')}
+            >
+              Remove from the team
+            </Button>
+          </div>
+          {agent.lead && (
+            <p id="studio-lead-stays" className="m-0 text-[13px] text-ink3">
+              The lead cannot be removed. Make another agent the lead first.
+            </p>
+          )}
+        </Sub>
+      </div>
+      {remove.dialog}
+      {dialog === 'tool' && (
+        <ToolDialog agent={agent} changes={changes} onClose={() => setDialog(undefined)} />
+      )}
+      {dialog === 'skill' && (
+        <SkillDialog agent={agent} changes={changes} onClose={() => setDialog(undefined)} />
+      )}
+      {dialog === 'secret' && (
+        <SecretDialog
+          agent={agent}
+          options={options}
+          changes={changes}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === 'rename' && <RenameDialog {...part} onClose={() => setDialog(undefined)} />}
+      <ConfirmDialog
+        open={asking === 'lead'}
+        tone="primary"
+        title={`Make ${role} the lead?`}
+        confirmLabel="Make it the lead"
+        busy={busy}
+        onCancel={() => !busy && setAsking(undefined)}
+        onConfirm={() => void act({ op: 'setLead', id: agent.id }, `${role} leads the team now`)}
+      >
+        <p className="m-0">
+          Runs start with {role}, and it calls the others.{' '}
+          {leadRole ? `${leadRole} stays on the team.` : ''}
+        </p>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={asking === 'remove'}
+        title={`Remove ${role} from the team?`}
+        confirmLabel="Remove from the team"
+        busy={busy}
+        onCancel={() => !busy && setAsking(undefined)}
+        onConfirm={() =>
+          void act(
+            { op: 'removeAgent', id: agent.id },
+            `${role} removed`,
+            () => void navigate({ to: '/studio/p/$name', params: { name } }),
+          )
+        }
+      >
+        <p className="m-0">
+          It is taken out of the pack and of every agent that calls it. The lead cannot be removed.
+        </p>
+      </ConfirmDialog>
+    </Disclosure>
+  );
+}
+
+// ---- the page ---------------------------------------------------------------------------------------------------------
+
+function Problems({ issues }: { issues: StudioIssue[] }) {
+  const errors = issues.filter((i) => i.severity === 'error');
+  const warnings = issues.filter((i) => i.severity !== 'error');
+  const list = (items: StudioIssue[]) => (
+    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+      {items.map((i, n) => (
+        <li key={n} className="flex flex-col">
+          <span className="text-ink">{i.message}</span>
+          {i.fix && <span>{i.fix}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      {errors.length > 0 && (
+        <Notice
+          tone="bad"
+          title={errors.length === 1 ? 'This needs fixing' : `${errors.length} things need fixing`}
+        >
+          {list(errors)}
+        </Notice>
+      )}
+      {warnings.length > 0 && <Notice tone="warn">{list(warnings)}</Notice>}
+    </div>
+  );
+}
 
 /** One agent of a pack (UI-SPEC 6.1): what it does, its instructions, what it runs on, who it works with. */
 export function StudioAgentPage() {
   const { name, agentId } = useParams({ from: '/studio/p/$name/agent/$agentId' });
+  const hash = useRouterState({ select: (s) => s.location.hash });
   const document = useStudioDocument(name);
+  const options = useStudioOptions();
   const changes = useStudioChanges(name);
+  const agent = document.data ? agentOf(document.data.outline, agentId) : undefined;
   const role = document.data ? roleOf(document.data.outline, agentId) : agentId;
+  // Closed by default; open when the address points at something inside it, until the person closes it.
+  const [moreChosen, setMore] = useState<boolean>();
+  const more = moreChosen ?? IN_MORE.includes(hash);
+  const ready = !!agent && !!options.data;
+
+  // A link to a part ("Open" on the Check tab) opens what holds it and takes the person there.
+  useEffect(() => {
+    if (!ready || !hash) return;
+    const t = setTimeout(() => {
+      window.document.getElementById(hash)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [ready, hash]);
+
+  const back = (
+    <BackLink>
+      <Link to="/studio/p/$name" params={{ name }}>
+        {name}
+      </Link>
+    </BackLink>
+  );
+
+  const failed = document.error ?? options.error;
+  if (failed)
+    return (
+      <Page width="narrow">
+        <PageHeader title={agentId} back={back} />
+        <LoadError
+          error={failed}
+          retry={() => {
+            void document.refetch();
+            void options.refetch();
+          }}
+        />
+      </Page>
+    );
+
+  if (document.data && !agent)
+    return (
+      <Page width="narrow">
+        <PageHeader title={agentId} back={back} />
+        <Card>
+          <EmptyState
+            title="This agent is not in the pack"
+            action={
+              <Link to="/studio/p/$name" params={{ name }} className={buttonStyle()}>
+                Back to the team
+              </Link>
+            }
+          >
+            It may have been renamed or removed. The team shows who is in the pack now.
+          </EmptyState>
+        </Card>
+      </Page>
+    );
+
+  const issues = sortIssues(
+    (document.data?.issues ?? []).filter((i) => i.target?.agent === agentId),
+  );
+  const part: Part | undefined =
+    agent && document.data && options.data
+      ? { name, agent, document: document.data, options: options.data, changes }
+      : undefined;
+
   return (
     <Page width="narrow">
       <PageHeader
         title={role}
-        back={
-          <BackLink>
-            <Link to="/studio/p/$name" params={{ name }}>
-              {name}
-            </Link>
-          </BackLink>
-        }
+        back={back}
         sub={
           <div className="flex flex-col gap-2">
-            <span>
+            <span className="flex flex-wrap items-center gap-2">
               <RoleChip role={agentId} />
+              {agent?.lead && <Badge tone="warn">Lead</Badge>}
+              {agent?.kind === 'git' && <Badge>From git</Badge>}
+              {agent?.kind === 'external' && <Badge>Run by someone else</Badge>}
             </span>
             <SaveState
               state={changes.state}
@@ -35,10 +1524,40 @@ export function StudioAgentPage() {
           </div>
         }
       />
-      <div className="flex flex-col gap-4" aria-busy="true">
-        <Skeleton className="h-24 rounded-card" />
-        <Skeleton className="h-64 rounded-card" />
-      </div>
+      {!part ? (
+        <div className="flex flex-col gap-4" aria-busy="true">
+          <Skeleton className="h-10 rounded-control" />
+          <Skeleton className="h-16 rounded-control" />
+          <Skeleton className="h-64 rounded-control" />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-10">
+          {issues.length > 0 && <Problems issues={issues} />}
+          <div id="team" className="scroll-mt-6">
+            <Section title="What it does">
+              <WhatItDoes {...part} />
+            </Section>
+          </div>
+          <div id="instructions" className="scroll-mt-6">
+            <Section title="Instructions">
+              <Instructions {...part} />
+            </Section>
+          </div>
+          <div id="runs_on" className="scroll-mt-6">
+            <Section title="Runs on">
+              <RunsOn {...part} />
+            </Section>
+          </div>
+          <div id="calls" className="scroll-mt-6">
+            <Section title="Who it works with">
+              <WorksWith {...part} />
+            </Section>
+          </div>
+          <div className={cn('border-t border-line pt-4')}>
+            <MoreOptions {...part} open={more} onOpenChange={setMore} />
+          </div>
+        </div>
+      )}
     </Page>
   );
 }

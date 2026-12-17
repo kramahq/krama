@@ -44,7 +44,7 @@ export function AtAGlance({
           </Fact>
         </div>
         <Fact label="Runs on" wrap>
-          <span className="break-words">{runsOn || 'Not set'}</span>
+          <span className="[word-break:normal]">{runsOn || 'Not set'}</span>
         </Fact>
         <Fact label="A person is asked" wrap>
           {stops > 0 ? (
@@ -60,13 +60,17 @@ export function AtAGlance({
               <>at {pluralise(stops, 'point')}</>
             )
           ) : (
-            <span className="text-ink2">never, except to approve the result in review mode</span>
+            <span className="text-ink2 [word-break:normal]">
+              never, except to approve the result in review mode
+            </span>
           )}
         </Fact>
         <Fact label="Asked at the start" wrap>
-          {inputs > 0
-            ? `a request, and ${inputs} more ${inputs === 1 ? 'thing' : 'things'}`
-            : 'a request'}
+          <span className="[word-break:normal]">
+            {inputs > 0
+              ? `a request, and ${inputs} more ${inputs === 1 ? 'thing' : 'things'}`
+              : 'a request'}
+          </span>
         </Fact>
       </dl>
     </Card>
