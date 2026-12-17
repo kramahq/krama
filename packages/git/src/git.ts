@@ -185,6 +185,36 @@ export class Git {
     });
   }
 
+  /** stdout as bytes, for what is not text (an archive). Throws `GitError`. */
+  bytes(args: readonly string[], o: RunOptions = {}): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      execFile(
+        this.binary,
+        [...args],
+        {
+          cwd: o.cwd,
+          env: { ...this.env, ...(o.env ?? {}) },
+          timeout: o.timeoutMs ?? this.timeoutMs,
+          maxBuffer: 256 * 1024 * 1024,
+          windowsHide: true,
+          encoding: 'buffer',
+        },
+        (err, stdout, stderr) => {
+          if (!err) return resolve(stdout);
+          const text = redactUrls(String(stderr || err.message)).trim();
+          reject(
+            new GitError(
+              classify(text),
+              `git ${redactUrls(args[0] ?? '')} failed: ${text.split('\n')[0] ?? ''}`.trim(),
+              text,
+              args.map(redactUrls),
+            ),
+          );
+        },
+      );
+    });
+  }
+
   /** stdout with the trailing newline removed. */
   async text(args: readonly string[], o: RunOptions = {}): Promise<string> {
     return (await this.run(args, o)).replace(/\r?\n$/, '');

@@ -525,7 +525,7 @@ const consent = z.object({ granted: z.array(z.string()) });
 export const publishStudioPack = z.object({
   /** What changed, in the publisher's words. */
   note: z.string().min(1).max(2000),
-  /** The pack's new `version:`, or how to raise it. Absent: `patch`. */
+  /** The pack's new `version:`, or how to raise it. Absent: it stays as it is; the Studio counts versions itself. */
   version: z.union([z.enum(['patch', 'minor', 'major']), z.string()]).optional(),
   /** Put it into use on this instance too (the default). `false` publishes the version and leaves what runs as it is. */
   use: z.boolean().optional(),

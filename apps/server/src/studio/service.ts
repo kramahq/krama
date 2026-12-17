@@ -1,0 +1,1484 @@
+import { mkdir, readFile, readdir, rm, stat, writeFile, cp } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { checkBackend, nodeProber } from '@kramahq/agent-runtime';
+import {
+  ChangeError,
+  EditError,
+  applyChanges,
+  applyTextEdits,
+  blankPack,
+  describeChanges,
+  diffPacks,
+  outlineOf,
+  toStudioIssue,
+  type BackendInfo,
+  type Obj,
+} from '@kramahq/builder';
+import type {
+  ActorRef,
+  CreateStudioPack,
+  Pack,
+  PermissionRequest,
+  PublishStudioPack,
+  StudioAuthor,
+  StudioChangeRequest,
+  StudioChangeResult,
+  StudioCheckItem,
+  StudioCheckResult,
+  StudioDiff,
+  StudioDocument,
+  StudioHistory,
+  StudioIssue,
+  StudioOptions as StudioChoices,
+  StudioPack,
+  StudioPublishPreview,
+  StudioPublishResult,
+  StudioVersion,
+} from '@kramahq/contract';
+import type { BackendCatalog, SecretResolver } from '@kramahq/engine';
+import {
+  Git,
+  GitError,
+  Repo,
+  redactUrls,
+  type Commit,
+  type Draft,
+  type Person,
+  type Revision,
+  type Sources,
+} from '@kramahq/git';
+import {
+  PACK_FILE,
+  formatGitSource,
+  loadPackDir,
+  type GitSource,
+  type PackLoad,
+  type PackLoadEnv,
+} from '@kramahq/pack';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import type { AgentPool } from '../agents/pool.js';
+import type { PackManager } from '../packs/manager.js';
+
+/** Why something in the Studio did not happen, in terms a route can map to a status. */
+export class StudioError extends Error {
+  constructor(
+    readonly code: 'not_found' | 'conflict' | 'invalid' | 'forbidden' | 'precondition',
+    message: string,
+    readonly errors: { field: string; message: string }[] = [],
+  ) {
+    super(message);
+    this.name = 'StudioError';
+  }
+}
+
+/** Who is acting: the record's actor, and the name their saves and versions carry. */
+export interface Who {
+  actor: ActorRef;
+  person: Person;
+}
+
+/** What the caller may do beyond authoring. */
+export interface May {
+  /** Publish, go back, put into use, push. */
+  publish: boolean;
+  /** Allow what a pack asks for. */
+  allow: boolean;
+  edit: boolean;
+}
+
+export interface StudioServiceOptions {
+  /** Where this organisation's authored packs live: one repository each. Nothing else is kept here. */
+  dir: string;
+  git?: Git;
+  sources: Sources;
+  packs: PackManager;
+  pool: AgentPool;
+  backends: BackendCatalog;
+  allowedBackends?: readonly string[] | undefined;
+  checkProviderConfig?: PackLoadEnv['checkProviderConfig'];
+  secrets: SecretResolver;
+  /** The names of the secrets this organisation has, for choosing one by name. */
+  secretNames?: () => Promise<string[]>;
+  /** Starts one agent from its config, waits until it answers, and stops it. Absent: starting is not offered. */
+  start?: (agent: { id: string; backend: string; config: Obj }) => Promise<void>;
+  audit?: (
+    kind: string,
+    actor: ActorRef,
+    subject: { type: string; id: string },
+    detail: Record<string, unknown>,
+  ) => Promise<void>;
+  now?: () => Date;
+}
+
+const DRAFT = 'work';
+const DRAFT_REF = `draft/${DRAFT}`;
+const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SYSTEM: Person = { name: 'Krama', email: 'krama@localhost' };
+const MAX_TEXT = 512 * 1024;
+const AGENT_TRAILER = 'Krama-Agent';
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const exists = (p: string): Promise<boolean> =>
+  stat(p).then(
+    () => true,
+    () => false,
+  );
+
+const locks = new Map<string, Promise<unknown>>();
+async function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  locks.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (locks.get(key) === tail) locks.delete(key);
+  }
+}
+
+const safeParse = (text: string): unknown => {
+  try {
+    return parseYaml(text);
+  } catch {
+    return undefined;
+  }
+};
+
+/** A path inside a pack and nowhere else: relative, no `..`, not git's own, not the pack file. */
+function packPath(path: string): string {
+  const clean = path.replace(/\\/g, '/').replace(/^\.\//, '');
+  const parts = clean.split('/');
+  if (
+    !clean ||
+    clean.includes('\0') ||
+    /^([a-zA-Z]:)?\//.test(clean) ||
+    parts.some((p) => p === '..' || p === '' || p === '.git')
+  )
+    throw new StudioError('invalid', `${path} is not a path inside the pack`, [
+      { field: 'path', message: 'Use a path inside the pack, with no ".."' },
+    ]);
+  if (clean === PACK_FILE)
+    throw new StudioError('invalid', 'The pack file is changed with pack changes, not as a file', [
+      { field: 'path', message: 'Use a pack change, or "writePack" for the whole file' },
+    ]);
+  return clean;
+}
+
+interface Meta {
+  createdAt: string;
+  createdBy: string;
+  copiedFrom?: string;
+}
+
+/**
+ * The packs people make on this instance (ADR-0015 "the authored flow", ADR-0022). Each is a git repository of its own:
+ * `main` is what is published, one draft branch holds the work in progress, every save is a commit by the person, and a
+ * published version is an immutable revision. A published version is put into use through the same pack manager, with
+ * the same consent, as a pack installed from anywhere else. Nothing about a pack lives outside its repository except a
+ * note of where it was copied from.
+ */
+export class StudioService {
+  private readonly git: Git;
+  private readonly now: () => Date;
+  private readonly gitCache = new Map<
+    string,
+    { at: number; value?: { dir: string; sha: string }; error?: Error }
+  >();
+
+  constructor(private readonly o: StudioServiceOptions) {
+    this.git = o.git ?? new Git();
+    this.now = o.now ?? (() => new Date());
+  }
+
+  // ---- where things are ---------------------------------------------------------------------------------------------
+
+  private dirOf(name: string): string {
+    if (!NAME.test(name))
+      throw new StudioError('not_found', `There is no pack called ${name} here`);
+    return join(this.o.dir, name);
+  }
+
+  private async repo(name: string): Promise<Repo> {
+    const dir = this.dirOf(name);
+    if (!(await exists(join(dir, '.git'))))
+      throw new StudioError('not_found', `There is no pack called ${name} in the Studio`);
+    return Repo.open(dir, { git: this.git });
+  }
+
+  private async draft(repo: Repo): Promise<Draft> {
+    return (await repo.draft(DRAFT)) ?? (await repo.createDraft(DRAFT, SYSTEM));
+  }
+
+  private async meta(name: string): Promise<Meta | undefined> {
+    try {
+      return JSON.parse(await readFile(join(this.o.dir, `${name}.json`), 'utf8')) as Meta;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private backendInfos(): BackendInfo[] {
+    return this.o.backends.list();
+  }
+
+  private allowed(id: string): boolean {
+    const allow = this.o.allowedBackends ?? [];
+    return allow.length === 0 || allow.includes(id);
+  }
+
+  /** The backends a new agent can be given, the ones that can lead first. */
+  private usableBackends(): BackendInfo[] {
+    // The order a person is offered them in, and so what a new agent gets when nothing is chosen.
+    const order = ['a2a-claude', 'a2a-codex', 'a2a-copilot', 'a2a-opencode'];
+    const rank = (b: BackendInfo): number => {
+      const i = order.indexOf(b.id);
+      return (b.capabilities.canOrchestrate ? 0 : 100) + (i < 0 ? order.length : i);
+    };
+    return this.backendInfos()
+      .filter((b) => this.allowed(b.id))
+      .sort((x, y) => rank(x) - rank(y));
+  }
+
+  private loadEnv(): PackLoadEnv {
+    return {
+      backends: this.o.backends,
+      allowedBackends: this.o.allowedBackends,
+      checkProviderConfig: this.o.checkProviderConfig,
+      // An agent taken from git is fetched to be read, never pinned by a draft; what was fetched is kept a while so a
+      // document does not wait on the network each time it is asked for.
+      resolveGit: async (s: GitSource) => {
+        const key = formatGitSource(s);
+        const hit = this.gitCache.get(key);
+        const age = hit ? this.now().getTime() - hit.at : Infinity;
+        if (hit?.value && age < 10 * 60_000) return hit.value;
+        if (hit?.error && age < 60_000) throw hit.error;
+        try {
+          const p = await this.o.sources.peek(s);
+          const value = { dir: p.dir, sha: p.sha };
+          this.gitCache.set(key, { at: this.now().getTime(), value });
+          return value;
+        } catch (e) {
+          this.gitCache.set(key, { at: this.now().getTime(), error: e as Error });
+          throw e;
+        }
+      },
+    };
+  }
+
+  private async record(
+    kind: string,
+    who: Who,
+    name: string,
+    detail: Record<string, unknown> = {},
+  ): Promise<void> {
+    await this.o.audit?.(
+      kind,
+      who.actor,
+      { type: 'pack', id: `pack_${name}` },
+      { name, ...detail },
+    );
+  }
+
+  // ---- reading one state of a pack ----------------------------------------------------------------------------------
+
+  private async filesOf(dir: string): Promise<{ path: string; size: number }[]> {
+    const out: { path: string; size: number }[] = [];
+    const walk = async (at: string): Promise<void> => {
+      if (out.length >= 500) return;
+      for (const entry of (await readdir(at, { withFileTypes: true })).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      )) {
+        if (entry.name === '.git') continue;
+        const full = join(at, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else if (entry.isFile()) {
+          const path = relative(dir, full).split(sep).join('/');
+          if (path !== PACK_FILE) out.push({ path, size: (await stat(full)).size });
+        }
+      }
+    };
+    await walk(dir).catch(() => undefined);
+    return out;
+  }
+
+  private async documentOf(
+    name: string,
+    dir: string,
+    at: StudioDocument['at'],
+    editable: boolean,
+  ): Promise<{ document: StudioDocument; load: PackLoad }> {
+    const text = await readFile(join(dir, PACK_FILE), 'utf8').catch(() => '');
+    const load = await loadPackDir(dir, this.loadEnv());
+    const manifest = safeParse(text);
+    const resolved = Object.fromEntries(
+      Object.values(load.agents).map((a) => [a.id, a.kind === 'git' ? a.config : undefined]),
+    );
+    const outline = outlineOf(manifest, this.backendInfos(), resolved);
+    for (const agent of outline.agents) {
+      if (!agent.playbook || agent.kind !== 'own') continue;
+      const file = resolve(dir, agent.playbook);
+      if (!file.startsWith(resolve(dir) + sep)) continue;
+      const body = await readFile(file, 'utf8').catch(() => undefined);
+      if (body !== undefined && body.length <= MAX_TEXT) agent.playbookText = body;
+    }
+    const issues: StudioIssue[] = load.issues.map(toStudioIssue);
+    if (
+      isObj(manifest) &&
+      typeof manifest['name'] === 'string' &&
+      manifest['name'] !== name &&
+      editable
+    )
+      issues.unshift({
+        severity: 'error',
+        code: 'name_changed',
+        path: 'name',
+        message: `The pack file says its name is "${manifest['name']}", but this pack is ${name}. A pack keeps its name; make a copy to have one under another name.`,
+        target: { part: 'pack' },
+        fix: `Set the name back to ${name}.`,
+      });
+    return {
+      load,
+      document: {
+        name,
+        at,
+        editable,
+        text,
+        ...(isObj(manifest) ? { manifest } : {}),
+        outline,
+        issues,
+        files: await this.filesOf(dir),
+      },
+    };
+  }
+
+  /** The commit a state is named by: `draft`, `published`, a version number, or a save's id. */
+  private async refOf(repo: Repo, at: string | number | undefined): Promise<string> {
+    if (at === undefined || at === 'draft') {
+      await this.draft(repo);
+      return repo.resolve(DRAFT_REF);
+    }
+    if (at === 'published') return (await repo.production()).sha;
+    if (typeof at === 'number' || /^\d{1,6}$/.test(at))
+      return (await repo.revision(Number(at))).sha;
+    return repo.resolve(at).catch(() => {
+      throw new StudioError('not_found', `There is no version or save "${at}" of this pack`);
+    });
+  }
+
+  /** One state of an authored pack: its draft (the default), what is published, or a version by number. */
+  async document(name: string, at?: string | number): Promise<StudioDocument> {
+    const repo = await this.repo(name);
+    if (at === undefined || at === 'draft') {
+      const draft = await this.draft(repo);
+      const head = await repo.resolve(DRAFT_REF);
+      const last = (await draft.log({ limit: 1 }))[0];
+      return (
+        await this.documentOf(
+          name,
+          draft.dir,
+          { kind: 'draft', head, ...(last ? { savedAt: new Date(last.at).toISOString() } : {}) },
+          true,
+        )
+      ).document;
+    }
+    const sha = await this.refOf(repo, at);
+    const revision = (await repo.revisions()).find((r) => r.sha === sha);
+    const dir = await this.o.sources.at({ url: repo.dir, path: '' }, sha);
+    return (
+      await this.documentOf(
+        name,
+        dir,
+        revision ? { kind: 'version', version: revision.n, sha } : { kind: 'draft', head: sha },
+        false,
+      )
+    ).document;
+  }
+
+  /** The same reading of a pack in the catalogue that was not made here: to understand it before using or copying it. */
+  async installedDocument(packId: string): Promise<StudioDocument> {
+    const pack = await this.o.packs.get(packId);
+    if (!pack) throw new StudioError('not_found', `There is no pack ${packId} here`);
+    const dir = await this.o.packs.rootOf(packId).catch(() => undefined);
+    if (dir)
+      return (
+        await this.documentOf(pack.name, dir, { kind: 'installed', sha: pack.source.sha }, false)
+      ).document;
+    // A pack that ships with Krama has no files: it is shown from what the catalogue holds.
+    const manifest = manifestOfPack(pack);
+    return {
+      name: pack.name,
+      at: { kind: 'installed', sha: pack.source.sha },
+      editable: false,
+      text: stringifyYaml(manifest, { lineWidth: 0 }),
+      manifest,
+      outline: outlineOf(manifest, this.backendInfos()),
+      issues: [],
+      files: [],
+    };
+  }
+
+  /** One file beside the pack file, as a state of the pack holds it. */
+  async file(
+    name: string,
+    path: string,
+    at?: string | number,
+  ): Promise<{
+    path: string;
+    size: number;
+    content?: string;
+    binary?: boolean;
+    truncated?: boolean;
+  }> {
+    const repo = await this.repo(name);
+    const clean = path.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (clean.split('/').some((p) => p === '..' || p === '.git') || /^([a-zA-Z]:)?\//.test(clean))
+      throw new StudioError('invalid', `${path} is not a path inside the pack`);
+    const dir =
+      at === undefined || at === 'draft'
+        ? (await this.draft(repo)).dir
+        : await this.o.sources.at({ url: repo.dir, path: '' }, await this.refOf(repo, at));
+    const bytes = await readFile(join(dir, clean)).catch(() => undefined);
+    if (!bytes) throw new StudioError('not_found', `${path} is not a file of this pack`);
+    if (bytes.subarray(0, 8000).includes(0))
+      return { path: clean, size: bytes.length, binary: true };
+    return {
+      path: clean,
+      size: bytes.length,
+      content: bytes.subarray(0, MAX_TEXT).toString('utf8'),
+      truncated: bytes.length > MAX_TEXT,
+    };
+  }
+
+  // ---- the list -----------------------------------------------------------------------------------------------------
+
+  private author(c: { author: Person; body?: string } | { tagger: Person }): StudioAuthor {
+    const person = 'author' in c ? c.author : c.tagger;
+    const agent =
+      'body' in c ? new RegExp(`^${AGENT_TRAILER}: (.+)$`, 'm').exec(c.body ?? '')?.[1] : undefined;
+    const id = /^(.+)@krama\.local$/.exec(person.email)?.[1];
+    return {
+      name: agent ? `${agent} (for ${person.name})` : person.name,
+      ...(id ? { id } : {}),
+      kind: agent ? 'agent' : 'person',
+    };
+  }
+
+  private async versionOf(
+    repo: Repo,
+    r: Revision,
+    latestSha: string,
+    inUseSha: string | undefined,
+  ): Promise<StudioVersion> {
+    const manifest = safeParse((await repo.read(r.name, PACK_FILE)) ?? '');
+    const restores = /^Rollback to rev\/(\d+)/.exec(r.message)?.[1];
+    return {
+      number: r.n,
+      ...(isObj(manifest) && typeof manifest['version'] === 'string'
+        ? { packVersion: manifest['version'] }
+        : {}),
+      note: restores ? `Went back to version ${restores}` : r.label,
+      by: this.author(r),
+      at: new Date(r.at).toISOString(),
+      sha: r.sha,
+      latest: r.sha === latestSha,
+      inUse: r.sha === inUseSha,
+      ...(restores ? { restores: Number(restores) } : {}),
+    };
+  }
+
+  private async summary(name: string): Promise<StudioPack> {
+    const repo = await this.repo(name);
+    const draft = await this.draft(repo);
+    const head = await repo.resolve(DRAFT_REF);
+    const production = await repo.production();
+    const installed = this.o.packs.installed(`pack_${name}`);
+    const inUseSha = installed?.authored === name ? installed.current.sha : undefined;
+    const revisions = await repo.revisions();
+    const latestRev = production.revision;
+    const inUseRev = revisions.find((r) => r.sha === inUseSha);
+    const differs =
+      head !== production.sha && (await repo.changes(production.sha, head)).length > 0;
+    const state: StudioPack['state'] = !latestRev ? 'new' : differs ? 'changed' : 'published';
+    const { document } = await this.documentOf(name, draft.dir, { kind: 'draft', head }, true);
+    const saves = differs || !latestRev ? await repo.log(`main..${DRAFT_REF}`, { limit: 200 }) : [];
+    const last = saves[0] ?? (await draft.log({ limit: 1 }))[0];
+    const meta = await this.meta(name);
+    const remote = (await repo.remotes()).find((r) => r.name === 'origin');
+    const latest = latestRev
+      ? await this.versionOf(repo, latestRev, production.sha, inUseSha)
+      : undefined;
+    let waiting: StudioPack['waiting'];
+    if (latestRev && inUseSha !== latestRev.sha) {
+      const needs = await this.o.packs
+        .authoredNeeds({ name, src: { url: repo.dir, ref: latestRev.name } })
+        .catch(() => []);
+      if (needs.length) waiting = { version: latestRev.n, permissions: needs };
+    }
+    const description =
+      isObj(document.manifest) && typeof document.manifest['description'] === 'string'
+        ? document.manifest['description']
+        : '';
+    return {
+      name,
+      packId: `pack_${name}`,
+      description,
+      agents: document.outline.agents.length,
+      state,
+      ...(state !== 'published' && last
+        ? {
+            draft: {
+              head,
+              savedAt: new Date(last.at).toISOString(),
+              savedBy: this.author(last),
+              saves: saves.length,
+              errors: document.issues.filter((i) => i.severity === 'error').length,
+              warnings: document.issues.filter((i) => i.severity === 'warning').length,
+            },
+          }
+        : {}),
+      ...(latest ? { latest } : {}),
+      ...(inUseRev
+        ? { inUse: await this.versionOf(repo, inUseRev, production.sha, inUseSha) }
+        : {}),
+      ...(waiting ? { waiting } : {}),
+      ...(remote ? { remote: { url: redactUrls(remote.url) } } : {}),
+      ...(meta?.copiedFrom ? { copiedFrom: meta.copiedFrom } : {}),
+      updatedAt: new Date(last?.at ?? latestRev?.at ?? meta?.createdAt ?? this.now()).toISOString(),
+    };
+  }
+
+  async get(name: string): Promise<StudioPack> {
+    return this.summary(name);
+  }
+
+  async list(): Promise<StudioPack[]> {
+    const names = (await readdir(this.o.dir, { withFileTypes: true }).catch(() => []))
+      .filter((d) => d.isDirectory() && NAME.test(d.name))
+      .map((d) => d.name);
+    const out: StudioPack[] = [];
+    for (const name of names) {
+      const p = await this.summary(name).catch(() => undefined);
+      if (p) out.push(p);
+    }
+    return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  // ---- making one ---------------------------------------------------------------------------------------------------
+
+  async create(req: CreateStudioPack, who: Who): Promise<StudioPack> {
+    const { name } = req;
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const dir = this.dirOf(name);
+      if (await exists(dir))
+        throw new StudioError('conflict', `There is already a pack called ${name} in the Studio`, [
+          { field: 'name', message: 'Choose another name' },
+        ]);
+      if (this.o.packs.takenByAnother(`pack_${name}`, name))
+        throw new StudioError(
+          'conflict',
+          `There is already a pack called ${name} on this instance. A copy needs a name of its own.`,
+          [{ field: 'name', message: 'Choose another name' }],
+        );
+      const from = req.from ?? { kind: 'blank' as const };
+      // What to start from is read before anything is made, so a source that cannot be read leaves nothing behind.
+      let seedDir: string | undefined;
+      let seedText: string | undefined;
+      let copiedFrom: string | undefined;
+      if (from.kind === 'pack') {
+        const pack = await this.o.packs.get(from.packId);
+        if (!pack) throw new StudioError('not_found', `There is no pack ${from.packId} to copy`);
+        seedDir = await this.o.packs.rootOf(from.packId).catch(() => undefined);
+        if (!seedDir) seedText = stringifyYaml(manifestOfPack(pack), { lineWidth: 0 });
+        copiedFrom = pack.id;
+      } else if (from.kind === 'studio') {
+        const other = await this.repo(from.name);
+        seedDir =
+          from.version === undefined
+            ? (await this.draft(other)).dir
+            : await this.o.sources.at(
+                { url: other.dir, path: '' },
+                (await other.revision(from.version)).sha,
+              );
+        copiedFrom = `pack_${from.name}`;
+      } else {
+        const backend = this.usableBackends().find((b) => b.capabilities.canOrchestrate);
+        if (!backend)
+          throw new StudioError(
+            'conflict',
+            'This instance has no backend that can lead a team, so a pack cannot be started here',
+          );
+        seedText = blankPack(name, req.description, backend);
+      }
+
+      await mkdir(this.o.dir, { recursive: true });
+      try {
+        const repo = await Repo.init(dir, who.person, { git: this.git });
+        const draft = await repo.createDraft(DRAFT, who.person);
+        if (seedDir)
+          await cp(seedDir, draft.dir, { recursive: true, filter: (s) => !/[\\/]\.git$/.test(s) });
+        else await writeFile(join(draft.dir, PACK_FILE), seedText!);
+        if (from.kind !== 'blank') {
+          // The copy is the same pack under its own name: two edits to the file, and not a line more.
+          const file = join(draft.dir, PACK_FILE);
+          const text = await readFile(file, 'utf8');
+          const edited = applyTextEdits(text, [
+            { op: 'set', path: ['name'], value: name },
+            { op: 'set', path: ['description'], value: req.description },
+          ]);
+          await writeFile(file, edited.text);
+        }
+        await draft.save(who.person, {
+          message: copiedFrom
+            ? `Start ${name} as a copy of ${copiedFrom.replace(/^pack_/, '')}`
+            : `Start ${name}`,
+        });
+        const meta: Meta = {
+          createdAt: this.now().toISOString(),
+          createdBy: who.actor.id,
+          ...(copiedFrom ? { copiedFrom } : {}),
+        };
+        await writeFile(join(this.o.dir, `${name}.json`), `${JSON.stringify(meta, null, 2)}\n`);
+      } catch (e) {
+        await this.destroy(name);
+        throw this.problem(e);
+      }
+      await this.record('studio.pack.created', who, name, copiedFrom ? { copiedFrom } : {});
+      return this.summary(name);
+    });
+  }
+
+  private async destroy(name: string): Promise<void> {
+    const dir = join(this.o.dir, name);
+    for (const p of [join(this.o.dir, `.${name}.drafts`), dir, join(this.o.dir, `${name}.json`)])
+      await rm(p, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+  }
+
+  /** Removes a pack from the Studio, with its history. Refused while a version of it is in use. */
+  async remove(name: string, who: Who): Promise<void> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      await this.repo(name);
+      if (this.o.packs.installed(`pack_${name}`)?.authored === name)
+        throw new StudioError(
+          'conflict',
+          `${name} is in use on this instance. Remove it from the packs first; then it can be deleted here.`,
+        );
+      await this.destroy(name);
+      await this.record('studio.pack.deleted', who, name);
+    });
+  }
+
+  // ---- changing the draft -------------------------------------------------------------------------------------------
+
+  private problem(e: unknown): Error {
+    if (e instanceof StudioError) return e;
+    if (e instanceof ChangeError)
+      return new StudioError('invalid', e.message, [{ field: e.field, message: e.message }]);
+    if (e instanceof EditError) return new StudioError('invalid', e.message);
+    if (e instanceof GitError && e.code === 'secret_found')
+      return new StudioError('invalid', e.message, [
+        { field: 'secret', message: 'A credential was found, so nothing was saved' },
+      ]);
+    return e as Error;
+  }
+
+  async change(name: string, req: StudioChangeRequest, who: Who): Promise<StudioChangeResult> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const repo = await this.repo(name);
+      const draft = await this.draft(repo);
+      if (!(await draft.isClean())) await draft.discardPending();
+      const before = await repo.resolve(DRAFT_REF);
+      if (req.expectedHead && req.expectedHead !== before)
+        throw new StudioError(
+          'precondition',
+          'The draft was changed since you read it. Read it again, then make the change.',
+        );
+      const file = join(draft.dir, PACK_FILE);
+      const text = await readFile(file, 'utf8').catch(() => '');
+      const pool = this.o.pool.list();
+      let exact = true;
+      try {
+        const applied = applyChanges(text, req.changes, {
+          backends: this.usableBackends(),
+          poolSource: (id) => {
+            const s = pool.find((d) => d.id === id)?.source;
+            return s?.type === 'git' && s.url
+              ? `${s.url}${s.ref ? `@${s.ref}` : ''}${s.path ? `#${s.path}` : ''}`
+              : undefined;
+          },
+        });
+        exact = applied.exact;
+        const secretsBefore = new Set(
+          (await loadPackDir(draft.dir, this.loadEnv())).issues
+            .filter((i) => i.code === 'secret_in_config')
+            .map((i) => i.path),
+        );
+        if (applied.text !== text) await writeFile(file, applied.text);
+        for (const f of applied.files) {
+          const target = join(draft.dir, packPath(f.path));
+          if ('delete' in f) await rm(target, { force: true });
+          else {
+            await mkdir(dirname(target), { recursive: true });
+            await writeFile(
+              target,
+              Buffer.from(f.content, f.encoding === 'base64' ? 'base64' : 'utf8'),
+            );
+          }
+        }
+        // A credential written into a config is refused like one written into a file, with where it is.
+        const leaked = (await loadPackDir(draft.dir, this.loadEnv())).issues.filter(
+          (i) => i.code === 'secret_in_config' && !secretsBefore.has(i.path),
+        );
+        if (leaked.length)
+          throw new StudioError(
+            'invalid',
+            `This looks like a credential, so nothing was saved: ${leaked.map((i) => i.path).join(', ')}. Name a secret instead; a secret's value never goes in a pack.`,
+            leaked.map((i) => ({ field: i.path, message: i.message })),
+          );
+
+        if (req.preview) {
+          const pending = await draft.pending();
+          const { document } = await this.documentOf(
+            name,
+            draft.dir,
+            { kind: 'draft', head: before },
+            true,
+          );
+          const result: StudioChangeResult = {
+            document,
+            exact,
+            diff: {
+              from: before,
+              to: 'preview',
+              same: pending.changes.length === 0,
+              entries: diffPacks(safeParse(text), safeParse(applied.text), this.backendInfos()),
+              files: pending.changes,
+              newPermissions: [],
+              patch: pending.patch.text,
+              patchTruncated: pending.patch.truncated,
+            },
+          };
+          await draft.discardPending();
+          return result;
+        }
+
+        const message = req.note?.trim() || describeChanges(req.changes);
+        const saved = await draft.save(who.person, {
+          message,
+          ...(req.agent ? { trailers: { [AGENT_TRAILER]: req.agent } } : {}),
+        });
+        const head = saved?.sha ?? before;
+        const at = this.now().toISOString();
+        if (saved)
+          await this.record('studio.draft.saved', who, name, {
+            save: saved.sha,
+            message,
+            ...(req.agent ? { agent: req.agent } : {}),
+          });
+        return {
+          document: (
+            await this.documentOf(name, draft.dir, { kind: 'draft', head, savedAt: at }, true)
+          ).document,
+          ...(saved ? { saved: { id: saved.sha, at, message } } : {}),
+          diff: await this.diffOf(repo, name, before, head),
+          exact,
+        };
+      } catch (e) {
+        await draft.discardPending().catch(() => undefined);
+        throw this.problem(e);
+      }
+    });
+  }
+
+  /** Puts the draft back to how it was at an earlier save, as a new save: what came after is undone and stays on record. */
+  async undo(name: string, to: string, who: Who): Promise<StudioChangeResult> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const repo = await this.repo(name);
+      const draft = await this.draft(repo);
+      if (!(await draft.isClean())) await draft.discardPending();
+      const before = await repo.resolve(DRAFT_REF);
+      const log = await draft.log({ limit: 500 });
+      const target = log.find((c) => c.sha === to || c.sha.startsWith(to));
+      if (!target || to.length < 7)
+        throw new StudioError('not_found', 'There is no such save of this draft to go back to');
+      const message = `Go back to "${target.subject}"`;
+      const saved = await draft.restore(target.sha, who.person, { message });
+      const head = saved?.sha ?? before;
+      const at = this.now().toISOString();
+      if (saved)
+        await this.record('studio.draft.saved', who, name, {
+          save: saved.sha,
+          message,
+          undo: target.sha,
+        });
+      return {
+        document: (
+          await this.documentOf(name, draft.dir, { kind: 'draft', head, savedAt: at }, true)
+        ).document,
+        ...(saved ? { saved: { id: saved.sha, at, message } } : {}),
+        diff: await this.diffOf(repo, name, before, head),
+        exact: true,
+      };
+    });
+  }
+
+  /** Throws the work in progress away: the draft is what is published again. */
+  async discard(name: string, who: Who): Promise<StudioPack> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const repo = await this.repo(name);
+      if (!(await repo.production()).revision)
+        throw new StudioError(
+          'conflict',
+          'Nothing of this pack is published yet, so there is nothing to go back to. Delete the pack instead.',
+        );
+      if (await repo.draft(DRAFT)) await repo.discardDraft(DRAFT, who.person);
+      await repo.createDraft(DRAFT, who.person);
+      await this.record('studio.draft.discarded', who, name);
+      return this.summary(name);
+    });
+  }
+
+  // ---- what changed -------------------------------------------------------------------------------------------------
+
+  private async diffOf(
+    repo: Repo,
+    name: string,
+    from: string,
+    to: string,
+    o: { permissions?: boolean } = {},
+  ): Promise<StudioDiff> {
+    const files = from === to ? [] : await repo.changes(from, to);
+    const patch = from === to ? { text: '', truncated: false } : await repo.patch(from, to);
+    const a = safeParse((await repo.read(from, PACK_FILE)) ?? '');
+    const b = safeParse((await repo.read(to, PACK_FILE)) ?? '');
+    const entries = diffPacks(a, b, this.backendInfos());
+    // A file an agent reads its instructions from is told as that agent's instructions; any other file by its path.
+    const outline = outlineOf(b, this.backendInfos());
+    for (const f of files) {
+      if (f.path === PACK_FILE) continue;
+      const owner = outline.agents.find(
+        (x) => x.playbook && x.playbook.replace(/^\.\//, '') === f.path,
+      );
+      if (owner) {
+        entries.push({
+          kind: 'instructions',
+          agent: owner.id,
+          text: `The instructions of ${owner.id} changed`,
+          path: f.path,
+          before: (await repo.read(from, f.path)) ?? '',
+          after: (await repo.read(to, f.path)) ?? '',
+        });
+      } else
+        entries.push({
+          kind: 'file',
+          text: `${f.path} was ${f.status === 'added' ? 'added' : f.status === 'deleted' ? 'removed' : 'changed'}`,
+          path: f.path,
+        });
+    }
+    let newPermissions: PermissionRequest[] = [];
+    if (o.permissions && files.length > 0)
+      newPermissions = await this.o.packs
+        .authoredNeeds({ name, src: { url: repo.dir, ref: to } })
+        .catch(() => []);
+    return {
+      from,
+      to,
+      same: files.length === 0,
+      entries,
+      files,
+      newPermissions,
+      patch: patch.text,
+      patchTruncated: patch.truncated,
+    };
+  }
+
+  /** What differs between two states: by default what is published against the draft. */
+  async diff(name: string, from?: string | number, to?: string | number): Promise<StudioDiff> {
+    const repo = await this.repo(name);
+    return this.diffOf(
+      repo,
+      name,
+      await this.refOf(repo, from ?? 'published'),
+      await this.refOf(repo, to ?? 'draft'),
+      { permissions: true },
+    );
+  }
+
+  async history(name: string): Promise<StudioHistory> {
+    const repo = await this.repo(name);
+    await this.draft(repo);
+    const production = await repo.production();
+    const installed = this.o.packs.installed(`pack_${name}`);
+    const inUseSha = installed?.authored === name ? installed.current.sha : undefined;
+    const versions: StudioVersion[] = [];
+    for (const r of (await repo.revisions()).reverse().slice(0, 100))
+      versions.push(await this.versionOf(repo, r, production.sha, inUseSha));
+    const head = await repo.resolve(DRAFT_REF);
+    const differs =
+      head !== production.sha && (await repo.changes(production.sha, head)).length > 0;
+    const commits: Commit[] =
+      differs || !production.revision ? await repo.log(`main..${DRAFT_REF}`, { limit: 200 }) : [];
+    return {
+      versions,
+      saves: commits
+        // Joining production into the draft is bookkeeping, not something a person did to the pack.
+        .filter((c) => c.parents.length < 2)
+        .map((c) => ({
+          id: c.sha,
+          message: c.subject,
+          by: this.author(c),
+          at: new Date(c.at).toISOString(),
+        })),
+    };
+  }
+
+  // ---- publishing ---------------------------------------------------------------------------------------------------
+
+  async publishPreview(name: string, may: May): Promise<StudioPublishPreview> {
+    const repo = await this.repo(name);
+    const draft = await this.draft(repo);
+    const head = await repo.resolve(DRAFT_REF);
+    const production = await repo.production();
+    const { document } = await this.documentOf(name, draft.dir, { kind: 'draft', head }, true);
+    const diff = await this.diffOf(repo, name, production.sha, head, { permissions: true });
+    const errors = document.issues.filter((i) => i.severity === 'error');
+    const current =
+      isObj(document.manifest) && typeof document.manifest['version'] === 'string'
+        ? document.manifest['version']
+        : '0.1.0';
+    const blockedBy = errors.length
+      ? `${errors.length === 1 ? 'One thing is' : `${errors.length} things are`} wrong with the pack. Fix ${errors.length === 1 ? 'it' : 'them'} first.`
+      : diff.same && production.revision
+        ? `Nothing has changed since version ${production.revision.n}.`
+        : !may.publish
+          ? 'You can edit this pack, but publishing it takes a person who may publish.'
+          : undefined;
+    return {
+      diff,
+      issues: document.issues,
+      ready: blockedBy === undefined,
+      ...(blockedBy ? { blockedBy } : {}),
+      currentVersion: current,
+      nextVersion: current,
+      permissions: diff.newPermissions,
+      mayAllow: may.allow,
+      mayPublish: may.publish,
+    };
+  }
+
+  private async useRevision(
+    repo: Repo,
+    name: string,
+    revision: Revision,
+    granted: readonly string[],
+    who: Who,
+    may: May,
+  ): Promise<Pick<StudioPublishResult, 'inUse' | 'needs'>> {
+    const used = await this.o.packs.useAuthored(
+      { name, src: { url: repo.dir, ref: revision.name }, granted, mayAllow: may.allow },
+      who.actor,
+    );
+    if (used.needs.length > 0)
+      return { inUse: false, needs: { permissions: used.needs, mayAllow: may.allow } };
+    return { inUse: true };
+  }
+
+  private async published(
+    repo: Repo,
+    name: string,
+    revision: Revision,
+    use: Pick<StudioPublishResult, 'inUse' | 'needs'>,
+  ): Promise<StudioPublishResult> {
+    const pack = await this.summary(name);
+    const installed = this.o.packs.installed(`pack_${name}`);
+    return {
+      pack,
+      version: await this.versionOf(
+        repo,
+        revision,
+        (await repo.production()).sha,
+        installed?.authored === name ? installed.current.sha : undefined,
+      ),
+      ...use,
+    };
+  }
+
+  /**
+   * Publishes the draft as a new version: an immutable revision that production moves forward to. Unless told not to, the
+   * version is then put into use on this instance, which asks for consent exactly as an install does.
+   */
+  async publish(
+    name: string,
+    req: PublishStudioPack,
+    who: Who,
+    may: May,
+  ): Promise<StudioPublishResult> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const repo = await this.repo(name);
+      const draft = await this.draft(repo);
+      if (!(await draft.isClean())) await draft.discardPending();
+      const { document } = await this.documentOf(
+        name,
+        draft.dir,
+        { kind: 'draft', head: await repo.resolve(DRAFT_REF) },
+        true,
+      );
+      const errors = document.issues.filter((i) => i.severity === 'error');
+      if (errors.length)
+        throw new StudioError(
+          'invalid',
+          `This pack has ${errors.length === 1 ? 'a problem' : `${errors.length} problems`} and cannot be published yet`,
+          errors.map((i) => ({ field: i.path, message: i.message })),
+        );
+      const production = await repo.production();
+      const current =
+        isObj(document.manifest) && typeof document.manifest['version'] === 'string'
+          ? document.manifest['version']
+          : '0.1.0';
+      const next = req.version ? nextVersion(current, req.version) : current;
+      if (next !== current) {
+        const file = join(draft.dir, PACK_FILE);
+        const edited = applyTextEdits(await readFile(file, 'utf8'), [
+          { op: 'set', path: ['version'], value: next },
+        ]);
+        await writeFile(file, edited.text);
+        await draft.save(who.person, { message: `Set the version to ${next}` });
+      }
+      const head = await repo.resolve(DRAFT_REF);
+      if (production.revision && (await repo.changes(production.sha, head)).length === 0)
+        throw new StudioError(
+          'conflict',
+          `Nothing has changed since version ${production.revision.n}, so there is nothing to publish`,
+        );
+      try {
+        // After going back, production holds a commit the draft does not come from: join it, keeping the draft's files.
+        await draft.supersede(who.person);
+        const { revision } = await repo.createRevision(DRAFT_REF, who.person, {
+          message: req.note,
+        });
+        await repo.promote(revision.n, who.person);
+        await this.record('studio.version.published', who, name, {
+          version: revision.n,
+          sha: revision.sha,
+          note: req.note,
+        });
+        const use =
+          req.use === false
+            ? { inUse: false }
+            : await this.useRevision(repo, name, revision, req.consent?.granted ?? [], who, may);
+        return await this.published(repo, name, revision, use);
+      } catch (e) {
+        throw this.problem(e);
+      }
+    });
+  }
+
+  /** Puts a published version into use on this instance: what a run started from now on gets. */
+  async use(
+    name: string,
+    version: number,
+    granted: readonly string[],
+    who: Who,
+    may: May,
+  ): Promise<StudioPublishResult> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const repo = await this.repo(name);
+      const revision = await repo.revision(version).catch(() => {
+        throw new StudioError('not_found', `There is no version ${version} of ${name}`);
+      });
+      const use = await this.useRevision(repo, name, revision, granted, who, may);
+      if (use.inUse) await this.record('studio.version.used', who, name, { version });
+      return this.published(repo, name, revision, use);
+    });
+  }
+
+  /**
+   * Goes back to an earlier version by publishing its content again as a new version. Nothing is rewritten: the version
+   * that turned out badly stays in the history, and the work in progress is left as it is.
+   */
+  async rollback(
+    name: string,
+    to: number,
+    note: string | undefined,
+    who: Who,
+    may: May,
+  ): Promise<StudioPublishResult> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const repo = await this.repo(name);
+      try {
+        const done = await repo.rollback(to, who.person, note ? { message: note } : {});
+        await this.record('studio.version.rolled_back', who, name, {
+          to,
+          version: done.revision.n,
+          sha: done.sha,
+        });
+        const use = await this.useRevision(repo, name, done.revision, [], who, may);
+        return await this.published(repo, name, done.revision, use);
+      } catch (e) {
+        if (e instanceof GitError && e.code === 'not_found')
+          throw new StudioError('not_found', `There is no version ${to} of ${name}`);
+        if (e instanceof GitError && e.code === 'invalid')
+          throw new StudioError(
+            'conflict',
+            `What is published is already the same as version ${to}`,
+          );
+        throw this.problem(e);
+      }
+    });
+  }
+
+  // ---- will it work here, and trying it -----------------------------------------------------------------------------
+
+  /** What is missing to run this pack here; with `start`, each agent the lead can reach is also started once. */
+  async check(
+    name: string,
+    o: { start?: boolean; version?: number } = {},
+  ): Promise<StudioCheckResult> {
+    const repo = await this.repo(name);
+    const dir =
+      o.version === undefined
+        ? (await this.draft(repo)).dir
+        : await this.o.sources.at(
+            { url: repo.dir, path: '' },
+            (await repo.revision(o.version)).sha,
+          );
+    const { document, load } = await this.documentOf(name, dir, { kind: 'draft', head: '' }, false);
+    const items: StudioCheckItem[] = [];
+    const errors = document.issues.filter((i) => i.severity === 'error');
+    items.push(
+      errors.length
+        ? {
+            kind: 'pack',
+            subject: name,
+            status: 'failed',
+            message: `${errors.length === 1 ? 'One thing is' : `${errors.length} things are`} wrong with the pack itself: ${errors[0]!.message}`,
+            fix: 'Fix what is listed under problems, then check again.',
+          }
+        : { kind: 'pack', subject: name, status: 'ok', message: 'The pack is well formed' },
+    );
+    const reachable = document.outline.agents.filter((a) => a.depth >= 0 && a.kind !== 'external');
+    const backends = new Map<string, string[]>();
+    for (const a of reachable)
+      if (a.backend) backends.set(a.backend.id, [...(backends.get(a.backend.id) ?? []), a.id]);
+    for (const [id, users] of backends) {
+      const d = this.o.backends.get(id)!;
+      if (!this.allowed(id)) {
+        items.push({
+          kind: 'backend',
+          subject: d.label,
+          status: 'failed',
+          message: `${d.label} is not allowed on this instance, and ${users.join(', ')} ${users.length === 1 ? 'runs' : 'run'} on it`,
+          fix: 'Run them on a backend this instance allows, or ask an administrator to allow this one.',
+        });
+        continue;
+      }
+      const checked = await checkBackend(d, nodeProber).catch(() => undefined);
+      const failed = checked?.items.filter((i) => !i.ok && !i.optional) ?? [];
+      items.push(
+        failed.length
+          ? {
+              kind: 'backend',
+              subject: d.label,
+              status: 'missing',
+              message: `${d.label} is not ready on this machine: ${failed.map((f) => f.detail ?? f.id).join('; ')}`,
+              ...(failed[0]!.fix ? { fix: failed[0]!.fix } : {}),
+            }
+          : {
+              kind: 'backend',
+              subject: d.label,
+              status: 'ok',
+              message: `${d.label} is installed, for ${users.join(', ')}`,
+            },
+      );
+      // A credential for the provider: one the pack binds, one in the environment, or the tool's own sign-in.
+      const wanted = d.env.filter((e) => e.secret).map((e) => e.name);
+      const bound = users.every((u) => {
+        const secrets = load.agents[u]?.secrets ?? {};
+        return wanted.some((w) => w in secrets || process.env[w]);
+      });
+      if (wanted.length && !bound)
+        items.push({
+          kind: 'credential',
+          subject: d.label,
+          status: 'skipped',
+          message: `No key for ${d.label} is given to ${users.join(', ')}. It will work only where ${d.label} is already signed in on the machine that runs it.`,
+          fix: `Add a credential for ${d.label}, or sign in to it on that machine.`,
+        });
+    }
+    for (const a of reachable) {
+      const known = a.backend ? (this.o.backends.get(a.backend.id)?.models ?? []) : [];
+      if (a.model && known.length && !known.includes(a.model))
+        items.push({
+          kind: 'model',
+          agent: a.id,
+          subject: a.model,
+          status: 'skipped',
+          message: `${a.model} is not one of the models this instance lists for ${a.backend!.label}. It may still work; it was not checked.`,
+        });
+    }
+    for (const a of document.outline.agents.filter((x) => x.depth >= 0))
+      for (const s of a.secrets) {
+        const ok = (await this.o.secrets.resolve(s.secret).catch(() => undefined)) !== undefined;
+        items.push({
+          kind: 'secret',
+          agent: a.id,
+          subject: s.secret,
+          status: ok ? 'ok' : 'missing',
+          message: ok
+            ? `${a.id} is given the secret ${s.secret}`
+            : `${a.id} needs the secret ${s.secret}, and this instance has none by that name`,
+          ...(ok ? {} : { fix: `Add a secret called ${s.secret} under Credentials.` }),
+        });
+      }
+    let started = false;
+    if (o.start && this.o.start && errors.length === 0) {
+      started = true;
+      for (const a of reachable) {
+        const resolved = load.agents[a.id];
+        if (!resolved?.config || !a.backend) {
+          items.push({
+            kind: 'start',
+            agent: a.id,
+            subject: a.id,
+            status: 'skipped',
+            message: `${a.id} could not be read, so it was not started`,
+          });
+          continue;
+        }
+        try {
+          await this.o.start({
+            id: a.id,
+            backend: a.backend.id,
+            config: resolved.dir ? withPaths(resolved.config, resolved.dir) : resolved.config,
+          });
+          items.push({
+            kind: 'start',
+            agent: a.id,
+            subject: a.id,
+            status: 'ok',
+            message: `${a.id} starts and answers`,
+          });
+        } catch (e) {
+          items.push({
+            kind: 'start',
+            agent: a.id,
+            subject: a.id,
+            status: 'failed',
+            message: `${a.id} did not start: ${(e as Error).message.split('\n')[0]}`,
+          });
+        }
+      }
+    }
+    return {
+      ready: items.every((i) => i.status === 'ok' || i.status === 'skipped'),
+      started,
+      items,
+    };
+  }
+
+  /**
+   * Makes a state of the pack ready to be run once, without putting it into use: the run that tries it reads it by its
+   * commit, and every other run keeps getting what is in use. New permissions are asked for as an install asks.
+   */
+  async prepareTrial(
+    name: string,
+    o: { version?: number; granted: readonly string[] },
+    who: Who,
+    may: May,
+  ): Promise<{ packId: string; sha: string; needs: PermissionRequest[]; of: string }> {
+    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const repo = await this.repo(name);
+      let ref: string;
+      let dir: string;
+      if (o.version === undefined) {
+        const draft = await this.draft(repo);
+        if (!(await draft.isClean())) await draft.discardPending();
+        ref = await repo.resolve(DRAFT_REF);
+        dir = draft.dir;
+      } else {
+        ref = (await repo.revision(o.version)).sha;
+        dir = await this.o.sources.at({ url: repo.dir, path: '' }, ref);
+      }
+      const { document } = await this.documentOf(name, dir, { kind: 'draft', head: ref }, false);
+      const errors = document.issues.filter((i) => i.severity === 'error');
+      if (errors.length)
+        throw new StudioError(
+          'invalid',
+          `This pack has ${errors.length === 1 ? 'a problem' : `${errors.length} problems`} and cannot be tried yet`,
+          errors.map((i) => ({ field: i.path, message: i.message })),
+        );
+      try {
+        const used = await this.o.packs.useAuthored(
+          {
+            name,
+            src: { url: repo.dir, ref },
+            granted: o.granted,
+            mayAllow: may.allow,
+            trial: true,
+          },
+          who.actor,
+        );
+        if (used.needs.length === 0)
+          await this.record('studio.draft.tried', who, name, { sha: used.sha });
+        return {
+          packId: used.packId,
+          sha: used.sha,
+          needs: used.needs,
+          of: o.version === undefined ? ref : `version ${o.version}`,
+        };
+      } catch (e) {
+        throw this.problem(e);
+      }
+    });
+  }
+
+  /** The state a commit of this pack is, for telling a person what a trial run tried. */
+  async describe(name: string, sha: string): Promise<{ label: string; current: boolean }> {
+    const repo = await this.repo(name);
+    const revision = (await repo.revisions()).find((r) => r.sha === sha);
+    const head = await repo.resolve(DRAFT_REF).catch(() => '');
+    return {
+      label: revision
+        ? `Version ${revision.n}`
+        : sha === head
+          ? 'The draft as it is now'
+          : 'An earlier save of the draft',
+      current: sha === head || (!!revision && revision.sha === (await repo.production()).sha),
+    };
+  }
+
+  // ---- sharing ------------------------------------------------------------------------------------------------------
+
+  async setRemote(name: string, url: string, who: Who): Promise<StudioPack> {
+    const repo = await this.repo(name);
+    if (!/^(https?:\/\/|ssh:\/\/|git@|file:\/\/|[A-Za-z]:[\\/]|\/)/.test(url.trim()))
+      throw new StudioError('invalid', 'That is not the address of a git repository', [
+        { field: 'url', message: 'Use an https or ssh address of a repository you can write to' },
+      ]);
+    await repo.setRemote(url.trim());
+    await this.record('studio.remote.set', who, name, { remote: redactUrls(url.trim()) });
+    return this.summary(name);
+  }
+
+  /** Sends what is published, and its versions, to the remote. Nothing is forced; what the remote refuses is reported. */
+  async push(
+    name: string,
+    who: Who,
+  ): Promise<{
+    remote: string;
+    pushed: string[];
+    upToDate: string[];
+    rejected: { ref: string; reason: string }[];
+  }> {
+    const repo = await this.repo(name);
+    const remote = (await repo.remotes()).find((r) => r.name === 'origin');
+    if (!remote)
+      throw new StudioError('conflict', 'This pack has no remote yet. Say where to push it first.');
+    if (!(await repo.production()).revision)
+      throw new StudioError(
+        'conflict',
+        'Nothing of this pack is published yet, so there is nothing to push',
+      );
+    try {
+      const r = await repo.push(who.person, { drafts: 'none' });
+      await this.record('studio.remote.pushed', who, name, {
+        remote: remote.url,
+        pushed: r.pushed,
+        rejected: r.rejected,
+      });
+      return { remote: remote.url, ...r };
+    } catch (e) {
+      if (e instanceof GitError)
+        throw new StudioError(
+          e.code === 'auth_failed' ? 'forbidden' : 'conflict',
+          `The remote did not accept the push: ${e.message.replace(/^git push failed:\s*/, '')}`,
+        );
+      throw e;
+    }
+  }
+
+  /** The pack as files, in one archive: the draft, or a published version. */
+  async archive(name: string, at?: string | number): Promise<Buffer> {
+    const repo = await this.repo(name);
+    return repo.archive(await this.refOf(repo, at), { prefix: name });
+  }
+
+  // ---- what there is to choose from ---------------------------------------------------------------------------------
+
+  async options(may: May): Promise<StudioChoices> {
+    const studio = new Set((await this.list()).map((p) => p.packId));
+    const packs = await this.o.packs.list();
+    return {
+      backends: this.backendInfos().map((b) => ({
+        id: b.id,
+        label: b.label,
+        models: b.models,
+        canLead: b.capabilities.canOrchestrate,
+        allowed: this.allowed(b.id),
+      })),
+      pool: this.o.pool
+        .list()
+        .filter((d) => d.source.type === 'git' && d.source.url)
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          description: d.description,
+          source: `${d.source.url}${d.source.ref ? `@${d.source.ref}` : ''}${d.source.path ? `#${d.source.path}` : ''}`,
+        })),
+      secrets: (await this.o.secretNames?.().catch(() => [])) ?? [],
+      packs: packs.map((p) => ({
+        packId: p.id,
+        name: p.name,
+        description: p.description,
+        studio: studio.has(p.id),
+      })),
+      may: { edit: may.edit, publish: may.publish, allow: may.allow },
+    };
+  }
+}
+
+/** A pack of the catalogue as a pack file would hold it, for one that has no file. */
+function manifestOfPack(pack: Pack): Record<string, unknown> {
+  return {
+    name: pack.name,
+    version: pack.version,
+    description: pack.description,
+    ...(pack.orchestrator ? { orchestrator: pack.orchestrator } : {}),
+    ...(pack.agents ? { agents: pack.agents } : {}),
+    ...(Object.keys(pack.inputsSchema ?? {}).length ? { inputsSchema: pack.inputsSchema } : {}),
+  };
+}
+
+function nextVersion(current: string, how: string): string {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(current);
+  if (how !== 'patch' && how !== 'minor' && how !== 'major') {
+    if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(how))
+      throw new StudioError('invalid', 'A version looks like 1.2.0', [
+        { field: 'version', message: 'Use three numbers, like 1.2.0' },
+      ]);
+    return how;
+  }
+  if (!m) return '0.1.0';
+  const [maj, min, pat] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return how === 'major'
+    ? `${maj + 1}.0.0`
+    : how === 'minor'
+      ? `${maj}.${min + 1}.0`
+      : `${maj}.${min}.${pat + 1}`;
+}
+
+/** A config with the files it points at made absolute, as the runtime needs them. */
+function withPaths(config: Obj, dir: string): Obj {
+  const memory = config['memory'];
+  if (!isObj(memory)) return config;
+  const at = (p: unknown) =>
+    typeof p === 'string' && !/^([a-zA-Z]:)?[\\/]/.test(p) ? resolve(dir, p) : p;
+  return {
+    ...config,
+    memory: {
+      ...memory,
+      ...('instructions' in memory ? { instructions: at(memory['instructions']) } : {}),
+      ...(Array.isArray(memory['skills']) ? { skills: memory['skills'].map(at) } : {}),
+    },
+  };
+}

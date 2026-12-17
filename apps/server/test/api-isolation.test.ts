@@ -99,7 +99,35 @@ const BROWSER_FLOW =
   'a browser step of signing in: it needs no credential, reads no organisation data, and answers with a redirect';
 const ONE_OP = { optionId: 'approve' };
 
+const STUDIO = BY(
+  'studio-api.test.ts: an organisation lists only its own packs, and every route answers 404 for a pack of another',
+);
+
 const CLASSIFIED: Record<string, Entry> = {
+  // The Studio: packs are named by their own name, which two organisations may both use, so the sweep by id does not fit.
+  getStudioOptions: STUDIO,
+  listStudioPacks: STUDIO,
+  createStudioPack: STUDIO,
+  getStudioPack: STUDIO,
+  deleteStudioPack: STUDIO,
+  getStudioDocument: STUDIO,
+  getStudioFile: STUDIO,
+  changeStudioPack: STUDIO,
+  undoStudioChanges: STUDIO,
+  discardStudioDraft: STUDIO,
+  getStudioDiff: STUDIO,
+  getStudioHistory: STUDIO,
+  previewStudioPublish: STUDIO,
+  publishStudioPack: STUDIO,
+  useStudioVersion: STUDIO,
+  rollbackStudioPack: STUDIO,
+  checkStudioPack: STUDIO,
+  tryStudioPack: STUDIO,
+  listStudioTrials: STUDIO,
+  setStudioRemote: STUDIO,
+  pushStudioPack: STUDIO,
+  exportStudioPack: STUDIO,
+  getCatalogPackDocument: STUDIO,
   // Platform
   getCapabilities: PUBLIC('the same feature flags and limits for everyone; no organisation data'),
   getHealth: PUBLIC('liveness; no organisation data'),

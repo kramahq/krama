@@ -1166,6 +1166,282 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: true,
   },
+  getStudioOptions: {
+    method: 'GET',
+    path: '/studio/options',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  listStudioPacks: {
+    method: 'GET',
+    path: '/studio/packs',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  createStudioPack: {
+    method: 'POST',
+    path: '/studio/packs',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'json',
+    status: 201,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getStudioPack: {
+    method: 'GET',
+    path: '/studio/packs/{name}',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  deleteStudioPack: {
+    method: 'DELETE',
+    path: '/studio/packs/{name}',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'empty',
+    status: 204,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getStudioDocument: {
+    method: 'GET',
+    path: '/studio/packs/{name}/document',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getStudioFile: {
+    method: 'GET',
+    path: '/studio/packs/{name}/file',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  changeStudioPack: {
+    method: 'POST',
+    path: '/studio/packs/{name}/changes',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  undoStudioChanges: {
+    method: 'POST',
+    path: '/studio/packs/{name}/undo',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  discardStudioDraft: {
+    method: 'DELETE',
+    path: '/studio/packs/{name}/draft',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getStudioDiff: {
+    method: 'GET',
+    path: '/studio/packs/{name}/diff',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getStudioHistory: {
+    method: 'GET',
+    path: '/studio/packs/{name}/history',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  previewStudioPublish: {
+    method: 'GET',
+    path: '/studio/packs/{name}/publish',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  publishStudioPack: {
+    method: 'POST',
+    path: '/studio/packs/{name}/publish',
+    tag: 'Studio',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  useStudioVersion: {
+    method: 'POST',
+    path: '/studio/packs/{name}/use',
+    tag: 'Studio',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  rollbackStudioPack: {
+    method: 'POST',
+    path: '/studio/packs/{name}/rollback',
+    tag: 'Studio',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  checkStudioPack: {
+    method: 'POST',
+    path: '/studio/packs/{name}/check',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'json',
+    status: 202,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  tryStudioPack: {
+    method: 'POST',
+    path: '/studio/packs/{name}/try',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  listStudioTrials: {
+    method: 'GET',
+    path: '/studio/packs/{name}/trials',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  setStudioRemote: {
+    method: 'PUT',
+    path: '/studio/packs/{name}/remote',
+    tag: 'Studio',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  pushStudioPack: {
+    method: 'POST',
+    path: '/studio/packs/{name}/push',
+    tag: 'Studio',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  exportStudioPack: {
+    method: 'GET',
+    path: '/studio/packs/{name}/export',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'raw',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getCatalogPackDocument: {
+    method: 'GET',
+    path: '/studio/catalog/{id}/document',
+    tag: 'Studio',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   listAgentDefinitions: {
     method: 'GET',
     path: '/agent-definitions',
@@ -7690,6 +7966,1664 @@ export interface OperationTypes {
     query: undefined;
     body: undefined;
     response: { [key: string]: unknown };
+  };
+  /** GET /studio/options: What there is to choose from */
+  getStudioOptions: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      backends: {
+        id: string;
+        label: string;
+        models: string[];
+        canLead: boolean;
+        allowed: boolean;
+      }[];
+      pool: { id: string; name: string; description: string; source: string }[];
+      secrets: string[];
+      packs: { packId: string; name: string; description: string; studio: boolean }[];
+      may: { edit: boolean; publish: boolean; allow: boolean };
+    };
+  };
+  /** GET /studio/packs: Packs made here */
+  listStudioPacks: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      items: {
+        name: string;
+        packId: string;
+        description: string;
+        agents: number;
+        state: 'new' | 'published' | 'changed';
+        draft?: {
+          head: string;
+          savedAt: string;
+          savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+          saves: number;
+          errors: number;
+          warnings: number;
+        };
+        latest?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        inUse?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        waiting?: {
+          version: number;
+          permissions: {
+            id: string;
+            kind:
+              | 'mcp_server'
+              | 'tool'
+              | 'network'
+              | 'secret_ref'
+              | 'memory_scope'
+              | 'workspace'
+              | 'script_execution';
+            subject: string;
+            access?: string;
+            risk: 'low' | 'medium' | 'high';
+            reason?: string;
+            requestedBy: string;
+          }[];
+        };
+        remote?: { url: string };
+        copiedFrom?: string;
+        updatedAt: string;
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** POST /studio/packs: Start a pack */
+  createStudioPack: {
+    params: undefined;
+    query: undefined;
+    body: {
+      name: string;
+      description: string;
+      from?:
+        | { kind: 'blank' }
+        | { kind: 'pack'; packId: string }
+        | { kind: 'studio'; name: string; version?: number };
+    };
+    response: {
+      name: string;
+      packId: string;
+      description: string;
+      agents: number;
+      state: 'new' | 'published' | 'changed';
+      draft?: {
+        head: string;
+        savedAt: string;
+        savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+        saves: number;
+        errors: number;
+        warnings: number;
+      };
+      latest?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      inUse?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      waiting?: {
+        version: number;
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+      };
+      remote?: { url: string };
+      copiedFrom?: string;
+      updatedAt: string;
+    };
+  };
+  /** GET /studio/packs/{name}: One pack and where it stands */
+  getStudioPack: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      name: string;
+      packId: string;
+      description: string;
+      agents: number;
+      state: 'new' | 'published' | 'changed';
+      draft?: {
+        head: string;
+        savedAt: string;
+        savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+        saves: number;
+        errors: number;
+        warnings: number;
+      };
+      latest?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      inUse?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      waiting?: {
+        version: number;
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+      };
+      remote?: { url: string };
+      copiedFrom?: string;
+      updatedAt: string;
+    };
+  };
+  /** DELETE /studio/packs/{name}: Delete a pack that is not in use */
+  deleteStudioPack: { params: { name: string }; query: undefined; body: undefined; response: void };
+  /** GET /studio/packs/{name}/document: One state of a pack, whole */
+  getStudioDocument: {
+    params: { name: string };
+    query: { at?: string };
+    body: undefined;
+    response: {
+      name: string;
+      at:
+        | { kind: 'draft'; head: string; savedAt?: string }
+        | { kind: 'version'; version: number; sha: string }
+        | { kind: 'installed'; sha: string };
+      editable: boolean;
+      text: string;
+      manifest?: { [key: string]: unknown };
+      outline: {
+        lead?: string;
+        agents: {
+          id: string;
+          role: string;
+          description: string;
+          kind: 'own' | 'git' | 'external';
+          lead: boolean;
+          backend?: { id: string; label: string };
+          model?: string;
+          instructions?: { key: string; text: string };
+          playbook?: string;
+          playbookText?: string;
+          tools: { name: string; runs: 'remote' | 'local'; target: string }[];
+          skills: { path: string; name: string }[];
+          secrets: { variable: string; secret: string }[];
+          source?: string;
+          external?: { name: string; agentCardUrl: string; auth?: string };
+          calls: { agent: string; hint?: string }[];
+          calledBy: string[];
+          depth: number;
+        }[];
+        levels: string[][];
+        steps: { index: number; text: string; agents: string[]; asks: boolean }[];
+        stops: {
+          index: number;
+          text: string;
+          section?: string;
+          standalone: boolean;
+          certain: boolean;
+        }[];
+        inputs: {
+          type: 'text' | 'number' | 'yes_no' | 'choice';
+          label?: string;
+          help?: string;
+          options?: string[];
+          required?: boolean;
+          name: string;
+          known: boolean;
+        }[];
+      };
+      issues: {
+        severity: 'error' | 'warning';
+        code: string;
+        path: string;
+        message: string;
+        target?: {
+          agent?: string;
+          part:
+            | 'pack'
+            | 'team'
+            | 'calls'
+            | 'instructions'
+            | 'runs_on'
+            | 'tools'
+            | 'skills'
+            | 'secrets'
+            | 'source'
+            | 'inputs'
+            | 'file';
+        };
+        fix?: string;
+      }[];
+      files: { path: string; size: number }[];
+    };
+  };
+  /** GET /studio/packs/{name}/file: A file beside the pack file */
+  getStudioFile: {
+    params: { name: string };
+    query: { path: string; at?: string };
+    body: undefined;
+    response: { [key: string]: unknown };
+  };
+  /** POST /studio/packs/{name}/changes: Change the draft */
+  changeStudioPack: {
+    params: { name: string };
+    query: undefined;
+    body: {
+      changes:
+        | { op: 'describe'; description?: string; version?: string; tags?: string[] }
+        | {
+            op: 'addAgent';
+            id: string;
+            agent:
+              | {
+                  kind: 'new';
+                  role?: string;
+                  description?: string;
+                  backend?: string;
+                  model?: string;
+                  instructions?: string;
+                }
+              | { kind: 'pool'; definition: string }
+              | { kind: 'git'; source: string }
+              | {
+                  kind: 'external';
+                  agentCardUrl: string;
+                  description: string;
+                  tokenSecret?: string;
+                  auth?: 'bearer' | 'api_key';
+                  headerName?: string;
+                };
+            calledBy?: { agent: string; hint?: string }[];
+          }
+        | {
+            op: 'replaceAgent';
+            id: string;
+            agent:
+              | {
+                  kind: 'new';
+                  role?: string;
+                  description?: string;
+                  backend?: string;
+                  model?: string;
+                  instructions?: string;
+                }
+              | { kind: 'pool'; definition: string }
+              | { kind: 'git'; source: string }
+              | {
+                  kind: 'external';
+                  agentCardUrl: string;
+                  description: string;
+                  tokenSecret?: string;
+                  auth?: 'bearer' | 'api_key';
+                  headerName?: string;
+                };
+          }
+        | { op: 'removeAgent'; id: string }
+        | { op: 'renameAgent'; id: string; to: string }
+        | { op: 'describeAgent'; id: string; role?: string; description?: string }
+        | { op: 'setLead'; id: string }
+        | { op: 'connect'; caller: string; agent: string; hint?: string }
+        | { op: 'disconnect'; caller: string; agent: string }
+        | { op: 'setHint'; caller: string; agent: string; hint: string }
+        | { op: 'setInstructions'; agent: string; text: string; where?: 'inline' | 'file' }
+        | { op: 'setBackend'; agent: string; backend: string; model?: string }
+        | { op: 'setModel'; agent: string; model: string }
+        | {
+            op: 'setTool';
+            agent: string;
+            name: string;
+            server:
+              | { url: string; type?: 'http' | 'sse' }
+              | { command: string; args?: string[]; env?: { [key: string]: string } };
+          }
+        | { op: 'removeTool'; agent: string; name: string }
+        | { op: 'addSkill'; agent: string; name: string; description: string; body: string }
+        | { op: 'removeSkill'; agent: string; path: string }
+        | { op: 'setSecret'; agent: string; variable: string; secret: string }
+        | { op: 'removeSecret'; agent: string; variable: string }
+        | { op: 'setSteps'; steps: string[] }
+        | { op: 'addStop'; when: string; ask: string }
+        | { op: 'setStop'; index: number; text: string }
+        | { op: 'removeStop'; index: number }
+        | {
+            op: 'setInput';
+            name: string;
+            field: {
+              type: 'text' | 'number' | 'yes_no' | 'choice';
+              label?: string;
+              help?: string;
+              options?: string[];
+              required?: boolean;
+            };
+          }
+        | { op: 'removeInput'; name: string }
+        | { op: 'set'; path: (string | number)[]; value: unknown }
+        | { op: 'remove'; path: (string | number)[] }
+        | { op: 'insert'; path: (string | number)[]; index?: number; value: unknown }
+        | { op: 'move'; path: (string | number)[]; from: number; to: number }
+        | { op: 'renameKey'; path: (string | number)[]; from: string; to: string }
+        | { op: 'writePack'; text: string }
+        | { op: 'writeFile'; path: string; content: string; encoding?: 'utf8' | 'base64' }
+        | { op: 'deleteFile'; path: string }[];
+      note?: string;
+      preview?: boolean;
+      expectedHead?: string;
+      agent?: string;
+    };
+    response: {
+      document: {
+        name: string;
+        at:
+          | { kind: 'draft'; head: string; savedAt?: string }
+          | { kind: 'version'; version: number; sha: string }
+          | { kind: 'installed'; sha: string };
+        editable: boolean;
+        text: string;
+        manifest?: { [key: string]: unknown };
+        outline: {
+          lead?: string;
+          agents: {
+            id: string;
+            role: string;
+            description: string;
+            kind: 'own' | 'git' | 'external';
+            lead: boolean;
+            backend?: { id: string; label: string };
+            model?: string;
+            instructions?: { key: string; text: string };
+            playbook?: string;
+            playbookText?: string;
+            tools: { name: string; runs: 'remote' | 'local'; target: string }[];
+            skills: { path: string; name: string }[];
+            secrets: { variable: string; secret: string }[];
+            source?: string;
+            external?: { name: string; agentCardUrl: string; auth?: string };
+            calls: { agent: string; hint?: string }[];
+            calledBy: string[];
+            depth: number;
+          }[];
+          levels: string[][];
+          steps: { index: number; text: string; agents: string[]; asks: boolean }[];
+          stops: {
+            index: number;
+            text: string;
+            section?: string;
+            standalone: boolean;
+            certain: boolean;
+          }[];
+          inputs: {
+            type: 'text' | 'number' | 'yes_no' | 'choice';
+            label?: string;
+            help?: string;
+            options?: string[];
+            required?: boolean;
+            name: string;
+            known: boolean;
+          }[];
+        };
+        issues: {
+          severity: 'error' | 'warning';
+          code: string;
+          path: string;
+          message: string;
+          target?: {
+            agent?: string;
+            part:
+              | 'pack'
+              | 'team'
+              | 'calls'
+              | 'instructions'
+              | 'runs_on'
+              | 'tools'
+              | 'skills'
+              | 'secrets'
+              | 'source'
+              | 'inputs'
+              | 'file';
+          };
+          fix?: string;
+        }[];
+        files: { path: string; size: number }[];
+      };
+      saved?: { id: string; at: string; message: string };
+      diff: {
+        from: string;
+        to: string;
+        same: boolean;
+        entries: {
+          kind:
+            | 'pack'
+            | 'agent_added'
+            | 'agent_removed'
+            | 'agent_changed'
+            | 'instructions'
+            | 'runs_on'
+            | 'calls'
+            | 'tools'
+            | 'skills'
+            | 'secrets'
+            | 'process'
+            | 'inputs'
+            | 'file'
+            | 'other';
+          agent?: string;
+          text: string;
+          path?: string;
+          before?: string;
+          after?: string;
+        }[];
+        files: { path: string; status: 'added' | 'modified' | 'deleted' | 'renamed' | 'other' }[];
+        newPermissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+        patch: string;
+        patchTruncated: boolean;
+      };
+      exact: boolean;
+    };
+  };
+  /** POST /studio/packs/{name}/undo: Go back to an earlier save */
+  undoStudioChanges: {
+    params: { name: string };
+    query: undefined;
+    body: { to: string };
+    response: {
+      document: {
+        name: string;
+        at:
+          | { kind: 'draft'; head: string; savedAt?: string }
+          | { kind: 'version'; version: number; sha: string }
+          | { kind: 'installed'; sha: string };
+        editable: boolean;
+        text: string;
+        manifest?: { [key: string]: unknown };
+        outline: {
+          lead?: string;
+          agents: {
+            id: string;
+            role: string;
+            description: string;
+            kind: 'own' | 'git' | 'external';
+            lead: boolean;
+            backend?: { id: string; label: string };
+            model?: string;
+            instructions?: { key: string; text: string };
+            playbook?: string;
+            playbookText?: string;
+            tools: { name: string; runs: 'remote' | 'local'; target: string }[];
+            skills: { path: string; name: string }[];
+            secrets: { variable: string; secret: string }[];
+            source?: string;
+            external?: { name: string; agentCardUrl: string; auth?: string };
+            calls: { agent: string; hint?: string }[];
+            calledBy: string[];
+            depth: number;
+          }[];
+          levels: string[][];
+          steps: { index: number; text: string; agents: string[]; asks: boolean }[];
+          stops: {
+            index: number;
+            text: string;
+            section?: string;
+            standalone: boolean;
+            certain: boolean;
+          }[];
+          inputs: {
+            type: 'text' | 'number' | 'yes_no' | 'choice';
+            label?: string;
+            help?: string;
+            options?: string[];
+            required?: boolean;
+            name: string;
+            known: boolean;
+          }[];
+        };
+        issues: {
+          severity: 'error' | 'warning';
+          code: string;
+          path: string;
+          message: string;
+          target?: {
+            agent?: string;
+            part:
+              | 'pack'
+              | 'team'
+              | 'calls'
+              | 'instructions'
+              | 'runs_on'
+              | 'tools'
+              | 'skills'
+              | 'secrets'
+              | 'source'
+              | 'inputs'
+              | 'file';
+          };
+          fix?: string;
+        }[];
+        files: { path: string; size: number }[];
+      };
+      saved?: { id: string; at: string; message: string };
+      diff: {
+        from: string;
+        to: string;
+        same: boolean;
+        entries: {
+          kind:
+            | 'pack'
+            | 'agent_added'
+            | 'agent_removed'
+            | 'agent_changed'
+            | 'instructions'
+            | 'runs_on'
+            | 'calls'
+            | 'tools'
+            | 'skills'
+            | 'secrets'
+            | 'process'
+            | 'inputs'
+            | 'file'
+            | 'other';
+          agent?: string;
+          text: string;
+          path?: string;
+          before?: string;
+          after?: string;
+        }[];
+        files: { path: string; status: 'added' | 'modified' | 'deleted' | 'renamed' | 'other' }[];
+        newPermissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+        patch: string;
+        patchTruncated: boolean;
+      };
+      exact: boolean;
+    };
+  };
+  /** DELETE /studio/packs/{name}/draft: Discard work in progress */
+  discardStudioDraft: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      name: string;
+      packId: string;
+      description: string;
+      agents: number;
+      state: 'new' | 'published' | 'changed';
+      draft?: {
+        head: string;
+        savedAt: string;
+        savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+        saves: number;
+        errors: number;
+        warnings: number;
+      };
+      latest?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      inUse?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      waiting?: {
+        version: number;
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+      };
+      remote?: { url: string };
+      copiedFrom?: string;
+      updatedAt: string;
+    };
+  };
+  /** GET /studio/packs/{name}/diff: What differs between two states */
+  getStudioDiff: {
+    params: { name: string };
+    query: { from?: string; to?: string };
+    body: undefined;
+    response: {
+      from: string;
+      to: string;
+      same: boolean;
+      entries: {
+        kind:
+          | 'pack'
+          | 'agent_added'
+          | 'agent_removed'
+          | 'agent_changed'
+          | 'instructions'
+          | 'runs_on'
+          | 'calls'
+          | 'tools'
+          | 'skills'
+          | 'secrets'
+          | 'process'
+          | 'inputs'
+          | 'file'
+          | 'other';
+        agent?: string;
+        text: string;
+        path?: string;
+        before?: string;
+        after?: string;
+      }[];
+      files: { path: string; status: 'added' | 'modified' | 'deleted' | 'renamed' | 'other' }[];
+      newPermissions: {
+        id: string;
+        kind:
+          | 'mcp_server'
+          | 'tool'
+          | 'network'
+          | 'secret_ref'
+          | 'memory_scope'
+          | 'workspace'
+          | 'script_execution';
+        subject: string;
+        access?: string;
+        risk: 'low' | 'medium' | 'high';
+        reason?: string;
+        requestedBy: string;
+      }[];
+      patch: string;
+      patchTruncated: boolean;
+    };
+  };
+  /** GET /studio/packs/{name}/history: Versions and saves */
+  getStudioHistory: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      versions: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      }[];
+      saves: {
+        id: string;
+        message: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+      }[];
+    };
+  };
+  /** GET /studio/packs/{name}/publish: What publishing would do */
+  previewStudioPublish: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      diff: {
+        from: string;
+        to: string;
+        same: boolean;
+        entries: {
+          kind:
+            | 'pack'
+            | 'agent_added'
+            | 'agent_removed'
+            | 'agent_changed'
+            | 'instructions'
+            | 'runs_on'
+            | 'calls'
+            | 'tools'
+            | 'skills'
+            | 'secrets'
+            | 'process'
+            | 'inputs'
+            | 'file'
+            | 'other';
+          agent?: string;
+          text: string;
+          path?: string;
+          before?: string;
+          after?: string;
+        }[];
+        files: { path: string; status: 'added' | 'modified' | 'deleted' | 'renamed' | 'other' }[];
+        newPermissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+        patch: string;
+        patchTruncated: boolean;
+      };
+      issues: {
+        severity: 'error' | 'warning';
+        code: string;
+        path: string;
+        message: string;
+        target?: {
+          agent?: string;
+          part:
+            | 'pack'
+            | 'team'
+            | 'calls'
+            | 'instructions'
+            | 'runs_on'
+            | 'tools'
+            | 'skills'
+            | 'secrets'
+            | 'source'
+            | 'inputs'
+            | 'file';
+        };
+        fix?: string;
+      }[];
+      ready: boolean;
+      blockedBy?: string;
+      currentVersion?: string;
+      nextVersion: string;
+      permissions: {
+        id: string;
+        kind:
+          | 'mcp_server'
+          | 'tool'
+          | 'network'
+          | 'secret_ref'
+          | 'memory_scope'
+          | 'workspace'
+          | 'script_execution';
+        subject: string;
+        access?: string;
+        risk: 'low' | 'medium' | 'high';
+        reason?: string;
+        requestedBy: string;
+      }[];
+      mayAllow: boolean;
+      mayPublish: boolean;
+    };
+  };
+  /** POST /studio/packs/{name}/publish: Publish a new version */
+  publishStudioPack: {
+    params: { name: string };
+    query: undefined;
+    body: {
+      note: string;
+      version?: ('patch' | 'minor' | 'major') | string;
+      use?: boolean;
+      consent?: { granted: string[] };
+    };
+    response: {
+      pack: {
+        name: string;
+        packId: string;
+        description: string;
+        agents: number;
+        state: 'new' | 'published' | 'changed';
+        draft?: {
+          head: string;
+          savedAt: string;
+          savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+          saves: number;
+          errors: number;
+          warnings: number;
+        };
+        latest?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        inUse?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        waiting?: {
+          version: number;
+          permissions: {
+            id: string;
+            kind:
+              | 'mcp_server'
+              | 'tool'
+              | 'network'
+              | 'secret_ref'
+              | 'memory_scope'
+              | 'workspace'
+              | 'script_execution';
+            subject: string;
+            access?: string;
+            risk: 'low' | 'medium' | 'high';
+            reason?: string;
+            requestedBy: string;
+          }[];
+        };
+        remote?: { url: string };
+        copiedFrom?: string;
+        updatedAt: string;
+      };
+      version: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      inUse: boolean;
+      needs?: {
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+        mayAllow: boolean;
+      };
+    };
+  };
+  /** POST /studio/packs/{name}/use: Put a version into use */
+  useStudioVersion: {
+    params: { name: string };
+    query: undefined;
+    body: { version: number; consent?: { granted: string[] } };
+    response: {
+      pack: {
+        name: string;
+        packId: string;
+        description: string;
+        agents: number;
+        state: 'new' | 'published' | 'changed';
+        draft?: {
+          head: string;
+          savedAt: string;
+          savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+          saves: number;
+          errors: number;
+          warnings: number;
+        };
+        latest?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        inUse?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        waiting?: {
+          version: number;
+          permissions: {
+            id: string;
+            kind:
+              | 'mcp_server'
+              | 'tool'
+              | 'network'
+              | 'secret_ref'
+              | 'memory_scope'
+              | 'workspace'
+              | 'script_execution';
+            subject: string;
+            access?: string;
+            risk: 'low' | 'medium' | 'high';
+            reason?: string;
+            requestedBy: string;
+          }[];
+        };
+        remote?: { url: string };
+        copiedFrom?: string;
+        updatedAt: string;
+      };
+      version: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      inUse: boolean;
+      needs?: {
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+        mayAllow: boolean;
+      };
+    };
+  };
+  /** POST /studio/packs/{name}/rollback: Go back to a version */
+  rollbackStudioPack: {
+    params: { name: string };
+    query: undefined;
+    body: { to: number; note?: string };
+    response: {
+      pack: {
+        name: string;
+        packId: string;
+        description: string;
+        agents: number;
+        state: 'new' | 'published' | 'changed';
+        draft?: {
+          head: string;
+          savedAt: string;
+          savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+          saves: number;
+          errors: number;
+          warnings: number;
+        };
+        latest?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        inUse?: {
+          number: number;
+          packVersion?: string;
+          note: string;
+          by: { name: string; id?: string; kind: 'person' | 'agent' };
+          at: string;
+          sha: string;
+          latest: boolean;
+          inUse: boolean;
+          restores?: number;
+        };
+        waiting?: {
+          version: number;
+          permissions: {
+            id: string;
+            kind:
+              | 'mcp_server'
+              | 'tool'
+              | 'network'
+              | 'secret_ref'
+              | 'memory_scope'
+              | 'workspace'
+              | 'script_execution';
+            subject: string;
+            access?: string;
+            risk: 'low' | 'medium' | 'high';
+            reason?: string;
+            requestedBy: string;
+          }[];
+        };
+        remote?: { url: string };
+        copiedFrom?: string;
+        updatedAt: string;
+      };
+      version: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      inUse: boolean;
+      needs?: {
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+        mayAllow: boolean;
+      };
+    };
+  };
+  /** POST /studio/packs/{name}/check: Check it will work here */
+  checkStudioPack: {
+    params: { name: string };
+    query: undefined;
+    body: { start?: boolean; version?: number };
+    response: {
+      id: string;
+      type?: string;
+      status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled';
+      progress?: number;
+      message?: string;
+      result?: { [key: string]: unknown };
+      error?: {
+        type: string;
+        title: string;
+        status: number;
+        detail?: string;
+        code: string;
+        errors?: { field: string; message: string }[];
+        traceId?: string;
+      };
+      startedAt?: string;
+      endedAt?: string;
+      links: {
+        [key: string]: {
+          href: string;
+          method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+          title?: string;
+        };
+      };
+    };
+  };
+  /** POST /studio/packs/{name}/try: Try it on a task */
+  tryStudioPack: {
+    params: { name: string };
+    query: undefined;
+    body: {
+      text: string;
+      params?: { [key: string]: unknown };
+      attachments?: string[];
+      budget?: { max: number };
+      mode?: 'autopilot' | 'review';
+      version?: number;
+      consent?: { granted: string[] };
+    };
+    response: {
+      run?: {
+        id: string;
+        title: string;
+        input: { text?: string; params?: { [key: string]: unknown }; attachments?: string[] };
+        pack: { id: string; version: string; sha: string };
+        projectId?: string;
+        workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
+        status:
+          | 'queued'
+          | 'planning'
+          | 'running'
+          | 'paused'
+          | 'awaiting_decision'
+          | 'waiting'
+          | 'blocked'
+          | 'completed'
+          | 'failed'
+          | 'stopped'
+          | 'interrupted';
+        statusReason?: string;
+        runner?: {
+          id: string;
+          kind?: 'inprocess' | 'client' | 'hosted';
+          state: 'connected' | 'disconnected' | 'reset';
+          since: string;
+          lastSeen?: string;
+          session?: 'active' | 'resumable' | 'ended';
+          lease?: 'held' | 'lapsed' | 'released';
+          graceMs: number;
+          graceEndsAt?: string;
+          unattended?: boolean;
+          pause?: { at: string; options: ('resume' | 'move')[] };
+        };
+        target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+        consent?: {
+          runnerId: string;
+          machine?: string;
+          code: string;
+          name: string;
+          kind: 'agent' | 'pack';
+          digest: string;
+          source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+          asks: {
+            backend: string;
+            model?: string;
+            mcpServers: string[];
+            tools: string[];
+            secrets: string[];
+          };
+          since: string;
+        };
+        placement?: {
+          request: {
+            default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            agents?: {
+              [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            };
+          };
+          agents: {
+            [key: string]: {
+              agentId: string;
+              requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+              where:
+                | { type: 'hosted' }
+                | {
+                    type: 'runner';
+                    runnerId: string;
+                    name?: string;
+                    kind: 'inprocess' | 'client' | 'hosted';
+                  };
+              reason: string;
+              mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+              considered: { place: string; ok: boolean; why: string }[];
+              warnings: string[];
+            };
+          };
+          decidedAt: string;
+        };
+        sandbox?: {
+          setting: 'auto' | 'on' | 'off';
+          agents: { [key: string]: { enabled: boolean; reason: string } };
+        };
+        hibernation?: {
+          state: 'hibernating' | 'hibernated' | 'restoring';
+          since: string;
+          waitingSince: string;
+          mode: 'resume' | 'restart';
+          agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+          snapshot?: {
+            id: string;
+            takenAt: string;
+            bytes: number;
+            files: number;
+            location: string;
+            encrypted: boolean;
+            parts: {
+              id: string;
+              kind: 'workspace' | 'session';
+              bytes: number;
+              files: number;
+              sha256: string;
+            }[];
+          };
+          sandbox?: { runnerId: string; provisioner: string };
+          attempts?: number;
+          error?: string;
+        };
+        wake?: { at: string; note?: string; count: number };
+        mode: 'autopilot' | 'review';
+        orchestrator: {
+          agentId?: string;
+          definitionId: string;
+          backend: string;
+          model?: string;
+          delegation?: 'krama' | 'native';
+        };
+        budget: {
+          max: { amount: number; currency: 'USD' };
+          spent: { amount: number; currency: 'USD' } | null;
+          warnAtPct: number;
+          onExceed: 'pause' | 'stop';
+        };
+        currentPhaseIds: string[];
+        phases?: {
+          id: string;
+          label: string;
+          kind?: string;
+          description?: string;
+          agentRoles: string[];
+          count?: number;
+          parallel?: boolean;
+          dependsOn: string[];
+          status:
+            | 'pending'
+            | 'active'
+            | 'completed'
+            | 'skipped'
+            | 'failed'
+            | 'looping'
+            | 'awaiting_decision';
+          iteration: number;
+          outcome?: {
+            status: 'success' | 'failure' | 'partial' | 'blocked' | 'skipped';
+            reason: string;
+            gating: 'continue' | 'loop_back' | 'skip_downstream' | 'halt';
+            loopTarget?: string;
+            feedback?: string;
+            findings?: {
+              severity: 'info' | 'minor' | 'major' | 'blocker';
+              title: string;
+              detail?: string;
+              ref?: string;
+            }[];
+          };
+          startedAt?: string;
+          endedAt?: string;
+          cost?: { amount: number; currency: 'USD' } | null;
+          stepIds?: string[];
+          artifactIds?: string[];
+        }[];
+        pendingDecisions: number;
+        parentRunId?: string;
+        trigger: { type: 'manual' | 'schedule' | 'webhook' | 'event' | 'api'; scheduleId?: string };
+        labels: string[];
+        createdBy: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        createdAt: string;
+        updatedAt: string;
+        startedAt?: string;
+        endedAt?: string;
+        summary?: string;
+        followUps?: {
+          text: string;
+          by: {
+            type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+            id: string;
+            name?: string;
+            role?: string;
+          };
+          at: string;
+          phaseId: string;
+        }[];
+        links: {
+          [key: string]: {
+            href: string;
+            method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+            title?: string;
+          };
+        };
+      };
+      needs?: {
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+        mayAllow: boolean;
+      };
+    };
+  };
+  /** GET /studio/packs/{name}/trials: Runs that tried it */
+  listStudioTrials: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      items: {
+        runId: string;
+        title?: string;
+        status: string;
+        startedAt: string;
+        of: string;
+        current: boolean;
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** PUT /studio/packs/{name}/remote: Say where to push it */
+  setStudioRemote: {
+    params: { name: string };
+    query: undefined;
+    body: { url: string };
+    response: {
+      name: string;
+      packId: string;
+      description: string;
+      agents: number;
+      state: 'new' | 'published' | 'changed';
+      draft?: {
+        head: string;
+        savedAt: string;
+        savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
+        saves: number;
+        errors: number;
+        warnings: number;
+      };
+      latest?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      inUse?: {
+        number: number;
+        packVersion?: string;
+        note: string;
+        by: { name: string; id?: string; kind: 'person' | 'agent' };
+        at: string;
+        sha: string;
+        latest: boolean;
+        inUse: boolean;
+        restores?: number;
+      };
+      waiting?: {
+        version: number;
+        permissions: {
+          id: string;
+          kind:
+            | 'mcp_server'
+            | 'tool'
+            | 'network'
+            | 'secret_ref'
+            | 'memory_scope'
+            | 'workspace'
+            | 'script_execution';
+          subject: string;
+          access?: string;
+          risk: 'low' | 'medium' | 'high';
+          reason?: string;
+          requestedBy: string;
+        }[];
+      };
+      remote?: { url: string };
+      copiedFrom?: string;
+      updatedAt: string;
+    };
+  };
+  /** POST /studio/packs/{name}/push: Push it to its remote */
+  pushStudioPack: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      remote: string;
+      pushed: string[];
+      upToDate: string[];
+      rejected: { ref: string; reason: string }[];
+    };
+  };
+  /** GET /studio/packs/{name}/export: The pack as files */
+  exportStudioPack: {
+    params: { name: string };
+    query: { at?: string };
+    body: undefined;
+    response: Response;
+  };
+  /** GET /studio/catalog/{id}/document: Read any pack in the catalogue */
+  getCatalogPackDocument: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      name: string;
+      at:
+        | { kind: 'draft'; head: string; savedAt?: string }
+        | { kind: 'version'; version: number; sha: string }
+        | { kind: 'installed'; sha: string };
+      editable: boolean;
+      text: string;
+      manifest?: { [key: string]: unknown };
+      outline: {
+        lead?: string;
+        agents: {
+          id: string;
+          role: string;
+          description: string;
+          kind: 'own' | 'git' | 'external';
+          lead: boolean;
+          backend?: { id: string; label: string };
+          model?: string;
+          instructions?: { key: string; text: string };
+          playbook?: string;
+          playbookText?: string;
+          tools: { name: string; runs: 'remote' | 'local'; target: string }[];
+          skills: { path: string; name: string }[];
+          secrets: { variable: string; secret: string }[];
+          source?: string;
+          external?: { name: string; agentCardUrl: string; auth?: string };
+          calls: { agent: string; hint?: string }[];
+          calledBy: string[];
+          depth: number;
+        }[];
+        levels: string[][];
+        steps: { index: number; text: string; agents: string[]; asks: boolean }[];
+        stops: {
+          index: number;
+          text: string;
+          section?: string;
+          standalone: boolean;
+          certain: boolean;
+        }[];
+        inputs: {
+          type: 'text' | 'number' | 'yes_no' | 'choice';
+          label?: string;
+          help?: string;
+          options?: string[];
+          required?: boolean;
+          name: string;
+          known: boolean;
+        }[];
+      };
+      issues: {
+        severity: 'error' | 'warning';
+        code: string;
+        path: string;
+        message: string;
+        target?: {
+          agent?: string;
+          part:
+            | 'pack'
+            | 'team'
+            | 'calls'
+            | 'instructions'
+            | 'runs_on'
+            | 'tools'
+            | 'skills'
+            | 'secrets'
+            | 'source'
+            | 'inputs'
+            | 'file';
+        };
+        fix?: string;
+      }[];
+      files: { path: string; size: number }[];
+    };
   };
   /** GET /agent-definitions: List definitions */
   listAgentDefinitions: {

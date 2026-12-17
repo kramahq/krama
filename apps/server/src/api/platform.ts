@@ -47,7 +47,7 @@ export function buildCapabilities(c: ApiContext): Capabilities {
         ? { enabled: true, triggers: ['cron', 'interval', 'once', 'webhook'] }
         : { enabled: false, triggers: [] },
       packTests: false, // M6.4
-      builder: false, // M10
+      builder: true,
       typedArtifacts: true,
       attachments: {
         enabled: true,
