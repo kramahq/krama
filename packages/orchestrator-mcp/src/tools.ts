@@ -219,6 +219,21 @@ const answeredDecisions = async (c: ToolCtx, runId: string) =>
       ...(d.resolution!.input ? { note: d.resolution!.input } : {}),
     }));
 
+/**
+ * What a person said this run must do, when recording this phase would finish the run: the options they approved, and
+ * for a follow-up what they asked. Empty when nobody said anything, or when other phases are still to come.
+ */
+async function toCheckBeforeFinishing(c: ToolCtx, run: Run, phaseId: string): Promise<string[]> {
+  const phases = run.phases ?? [];
+  const others = phases.filter((p) => p.id !== phaseId);
+  if (!others.every((p) => p.status === 'completed' || p.status === 'skipped')) return [];
+  const followUp = run.followUps?.find((f) => f.phaseId === phaseId);
+  if (followUp) return [`They asked: ${followUp.text}`];
+  return (await answeredDecisions(c, run.id))
+    .filter((d) => d.title !== 'Final approval')
+    .map((d) => `${d.title} They chose: ${d.chose}${d.note ? ` (${d.note})` : ''}`);
+}
+
 const runSummary = async (c: ToolCtx) => {
   const run = await loadRun(c);
   const answered = await answeredDecisions(c, run.id);
@@ -240,6 +255,9 @@ const runSummary = async (c: ToolCtx) => {
     phases: phaseView(run),
     pendingDecisions: pending,
     ...(answered.length ? { answeredDecisions: answered } : {}),
+    ...(run.followUps?.length
+      ? { followUps: run.followUps.map((f) => ({ phaseId: f.phaseId, asked: f.text })) }
+      : {}),
   };
 };
 
@@ -483,6 +501,13 @@ export const TOOLS = [
       gating: z.enum(['continue', 'loop_back', 'skip_downstream', 'halt']),
       loopTarget: z.string().optional(),
       feedback: z.string().optional(),
+      checked: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'One sentence: what you opened and compared with what the person approved or asked for. Required to finish a run they had a say in.',
+        ),
       findings: z
         .array(
           z.object({
@@ -495,15 +520,53 @@ export const TOOLS = [
         .optional(),
     },
     run: async (c, a) => {
+      if (a.gating === 'continue' && a.status === 'success' && !a.checked) {
+        const said = await toCheckBeforeFinishing(c, await loadRun(c), a.phaseId);
+        if (said.length)
+          throw new ScopeError(
+            'invalid_argument',
+            `This would finish the run, and a person had a say in it:\n${said
+              .map((s) => `- ${s}`)
+              .join(
+                '\n',
+              )}\nOpen what was produced and compare it with that. If it differs, send the work back to be fixed first. If it matches, record the outcome again with \`checked\` set to one sentence on what you compared.`,
+          );
+      }
       await c.engine.runs.recordPhaseOutcome(c.scope.runId, a.phaseId, {
         status: a.status,
-        reason: a.reason,
+        reason: a.checked ? `${a.reason}\n\nChecked: ${a.checked}` : a.reason,
         gating: a.gating,
         ...(a.loopTarget ? { loopTarget: a.loopTarget } : {}),
         ...(a.feedback ? { feedback: a.feedback } : {}),
         ...(a.findings ? { findings: a.findings } : {}),
       });
       return runSummary(c);
+    },
+  }),
+
+  def({
+    name: 'tell_person',
+    title: 'Tell the person what is happening',
+    description:
+      'One short, plain sentence for the person watching this run: what is happening now and what comes next, for example "The writer is drafting the outline. I will ask you to approve it next." Call it just before you hand work to an agent and whenever the run is about to wait. No tool names, ids or file paths. It asks nothing: use request_decision for questions.',
+    input: {
+      message: z.string().trim().min(1).max(400),
+    },
+    run: async (c, a) => {
+      const run = await loadRun(c);
+      await c.engine.ingest.ingest(
+        {
+          runId: run.id,
+          agent: {
+            id: run.orchestrator.agentId ?? run.orchestrator.definitionId,
+            role: 'orchestrator',
+            backend: run.orchestrator.backend,
+          },
+          channel: 'a2a',
+        },
+        [{ kind: 'sideband', type: 'message', text: a.message }],
+      );
+      return { shown: true };
     },
   }),
 

@@ -95,7 +95,7 @@ const RUNNING_STEPS: Record<DelegationMode, string> = {
 };
 
 const RUNNING_COMMON = `4. Call \`record_phase_outcome\` with the true status (\`success\`, \`partial\`, \`failure\`, \`blocked\`) and \`gating\`: \`continue\`, \`loop_back\` to \`loopTarget\` with specific \`feedback\` (loops are capped, then a person decides), \`skip_downstream\`, or \`halt\` with a \`reason\`. Record findings when you loop back or halt. Nothing advances without it.
-5. Repeat until \`get_run\` shows the run completed, failed or stopped, or you wait for a person.
+5. Repeat until \`get_run\` shows the run completed, failed or stopped, or you wait for a person. Before handing work over or waiting, \`tell_person\` in a sentence. Before finishing, check the result against what was approved.
 
 Without a plan the run has one phase, \`run\`; for staged work call \`set_plan\` once, early, and keep it short. Save outputs with \`store_artifact\` (files by \`path\`). In \`get_budget\`, \`spent\` null means unreported, not zero; near the cap, do essential phases first.`;
 

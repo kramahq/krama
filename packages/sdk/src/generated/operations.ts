@@ -530,6 +530,18 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: true,
   },
+  followUpRun: {
+    method: 'POST',
+    path: '/runs/{id}/follow-ups',
+    tag: 'Runs',
+    perm: 'requester(own)/operator',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
   stopRun: {
     method: 'POST',
     path: '/runs/{id}/stop',
@@ -3115,6 +3127,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -3319,6 +3342,17 @@ export interface OperationTypes {
         startedAt?: string;
         endedAt?: string;
         summary?: string;
+        followUps?: {
+          text: string;
+          by: {
+            type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+            id: string;
+            name?: string;
+            role?: string;
+          };
+          at: string;
+          phaseId: string;
+        }[];
         links: {
           [key: string]: {
             href: string;
@@ -3512,6 +3546,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -3707,6 +3752,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -3897,6 +3953,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -4087,6 +4154,218 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
+      links: {
+        [key: string]: {
+          href: string;
+          method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+          title?: string;
+        };
+      };
+    };
+  };
+  /** POST /runs/{id}/follow-ups: Ask for more on a completed run */
+  followUpRun: {
+    params: { id: string };
+    query: undefined;
+    body: { text: string };
+    response: {
+      id: string;
+      title: string;
+      input: { text?: string; params?: { [key: string]: unknown }; attachments?: string[] };
+      pack: { id: string; version: string; sha: string };
+      projectId?: string;
+      workItem?: { source: string; ref?: string; url?: string; title?: string; status?: string };
+      status:
+        | 'queued'
+        | 'planning'
+        | 'running'
+        | 'paused'
+        | 'awaiting_decision'
+        | 'waiting'
+        | 'blocked'
+        | 'completed'
+        | 'failed'
+        | 'stopped'
+        | 'interrupted';
+      statusReason?: string;
+      runner?: {
+        id: string;
+        kind?: 'inprocess' | 'client' | 'hosted';
+        state: 'connected' | 'disconnected' | 'reset';
+        since: string;
+        lastSeen?: string;
+        session?: 'active' | 'resumable' | 'ended';
+        lease?: 'held' | 'lapsed' | 'released';
+        graceMs: number;
+        graceEndsAt?: string;
+        unattended?: boolean;
+        pause?: { at: string; options: ('resume' | 'move')[] };
+      };
+      target?: { type: 'runner'; runnerId: string } | { type: 'hosted' };
+      consent?: {
+        runnerId: string;
+        machine?: string;
+        code: string;
+        name: string;
+        kind: 'agent' | 'pack';
+        digest: string;
+        source?: { type: 'git' | 'pack' | 'local'; url?: string; ref?: string; name?: string };
+        asks: {
+          backend: string;
+          model?: string;
+          mcpServers: string[];
+          tools: string[];
+          secrets: string[];
+        };
+        since: string;
+      };
+      placement?: {
+        request: {
+          default?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          orchestrator?: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          agents?: {
+            [key: string]: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+          };
+        };
+        agents: {
+          [key: string]: {
+            agentId: string;
+            requested: ('auto' | 'hosted') | { runner: string } | { labels: string[] };
+            where:
+              | { type: 'hosted' }
+              | {
+                  type: 'runner';
+                  runnerId: string;
+                  name?: string;
+                  kind: 'inprocess' | 'client' | 'hosted';
+                };
+            reason: string;
+            mode?: 'apiKey' | 'cloudCredential' | 'subscriptionLogin';
+            considered: { place: string; ok: boolean; why: string }[];
+            warnings: string[];
+          };
+        };
+        decidedAt: string;
+      };
+      sandbox?: {
+        setting: 'auto' | 'on' | 'off';
+        agents: { [key: string]: { enabled: boolean; reason: string } };
+      };
+      hibernation?: {
+        state: 'hibernating' | 'hibernated' | 'restoring';
+        since: string;
+        waitingSince: string;
+        mode: 'resume' | 'restart';
+        agents: { id: string; role: string; backend: string; session: 'resume' | 'restart' }[];
+        snapshot?: {
+          id: string;
+          takenAt: string;
+          bytes: number;
+          files: number;
+          location: string;
+          encrypted: boolean;
+          parts: {
+            id: string;
+            kind: 'workspace' | 'session';
+            bytes: number;
+            files: number;
+            sha256: string;
+          }[];
+        };
+        sandbox?: { runnerId: string; provisioner: string };
+        attempts?: number;
+        error?: string;
+      };
+      wake?: { at: string; note?: string; count: number };
+      mode: 'autopilot' | 'review';
+      orchestrator: {
+        agentId?: string;
+        definitionId: string;
+        backend: string;
+        model?: string;
+        delegation?: 'krama' | 'native';
+      };
+      budget: {
+        max: { amount: number; currency: 'USD' };
+        spent: { amount: number; currency: 'USD' } | null;
+        warnAtPct: number;
+        onExceed: 'pause' | 'stop';
+      };
+      currentPhaseIds: string[];
+      phases?: {
+        id: string;
+        label: string;
+        kind?: string;
+        description?: string;
+        agentRoles: string[];
+        count?: number;
+        parallel?: boolean;
+        dependsOn: string[];
+        status:
+          | 'pending'
+          | 'active'
+          | 'completed'
+          | 'skipped'
+          | 'failed'
+          | 'looping'
+          | 'awaiting_decision';
+        iteration: number;
+        outcome?: {
+          status: 'success' | 'failure' | 'partial' | 'blocked' | 'skipped';
+          reason: string;
+          gating: 'continue' | 'loop_back' | 'skip_downstream' | 'halt';
+          loopTarget?: string;
+          feedback?: string;
+          findings?: {
+            severity: 'info' | 'minor' | 'major' | 'blocker';
+            title: string;
+            detail?: string;
+            ref?: string;
+          }[];
+        };
+        startedAt?: string;
+        endedAt?: string;
+        cost?: { amount: number; currency: 'USD' } | null;
+        stepIds?: string[];
+        artifactIds?: string[];
+      }[];
+      pendingDecisions: number;
+      parentRunId?: string;
+      trigger: { type: 'manual' | 'schedule' | 'webhook' | 'event' | 'api'; scheduleId?: string };
+      labels: string[];
+      createdBy: {
+        type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+        id: string;
+        name?: string;
+        role?: string;
+      };
+      createdAt: string;
+      updatedAt: string;
+      startedAt?: string;
+      endedAt?: string;
+      summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -4277,6 +4556,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -4467,6 +4757,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -4657,6 +4958,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -7349,6 +7661,17 @@ export interface OperationTypes {
         startedAt?: string;
         endedAt?: string;
         summary?: string;
+        followUps?: {
+          text: string;
+          by: {
+            type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+            id: string;
+            name?: string;
+            role?: string;
+          };
+          at: string;
+          phaseId: string;
+        }[];
         links: {
           [key: string]: {
             href: string;
@@ -9437,6 +9760,17 @@ export interface OperationTypes {
       startedAt?: string;
       endedAt?: string;
       summary?: string;
+      followUps?: {
+        text: string;
+        by: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
+        at: string;
+        phaseId: string;
+      }[];
       links: {
         [key: string]: {
           href: string;
@@ -9628,6 +9962,17 @@ export interface OperationTypes {
         startedAt?: string;
         endedAt?: string;
         summary?: string;
+        followUps?: {
+          text: string;
+          by: {
+            type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+            id: string;
+            name?: string;
+            role?: string;
+          };
+          at: string;
+          phaseId: string;
+        }[];
         links: {
           [key: string]: {
             href: string;

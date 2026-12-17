@@ -156,6 +156,7 @@ function turn(s: Live, steps: Step[]) {
             phaseId,
             status,
             reason: 'scripted',
+            checked: 'scripted',
             gating,
             ...(st.loopTarget ? { loopTarget: st.loopTarget } : {}),
             ...(st.feedback ? { feedback: st.feedback } : {}),

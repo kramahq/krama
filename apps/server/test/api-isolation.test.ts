@@ -199,6 +199,7 @@ const CLASSIFIED: Record<string, Entry> = {
   pauseRun: S(),
   // The orchestrator runner acts in the built-in organisation only (compose.ts), so it does not find another one's run.
   resumeRun: S({ own: [200, 404] }),
+  followUpRun: S({ body: () => ({ text: 'and make the title bigger' }), own: [404, 409] }),
   stopRun: S(),
   restartPhase: NI,
   forkRun: NI,

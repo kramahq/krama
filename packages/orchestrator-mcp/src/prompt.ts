@@ -137,6 +137,18 @@ export function wakeMessage(w: WakeInfo, opts: { restarted?: boolean } = {}): st
     .join('\n\n');
 }
 
+/**
+ * What an orchestrator is told when a person comes back to a finished run. It may be a new process that remembers none
+ * of the run, so the message stands on its own.
+ */
+export function followUpMessage(f: { text: string; phaseId: string }): string {
+  return [
+    'This run had finished, and the person has come back and asked for something more:',
+    f.text,
+    `Call get_run first: the phase \`${f.phaseId}\` is for this request. The files from before are in the workspace and the stored artifacts are the earlier versions. Change only what the request needs, keep everything else as it was, and do not redo finished work. Store each file you change again with \`supersedes\` set to the artifact it replaces, then record the outcome of \`${f.phaseId}\`.`,
+  ].join('\n\n');
+}
+
 /** The first message of a drive: start fresh, or pick up after an interruption. */
 export const firstMessage = (kind: 'start' | 'resume'): string =>
   kind === 'start'

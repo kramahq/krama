@@ -27,6 +27,7 @@ import {
   hibernationMessage,
   renderOrchestratorPrompt,
   renderRunPrompt,
+  followUpMessage,
   wakeMessage,
 } from './prompt.js';
 import type { OrchestratorMcp } from './server.js';
@@ -38,6 +39,7 @@ export type RunnerOptions = OrgAccess & RunnerSettings;
 /** A command for a run's orchestrator, as it is handed to the replica that drives the run. */
 export type RunCommand =
   | { type: 'resume'; actor: { type: 'user' | 'system'; id: string; name?: string } }
+  | { type: 'follow_up'; actor: { type: 'user'; id: string; name?: string }; text: string }
   | { type: 'stop' }
   | {
       type: 'decision';
@@ -217,6 +219,8 @@ export class OrchestratorRunner implements RunExecutor {
     switch (command.type) {
       case 'resume':
         return this.resume(runId, command.actor, orgId);
+      case 'follow_up':
+        return this.followUp(runId, command.text, command.actor, orgId);
       case 'stop':
         return this.stop(runId, orgId);
       case 'decision':
@@ -235,6 +239,33 @@ export class OrchestratorRunner implements RunExecutor {
     d.abort.abort();
     d.turn?.abort();
     this.notify(d);
+  }
+
+  /**
+   * Picks a completed run up again for something a person asked afterwards: the run is reopened with a phase for it and
+   * an orchestrator is told what was asked. One that is still writing its closing report hears it as its next message.
+   */
+  async followUp(
+    runId: string,
+    text: string,
+    actor: { type: 'user'; id: string; name?: string },
+    orgId: OrgId = this.home,
+  ): Promise<void> {
+    await this.o.prepare?.(orgId);
+    if ((await this.gate(orgId, runId, { type: 'follow_up', actor, text })) === 'forwarded') return;
+    try {
+      const org = this.forOrg(orgId);
+      const run = await org.engine.runs.followUp(runId, text, actor);
+      const asked = run.followUps!.at(-1)!;
+      const message = followUpMessage(asked);
+      const d = this.drives.get(runId);
+      if (d && !d.ended) {
+        d.inbox.push(message);
+        this.notify(d);
+      } else this.begin(org, runId, message);
+    } finally {
+      await this.settle(runId);
+    }
   }
 
   /** Continues a run after a pause, a block or a restart: orphaned steps are failed (so they can be retried), then driving resumes. */

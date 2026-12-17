@@ -112,6 +112,7 @@ describe('an MCP client drives a whole run', () => {
       'set_plan',
       'sleep_until',
       'store_artifact',
+      'tell_person',
     ]);
   });
 
@@ -365,6 +366,16 @@ describe('an MCP client drives a whole run', () => {
     expect(
       (await call(r.client, 'store_artifact', { path: 'deck/outline.md', text: 'x' })).data.code,
     ).toBe('invalid_argument');
+  });
+
+  it('puts what the orchestrator tells the person on the activity feed, as a message', async () => {
+    const r = await make();
+    const said = 'The writer is drafting the outline. I will ask you to approve it next.';
+    expect((await call(r.client, 'tell_person', { message: said })).ok).toBe(true);
+    const events = await r.p.events.read({ topics: [`run:${r.runId}`] });
+    expect(events.filter((e) => e.type === 'activity.message').map((e) => e.data)).toMatchObject([
+      { text: said, agent: { role: 'orchestrator' } },
+    ]);
   });
 
   it('reports the budget with unreported cost as null, and usage by unit', async () => {

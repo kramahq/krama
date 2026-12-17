@@ -173,6 +173,47 @@ describe('a run driven by the orchestrator agent', () => {
     ]);
   });
 
+  it('will not finish a run a person had a say in until the orchestrator says what it checked', async () => {
+    const open = { ...pack() } as Record<string, unknown>;
+    delete open.methodology;
+    const s = await make(undefined, {}, [open as ReturnType<typeof pack>]);
+    const runId = await newRun(s);
+    let refused: { ok: boolean; data: unknown } | undefined;
+    let done = false;
+    s.p.gateway.queue(
+      'orchestrator',
+      playOrchestrator(s, async (c) => {
+        await call(c, 'request_decision', {
+          kind: 'approval',
+          title: 'Approve the storyline?',
+          question: 'Four lines, or three?',
+          phaseId: 'run',
+          options: [{ id: 'four', label: 'Keep all four lines', effect: 'proceed' }],
+        });
+      }),
+      playOrchestrator(s, async (c) => {
+        const outcome = { phaseId: 'run', status: 'success', reason: 'built', gating: 'continue' };
+        refused = await call(c, 'record_phase_outcome', outcome);
+        const ok = await call(c, 'record_phase_outcome', {
+          ...outcome,
+          checked: 'The slide has the four approved lines.',
+        });
+        expect(ok.ok).toBe(true);
+        done = true;
+      }),
+    );
+    await s.runner.start(runId);
+    await until(async () => Boolean(await pendingDecision(s, runId)));
+    await s.engine.decisions.resolve(
+      (await pendingDecision(s, runId))!.id,
+      { optionId: 'four' },
+      user,
+    );
+    await until(() => done);
+    expect(refused?.ok).toBe(false);
+    expect(JSON.stringify(refused?.data)).toContain('They chose: Keep all four lines');
+  });
+
   it("relays a person's change request at a gate back to the orchestrator and reopens the phase", async () => {
     const reviewGate = {
       ...pack(),
