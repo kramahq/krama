@@ -1,0 +1,21 @@
+name: "codex-check"
+version: "0.1.0"
+description: "One small Codex agent, to check that runs reach a machine with Codex on it."
+engine: ">=0.1.0"
+orchestrator: "lead"
+agents:
+  lead:
+    role: "orchestrator"
+    description: "Does the one small task itself."
+    config:
+      agentCard:
+        name: "lead"
+        description: "Does one small task"
+      codex:
+        sandboxMode: "workspace-write"
+        skipGitRepoCheck: true
+        developerInstructions: |
+          You are checking that this setup works. Do not call other agents and do not ask for approvals.
+          1. Call set_plan with a single phase named "check".
+          2. Do what the request asks, in one short answer. Only write inside the workspace.
+          3. Call record_phase_outcome for "check" as done, with your answer as the summary.
