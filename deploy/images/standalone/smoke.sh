@@ -8,6 +8,7 @@ check() {
   else echo "FAIL $name"; printf '%s\n' "$out" | tail -n 15; fail=1; fi
 }
 for w in a2a-claude a2a-codex a2a-copilot a2a-opencode a2a-antigravity; do check "$w" "$w" --version; done
+check "one agent calls another" node /smoke-bridge.cjs
 check "git" git --version
 check "opencode binary" opencode --version
 check "antigravity python sdk" /opt/antigravity-venv/bin/python -c 'import google.antigravity; print("import ok")'

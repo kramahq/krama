@@ -34,7 +34,9 @@ jobs:
       - name: Every provider, with no network and a read-only root
         run: |
           docker run --rm --network none --read-only --tmpfs /tmp:exec --tmpfs /home/krama:exec,uid=10001,gid=10001 \
-            -v "$PWD/deploy/images/standalone/smoke.sh:/smoke.sh:ro" --entrypoint /bin/sh "$IMAGE" /smoke.sh
+            -v "$PWD/deploy/images/standalone/smoke.sh:/smoke.sh:ro" \
+            -v "$PWD/deploy/images/standalone/smoke-bridge.cjs:/smoke-bridge.cjs:ro" \
+            --entrypoint /bin/sh "$IMAGE" /smoke.sh
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io

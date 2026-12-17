@@ -35,6 +35,13 @@ RUN set -eux; \
     useradd --uid 10001 --gid 10001 --home-dir /home/krama --shell /bin/bash --no-create-home krama; \
     install -d -o 10001 -g 10001 -m 0700 /home/krama /data
 COPY --from=wrappers /opt/wrappers /opt/wrappers
+# The wrappers start the bridge an agent calls other agents through with `npx -y`, which downloads it unless that exact
+# version is already installed. The version is the one the locked wrappers ask for.
+RUN set -eux; \
+    v="$(sed -n 's/.*SKILLMAP_PACKAGE_VERSION = "\([^"]*\)".*/\1/p' /opt/wrappers/node_modules/@a2a-wrapper/core/dist/sub-agents/version.js)"; \
+    test -n "$v"; \
+    npm install --global --no-audit --no-fund "a2a-mcp-skillmap@$v"; \
+    rm -rf /root/.npm
 # Antigravity's SDK is Python: its environment is built here, not on first use.
 RUN set -eux; \
     python3 -m venv /opt/antigravity-venv; \
