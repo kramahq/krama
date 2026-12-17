@@ -22,8 +22,10 @@ export function diffPacks(
   const out: StudioDiffEntry[] = [];
   const push = (e: StudioDiffEntry) => out.push(e);
 
+  // Against nothing (a pack never published), what the pack says of itself is not a change: only the team is told.
+  const fresh = Object.keys(A).length === 0;
   for (const key of ['description', 'version'] as const)
-    if (str(A[key]) !== str(B[key]))
+    if (!fresh && str(A[key]) !== str(B[key]))
       push({
         kind: 'pack',
         text:
@@ -271,7 +273,7 @@ export function diffPacks(
     'name',
   ]);
   const others = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(
-    (k) => !known.has(k) && !sameJson(A[k], B[k]),
+    (k) => !fresh && !known.has(k) && !sameJson(A[k], B[k]),
   );
   if (str(A['name']) !== str(B['name']) && A['name'] !== undefined)
     push({

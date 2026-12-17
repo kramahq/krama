@@ -515,7 +515,8 @@ export class StudioService {
       ? (await this.documentOf(name, draft.dir, { kind: 'draft', head }, true)).document
       : undefined;
     const manifest =
-      document?.manifest ?? safeParse(await readFile(join(draft.dir, PACK_FILE), 'utf8').catch(() => ''));
+      document?.manifest ??
+      safeParse(await readFile(join(draft.dir, PACK_FILE), 'utf8').catch(() => ''));
     const saves = differs || !latestRev ? await repo.log(`main..${DRAFT_REF}`, { limit: 200 }) : [];
     const last = saves[0];
     const meta = await this.meta(name);
@@ -536,7 +537,8 @@ export class StudioService {
       name,
       packId: `pack_${name}`,
       description,
-      agents: isObj(manifest) && isObj(manifest['agents']) ? Object.keys(manifest['agents']).length : 0,
+      agents:
+        isObj(manifest) && isObj(manifest['agents']) ? Object.keys(manifest['agents']).length : 0,
       state,
       ...(state !== 'published' && last
         ? {
@@ -712,7 +714,6 @@ export class StudioService {
       const file = join(draft.dir, PACK_FILE);
       const text = await readFile(file, 'utf8').catch(() => '');
       const pool = this.o.pool.list();
-      let exact = true;
       try {
         const applied = applyChanges(text, req.changes, {
           backends: this.usableBackends(),
@@ -723,7 +724,7 @@ export class StudioService {
               : undefined;
           },
         });
-        exact = applied.exact;
+        const exact = applied.exact;
         const secretsBefore = new Set(
           (await loadPackDir(draft.dir, this.loadEnv())).issues
             .filter((i) => i.code === 'secret_in_config')

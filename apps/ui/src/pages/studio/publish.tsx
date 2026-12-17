@@ -66,7 +66,9 @@ function PublishForm({
   const id = useId();
   const toast = useToast();
   const publish = usePublishStudioPack(name);
-  const [note, setNote] = useState(() => publishNoteFrom(preview.diff.entries));
+  const [note, setNote] = useState(() =>
+    next === 1 ? 'First version' : publishNoteFrom(preview.diff.entries),
+  );
   const [noteLeft, setNoteLeft] = useState(false);
   const [bump, setBump] = useState<Bump>('keep');
   const [keepOut, setKeepOut] = useState(false);
