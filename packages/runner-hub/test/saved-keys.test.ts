@@ -18,7 +18,7 @@ describe('withSavedKeys', () => {
     const out = await withSavedKeys(spec({}), auth, has);
     expect(out.definition.backend.secrets).toEqual({ ANTHROPIC_API_KEY: 'ANTHROPIC_API_KEY' });
   });
-  it('keeps the agent\'s own binding', async () => {
+  it("keeps the agent's own binding", async () => {
     const s = spec({ secrets: { ANTHROPIC_API_KEY: 'team-key' } });
     expect(await withSavedKeys(s, auth, has)).toBe(s);
   });

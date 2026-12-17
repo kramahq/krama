@@ -307,10 +307,8 @@ export class RemoteAgentRuntime implements AgentRuntime {
     const sandbox = placed ? await this.o.sandbox?.({ runId, orgId, runner: placed }) : undefined;
     const bound =
       placed?.kind === 'inprocess' && this.o.hasSecret
-        ? await withSavedKeys(
-            spec,
-            this.o.backendAuth?.(spec.definition.backend.wrapper),
-            (name) => this.o.hasSecret!(orgId, name),
+        ? await withSavedKeys(spec, this.o.backendAuth?.(spec.definition.backend.wrapper), (name) =>
+            this.o.hasSecret!(orgId, name),
           )
         : spec;
     const mapped = toSpawnParams(bound, {

@@ -48,7 +48,12 @@ const agent = createServer((req, res) => {
       JSON.stringify({
         jsonrpc: '2.0',
         id: JSON.parse(body).id,
-        result: { kind: 'message', messageId: 'm1', role: 'agent', parts: [{ kind: 'text', text: REPLY }] },
+        result: {
+          kind: 'message',
+          messageId: 'm1',
+          role: 'agent',
+          parts: [{ kind: 'text', text: REPLY }],
+        },
       }),
     );
   });
@@ -60,7 +65,10 @@ agent.listen(0, '127.0.0.1', () => {
     config,
     JSON.stringify({
       agents: [
-        { name: 'researcher', url: `http://127.0.0.1:${agent.address().port}/.well-known/agent-card.json` },
+        {
+          name: 'researcher',
+          url: `http://127.0.0.1:${agent.address().port}/.well-known/agent-card.json`,
+        },
       ],
       transport: 'stdio',
       responseMode: 'artifact',
@@ -77,7 +85,7 @@ agent.listen(0, '127.0.0.1', () => {
   let buffer = '';
   bridge.stdout.on('data', (c) => {
     buffer += c;
-    for (let nl; (nl = buffer.indexOf('\n')) >= 0; ) {
+    for (let nl; (nl = buffer.indexOf('\n')) >= 0;) {
       const line = buffer.slice(0, nl);
       buffer = buffer.slice(nl + 1);
       if (!line.startsWith('{')) continue;
@@ -89,7 +97,11 @@ agent.listen(0, '127.0.0.1', () => {
         const tools = m.result?.tools ?? [];
         const tool = tools.find((t) => /researcher.*research/i.test(t.name));
         if (!tool) fail(`no tool for the researcher: ${JSON.stringify(tools.map((t) => t.name))}`);
-        send({ id: 3, method: 'tools/call', params: { name: tool.name, arguments: { message: TASK } } });
+        send({
+          id: 3,
+          method: 'tools/call',
+          params: { name: tool.name, arguments: { message: TASK } },
+        });
       } else if (m.id === 3) {
         const answer = JSON.stringify(m);
         if (!received.includes(TASK)) fail(`the agent never got the task: ${answer}`);
@@ -104,6 +116,10 @@ agent.listen(0, '127.0.0.1', () => {
   send({
     id: 1,
     method: 'initialize',
-    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } },
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'smoke', version: '1' },
+    },
   });
 });
