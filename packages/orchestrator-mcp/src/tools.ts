@@ -703,6 +703,13 @@ export const TOOLS = [
           'invalid_argument',
           `Artifacts over ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB are not accepted here`,
         );
+      let supersedes = a.supersedes;
+      if (!supersedes && (await loadRun(c)).followUps?.length)
+        // In a follow-up, a file of the same name is the next version of the one from before, whether or not the
+        // orchestrator remembered its id. Otherwise the person sees two files and has to guess which is current.
+        supersedes = (await c.ports.artifacts.listByRun(c.scope.runId))
+          .filter((x) => x.name === name && x.status !== 'superseded' && x.status !== 'rejected')
+          .at(-1)?.id;
       if (a.supersedes) {
         const prior = await c.ports.artifacts.get(a.supersedes);
         if (!prior || prior.runId !== c.scope.runId)
@@ -720,7 +727,7 @@ export const TOOLS = [
         },
         bytes,
         ...(a.summary ? { summary: a.summary } : {}),
-        ...(a.supersedes ? { supersedes: a.supersedes } : {}),
+        ...(supersedes ? { supersedes } : {}),
       });
       await c.ports.events.append({
         type: 'artifact.created',
