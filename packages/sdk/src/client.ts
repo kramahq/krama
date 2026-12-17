@@ -180,7 +180,7 @@ export function createClient(o: ClientOptions) {
       signal?: AbortSignal;
     };
     const headers: Record<string, string> = {};
-    if (op.idempotent) headers['idempotency-key'] = a.idempotencyKey ?? crypto.randomUUID();
+    if (op.idempotent) headers['idempotency-key'] = a.idempotencyKey ?? randomId();
     if (op.ifMatch && a.ifMatch !== undefined) {
       const v = String(a.ifMatch);
       headers['if-match'] = v.startsWith('"') ? v : `"${v}"`;
@@ -254,7 +254,7 @@ export function createClient(o: ClientOptions) {
       stop: (id: string) => post<Run>(`/runs/${id}/stop`),
       activity: (id: string, q?: Query) => get<Page<ActivityItem>>(`/runs/${id}/activity`, q),
       /** All of a run's activity, oldest first, following the cursor (the API caps a page at 200). */
-      async allActivity(id: string, maxPages = 5): Promise<Page<ActivityItem>> {
+      async allActivity(id: string, maxPages = 100): Promise<Page<ActivityItem>> {
         const items: ActivityItem[] = [];
         let cursor: string | undefined;
         for (let i = 0; i < maxPages; i++) {
@@ -299,3 +299,13 @@ export function createClient(o: ClientOptions) {
 
 export type Client = ReturnType<typeof createClient>;
 export type { EventEnvelope };
+
+/** A random v4 UUID. `crypto.randomUUID` exists only in secure contexts (https or localhost); `getRandomValues` always does. */
+function randomId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}

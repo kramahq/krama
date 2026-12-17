@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@kramahq/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -175,7 +175,7 @@ describe('cost', () => {
     calls().getRunCost!.mockResolvedValue({
       total: { amount: 1.53, currency: 'USD' },
       usage: [],
-      byPhase: [row('Research', null)],
+      byPhase: [row('Research', null), row('Build', 1.53)],
       byAgent: [row('orchestrator', 1.53)],
       byBackend: [],
       byTool: [],
@@ -183,6 +183,29 @@ describe('cost', () => {
     renderApp(`/runs/${id}?tab=cost`);
     expect(await screen.findByText('orchestrator')).toBeTruthy();
     expect(screen.getByText('Research').closest('tr')?.textContent).toContain('not reported');
+  });
+
+  it('says spend is not split by phase when no phase has a figure, without a table of blanks or blame', async () => {
+    calls().getRunCost!.mockResolvedValue({
+      total: { amount: 1.3, currency: 'USD' },
+      usage: [],
+      byPhase: [row('Research', null), row('Outline', null), row('Build', null)],
+      byAgent: [
+        { ...row('orchestrator', 1.09), usage: [{ unit: 'tokens', quantity: 9485 }] },
+        row('writer', 0.1),
+      ],
+      byBackend: [],
+      byTool: [],
+    });
+    renderApp(`/runs/${id}?tab=cost`);
+    expect(
+      await screen.findByText('Spend is not split by phase for this run.', { exact: false }),
+    ).toBeTruthy();
+    expect(screen.queryByText('Research')).toBeNull();
+    expect(screen.queryByText(/provider/)).toBeNull();
+    expect(screen.queryByText('not reported')).toBeNull();
+    // What an agent used is under its name.
+    expect(screen.getByText('orchestrator').closest('th')?.textContent).toContain('9,485 tokens');
   });
 
   it('says so when spend is over the cap', async () => {
@@ -220,6 +243,33 @@ describe('an approval', () => {
     expect(await screen.findByText(/Line 12 of the plan/)).toBeTruthy();
     const link = await screen.findByRole('link', { name: 'deck.html' });
     expect(link.getAttribute('href')).toContain('tab=artifacts');
+  });
+
+  it('lists the exact saved versions it asks about when the question names them', async () => {
+    const art = (aid: string, name: string, status = 'draft') => ({
+      id: aid,
+      name,
+      size: 10,
+      mediaType: 'text/markdown',
+      status,
+      runId: id,
+    });
+    calls().listRunArtifacts!.mockResolvedValue(
+      page([
+        art('art_v1', 'outline.md', 'superseded'),
+        art('art_v2', 'outline.md'),
+        art('art_d', 'deck.html'),
+      ]),
+    );
+    (apiMock.decisions as Record<string, Fn>).list!.mockResolvedValue(
+      page([decision({ runId: id, context: { artifacts: ['art_v1'] } })]),
+    );
+    renderApp(`/inbox?id=${decision().id}`);
+    const section = await screen.findByRole('region', { name: 'Files to approve' });
+    const link = await within(section).findByRole('link', { name: 'outline.md' });
+    expect(link.getAttribute('href')).toContain('file=art%3Aart_v1');
+    // Not the workspace's current files.
+    expect(within(section).queryByRole('link', { name: 'deck.html' })).toBeNull();
   });
 });
 

@@ -146,7 +146,9 @@ describe('what a speech bubble says, by kind of beat', () => {
     expect(say('need_you')).toBe('Final approval');
     expect(say('you_answered')).toBe('Approve and complete');
     expect(say('sleep')).toBe('check that note.txt exists and record the check phase');
-    expect(say('note')).toBe('May I write to note.txt?');
+    // A file the worker wrote is said as done, never as a request.
+    expect(m.beats.map((b) => bubbleText(b))).toContain('Wrote note.txt');
+    expect(m.beats.some((b) => /May I/.test(bubbleText(b) ?? ''))).toBe(false);
   });
 
   it('says nothing for work, and cuts long words to about 60 characters', () => {

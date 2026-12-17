@@ -101,12 +101,23 @@ export function RunCost({ run }: { run: Run }) {
         </p>
       </Card>
       <Card className="flex flex-col gap-6 p-4">
-        <Breakdown title="By agent" rows={c.byAgent} empty="No agent has reported anything yet." />
-        <Breakdown title="By phase" rows={c.byPhase} empty="This run has no phases." />
-        {c.byPhase.length > 0 && c.total !== null && c.byPhase.every((r) => r.cost === null) && (
-          <p className="m-0 -mt-4 text-[13px] text-ink3">
-            The provider reported this run’s spend without saying which phase it belongs to
-          </p>
+        <Breakdown
+          title="By agent"
+          rows={c.byAgent}
+          usage
+          empty="No agent has reported anything yet."
+        />
+        {c.byPhase.length > 0 && c.byPhase.every((r) => r.cost === null) ? (
+          // Four rows of "not reported" say less than one sentence.
+          <section aria-label="By phase" className="flex flex-col gap-1">
+            <h3 className="label m-0">By phase</h3>
+            <p className="m-0 py-1 text-sm text-ink2">
+              Spend is not split by phase for this run. The total and the split by agent above are
+              what was reported.
+            </p>
+          </section>
+        ) : (
+          <Breakdown title="By phase" rows={c.byPhase} empty="This run has no phases." />
         )}
       </Card>
       <Disclosure title="More detail" summary="Backends, tools and usage as reported">

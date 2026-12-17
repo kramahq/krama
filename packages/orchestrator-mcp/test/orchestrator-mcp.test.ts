@@ -1,3 +1,4 @@
+import { WorkspaceError } from '@kramahq/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TokenRegistry, mcpEntryFor } from '../src/index.js';
 import { call, connect, rig, type Rig } from './rig.js';
@@ -309,6 +310,61 @@ describe('an MCP client drives a whole run', () => {
         (e) => e.type === 'artifact.created',
       ),
     ).toHaveLength(3);
+  });
+
+  it('stores a workspace file byte for byte, in pieces, from a relative or an absolute path', async () => {
+    const r = await make();
+    const file = Buffer.from('# Outline\nat most three short lines\n');
+    const asked: string[] = [];
+    r.p.workspaces = {
+      list: async () => [],
+      tree: async () => ({ entries: [], truncated: false }),
+      gitStatus: async () => ({ files: [] }),
+      diff: async () => ({ base: 'HEAD', diff: '', truncated: false }),
+      read: async (_run, workspace, path, range) => {
+        asked.push(`${workspace}:${path}`);
+        if (path !== 'deck/outline.md') throw new WorkspaceError('not_found', 'No such file');
+        const offset = range?.offset ?? 0;
+        const bytes = file.subarray(offset, offset + 10);
+        return { size: file.length, offset, bytes, eof: offset + bytes.length >= file.length };
+      },
+    };
+    const a = await call(r.client, 'store_artifact', { path: 'deck/outline.md' });
+    expect(a.data).toMatchObject({ name: 'outline.md', size: file.length });
+    expect((await call(r.client, 'get_artifact', { artifactId: a.data.id })).data).toMatchObject({
+      text: file.toString(),
+      mediaType: 'text/markdown',
+    });
+    expect((await r.p.artifacts.get(a.data.id))?.producer.type).toBe('orchestrator');
+    await r.p.events.append({
+      type: 'activity.status',
+      subject: { type: 'agent', id: 'agt_w' },
+      runId: r.runId as never,
+      data: {
+        agent: { id: 'agt_w', role: 'writer', backend: 'a2a-claude' },
+        raw: JSON.stringify({
+          kind: 'file_change',
+          changes: [{ path: `/data/runs/${r.runId}/shared/deck/outline.md` }],
+        }),
+      },
+    });
+    const authored = await call(r.client, 'store_artifact', { path: 'deck/outline.md' });
+    expect((await r.p.artifacts.get(authored.data.id))?.producer).toMatchObject({
+      type: 'agent',
+      name: 'writer',
+    });
+    asked.length = 0;
+    const abs = await call(r.client, 'store_artifact', {
+      path: `/data/workspaces/runs/${r.runId}/shared/deck/outline.md`,
+    });
+    expect(abs.data.sha256).toBe(a.data.sha256);
+    expect(asked[0]).toBe('shared:deck/outline.md');
+    expect((await call(r.client, 'store_artifact', { path: 'deck/nope.md' })).data.code).toBe(
+      'invalid_argument',
+    );
+    expect(
+      (await call(r.client, 'store_artifact', { path: 'deck/outline.md', text: 'x' })).data.code,
+    ).toBe('invalid_argument');
   });
 
   it('reports the budget with unreported cost as null, and usage by unit', async () => {

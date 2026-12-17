@@ -65,6 +65,11 @@ export interface RemoteAgentRuntimeOptions {
    * subscription login is not started on a hosted runner. Without it a backend counts as one that declares nothing.
    */
   backendAuth?: (backend: string) => BackendAuth | undefined;
+  /**
+   * Whether the organisation has a secret by this name. With it, an agent on the in-process runner that binds nothing
+   * for a variable its backend authenticates with gets the saved key of that name, so a key added in the app just works.
+   */
+  hasSecret?: (orgId: string, name: string) => Promise<boolean>;
   /** The base URLs of the control plane's endpoints as specs name them, so they become stand-in references. */
   endpoints: () => {
     mcp?: string | undefined;
@@ -300,7 +305,13 @@ export class RemoteAgentRuntime implements AgentRuntime {
         `Runner ${runnerId} cannot receive attached files (it lacks ${SPAWN_INPUTS_FEATURE}); update it.`,
       );
     const sandbox = placed ? await this.o.sandbox?.({ runId, orgId, runner: placed }) : undefined;
-    const mapped = toSpawnParams(spec, {
+    const bound =
+      placed?.kind === 'inprocess' && this.o.hasSecret
+        ? await withSavedKeys(spec, this.o.backendAuth?.(spec.definition.backend.wrapper), (name) =>
+            this.o.hasSecret!(orgId, name),
+          )
+        : spec;
+    const mapped = toSpawnParams(bound, {
       ...(sandbox ? { sandbox } : {}),
       orgId,
       runId,
@@ -725,4 +736,27 @@ export function runConsentOf(
       since,
     },
   ];
+}
+
+/** `spec` with the saved keys its backend can authenticate with bound by name, where the definition binds none itself. */
+export async function withSavedKeys(
+  spec: SpawnSpec,
+  auth: BackendAuth | undefined,
+  has: (name: string) => Promise<boolean>,
+): Promise<SpawnSpec> {
+  const own = spec.definition.backend.secrets ?? {};
+  const mode = spec.definition.backend.authMode;
+  const names = new Set(
+    (auth?.modes ?? []).filter((m) => mode === undefined || m.mode === mode).flatMap((m) => m.env),
+  );
+  const added: Record<string, string> = {};
+  for (const name of names) if (!(name in own) && (await has(name))) added[name] = name;
+  if (Object.keys(added).length === 0) return spec;
+  return {
+    ...spec,
+    definition: {
+      ...spec.definition,
+      backend: { ...spec.definition.backend, secrets: { ...own, ...added } },
+    },
+  };
 }

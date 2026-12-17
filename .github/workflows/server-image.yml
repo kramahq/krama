@@ -1,0 +1,54 @@
+name: server-image
+# Builds the standalone image (server + every agent backend), proves it works with no network, then pushes it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/server-image]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/kramahq/server:standalone-sha-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+        with:
+          image: mirror.gcr.io/tonistiigi/binfmt:latest
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: Build for the test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/images/standalone/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.IMAGE }}
+      - name: Every provider, with no network and a read-only root
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:exec --tmpfs /home/krama:exec,uid=10001,gid=10001 \
+            -v "$PWD/deploy/images/standalone/smoke.sh:/smoke.sh:ro" \
+            -v "$PWD/deploy/images/standalone/smoke-bridge.cjs:/smoke-bridge.cjs:ro" \
+            --entrypoint /bin/sh "$IMAGE" /smoke.sh
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/images/standalone/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}
+          build-args: |
+            REVISION=${{ github.sha }}

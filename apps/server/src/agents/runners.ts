@@ -264,6 +264,7 @@ export function createAgentRunners(o: {
     ...(o.place ? { place: o.place } : {}),
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
     backendAuth: (b) => o.backends.get(b)?.auth,
+    hasSecret: async (orgId, name) => (await o.secretStore(orgId as never, name)) !== undefined,
     events: o.events,
     ...(o.onConsent ? { onConsent: o.onConsent } : {}),
     ...(o.unattended ? { unattended: o.unattended } : {}),

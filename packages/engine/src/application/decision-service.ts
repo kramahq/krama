@@ -154,6 +154,12 @@ export class DecisionService {
           ...(out.effect ? { effect: out.effect } : {}),
         },
       });
+    if (out.effect === 'finalize')
+      for (const id of out.decision.context?.artifacts ?? []) {
+        // A version superseded while the question was open is not the one that stands, so it keeps its status.
+        const a = await c.p.artifacts.get(id);
+        if (a && a.status !== 'superseded') await c.p.artifacts.setStatus(id, 'final');
+      }
     await publish(c, out.events, by);
     if (out.effect && out.decision.runId && c.p.executor) {
       await c.p.executor.onDecisionResolved({

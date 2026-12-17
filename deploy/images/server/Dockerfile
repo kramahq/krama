@@ -22,6 +22,10 @@ ARG SERVER_VERSION=0.0.0
 ARG SOURCE_URL=https://github.com/kramahq/krama
 ARG REVISION=unknown
 RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends git ca-certificates; \
+    rm -rf /var/lib/apt/lists/*; \
+    git --version; \
     groupadd --gid 10001 krama; \
     useradd --uid 10001 --gid 10001 --home-dir /home/krama --shell /usr/sbin/nologin --no-create-home krama; \
     install -d -o 10001 -g 10001 -m 0700 /home/krama /data; \

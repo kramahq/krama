@@ -134,6 +134,45 @@ describe('a run driven by the orchestrator agent', () => {
     expect(orchestratorSends(s)[1]!.text).toContain('beta');
   });
 
+  it('tells the orchestrator which option a person pressed when several options approve', async () => {
+    const s = await make();
+    const runId = await newRun(s);
+    let resumed = '';
+    let answered: unknown;
+    s.p.gateway.queue(
+      'orchestrator',
+      playOrchestrator(s, async (c) => {
+        await call(c, 'request_decision', {
+          kind: 'approval',
+          title: 'Approve the storyline?',
+          question: 'Four lines, or merged to three?',
+          phaseId: 'draft',
+          options: [
+            { id: 'three', label: 'Approve, merge to three lines', effect: 'advance' },
+            { id: 'four', label: 'Approve, keep all four lines', effect: 'advance' },
+          ],
+        });
+      }),
+      playOrchestrator(s, async (c, m) => {
+        resumed = m.text;
+        answered = (await call(c, 'get_run')).data.answeredDecisions;
+      }),
+    );
+    await s.runner.start(runId);
+    await until(async () => Boolean(await pendingDecision(s, runId)));
+    await s.engine.decisions.resolve(
+      (await pendingDecision(s, runId))!.id,
+      { optionId: 'four' },
+      user,
+    );
+    await until(() => answered !== undefined);
+    expect(resumed).toContain('They chose: "Approve, keep all four lines".');
+    expect(resumed).not.toContain('three lines');
+    expect(answered).toEqual([
+      { title: 'Approve the storyline?', phaseId: 'draft', chose: 'Approve, keep all four lines' },
+    ]);
+  });
+
   it("relays a person's change request at a gate back to the orchestrator and reopens the phase", async () => {
     const reviewGate = {
       ...pack(),

@@ -6,6 +6,7 @@ import {
   matchDefinitions,
   resolveRoster,
   DomainError,
+  WorkspaceError,
   type EffectKind,
   type Engine,
   type Ports,
@@ -93,6 +94,93 @@ export const KRAMA_MODE_ONLY_TOOLS: ReadonlySet<string> = new Set([
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 const DEFAULT_READ_BYTES = 100_000;
 
+const MEDIA_TYPES: Record<string, string> = {
+  md: 'text/markdown',
+  markdown: 'text/markdown',
+  txt: 'text/plain',
+  html: 'text/html',
+  htm: 'text/html',
+  css: 'text/css',
+  csv: 'text/csv',
+  json: 'application/json',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+};
+
+/**
+ * A file of the run, byte for byte, read by the machine that holds it. `path` is relative to the workspace; agents often
+ * report the absolute path they wrote to, so anything up to and including the workspace's own folder is dropped.
+ */
+async function readRunFile(c: ToolCtx, workspace: string, path: string): Promise<Uint8Array> {
+  const browser = c.ports.workspaces;
+  if (!browser)
+    throw new ScopeError(
+      'invalid_argument',
+      'This server cannot read workspace files. Pass the content as text or base64 instead',
+    );
+  let rel = path.replace(/\\/g, '/');
+  const root = `runs/${c.scope.runId}/${workspace === 'shared' ? 'shared' : `agents/${workspace}`}/`;
+  const at = rel.indexOf(root);
+  if (at >= 0) rel = rel.slice(at + root.length);
+  rel = rel.replace(/^(\.\/)+/, '');
+  const pieces: Uint8Array[] = [];
+  let offset = 0;
+  try {
+    for (;;) {
+      const r = await browser.read(c.scope.runId, workspace, rel, { offset });
+      if (r.size > MAX_ARTIFACT_BYTES)
+        throw new ScopeError(
+          'invalid_argument',
+          `Artifacts over ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB are not accepted here`,
+        );
+      pieces.push(r.bytes);
+      offset += r.bytes.byteLength;
+      if (r.eof || r.bytes.byteLength === 0) break;
+    }
+  } catch (e) {
+    if (e instanceof WorkspaceError)
+      throw new ScopeError('invalid_argument', `Could not read "${path}": ${e.message}`);
+    throw e;
+  }
+  return new Uint8Array(Buffer.concat(pieces));
+}
+
+/**
+ * Who wrote a workspace file, from what the agents reported while they worked: the newest report of a write to it, else
+ * the newest shell command that redirects into it. Unknown stays unknown.
+ */
+async function writerOf(
+  c: ToolCtx,
+  path: string,
+): Promise<{ type: 'agent'; id: string; name: string } | undefined> {
+  const rel = path.replace(/\\/g, '/').replace(/^.*\/(shared|agents\/[^/]+)\//, '');
+  const events = await c.ports.events.read({ topics: [`run:${c.scope.runId}`] });
+  let found: { type: 'agent'; id: string; name: string } | undefined;
+  for (const e of events) {
+    if (e.type !== 'activity.status' && e.type !== 'activity.tool_call') continue;
+    const data = e.data as { agent?: { id: string; role: string }; raw?: string } | undefined;
+    if (!data?.agent || data.agent.role === 'orchestrator' || !data.raw) continue;
+    let raw: { kind?: string; changes?: { path?: string }[]; command?: string };
+    try {
+      raw = JSON.parse(data.raw) as typeof raw;
+    } catch {
+      continue;
+    }
+    const wrote =
+      (raw.kind === 'file_change' &&
+        raw.changes?.some((x) => x.path === rel || x.path?.endsWith(`/${rel}`))) ||
+      (typeof raw.command === 'string' &&
+        [`> ${rel}`, `>${rel}`].some((s) => raw.command!.includes(s)));
+    if (wrote) found = { type: 'agent', id: data.agent.id, name: data.agent.role };
+  }
+  return found;
+}
+
 const loadRun = async (c: ToolCtx): Promise<Run> => {
   const r = await c.ports.store.runs.get(c.scope.runId);
   if (!r) throw new DomainError('not_found', `Run ${c.scope.runId} not found`);
@@ -119,8 +207,21 @@ const phaseView = (run: Run) =>
       : {}),
   }));
 
+const answeredDecisions = async (c: ToolCtx, runId: string) =>
+  (await c.ports.store.decisions.list({ runId, status: ['resolved'] })).items
+    .map((i) => i.value.decision)
+    .filter((d) => d.resolution)
+    .map((d) => ({
+      title: d.title,
+      ...(d.phaseId ? { phaseId: d.phaseId } : {}),
+      chose:
+        d.options.find((o) => o.id === d.resolution!.optionId)?.label ?? d.resolution!.optionId,
+      ...(d.resolution!.input ? { note: d.resolution!.input } : {}),
+    }));
+
 const runSummary = async (c: ToolCtx) => {
   const run = await loadRun(c);
+  const answered = await answeredDecisions(c, run.id);
   const pending = (
     await c.ports.store.decisions.list({ runId: run.id, status: ['pending'] })
   ).items.map((i) => ({
@@ -138,6 +239,7 @@ const runSummary = async (c: ToolCtx) => {
     currentPhaseIds: run.currentPhaseIds,
     phases: phaseView(run),
     pendingDecisions: pending,
+    ...(answered.length ? { answeredDecisions: answered } : {}),
   };
 };
 
@@ -172,7 +274,7 @@ export const TOOLS = [
     name: 'get_run',
     title: 'Get run state',
     description:
-      'Current state of your run: status, phases with their status and iteration, and pending decisions. Call this first, and again after a restart, to see where things stand.',
+      'Current state of your run: status, phases with their status and iteration, pending decisions, and what a person chose on the answered ones. Call this first, and again after a restart, to see where things stand.',
     input: {},
     run: (c) => runSummary(c),
   }),
@@ -463,10 +565,14 @@ export const TOOLS = [
       const run = await loadRun(c);
       if (a.phaseId && !run.phases?.some((p) => p.id === a.phaseId))
         throw new ScopeError('invalid_argument', `Unknown phase "${a.phaseId}"`);
+      const artifacts = (await c.ports.artifacts.listByRun(run.id))
+        .filter((x) => x.status !== 'superseded' && x.status !== 'rejected')
+        .map((x) => x.id);
       const d = await c.engine.decisions.request({
         decision: {
           id: c.ports.ids.next('dec'),
           kind: a.kind,
+          ...(artifacts.length ? { context: { artifacts } } : {}),
           runId: run.id,
           ...(a.phaseId ? { phaseId: a.phaseId } : {}),
           title: a.title,
@@ -497,11 +603,17 @@ export const TOOLS = [
     name: 'store_artifact',
     title: 'Store an artifact',
     description:
-      'Save a deliverable or working document for this run (text or base64 bytes). Pass supersedes to create a new version.',
+      'Save a deliverable or working document for this run. For a file that exists in the workspace (anything an agent wrote) pass `path`: the file is copied exactly as it is. Never read a file and pass its content back as `text`; that stores your retyping of it, not the file. Use text or base64 only for content that is in no file. Pass supersedes to create a new version.',
     input: {
-      name: z.string().min(1),
+      name: z.string().min(1).optional().describe('Defaults to the file name when path is given'),
+      path: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('A file in the run workspace, for example deck/outline.md'),
+      workspace: z.string().min(1).default('shared'),
       type: z.string().default('document'),
-      mediaType: z.string().default('text/markdown'),
+      mediaType: z.string().optional(),
       phaseId: z.string().optional(),
       summary: z.string().optional(),
       text: z.string().optional(),
@@ -509,12 +621,20 @@ export const TOOLS = [
       supersedes: z.string().optional(),
     },
     run: async (c, a) => {
-      if ((a.text === undefined) === (a.base64 === undefined))
-        throw new ScopeError('invalid_argument', 'Provide exactly one of text or base64');
+      if ([a.path, a.text, a.base64].filter((v) => v !== undefined).length !== 1)
+        throw new ScopeError('invalid_argument', 'Provide exactly one of path, text or base64');
+      const name = a.name ?? a.path?.split(/[\\/]/).filter(Boolean).pop();
+      if (!name) throw new ScopeError('invalid_argument', 'Provide a name for the artifact');
+      const mediaType =
+        a.mediaType ??
+        (a.path ? MEDIA_TYPES[a.path.split('.').pop()!.toLowerCase()] : undefined) ??
+        (a.path ? 'application/octet-stream' : 'text/markdown');
       const bytes =
-        a.text !== undefined
-          ? new TextEncoder().encode(a.text)
-          : Uint8Array.from(Buffer.from(a.base64!, 'base64'));
+        a.path !== undefined
+          ? await readRunFile(c, a.workspace, a.path)
+          : a.text !== undefined
+            ? new TextEncoder().encode(a.text)
+            : Uint8Array.from(Buffer.from(a.base64!, 'base64'));
       if (bytes.byteLength > MAX_ARTIFACT_BYTES)
         throw new ScopeError(
           'invalid_argument',
@@ -528,10 +648,13 @@ export const TOOLS = [
       const art = await c.ports.artifacts.put({
         runId: c.scope.runId,
         ...(a.phaseId ? { phaseId: a.phaseId } : {}),
-        name: a.name,
+        name,
         type: a.type,
-        mediaType: a.mediaType,
-        producer: { type: 'orchestrator', id: c.scope.runId },
+        mediaType,
+        producer: (a.path !== undefined ? await writerOf(c, a.path) : undefined) ?? {
+          type: 'orchestrator',
+          id: c.scope.runId,
+        },
         bytes,
         ...(a.summary ? { summary: a.summary } : {}),
         ...(a.supersedes ? { supersedes: a.supersedes } : {}),

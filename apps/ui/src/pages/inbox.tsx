@@ -286,7 +286,7 @@ function Detail({
         </div>
       )}
 
-      {d.runId && <RunDeliverables runId={d.runId} />}
+      {d.runId && <RunDeliverables runId={d.runId} artifactIds={d.context?.artifacts} />}
 
       {d.need > 1 && (
         <Card className="flex flex-col gap-2 p-4">

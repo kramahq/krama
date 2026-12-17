@@ -1,4 +1,12 @@
-import type { Decision, DecisionKind, GateRule, Pack, Phase, Run } from '@kramahq/contract';
+import type {
+  Artifact,
+  Decision,
+  DecisionKind,
+  GateRule,
+  Pack,
+  Phase,
+  Run,
+} from '@kramahq/contract';
 import { openDecision, type DecisionRecord } from '../domain/decision.js';
 import type { DomainEvent } from '../domain/events.js';
 import { nextIteration, transitionPhase } from '../domain/phase-machine.js';
@@ -57,7 +65,11 @@ export const needsFinalApproval = (rec: RunRecord, pack: Pack | undefined): bool
   !!pack && !pack.methodology && rec.run.mode === 'review' && !rec.finalApproved;
 
 /** The decision raised when every phase is done and the run is waiting for its final approval. */
-export function finalApprovalDecision(c: Ctx, run: Run): DecisionRecord {
+export function finalApprovalDecision(
+  c: Ctx,
+  run: Run,
+  artifacts: Artifact['id'][],
+): DecisionRecord {
   return openDecision({
     decision: {
       id: c.p.ids.next('dec'),
@@ -65,7 +77,7 @@ export function finalApprovalDecision(c: Ctx, run: Run): DecisionRecord {
       runId: run.id,
       title: 'Final approval',
       question: `Every phase of **${run.title}** is done. Approve to complete the run, or reject to stop it (the artifacts are kept).`,
-      context: { artifacts: [] },
+      context: { artifacts },
       options: [
         {
           id: 'approve',
@@ -103,7 +115,12 @@ export async function finishRun(
   const run = rec.run;
   if (!run.phases || !run.phases.every(isDone) || run.status !== 'running') return [];
   if (!needsFinalApproval(rec, pack)) return completeIfDone(run, now);
-  const decision = finalApprovalDecision(c, run);
+  // The exact versions the person is asked about: what was signed off stays known after the files change.
+  // Read through `tx`: the catalogue shares the store's database, and a query outside an open transaction waits for it.
+  const artifacts = (await tx.artifacts.listByRun(run.id))
+    .filter((a) => a.status !== 'superseded' && a.status !== 'rejected')
+    .map((a) => a.id);
+  const decision = finalApprovalDecision(c, run, artifacts);
   await tx.decisions.put(decision);
   run.status = transitionRun(run.status, 'await_decision');
   run.pendingDecisions += 1;

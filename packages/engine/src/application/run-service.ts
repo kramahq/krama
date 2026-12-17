@@ -448,6 +448,18 @@ export class RunService {
     });
   }
 
+  /**
+   * What the orchestrator last said to the person, shown with the run. It is a note, not state: it can be set on a run
+   * that has already ended, because the closing report is usually written just after the last approval.
+   */
+  setSummary(runId: string, summary: string, actor: ActorRef = SYSTEM): Promise<Run> {
+    return this.mutate(runId, actor, (rec) => {
+      if (rec.run.summary === summary) return [];
+      rec.run.summary = summary;
+      return [runEvent(rec.run, 'run.updated')];
+    });
+  }
+
   /** Parks a run that cannot continue without a person (e.g. the orchestrator gave up). Resumable. */
   block(runId: string, reason: string, actor: ActorRef = SYSTEM): Promise<Run> {
     return this.mutate(runId, actor, (rec) => {

@@ -64,7 +64,7 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
       </div>
       {/* The whole question: it is what the person is about to approve, so none of it is clipped. */}
       <RichText text={d.question} className="text-sm break-words" />
-      {d.runId && <RunDeliverables runId={d.runId} />}
+      {d.runId && <RunDeliverables runId={d.runId} artifactIds={d.context?.artifacts} />}
       {mine ? (
         <p className="m-0 text-sm text-ink2">
           You already answered this. It waits for the other approvers.
