@@ -35,13 +35,16 @@ RUN set -eux; \
     useradd --uid 10001 --gid 10001 --home-dir /home/krama --shell /bin/bash --no-create-home krama; \
     install -d -o 10001 -g 10001 -m 0700 /home/krama /data
 COPY --from=wrappers /opt/wrappers /opt/wrappers
-# The wrappers start the bridge an agent calls other agents through with `npx -y`, which downloads it unless that exact
-# version is already installed. The version is the one the locked wrappers ask for.
+# The wrappers start the bridge an agent calls other agents through with `npx -y a2a-mcp-skillmap@<version>`, and npx goes
+# to the registry for a versioned name even when that version is installed. So it is installed here (the version the locked
+# wrappers ask for), and an `npx` earlier on PATH starts it directly. Every other npx call is npm's own.
 RUN set -eux; \
     v="$(sed -n 's/.*SKILLMAP_PACKAGE_VERSION = "\([^"]*\)".*/\1/p' /opt/wrappers/node_modules/@a2a-wrapper/core/dist/sub-agents/version.js)"; \
     test -n "$v"; \
     npm install --global --no-audit --no-fund "a2a-mcp-skillmap@$v"; \
-    rm -rf /root/.npm
+    rm -rf /root/.npm; \
+    printf '#!/bin/sh\nif [ "$1" = "-y" ] && [ "$2" = "a2a-mcp-skillmap@%s" ]; then shift 2; exec /usr/local/bin/a2a-mcp-skillmap "$@"; fi\nexec /usr/local/bin/npx "$@"\n' "$v" > /usr/local/sbin/npx; \
+    chmod 0755 /usr/local/sbin/npx
 # Antigravity's SDK is Python: its environment is built here, not on first use.
 RUN set -eux; \
     python3 -m venv /opt/antigravity-venv; \
