@@ -12,6 +12,7 @@ agents:
         name: "lead"
         description: "Does one small task"
       codex:
+        model: "gpt-6-luna"
         sandboxMode: "workspace-write"
         skipGitRepoCheck: true
         developerInstructions: |
