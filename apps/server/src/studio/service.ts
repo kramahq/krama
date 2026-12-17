@@ -1,4 +1,14 @@
-import { mkdir, readFile, readdir, rm, stat, writeFile, cp } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+  cp,
+} from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { checkBackend, nodeProber } from '@kramahq/agent-runtime';
 import {
@@ -165,6 +175,24 @@ function packPath(path: string): string {
   return clean;
 }
 
+/**
+ * Whether `path` in `dir` is a place inside `dir` once every link on the way is followed. A pack can come from anyone's
+ * repository, so its files are not trusted to stay where their names say. What does not exist yet is judged by the
+ * nearest directory that does.
+ */
+async function staysInside(dir: string, path: string): Promise<boolean> {
+  const root = await realpath(dir);
+  let at = join(dir, path);
+  for (;;) {
+    if (await lstat(at).catch(() => undefined)) {
+      // A link that points nowhere cannot be judged, so it is refused.
+      const real = await realpath(at).catch(() => undefined);
+      return real !== undefined && (real === root || real.startsWith(root + sep));
+    }
+    at = dirname(at);
+  }
+}
+
 interface Meta {
   createdAt: string;
   createdBy: string;
@@ -319,6 +347,7 @@ export class StudioService {
       if (!agent.playbook || agent.kind !== 'own') continue;
       const file = resolve(dir, agent.playbook);
       if (!file.startsWith(resolve(dir) + sep)) continue;
+      if (!(await staysInside(dir, relative(dir, file)))) continue;
       const body = await readFile(file, 'utf8').catch(() => undefined);
       if (body !== undefined && body.length <= MAX_TEXT) agent.playbookText = body;
     }
@@ -438,7 +467,9 @@ export class StudioService {
       at === undefined || at === 'draft'
         ? (await this.draft(repo)).dir
         : await this.o.sources.at({ url: repo.dir, path: '' }, await this.refOf(repo, at));
-    const bytes = await readFile(join(dir, clean)).catch(() => undefined);
+    const bytes = (await staysInside(dir, clean))
+      ? await readFile(join(dir, clean)).catch(() => undefined)
+      : undefined;
     if (!bytes) throw new StudioError('not_found', `${path} is not a file of this pack`);
     if (bytes.subarray(0, 8000).includes(0))
       return { path: clean, size: bytes.length, binary: true };
@@ -634,7 +665,11 @@ export class StudioService {
         const repo = await Repo.init(dir, who.person, { git: this.git });
         const draft = await repo.createDraft(DRAFT, who.person);
         if (seedDir)
-          await cp(seedDir, draft.dir, { recursive: true, filter: (s) => !/[\\/]\.git$/.test(s) });
+          await cp(seedDir, draft.dir, {
+            recursive: true,
+            // Links are left behind: a copy holds files, and nothing that points out of it.
+            filter: async (s) => !/[\\/]\.git$/.test(s) && !(await lstat(s)).isSymbolicLink(),
+          });
         else await writeFile(join(draft.dir, PACK_FILE), seedText!);
         if (from.kind !== 'blank') {
           // The copy is the same pack under its own name: two edits to the file, and not a line more.
@@ -732,7 +767,10 @@ export class StudioService {
         );
         if (applied.text !== text) await writeFile(file, applied.text);
         for (const f of applied.files) {
-          const target = join(draft.dir, packPath(f.path));
+          const path = packPath(f.path);
+          if (!(await staysInside(draft.dir, path)))
+            throw new StudioError('invalid', `${f.path} is not a path inside the pack`);
+          const target = join(draft.dir, path);
           if ('delete' in f) await rm(target, { force: true });
           else {
             await mkdir(dirname(target), { recursive: true });
@@ -1368,7 +1406,8 @@ export class StudioService {
 
   async setRemote(name: string, url: string, who: Who): Promise<StudioPack> {
     const repo = await this.repo(name);
-    if (!/^(https?:\/\/|ssh:\/\/|git@|file:\/\/|[A-Za-z]:[\\/]|\/)/.test(url.trim()))
+    // Network addresses only: a path on this machine could be another organisation's repository.
+    if (!/^(https:\/\/|http:\/\/|ssh:\/\/|git@)[^\s-]/.test(url.trim()))
       throw new StudioError('invalid', 'That is not the address of a git repository', [
         { field: 'url', message: 'Use an https or ssh address of a repository you can write to' },
       ]);

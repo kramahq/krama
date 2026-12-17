@@ -5,7 +5,7 @@
  * and publishing and allowing permissions are not the author's right.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackendRegistry } from '@kramahq/agent-runtime';
@@ -123,6 +123,45 @@ afterAll(async () => {
 });
 
 describe.skipIf(!hasGit)('the Studio', () => {
+  it.runIf(slow)(
+    'does not read, write or copy through a link out of a pack, and pushes only to network remotes',
+    async () => {
+      await ok('art', 'POST', '/studio/packs', { name: 'linked', description: 'Has a link.' });
+      const outside = join(home, 'outside');
+      mkdirSync(outside);
+      writeFileSync(join(outside, 'token'), 'server-only');
+      const draft = join(home, 'orgs', ORG_A, 'studio', '.linked.drafts', 'work');
+      // A junction on Windows (no privilege needed), a directory symlink elsewhere.
+      symlinkSync(outside, join(draft, 'out'), 'junction');
+
+      const read = await call('vic', 'GET', '/studio/packs/linked/file?path=out/token');
+      expect(read.status).toBe(404);
+      expect(JSON.stringify(read.body)).not.toContain('server-only');
+
+      await ok('art', 'POST', '/studio/packs', {
+        name: 'unlinked',
+        description: 'A copy.',
+        from: { kind: 'studio', name: 'linked' },
+      });
+      expect((await call('vic', 'GET', '/studio/packs/unlinked/file?path=out/token')).status).toBe(
+        404,
+      );
+
+      for (const url of ['file:///tmp/x.git', outside, '/data/orgs/other/studio/x'])
+        expect((await call('oli', 'PUT', '/studio/packs/linked/remote', { url })).status, url).toBe(
+          422,
+        );
+      expect(
+        (
+          await call('oli', 'PUT', '/studio/packs/linked/remote', {
+            url: 'https://example.test/x.git',
+          })
+        ).status,
+      ).toBe(200);
+    },
+    120_000,
+  );
+
   it.runIf(slow)(
     'takes a pack from nothing to published, changes it, and goes back',
     async () => {
