@@ -8003,8 +8003,8 @@ export interface OperationTypes {
           savedAt: string;
           savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
           saves: number;
-          errors: number;
-          warnings: number;
+          errors?: number;
+          warnings?: number;
         };
         latest?: {
           number: number;
@@ -8078,8 +8078,8 @@ export interface OperationTypes {
         savedAt: string;
         savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
         saves: number;
-        errors: number;
-        warnings: number;
+        errors?: number;
+        warnings?: number;
       };
       latest?: {
         number: number;
@@ -8143,8 +8143,8 @@ export interface OperationTypes {
         savedAt: string;
         savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
         saves: number;
-        errors: number;
-        warnings: number;
+        errors?: number;
+        warnings?: number;
       };
       latest?: {
         number: number;
@@ -8658,8 +8658,8 @@ export interface OperationTypes {
         savedAt: string;
         savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
         saves: number;
-        errors: number;
-        warnings: number;
+        errors?: number;
+        warnings?: number;
       };
       latest?: {
         number: number;
@@ -8904,8 +8904,8 @@ export interface OperationTypes {
           savedAt: string;
           savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
           saves: number;
-          errors: number;
-          warnings: number;
+          errors?: number;
+          warnings?: number;
         };
         latest?: {
           number: number;
@@ -9002,8 +9002,8 @@ export interface OperationTypes {
           savedAt: string;
           savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
           saves: number;
-          errors: number;
-          warnings: number;
+          errors?: number;
+          warnings?: number;
         };
         latest?: {
           number: number;
@@ -9100,8 +9100,8 @@ export interface OperationTypes {
           savedAt: string;
           savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
           saves: number;
-          errors: number;
-          warnings: number;
+          errors?: number;
+          warnings?: number;
         };
         latest?: {
           number: number;
@@ -9477,8 +9477,8 @@ export interface OperationTypes {
         savedAt: string;
         savedBy: { name: string; id?: string; kind: 'person' | 'agent' };
         saves: number;
-        errors: number;
-        warnings: number;
+        errors?: number;
+        warnings?: number;
       };
       latest?: {
         number: number;

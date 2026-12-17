@@ -370,9 +370,9 @@ describe('the menu', () => {
   it('shows only screens that are built, and keeps the routes of the others', async () => {
     renderApp('/runs');
     await screen.findByRole('link', { name: 'Schedules' });
-    for (const name of ['Memory', 'Studio', 'Fleet', 'Governance'])
+    for (const name of ['Memory', 'Fleet', 'Governance'])
       expect(screen.queryByRole('link', { name })).toBeNull();
-    for (const name of ['Inbox', 'Runs', 'Packs', 'Agents'])
+    for (const name of ['Inbox', 'Runs', 'Packs', 'Agents', 'Studio'])
       expect(screen.getByRole('link', { name: new RegExp(name) })).toBeTruthy();
   });
 

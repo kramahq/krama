@@ -472,8 +472,9 @@ export const studioPack = z.object({
       savedBy: studioAuthor,
       /** Saves since the last published version. */
       saves: z.number().int(),
-      errors: z.number().int(),
-      warnings: z.number().int(),
+      /** What is wrong with it, counted. Absent in a list, which does not load each pack to find out. */
+      errors: z.number().int().optional(),
+      warnings: z.number().int().optional(),
     })
     .optional(),
   latest: studioVersion.optional(),

@@ -18,6 +18,20 @@ import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { CredentialsPage } from '@/pages/credentials';
 import { UsagePage } from '@/pages/usage';
+import { StudioAgentPage } from '@/pages/studio/agent';
+import { StudioFilePage } from '@/pages/studio/file';
+import { StudioHomePage } from '@/pages/studio/home';
+import { StudioNewPage } from '@/pages/studio/new';
+import { StudioPublishPage } from '@/pages/studio/publish';
+import { StudioTryPage } from '@/pages/studio/try';
+import { StudioViewPage } from '@/pages/studio/view';
+import { StudioWorkspacePage } from '@/pages/studio/workspace';
+import {
+  STUDIO_TABS,
+  STUDIO_VIEW_TABS,
+  type StudioTab,
+  type StudioViewTab,
+} from '@/components/studio/types';
 import { Shell } from './shell';
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -165,6 +179,65 @@ const credentialsRoute = createRoute({
   component: CredentialsPage,
 });
 
+// The Studio (UI-SPEC section 2). The tab and the file shown live in the address, so a link keeps them.
+const oneOf =
+  <T extends string>(key: string, values: readonly T[]) =>
+  (v: unknown): { [k: string]: T } =>
+    (values as readonly unknown[]).includes(v) ? { [key]: v as T } : {};
+const studioRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio',
+  component: StudioHomePage,
+});
+const studioNewRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio/new',
+  component: StudioNewPage,
+  // `from`: the pack to copy, chosen by the link that led here.
+  validateSearch: (s: Record<string, unknown>): { from?: string } => given('from', s.from),
+});
+const studioViewRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio/view/$packId',
+  component: StudioViewPage,
+  validateSearch: (s: Record<string, unknown>): { tab?: StudioViewTab } =>
+    oneOf('tab', STUDIO_VIEW_TABS)(s.tab),
+});
+const studioPackRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio/p/$name',
+  component: StudioWorkspacePage,
+  // `from` and `to`: two states compared on the Changes tab ("Read this version").
+  validateSearch: (
+    s: Record<string, unknown>,
+  ): { tab?: StudioTab; from?: string; to?: string } => ({
+    ...oneOf('tab', STUDIO_TABS)(s.tab),
+    ...given('from', typeof s.from === 'number' ? String(s.from) : s.from),
+    ...given('to', typeof s.to === 'number' ? String(s.to) : s.to),
+  }),
+});
+const studioAgentRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio/p/$name/agent/$agentId',
+  component: StudioAgentPage,
+});
+const studioPublishRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio/p/$name/publish',
+  component: StudioPublishPage,
+});
+const studioTryRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio/p/$name/try',
+  component: StudioTryPage,
+});
+const studioFileRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/studio/p/$name/file',
+  component: StudioFilePage,
+  validateSearch: (s: Record<string, unknown>): { path?: string } => given('path', s.path),
+});
+
 const tree = root.addChildren([
   index,
   inboxRoute,
@@ -189,13 +262,14 @@ const tree = root.addChildren([
     'U4',
     'Scopes, the proposals queue with provenance, and the untrusted-source badge.',
   ),
-  later(
-    '/studio',
-    'Studio',
-    'Build packs from your agent pool',
-    'U6',
-    'The builder chat beside a live draft: the agent graph with hints, validation and tests.',
-  ),
+  studioRoute,
+  studioNewRoute,
+  studioViewRoute,
+  studioPackRoute,
+  studioAgentRoute,
+  studioPublishRoute,
+  studioTryRoute,
+  studioFileRoute,
   later(
     '/fleet',
     'Fleet',

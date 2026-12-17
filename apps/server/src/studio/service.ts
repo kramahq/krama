@@ -469,8 +469,9 @@ export class StudioService {
     r: Revision,
     latestSha: string,
     inUseSha: string | undefined,
+    full = true,
   ): Promise<StudioVersion> {
-    const manifest = safeParse((await repo.read(r.name, PACK_FILE)) ?? '');
+    const manifest = full ? safeParse((await repo.read(r.name, PACK_FILE)) ?? '') : undefined;
     const restores = /^Rollback to rev\/(\d+)/.exec(r.message)?.[1];
     return {
       number: r.n,
@@ -487,43 +488,55 @@ export class StudioService {
     };
   }
 
-  private async summary(name: string): Promise<StudioPack> {
+  /**
+   * Where a pack stands. `full` also loads the draft to count what is wrong with it; a list leaves that out, because
+   * loading every pack to draw a list makes the list slow.
+   */
+  private async summary(name: string, full = true): Promise<StudioPack> {
     const repo = await this.repo(name);
-    const draft = await this.draft(repo);
-    const head = await repo.resolve(DRAFT_REF);
-    const production = await repo.production();
+    // The draft's directory is where it always is; asking git for it is only needed when it is not there yet.
+    const draftDir = join(repo.draftsDir, DRAFT);
+    const draft = (await exists(draftDir)) ? { dir: draftDir } : await this.draft(repo);
+    const [head, main, revisions, remotes] = await Promise.all([
+      repo.resolve(DRAFT_REF),
+      repo.resolve('main'),
+      repo.revisions(),
+      repo.remotes(),
+    ]);
+    const latestRev = revisions.find((r) => r.sha === main);
+    const production = { sha: main, revision: latestRev };
     const installed = this.o.packs.installed(`pack_${name}`);
     const inUseSha = installed?.authored === name ? installed.current.sha : undefined;
-    const revisions = await repo.revisions();
-    const latestRev = production.revision;
     const inUseRev = revisions.find((r) => r.sha === inUseSha);
     const differs =
       head !== production.sha && (await repo.changes(production.sha, head)).length > 0;
     const state: StudioPack['state'] = !latestRev ? 'new' : differs ? 'changed' : 'published';
-    const { document } = await this.documentOf(name, draft.dir, { kind: 'draft', head }, true);
+    const document = full
+      ? (await this.documentOf(name, draft.dir, { kind: 'draft', head }, true)).document
+      : undefined;
+    const manifest =
+      document?.manifest ?? safeParse(await readFile(join(draft.dir, PACK_FILE), 'utf8').catch(() => ''));
     const saves = differs || !latestRev ? await repo.log(`main..${DRAFT_REF}`, { limit: 200 }) : [];
-    const last = saves[0] ?? (await draft.log({ limit: 1 }))[0];
+    const last = saves[0];
     const meta = await this.meta(name);
-    const remote = (await repo.remotes()).find((r) => r.name === 'origin');
+    const remote = remotes.find((r) => r.name === 'origin');
     const latest = latestRev
-      ? await this.versionOf(repo, latestRev, production.sha, inUseSha)
+      ? await this.versionOf(repo, latestRev, production.sha, inUseSha, full)
       : undefined;
     let waiting: StudioPack['waiting'];
-    if (latestRev && inUseSha !== latestRev.sha) {
+    if (full && latestRev && inUseSha !== latestRev.sha) {
       const needs = await this.o.packs
         .authoredNeeds({ name, src: { url: repo.dir, ref: latestRev.name } })
         .catch(() => []);
       if (needs.length) waiting = { version: latestRev.n, permissions: needs };
     }
     const description =
-      isObj(document.manifest) && typeof document.manifest['description'] === 'string'
-        ? document.manifest['description']
-        : '';
+      isObj(manifest) && typeof manifest['description'] === 'string' ? manifest['description'] : '';
     return {
       name,
       packId: `pack_${name}`,
       description,
-      agents: document.outline.agents.length,
+      agents: isObj(manifest) && isObj(manifest['agents']) ? Object.keys(manifest['agents']).length : 0,
       state,
       ...(state !== 'published' && last
         ? {
@@ -532,14 +545,18 @@ export class StudioService {
               savedAt: new Date(last.at).toISOString(),
               savedBy: this.author(last),
               saves: saves.length,
-              errors: document.issues.filter((i) => i.severity === 'error').length,
-              warnings: document.issues.filter((i) => i.severity === 'warning').length,
+              ...(document
+                ? {
+                    errors: document.issues.filter((i) => i.severity === 'error').length,
+                    warnings: document.issues.filter((i) => i.severity === 'warning').length,
+                  }
+                : {}),
             },
           }
         : {}),
       ...(latest ? { latest } : {}),
       ...(inUseRev
-        ? { inUse: await this.versionOf(repo, inUseRev, production.sha, inUseSha) }
+        ? { inUse: await this.versionOf(repo, inUseRev, production.sha, inUseSha, full) }
         : {}),
       ...(waiting ? { waiting } : {}),
       ...(remote ? { remote: { url: redactUrls(remote.url) } } : {}),
@@ -556,11 +573,10 @@ export class StudioService {
     const names = (await readdir(this.o.dir, { withFileTypes: true }).catch(() => []))
       .filter((d) => d.isDirectory() && NAME.test(d.name))
       .map((d) => d.name);
-    const out: StudioPack[] = [];
-    for (const name of names) {
-      const p = await this.summary(name).catch(() => undefined);
-      if (p) out.push(p);
-    }
+    const all = await Promise.all(
+      names.map((name) => this.summary(name, false).catch(() => undefined)),
+    );
+    const out = all.filter((p): p is StudioPack => p !== undefined);
     return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
@@ -1180,7 +1196,7 @@ export class StudioService {
               kind: 'backend',
               subject: d.label,
               status: 'missing',
-              message: `${d.label} is not ready on this machine: ${failed.map((f) => f.detail ?? f.id).join('; ')}`,
+              message: `${d.label} is not set up on the machine Krama runs on (${failed.map((f) => f.id).join(', ')} not found)`,
               ...(failed[0]!.fix ? { fix: failed[0]!.fix } : {}),
             }
           : {
@@ -1406,7 +1422,11 @@ export class StudioService {
   // ---- what there is to choose from ---------------------------------------------------------------------------------
 
   async options(may: May): Promise<StudioChoices> {
-    const studio = new Set((await this.list()).map((p) => p.packId));
+    const studio = new Set(
+      (await readdir(this.o.dir, { withFileTypes: true }).catch(() => []))
+        .filter((d) => d.isDirectory() && NAME.test(d.name))
+        .map((d) => `pack_${d.name}`),
+    );
     const packs = await this.o.packs.list();
     return {
       backends: this.backendInfos().map((b) => ({
