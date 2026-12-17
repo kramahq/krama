@@ -73,6 +73,8 @@ describe('a run without a methodology (M4.9)', () => {
     const v1 = await put('outline.md', 'one');
     const v2 = await put('outline.md', 'two', v1.id);
     const deck = await put('deck.html', '<h1>x</h1>');
+    // On a real server the artifact store keeps its metadata in the store's catalogue; the fakes are two objects.
+    for (const a of [v1, v2, deck]) await h.p.store.artifacts.put((await h.p.artifacts.get(a.id))!);
     await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
     const d = (await pending(h, runId))[0]!.decision;
     expect([...(d.context?.artifacts ?? [])].sort()).toEqual([v2.id, deck.id].sort());
@@ -80,6 +82,29 @@ describe('a run without a methodology (M4.9)', () => {
     expect((await h.p.artifacts.get(v2.id))?.status).toBe('final');
     expect((await h.p.artifacts.get(deck.id))?.status).toBe('final');
     expect((await h.p.artifacts.get(v1.id))?.status).toBe('superseded');
+  });
+
+  it('raises the final approval without reading artifacts around its open transaction', async () => {
+    const { h, runId } = await start('review');
+    const { store, artifacts } = h.p;
+    // On the real store everything shares one connection: a read that is not the transaction's own never returns.
+    let open = 0;
+    const transaction = store.transaction.bind(store);
+    store.transaction = async (fn) => {
+      open++;
+      try {
+        return await transaction(fn);
+      } finally {
+        open--;
+      }
+    };
+    const listByRun = artifacts.listByRun.bind(artifacts);
+    artifacts.listByRun = async (...args) => {
+      if (open > 0) throw new Error('artifacts read outside the open transaction');
+      return listByRun(...args);
+    };
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    expect(await pending(h, runId)).toHaveLength(1);
   });
 
   it('rejecting the final approval stops the run and does not complete it', async () => {

@@ -116,7 +116,8 @@ export async function finishRun(
   if (!run.phases || !run.phases.every(isDone) || run.status !== 'running') return [];
   if (!needsFinalApproval(rec, pack)) return completeIfDone(run, now);
   // The exact versions the person is asked about: what was signed off stays known after the files change.
-  const artifacts = (await c.p.artifacts.listByRun(run.id))
+  // Read through `tx`: the catalogue shares the store's database, and a query outside an open transaction waits for it.
+  const artifacts = (await tx.artifacts.listByRun(run.id))
     .filter((a) => a.status !== 'superseded' && a.status !== 'rejected')
     .map((a) => a.id);
   const decision = finalApprovalDecision(c, run, artifacts);
