@@ -1,0 +1,17 @@
+{
+  "name": "krama-standalone-wrappers",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Every agent backend in the standalone image, at the versions Krama's backend descriptors expect.",
+  "dependencies": {
+    "a2a-antigravity": "1.2.0",
+    "a2a-claude": "1.2.0",
+    "a2a-codex": "2.2.0",
+    "a2a-copilot": "3.1.0",
+    "a2a-opencode": "2.2.0"
+  },
+  "optionalDependencies": {
+    "opencode-linux-arm64": "1.19.6",
+    "opencode-linux-x64": "1.19.6"
+  }
+}
