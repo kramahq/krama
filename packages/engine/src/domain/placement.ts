@@ -404,7 +404,9 @@ function reasonFor(
     : c.place.where.type === 'hosted'
       ? `Runs ${where}: it signs in with ${mode ? MODE_TEXT[mode] : 'an organisation credential'} the organisation provides.`
       : needsOwnMachine(a)
-        ? `Runs ${where}: it signs in with a subscription login, which works only on your own machine.`
+        ? a.mode === 'subscriptionLogin'
+          ? `Runs ${where}: it signs in with a subscription login, which works only on your own machine.`
+          : `Runs ${where}: its pack does not say how it signs in, so it uses what this machine has: a saved key or a subscription login.`
         : i.policy.preferClient
           ? `Runs ${where}, the machine preferred for this install.`
           : `Runs ${where}, the machine that is available.`;
@@ -566,7 +568,8 @@ function decideNow(input: PlacementInput): PlacementOutcome {
   const warnings = new Set<string>();
   for (const a of input.agents) {
     const { choice, together, calls, calledBy } = chosen.get(a.id)!;
-    const mode = effectiveMode(a);
+    // Only what the pack states. A backend's default is not evidence of how the agent will sign in.
+    const mode = a.mode;
     for (const w of choice.warnings) warnings.add(w);
     agents[a.id] = {
       agentId: a.id,

@@ -15,14 +15,39 @@ export const MAX_TEXT = 4000;
 const MAX_RAW = 2000;
 export const clip = (s: string | undefined, n: number): string | undefined =>
   s && s.length > n ? `${s.slice(0, n)}… (${s.length - n} more)` : s;
+/**
+ * A payload as JSON of at most about `MAX_RAW` characters. A payload that is too long has its long strings shortened, so
+ * what a reader gets is still JSON with every key in place; only a payload too wide for that is cut as text.
+ */
 export const rawJson = (v: unknown): string | undefined => {
   if (v === undefined) return undefined;
   try {
-    return clip(JSON.stringify(v), MAX_RAW);
+    const whole = JSON.stringify(v);
+    if (!whole || whole.length <= MAX_RAW) return whole;
+    let best: string | undefined;
+    let lo = 16;
+    let hi = MAX_RAW;
+    while (lo <= hi) {
+      const cap = (lo + hi) >> 1;
+      const s = JSON.stringify(v, (_k, x: unknown) => (typeof x === 'string' ? clip(x, cap) : x));
+      if (s.length <= MAX_RAW) {
+        best = s;
+        lo = cap + 1;
+      } else hi = cap - 1;
+    }
+    return best ?? clip(whole, MAX_RAW);
   } catch {
     return undefined;
   }
 };
+
+/**
+ * Tokens served from or written to a prompt cache that are NOT already part of the input count. Providers differ: OpenAI
+ * counts cached tokens inside `input`, Anthropic counts them beside it. When there are more cached tokens than input
+ * tokens they cannot be inside it.
+ */
+export const cacheTokensBeside = (input: number, cached: number): number =>
+  cached > input ? cached : 0;
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json | undefined =>
@@ -83,9 +108,22 @@ export function mapUsageSummary(x: unknown): { usage: Usage[] } | undefined {
   const add = (unit: Usage['unit'], v: unknown) => {
     if (typeof v === 'number' && Number.isFinite(v) && v > 0) usage.push({ unit, quantity: v });
   };
+  const n = (...keys: string[]) => keys.reduce((t, k) => t + (Number(u[k]) || 0), 0);
+  // A wrapper's summary is camelCase; the usage of an `agent_finished` event is the provider's own, in snake_case.
+  const input = n('inputTokens', 'input_tokens');
   add(
     'tokens',
-    (Number(u.inputTokens) || 0) + (Number(u.outputTokens) || 0) + (Number(u.reasoningTokens) || 0),
+    input +
+      n('outputTokens', 'output_tokens', 'reasoningTokens') +
+      cacheTokensBeside(
+        input,
+        n(
+          'cacheReadTokens',
+          'cacheWriteTokens',
+          'cache_read_input_tokens',
+          'cache_creation_input_tokens',
+        ),
+      ),
   );
   add('calls', u.llmCalls);
   add('credits', u.cost);

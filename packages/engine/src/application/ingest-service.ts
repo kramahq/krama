@@ -111,11 +111,38 @@ export class IngestService {
     private readonly budget: BudgetService,
   ) {}
 
+  /**
+   * An agent that reports on its own does not know which phase it is working in; the run does. Only when exactly one phase
+   * is under way, and only for workers: an orchestrator's turn spans phases, so its activity and spend belong to none.
+   * The agent's role is kept on the phase, so a phase can say who worked in it.
+   */
+  private async inPhase(subject: IngestSubject): Promise<IngestSubject> {
+    if (subject.phaseId || subject.agent.role === 'orchestrator') return subject;
+    const { store } = this.c.p;
+    const active = (await store.runs.get(subject.runId))?.value.run.phases?.filter(
+      (p) => p.status === 'active' || p.status === 'looping',
+    );
+    const phase = active?.length === 1 ? active[0]! : undefined;
+    if (!phase) return subject;
+    if (!phase.agentRoles.includes(subject.agent.role))
+      await store.transaction(async (tx) => {
+        const cur = await tx.runs.get(subject.runId);
+        if (!cur) return;
+        const rec = structuredClone(cur.value);
+        const p = rec.run.phases?.find((x) => x.id === phase.id);
+        if (!p || p.agentRoles.includes(subject.agent.role)) return;
+        p.agentRoles = [...p.agentRoles, subject.agent.role];
+        await tx.runs.put(rec, cur.version);
+      });
+    return { ...subject, phaseId: phase.id };
+  }
+
   async ingest(
-    subject: IngestSubject,
+    reported: IngestSubject,
     signals: readonly AgentSignal[],
     meta: IngestMeta = {},
   ): Promise<void> {
+    const subject = await this.inPhase(reported);
     // One wire event can become several signals (a finish with its usage): each keeps the event id, told apart by position.
     let i = 0;
     for (const s of signals) {

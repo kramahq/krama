@@ -1,5 +1,6 @@
 import type { Spend, Usage } from '@kramahq/contract';
 import {
+  cacheTokensBeside,
   mapUsageSummary,
   type AgentInteraction,
   type GatewayEvent,
@@ -77,7 +78,8 @@ export function mapUsageV1(x: unknown): { usage: Usage[]; cost: Spend } | undefi
   if (!u || !tokens || u.scope !== 'delta') return undefined;
   // `total` is input + output in core; it only stands in when the parts are missing.
   const parts = count(tokens.input) + count(tokens.output) + count(tokens.reasoning);
-  const quantity = parts || count(tokens.total);
+  const cached = count(tokens.cacheRead) + count(tokens.cacheWrite);
+  const quantity = (parts || count(tokens.total)) + cacheTokensBeside(count(tokens.input), cached);
   const cost = typeof u.costUsd === 'number' && Number.isFinite(u.costUsd) && u.costUsd >= 0;
   return {
     usage: quantity ? [{ unit: 'tokens', quantity }] : [],
