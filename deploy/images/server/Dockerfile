@@ -17,13 +17,25 @@ RUN pnpm install --frozen-lockfile --filter "@kramahq/server..." --filter "@kram
  && pnpm --filter @kramahq/server deploy --prod --legacy /opt/krama/server \
  && cp -r apps/ui/dist /opt/krama/ui
 
+# The agent wrappers, for agents that run on the server itself (no sandboxes configured). Same method as the runner image.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS wrappers
+ARG TARGETARCH
+WORKDIR /opt/wrappers
+COPY deploy/images/runner/wrappers/package.json deploy/images/runner/wrappers/package-lock.json ./
+RUN set -eu; \
+    case "${TARGETARCH}" in amd64) cpu=x64;; arm64) cpu=arm64;; *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1;; esac; \
+    npm install --omit=dev --no-audit --no-fund --ignore-scripts --os=linux --cpu="${cpu}" --libc=glibc; \
+    npm install --no-save --omit=dev --no-audit --no-fund --ignore-scripts --os=linux --cpu="${cpu}" --libc=glibc a2a-claude@1.2.0 a2a-copilot@3.1.0; \
+    rm -rf /root/.npm; \
+    ls node_modules/.bin
+
 FROM ${NODE_IMAGE} AS final
 ARG SERVER_VERSION=0.0.0
 ARG SOURCE_URL=https://github.com/kramahq/krama
 ARG REVISION=unknown
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends git ca-certificates; \
+    apt-get install -y --no-install-recommends git ca-certificates ripgrep procps; \
     rm -rf /var/lib/apt/lists/*; \
     git --version; \
     groupadd --gid 10001 krama; \
@@ -34,6 +46,8 @@ RUN set -eux; \
     rm -f /usr/bin/apt /usr/bin/apt-* /usr/bin/dpkg /usr/bin/dpkg-*
 COPY --from=build /opt/krama/server /opt/krama/server
 COPY --from=build /opt/krama/ui /opt/krama/ui
+COPY --from=wrappers /opt/wrappers /opt/wrappers
+ENV PATH=/opt/wrappers/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ENV NODE_ENV=production HOME=/home/krama KRAMA_HOME=/data KRAMA_HOST=0.0.0.0 KRAMA_ALLOW_REMOTE=1 KRAMA_UI_DIR=/opt/krama/ui
 LABEL org.opencontainers.image.title="Krama server" \
       org.opencontainers.image.source="${SOURCE_URL}" \
