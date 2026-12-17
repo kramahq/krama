@@ -254,7 +254,7 @@ export function createClient(o: ClientOptions) {
       stop: (id: string) => post<Run>(`/runs/${id}/stop`),
       activity: (id: string, q?: Query) => get<Page<ActivityItem>>(`/runs/${id}/activity`, q),
       /** All of a run's activity, oldest first, following the cursor (the API caps a page at 200). */
-      async allActivity(id: string, maxPages = 5): Promise<Page<ActivityItem>> {
+      async allActivity(id: string, maxPages = 100): Promise<Page<ActivityItem>> {
         const items: ActivityItem[] = [];
         let cursor: string | undefined;
         for (let i = 0; i < maxPages; i++) {
