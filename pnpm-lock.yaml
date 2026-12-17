@@ -288,7 +288,14 @@ importers:
         specifier: workspace:*
         version: link:../engine
 
-  packages/builder: {}
+  packages/builder:
+    dependencies:
+      '@kramahq/contract':
+        specifier: workspace:*
+        version: link:../contract
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
   packages/contract:
     dependencies:

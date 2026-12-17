@@ -1,0 +1,386 @@
+import { parse } from 'yaml';
+import { describe, expect, it } from 'vitest';
+import type { StudioChange } from '@kramahq/contract';
+import {
+  ChangeError,
+  applyChanges,
+  blankPack,
+  diffPacks,
+  outlineOf,
+  readProcess,
+  toStudioIssue,
+  type BackendInfo,
+} from '../src/index.js';
+
+const backend = (
+  id: string,
+  providerKey: string,
+  systemPrompt: string,
+  canOrchestrate = true,
+): BackendInfo => ({
+  id,
+  label: id.replace('a2a-', ''),
+  providerKey,
+  mapping: { workspace: 'workingDirectory', model: 'model', systemPrompt },
+  models: [`${providerKey}-model`],
+  capabilities: {
+    canOrchestrate,
+    cost: 'reported',
+    sideband: true,
+    resumableSessions: true,
+  },
+});
+const backends = [
+  backend('a2a-claude', 'claude', 'systemPromptAppend'),
+  backend('a2a-codex', 'codex', 'developerInstructions'),
+  backend('a2a-copilot', 'copilot', 'systemPrompt', false),
+];
+const ctx = {
+  backends,
+  poolSource: (d: string) =>
+    d === 'review/strict' ? 'github.com/acme/agents@v1#reviewer' : undefined,
+};
+const apply = (text: string, ...changes: StudioChange[]) => applyChanges(text, changes, ctx);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a pack read back in a test is poked at freely
+const pack = (text: string) => parse(text) as Record<string, any>;
+
+const start = blankPack('notes', 'Writes notes.', backends[0]!);
+
+describe('a pack from nothing', () => {
+  it('starts as a lead that can be read back', () => {
+    const o = outlineOf(pack(start), backends);
+    expect(o.lead).toBe('lead');
+    expect(o.agents[0]).toMatchObject({
+      id: 'lead',
+      lead: true,
+      kind: 'own',
+      model: 'claude-model',
+    });
+    expect(o.steps.length).toBe(3);
+    expect(o.stops).toEqual([]);
+  });
+
+  it('builds a team the way a person says it', () => {
+    const r = apply(
+      start,
+      {
+        op: 'addAgent',
+        id: 'writer',
+        agent: { kind: 'new', description: 'Writes the notes.' },
+        calledBy: [{ agent: 'lead', hint: 'Use for every draft.' }],
+      },
+      {
+        op: 'addAgent',
+        id: 'checker',
+        agent: { kind: 'new', role: 'Fact checker', backend: 'a2a-codex' },
+      },
+      { op: 'connect', caller: 'writer', agent: 'checker', hint: 'Check every figure.' },
+      {
+        op: 'addAgent',
+        id: 'strict',
+        agent: { kind: 'pool', definition: 'review/strict' },
+        calledBy: [{ agent: 'lead' }],
+      },
+      {
+        op: 'addAgent',
+        id: 'vendor',
+        agent: {
+          kind: 'external',
+          agentCardUrl: 'https://v.example/card.json',
+          description: 'Market data',
+          tokenSecret: 'vendor-token',
+        },
+        calledBy: [{ agent: 'writer' }],
+      },
+    );
+    expect(r.exact).toBe(true);
+    const p = pack(r.text);
+    expect(p.agents.lead.subAgents).toEqual([
+      { agent: 'writer', hint: 'Use for every draft.' },
+      { agent: 'strict' },
+    ]);
+    // An agent that is called is given a skill, because a caller gets one tool per skill.
+    expect(p.agents.writer.config.agentCard.skills).toHaveLength(1);
+    expect(p.agents.checker.config.agentCard.skills).toHaveLength(1);
+    expect(p.agents.checker.config.codex.developerInstructions).toContain('fact checker');
+    expect(p.agents.strict).toEqual({ git: 'github.com/acme/agents@v1#reviewer' });
+    expect(p.agents.vendor.external.auth).toEqual({ mode: 'bearer', token: '${VENDOR_TOKEN}' });
+    expect(p.agents.vendor.secrets).toEqual({ VENDOR_TOKEN: 'vendor-token' });
+    const o = outlineOf(p, backends);
+    expect(o.levels).toEqual([['lead'], ['writer', 'strict'], ['checker', 'vendor']]);
+    expect(o.agents.find((a) => a.id === 'checker')!.calledBy).toEqual(['writer']);
+  });
+
+  it('refuses what would not work, in words', () => {
+    const team = apply(start, {
+      op: 'addAgent',
+      id: 'writer',
+      agent: { kind: 'new' },
+      calledBy: [{ agent: 'lead' }],
+    }).text;
+    expect(() => apply(team, { op: 'connect', caller: 'writer', agent: 'lead' })).toThrow(
+      /already calls/,
+    );
+    expect(() => apply(team, { op: 'removeAgent', id: 'lead' })).toThrow(/leads the team/);
+    expect(() => apply(team, { op: 'addAgent', id: 'writer', agent: { kind: 'new' } })).toThrow(
+      ChangeError,
+    );
+    expect(() => apply(team, { op: 'setBackend', agent: 'lead', backend: 'a2a-copilot' })).toThrow(
+      /cannot lead/,
+    );
+    expect(() => apply(team, { op: 'setModel', agent: 'nobody', model: 'x' })).toThrow(/no agent/);
+  });
+
+  it('renames and removes an agent everywhere it is named', () => {
+    const team = apply(
+      start,
+      { op: 'addAgent', id: 'writer', agent: { kind: 'new' }, calledBy: [{ agent: 'lead' }] },
+      {
+        op: 'addAgent',
+        id: 'checker',
+        agent: { kind: 'new' },
+        calledBy: [{ agent: 'lead' }, { agent: 'writer' }],
+      },
+    ).text;
+    const renamed = pack(
+      apply(team, { op: 'renameAgent', id: 'checker', to: 'fact-checker' }).text,
+    );
+    expect(Object.keys(renamed.agents)).toEqual(['lead', 'writer', 'fact-checker']);
+    expect(renamed.agents.writer.subAgents).toEqual([{ agent: 'fact-checker' }]);
+    expect(renamed.agents['fact-checker'].config.agentCard.name).toBe('fact-checker');
+    const removed = pack(apply(team, { op: 'removeAgent', id: 'checker' }).text);
+    expect(removed.agents.writer.subAgents).toBeUndefined();
+    expect(removed.agents.lead.subAgents).toEqual([{ agent: 'writer' }]);
+  });
+
+  it('moves instructions with an agent when what it runs on changes', () => {
+    const a = apply(start, { op: 'setInstructions', agent: 'lead', text: 'Lead well.\n' });
+    const b = pack(apply(a.text, { op: 'setBackend', agent: 'lead', backend: 'a2a-codex' }).text);
+    expect(b.agents.lead.config.codex).toEqual({
+      model: 'codex-model',
+      developerInstructions: 'Lead well.\n',
+    });
+    expect(b.agents.lead.config.claude).toBeUndefined();
+  });
+
+  it('gives tools, skills and secrets by reference', () => {
+    const r = apply(
+      start,
+      { op: 'setTool', agent: 'lead', name: 'jira', server: { url: 'https://jira.example/mcp' } },
+      {
+        op: 'setTool',
+        agent: 'lead',
+        name: 'browser',
+        server: { command: 'npx', args: ['-y', 'pw'] },
+      },
+      {
+        op: 'addSkill',
+        agent: 'lead',
+        name: 'house-style',
+        description: 'How we write',
+        body: 'Short sentences.',
+      },
+      { op: 'setSecret', agent: 'lead', variable: 'JIRA_TOKEN', secret: 'team-jira' },
+    );
+    const p = pack(r.text);
+    expect(p.agents.lead.config.mcp).toEqual({
+      jira: { type: 'http', url: 'https://jira.example/mcp' },
+      browser: { type: 'stdio', command: 'npx', args: ['-y', 'pw'] },
+    });
+    expect(p.agents.lead.config.memory.skills).toEqual(['./agents/lead/skills/house-style']);
+    expect(r.files).toEqual([
+      {
+        path: 'agents/lead/skills/house-style/SKILL.md',
+        content: '---\nname: house-style\ndescription: "How we write"\n---\n\nShort sentences.\n',
+      },
+    ]);
+    expect(p.agents.lead.secrets).toEqual({ JIRA_TOKEN: 'team-jira' });
+    const back = pack(
+      apply(
+        r.text,
+        { op: 'removeTool', agent: 'lead', name: 'jira' },
+        { op: 'removeTool', agent: 'lead', name: 'browser' },
+        { op: 'removeSecret', agent: 'lead', variable: 'JIRA_TOKEN' },
+      ).text,
+    );
+    expect(back.agents.lead.config.mcp).toBeUndefined();
+    expect(back.agents.lead.secrets).toBeUndefined();
+  });
+
+  it('describes what is asked at the start without losing what it has no control for', () => {
+    const withLimit = apply(start, {
+      op: 'set',
+      path: ['inputsSchema'],
+      value: {
+        type: 'object',
+        properties: { slides: { type: 'integer', minimum: 1, description: 'How many' } },
+      },
+    }).text;
+    const r = pack(
+      apply(
+        withLimit,
+        {
+          op: 'setInput',
+          name: 'slides',
+          field: { type: 'number', label: 'Slides', required: true },
+        },
+        { op: 'setInput', name: 'tone', field: { type: 'choice', options: ['plain', 'formal'] } },
+      ).text,
+    );
+    expect(r.inputsSchema.properties.slides).toEqual({
+      type: 'integer',
+      minimum: 1,
+      description: 'How many',
+      title: 'Slides',
+    });
+    expect(r.inputsSchema.properties.tone).toEqual({ type: 'string', enum: ['plain', 'formal'] });
+    expect(r.inputsSchema.required).toEqual(['slides']);
+    expect(outlineOf(r, backends).inputs.map((i) => [i.name, i.type, i.required])).toEqual([
+      ['slides', 'number', true],
+      ['tone', 'choice', false],
+    ]);
+  });
+});
+
+describe('how the work goes', () => {
+  const text = [
+    'You lead.',
+    '',
+    '## How to work',
+    '',
+    '1. Call the researcher.',
+    '2. Call the writer for the outline.',
+    '   Use the briefing.',
+    '3. Call the designer.',
+    '',
+    '## Finishing',
+    '',
+    'Say where it is.',
+    '',
+  ].join('\n');
+  const withLead = apply(start, { op: 'setInstructions', agent: 'lead', text }).text;
+  const instructions = (t: string) =>
+    pack(t).agents.lead.config.claude.systemPromptAppend as string;
+
+  it('reads the steps and finds no stop', () => {
+    const p = readProcess(text);
+    expect(p.steps.map((s) => s.text)).toEqual([
+      'Call the researcher.',
+      'Call the writer for the outline.\nUse the briefing.',
+      'Call the designer.',
+    ]);
+    expect(p.stops).toEqual([]);
+  });
+
+  it('adds a stop in a section of its own, then changes and removes it', () => {
+    const a = apply(withLead, {
+      op: 'addStop',
+      when: 'After the outline',
+      ask: 'to approve the storyline',
+    }).text;
+    expect(instructions(a)).toContain(
+      '3. Call the designer.\n\n## Where a person decides\n\n- After the outline: call `request_decision` and ask the person to approve the storyline. Do not go on until they answer.\n\n## Finishing',
+    );
+    const stops = outlineOf(pack(a), backends).stops;
+    expect(stops).toMatchObject([
+      { standalone: true, certain: true, section: 'Where a person decides' },
+    ]);
+    const b = apply(a, { op: 'addStop', when: 'Before finishing', ask: 'whether to send it' }).text;
+    expect(outlineOf(pack(b), backends).stops).toHaveLength(2);
+    const c = apply(b, {
+      op: 'setStop',
+      index: 0,
+      text: 'After the outline: call `request_decision`.',
+    }).text;
+    expect(outlineOf(pack(c), backends).stops[0]!.text).toBe(
+      'After the outline: call `request_decision`.',
+    );
+    const d = apply(c, { op: 'removeStop', index: 1 }, { op: 'removeStop', index: 0 }).text;
+    expect(instructions(d)).toBe(text);
+  });
+
+  it('reorders and rewrites steps, keeping the lines of the ones that did not change', () => {
+    const r = apply(withLead, {
+      op: 'setSteps',
+      steps: [
+        'Call the writer for the outline.\nUse the briefing.',
+        'Call the researcher.',
+        'Call the fact-checker.',
+      ],
+    }).text;
+    expect(instructions(r)).toContain(
+      '1. Call the writer for the outline.\n   Use the briefing.\n2. Call the researcher.\n3. Call the fact-checker.\n\n## Finishing',
+    );
+  });
+
+  it('says a stop inside a step is changed in the step', () => {
+    const inside = apply(withLead, {
+      op: 'setSteps',
+      steps: ['Call the writer, then call `request_decision`.'],
+    }).text;
+    expect(outlineOf(pack(inside), backends).stops).toMatchObject([{ standalone: false }]);
+    expect(() => apply(inside, { op: 'removeStop', index: 0 })).toThrow(/part of a step/);
+  });
+});
+
+describe('what changed, in sentences', () => {
+  it('names each change a person made', () => {
+    const before = apply(start, {
+      op: 'addAgent',
+      id: 'writer',
+      agent: { kind: 'new' },
+      calledBy: [{ agent: 'lead' }],
+    }).text;
+    const after = apply(
+      before,
+      {
+        op: 'addAgent',
+        id: 'checker',
+        agent: { kind: 'new' },
+        calledBy: [{ agent: 'writer', hint: 'Check facts.' }],
+      },
+      { op: 'setModel', agent: 'writer', model: 'claude-big' },
+      { op: 'setInstructions', agent: 'writer', text: 'Write plainly.\n' },
+      { op: 'addStop', when: 'After the draft', ask: 'to approve it' },
+      { op: 'set', path: ['tags'], value: ['x'] },
+    ).text;
+    const texts = diffPacks(pack(before), pack(after), backends).map((e) => e.text);
+    expect(texts).toEqual([
+      'checker joins the team, called by writer',
+      'The instructions of lead changed',
+      'The instructions of writer changed',
+      'writer uses the model claude-big instead of claude-model',
+      'A person is asked in one more place',
+      'Other settings of the pack changed: tags',
+    ]);
+    expect(diffPacks(pack(after), pack(after), backends)).toEqual([]);
+  });
+});
+
+describe('issues', () => {
+  it('point at the thing to open', () => {
+    expect(
+      toStudioIssue({
+        severity: 'error',
+        code: 'unbound_variable',
+        path: 'agents.qa.config.mcp.jira.env.TOKEN',
+        message: 'm',
+      }),
+    ).toMatchObject({
+      target: { agent: 'qa', part: 'secrets' },
+      fix: expect.stringContaining('secret'),
+    });
+    expect(
+      toStudioIssue({
+        severity: 'error',
+        code: 'graph',
+        path: 'agents.a.subAgents[0].agent',
+        message: 'm',
+      }).target,
+    ).toEqual({ agent: 'a', part: 'calls' });
+    expect(
+      toStudioIssue({ severity: 'error', code: 'invalid_field', path: 'version', message: 'm' })
+        .target,
+    ).toEqual({ part: 'pack' });
+  });
+});
