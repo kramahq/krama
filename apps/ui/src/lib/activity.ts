@@ -199,6 +199,15 @@ export function shellAction(command: string | undefined): {
   verb: 'write' | 'read' | 'run';
   file?: string;
 } {
+  const { verb, path } = shellTarget(command);
+  return path ? { verb, file: baseName(path) } : { verb };
+}
+
+/** As `shellAction`, with the file as the command names it, folders included. */
+function shellTarget(command: string | undefined): {
+  verb: 'write' | 'read' | 'run';
+  path?: string;
+} {
   const lines = (command ?? '').trim().split('\n');
   const first = lines[0]!.trim();
   const doc = String.raw`<<-?\s*['"]?\w+['"]?`;
@@ -207,10 +216,56 @@ export function shellAction(command: string | undefined): {
     new RegExp(String.raw`^cat\s*>{1,2}\s*${file}\s*${doc}\s*$`).exec(first) ??
     new RegExp(String.raw`^cat\s*${doc}\s*>{1,2}\s*${file}\s*$`).exec(first) ??
     new RegExp(String.raw`^tee\s+(?:-a\s+)?${file}\s*(?:>\s*/dev/null\s*)?${doc}\s*$`).exec(first);
-  if (write) return { verb: 'write', file: baseName(write[1]!) };
+  if (write) return { verb: 'write', path: write[1]! };
   const read = new RegExp(String.raw`^cat\s+${file}$`).exec(first);
-  if (read && lines.length === 1) return { verb: 'read', file: baseName(read[1]!) };
+  if (read && lines.length === 1) return { verb: 'read', path: read[1]! };
   return { verb: 'run' };
+}
+
+/** A file an agent wrote: who, when, and the path as recorded (absolute, or relative to where the agent worked). */
+export interface AgentWrite {
+  at: string;
+  role: string;
+  path: string;
+}
+
+/**
+ * The writes the feed records with a path: a `file_change` event, or a shell command that writes one file with a
+ * here-document and did not fail. Anything less certain is left out.
+ */
+export function agentWrites(items: readonly ActivityItem[]): AgentWrite[] {
+  const failed = new Set<string>();
+  for (const i of items) {
+    if (i.type !== 'tool_result') continue;
+    const raw = rawOf(i);
+    const id = field(raw, 'itemId');
+    if (id && readResult(i, raw).failed) failed.add(id);
+  }
+  const out: AgentWrite[] = [];
+  for (const i of items) {
+    const role = i.agent?.role;
+    if (!role || i.isError) continue;
+    if (i.type === 'status') {
+      const raw = rawOf(i);
+      if (field(raw, 'kind') !== 'file_change') continue;
+      const changes = raw.obj?.['changes'];
+      if (!Array.isArray(changes)) continue;
+      for (const c of changes) {
+        const path = str(rec(c)?.['path']);
+        if (path) out.push({ at: i.at, role, path });
+      }
+    } else if (i.type === 'tool_call') {
+      const raw = rawOf(i);
+      const call = readCall(i, raw);
+      if (call.tool && call.tool !== 'Bash') continue;
+      const act = shellTarget(call.command?.value);
+      if (act.verb !== 'write' || !act.path) continue;
+      const id = field(raw, 'itemId');
+      if (id && failed.has(id)) continue;
+      out.push({ at: i.at, role, path: act.path });
+    }
+  }
+  return out;
 }
 
 // ---- Words for an action --------------------------------------------------------------------------------------------

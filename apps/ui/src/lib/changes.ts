@@ -1,4 +1,6 @@
 import type { ChangedFile, RunChangeSet } from '@kramahq/contract';
+import type { ActivityItem } from '@kramahq/sdk';
+import { agentWrites } from './activity';
 
 /** What a person sees for how a file changed. */
 export const CHANGE_LABEL: Record<ChangedFile['change'], string> = {
@@ -102,6 +104,54 @@ export function diffLines(diff: string): { kind: DiffLineKind; text: string }[] 
     else out.push({ kind: 'context', text: line.slice(1) });
   }
   return out;
+}
+
+/** Who wrote the files of a turn, as far as the activity feed says. */
+export interface Writers {
+  /** Per changed path, the roles that wrote it, in first-write order. A path nobody is known to have written is absent. */
+  byPath: Map<string, string[]>;
+  /** Everyone in `byPath`, in first-write order. */
+  roles: string[];
+}
+
+/** Whether a recorded path is this workspace file, on whole segments. A relative path has to be the file's own path. */
+function namesFile(recorded: string, file: string): boolean {
+  const p = recorded.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  if (p === file) return true;
+  return /^(?:\/|[a-z]:\/)/i.test(p) && p.endsWith(`/${file}`);
+}
+
+/**
+ * A change set is a snapshot of a shared folder after a turn of the lead, so its own `agent` does not say who wrote the
+ * files. This reads that from the feed: the writes by agents other than the orchestrator, inside the turn's time window.
+ */
+export function changeWriters(
+  items: readonly ActivityItem[],
+  set: {
+    turn: Pick<RunChangeSet['turn'], 'startedAt' | 'endedAt'>;
+    files: readonly Pick<ChangedFile, 'path'>[];
+  },
+): Writers {
+  const byPath = new Map<string, string[]>();
+  const roles: string[] = [];
+  const from = Date.parse(set.turn.startedAt);
+  const to = Date.parse(set.turn.endedAt);
+  const writes = agentWrites(items)
+    .filter((w) => w.role !== 'orchestrator')
+    .map((w) => ({ ...w, t: Date.parse(w.at) }))
+    .filter((w) => w.t >= from && w.t <= to)
+    .sort((a, b) => a.t - b.t);
+  for (const w of writes) {
+    // `/…/deck/a.md` ends in both `deck/a.md` and `a.md`: it is the longer of the two.
+    let path: string | undefined;
+    for (const f of set.files)
+      if (namesFile(w.path, f.path) && (!path || f.path.length > path.length)) path = f.path;
+    if (!path) continue;
+    const who = byPath.get(path) ?? [];
+    if (!who.includes(w.role)) byPath.set(path, [...who, w.role]);
+    if (!roles.includes(w.role)) roles.push(w.role);
+  }
+  return { byPath, roles };
 }
 
 export interface StepGroup {

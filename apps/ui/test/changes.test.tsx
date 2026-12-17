@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, resetApi } from './api-mock';
 import { me } from './fixtures';
 import { renderApp } from './render';
+import type { ActivityItem } from '@kramahq/sdk';
 import {
+  changeWriters,
   diffLines,
   changeTitle,
   groupByStep,
@@ -212,6 +214,164 @@ describe('the Changes tab: full detail for an administrator', () => {
       name: 'Changed README.md, added app.ts and big.bin',
     });
     expect(within(loose).getByText(/^\d+ \w+, \d\d:\d\d/)).toBeTruthy();
+  });
+});
+
+const act = (
+  type: 'status' | 'tool_call' | 'tool_result',
+  role: string,
+  raw: Record<string, unknown>,
+  at = '2026-12-17T11:31:00.000Z',
+) =>
+  ({
+    id: `${type}-${role}-${at}-${JSON.stringify(raw)}`,
+    at,
+    type,
+    runId: 'run_1',
+    agent: { id: `agt_${role}`, role },
+    data: { raw: JSON.stringify(raw) },
+  }) as unknown as ActivityItem;
+const wrote = (role: string, path: string, at?: string) =>
+  act(
+    'status',
+    role,
+    { eventType: 'decision', kind: 'file_change', changes: [{ path, kind: 'write' }] },
+    at,
+  );
+const ran = (role: string, command: string, at?: string) =>
+  act('tool_call', role, { toolKind: 'shell', command, itemId: 'call_1' }, at);
+
+describe('who wrote a changed file', () => {
+  const turn = { startedAt: '2026-12-17T11:30:00.000Z', endedAt: '2026-12-17T11:32:00.000Z' };
+  const of = (items: ActivityItem[], ...paths: string[]) =>
+    Object.fromEntries(
+      changeWriters(items, { turn, files: paths.map((path) => ({ path })) }).byPath,
+    );
+  const root = '/data/runs/run_1/shared';
+
+  it('reads a file_change event and a here-document redirect', () => {
+    expect(
+      of(
+        [
+          wrote('researcher', `${root}/deck/briefing.md`),
+          ran('writer', "cat > deck/slides.md <<'EOF'\n# hi\nEOF"),
+        ],
+        'deck/briefing.md',
+        'deck/slides.md',
+      ),
+    ).toEqual({ 'deck/briefing.md': ['researcher'], 'deck/slides.md': ['writer'] });
+  });
+
+  it('matches on whole path segments, and gives an absolute path to the longest file it ends in', () => {
+    expect(of([wrote('writer', `${root}/deck/xa.md`)], 'deck/a.md')).toEqual({});
+    expect(of([wrote('writer', `${root}/xdeck/a.md`)], 'deck/a.md')).toEqual({});
+    expect(of([ran('writer', "cat > other/deck/a.md <<'EOF'")], 'deck/a.md')).toEqual({});
+    expect(of([ran('writer', "cat > a.md <<'EOF'")], 'deck/a.md')).toEqual({});
+    expect(of([ran('writer', "cat > ./deck/a.md <<'EOF'")], 'deck/a.md')).toEqual({
+      'deck/a.md': ['writer'],
+    });
+    expect(of([wrote('writer', `${root}/deck/a.md`)], 'a.md', 'deck/a.md')).toEqual({
+      'deck/a.md': ['writer'],
+    });
+  });
+
+  it('does not count a read, a mention, or a write that failed', () => {
+    for (const cmd of [
+      'cat deck/a.md',
+      'cat deck/a.md; ls deck',
+      'wc -l deck/a.md',
+      'ls > /dev/null',
+    ])
+      expect(of([ran('writer', cmd)], 'deck/a.md')).toEqual({});
+    expect(
+      of(
+        [act('tool_call', 'writer', { tool: 'Read', input: { file_path: `${root}/deck/a.md` } })],
+        'deck/a.md',
+      ),
+    ).toEqual({});
+    expect(
+      of(
+        [
+          ran('writer', "cat > deck/a.md <<'EOF'"),
+          act('tool_result', 'writer', { itemId: 'call_1', status: 'failed' }),
+        ],
+        'deck/a.md',
+      ),
+    ).toEqual({});
+  });
+
+  it('only counts writes inside the turn', () => {
+    const p = `${root}/deck/a.md`;
+    expect(of([wrote('writer', p, '2026-12-17T11:29:59.999Z')], 'deck/a.md')).toEqual({});
+    expect(of([wrote('writer', p, '2026-12-17T11:32:00.001Z')], 'deck/a.md')).toEqual({});
+    expect(of([wrote('writer', p, turn.endedAt)], 'deck/a.md')).toEqual({
+      'deck/a.md': ['writer'],
+    });
+  });
+
+  it('leaves out the orchestrator, and lists roles once each in first-write order', () => {
+    expect(of([wrote('orchestrator', `${root}/deck/a.md`)], 'deck/a.md')).toEqual({});
+    const w = changeWriters(
+      [
+        wrote('designer', `${root}/b.md`, '2026-12-17T11:31:30.000Z'),
+        wrote('writer', `${root}/a.md`, '2026-12-17T11:31:10.000Z'),
+        wrote('designer', `${root}/a.md`, '2026-12-17T11:31:20.000Z'),
+        wrote('writer', `${root}/a.md`, '2026-12-17T11:31:40.000Z'),
+      ],
+      { turn, files: [{ path: 'b.md' }, { path: 'a.md' }] },
+    );
+    expect(w.byPath.get('a.md')).toEqual(['writer', 'designer']);
+    expect(w.roles).toEqual(['writer', 'designer']);
+  });
+});
+
+describe('the Changes tab: who changed what', () => {
+  const show = async (items: ActivityItem[]) => {
+    asOperator();
+    calls().listSteps!.mockResolvedValue(page([]));
+    (apiMock.runs as Spies).allActivity!.mockResolvedValue(page(items));
+    calls().listRunChanges!.mockResolvedValue(
+      page([
+        set({
+          stepId: undefined,
+          agent: { id: 'agt_lead', role: 'orchestrator' },
+          turn: {
+            turnId: 'trn_abc12345',
+            startedAt: '2026-12-17T11:30:00.000Z',
+            endedAt: '2026-12-17T11:32:00.000Z',
+            endedBy: 'task_state',
+          },
+        }),
+      ]),
+    );
+    renderApp('/runs/run_1?tab=changes');
+    return screen.findByRole('region', { name: 'Changed README.md, added app.ts and big.bin' });
+  };
+
+  it('names the writers on the closed group and on each file they wrote', async () => {
+    const group = await show([
+      wrote('researcher', '/w/shared/README.md', '2026-12-17T11:30:10.000Z'),
+      ran('writer', "cat > src/app.ts <<'EOF'", '2026-12-17T11:31:10.000Z'),
+    ]);
+    expect(await within(group).findByText('researcher')).toBeTruthy();
+    expect(within(group).getByText('writer')).toBeTruthy();
+    expect(within(group).queryByText('orchestrator')).toBeNull();
+
+    await userEvent.setup().click(within(group).getByRole('button', { name: /^Show the files/ }));
+    const row = (path: string) => within(group).getByText(path).closest('li')!;
+    expect(within(row('README.md')).getByTestId('writers').textContent).toBe(
+      'Written by researcher',
+    );
+    expect(within(row('src/app.ts')).getByTestId('writers').textContent).toBe('Written by writer');
+    expect(within(row('assets/big.bin')).queryByTestId('writers')).toBeNull();
+  });
+
+  it('adds nothing when the feed does not say', async () => {
+    const group = await show([]);
+    await userEvent.setup().click(within(group).getByRole('button', { name: /^Show the files/ }));
+    expect(within(group).queryByTestId('writers')).toBeNull();
+    // Only what the record itself says, as before.
+    expect(within(group).getAllByText('orchestrator')).toHaveLength(1);
   });
 });
 
