@@ -58,6 +58,30 @@ describe('a run without a methodology (M4.9)', () => {
     expect(done.endedAt).toBeDefined();
   });
 
+  it('the final approval names the versions it is about, and approving makes them final', async () => {
+    const { h, runId } = await start('review');
+    const put = (name: string, text: string, supersedes?: string) =>
+      h.p.artifacts.put({
+        runId,
+        name,
+        type: 'document',
+        mediaType: 'text/markdown',
+        producer: { type: 'orchestrator', id: runId },
+        bytes: new TextEncoder().encode(text),
+        ...(supersedes ? { supersedes } : {}),
+      });
+    const v1 = await put('outline.md', 'one');
+    const v2 = await put('outline.md', 'two', v1.id);
+    const deck = await put('deck.html', '<h1>x</h1>');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    const d = (await pending(h, runId))[0]!.decision;
+    expect([...(d.context?.artifacts ?? [])].sort()).toEqual([v2.id, deck.id].sort());
+    await h.engine.decisions.resolve(d.id, { optionId: 'approve' }, priya);
+    expect((await h.p.artifacts.get(v2.id))?.status).toBe('final');
+    expect((await h.p.artifacts.get(deck.id))?.status).toBe('final');
+    expect((await h.p.artifacts.get(v1.id))?.status).toBe('superseded');
+  });
+
   it('rejecting the final approval stops the run and does not complete it', async () => {
     const { h, runId } = await start('review');
     await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);

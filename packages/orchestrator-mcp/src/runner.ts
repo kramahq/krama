@@ -421,14 +421,18 @@ export class OrchestratorRunner implements RunExecutor {
     if (d?.ended) d = undefined;
     const title = dec?.title ?? 'A decision';
     const note = sig.input ? ` Their note: ${sig.input}` : '';
+    // The words on the button the person pressed. Two options can have the same effect ("keep four lines", "merge to
+    // three"), so without them the orchestrator would have to guess what was approved.
+    const chosen = dec?.options.find((o) => o.id === sig.optionId)?.label ?? sig.optionId;
+    const choice = ` They chose: "${chosen}".${note}`;
     const msg: Record<string, string | undefined> = {
-      answer: `A person answered your question "${title}": ${sig.input ?? sig.optionId}`,
-      advance: `"${title}" was approved. Call get_run and continue with what is now active.`,
-      advance_autopilot: `"${title}" was approved and the run switched to autopilot. Call get_run and continue.`,
+      answer: `A person answered your question "${title}": ${sig.input ?? chosen}`,
+      advance: `"${title}" was approved.${choice} Carry out that choice. Call get_run and continue with what is now active.`,
+      advance_autopilot: `"${title}" was approved and the run switched to autopilot.${choice} Call get_run and continue.`,
       loop_back: `Changes were requested on "${title}".${note} The phase was reopened. Call get_run, then redo the work addressing that feedback.`,
       raise_cap: 'The budget cap was raised. Call get_budget and continue.',
       continue_capped: 'Budget enforcement was waived for this run. Continue, but stay economical.',
-      proceed: `"${title}" was resolved. Call get_run and continue.`,
+      proceed: `"${title}" was resolved.${choice} Call get_run and continue.`,
     };
     const text = scheduled ?? msg[sig.effect];
     if (!d) {
@@ -732,6 +736,7 @@ export class OrchestratorRunner implements RunExecutor {
     d.abort.signal.addEventListener('abort', onStop, { once: true });
     let state = 'failed' as TurnState;
     let last = '';
+    let said = '';
     try {
       const gw = ports.gateway;
       if (!gw) throw new DomainError('not_found', 'No AgentGateway configured');
@@ -746,11 +751,19 @@ export class OrchestratorRunner implements RunExecutor {
           ...(d.contextId ? { traceId: d.contextId } : {}),
         },
       })) {
+        if (e.kind === 'artifact' && e.bytes && e.mediaType.startsWith('text/'))
+          said = new TextDecoder().decode(e.bytes);
         await this.onEvent(d, run, agent, e, (s, t) => {
           state = s;
           if (t) last = t;
         });
       }
+      // What it says at the end of a turn is its report to the person, whether it came as the reply or with the status.
+      const report = (said || last).trim();
+      if (state === 'completed' && report)
+        await d.org.engine.runs
+          .setSummary(run.id, report.slice(0, 20_000))
+          .catch((err: unknown) => this.o.onError?.(err, 'summary'));
     } catch (e) {
       state = 'failed';
       last = (e as Error).message;
