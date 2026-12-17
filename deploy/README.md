@@ -11,6 +11,15 @@ Deployment assets for Krama (ADR-0037): the container images and the Helm chart 
 | `images/versions.json`            | Every pinned version: Node (with its image digest), pnpm and the wrappers.                                                       |
 | `images/scripts/build-images.mjs` | Builds the images for `linux/amd64` and `linux/arm64`. Plain Node: the release pipeline calls it.                                |
 
+## Two ways to deploy
+
+- **Standalone.** One container (`images/standalone/`): the server, the web app and all five agent backends (Claude,
+  Codex, Copilot, OpenCode, Antigravity). Krama spawns agents as child processes in that container. Everything is in the
+  image; nothing is installed at runtime. For a test instance, a small team or `docker run` and try it. Agents share the
+  container with the server, so there is no isolation between them.
+- **Sandboxed (production).** The slim server image, and agents in their own containers, one sandbox per run, from the
+  runner image through the Docker or Kubernetes provisioner (below).
+
 ## The images
 
 ### Runner (`ghcr.io/kramahq/runner`)
