@@ -252,7 +252,7 @@ describe('Live view: the stage', () => {
           data: { kind: 'message', agent: LEAD, text: `Message ${i}` },
         });
     });
-    await waitFor(() => expect(caption()).toBe('Lead says: “Message 4”'));
+    await waitFor(() => expect(caption()).toBe('Lead: Message 4'));
   });
 });
 

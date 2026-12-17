@@ -114,7 +114,7 @@ describe('the Krama guide', () => {
     );
     expect(w).toBeLessThan(300);
     for (const d of ['krama', 'native'] as const)
-      expect(words(kramaGuide(orch(d, { mode: 'review' }))), d).toBeLessThan(700);
+      expect(words(kramaGuide(orch(d, { mode: 'review' }))), d).toBeLessThan(730);
   });
 
   it('toggles the workspace section with sharedWorkspace', () => {

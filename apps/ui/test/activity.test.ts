@@ -254,7 +254,8 @@ describe('commands, saves, questions and failures', () => {
       workerAsksToWrite(5),
     ];
     expect(buildEntries(items).map((e) => e.title)).toEqual([
-      'Said',
+      // A short note is its own row, whole.
+      'All done here.',
       'Run started',
       'Asking Designer to build deck',
       'Thinking',

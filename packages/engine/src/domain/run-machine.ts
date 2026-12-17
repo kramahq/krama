@@ -16,7 +16,8 @@ export type RunTrigger =
   | 'recover'
   | 'sleep'
   | 'wake'
-  | 'dequeue';
+  | 'dequeue'
+  | 'reopen';
 
 type Table = Record<RunStatus, Partial<Record<RunTrigger, RunStatus>>>;
 
@@ -66,7 +67,8 @@ const TABLE: Table = {
     interrupt: 'interrupted',
   },
   interrupted: { recover: 'running', resume: 'running', stop: 'stopped' },
-  completed: {},
+  // A person came back and asked for more. Only a run that ended well can be picked up again.
+  completed: { reopen: 'running' },
   failed: {},
   stopped: {},
 };

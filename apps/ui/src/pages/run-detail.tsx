@@ -34,6 +34,8 @@ import { RunChanges } from '@/components/run-changes';
 import { RunApprovals } from '@/components/run-approvals';
 import { RunCost } from '@/components/run-cost';
 import { RunDeliverables } from '@/components/run-deliverables';
+import { RunConversation } from '@/components/run-follow-up';
+import { RunProgress } from '@/components/run-progress';
 import { RunWorkspace } from '@/components/run-workspace';
 import { LiveView } from '@/components/live/live-view';
 import { RunStatusBadge } from '@/components/run-bits';
@@ -454,6 +456,7 @@ function Overview({ run }: { run: Run }) {
             </div>
           </Card>
         )}
+        <RunConversation run={run} />
         <Card className="p-4">
           <div className="label mb-1">Phases</div>
           {run.phases?.length ? (
@@ -685,6 +688,7 @@ export function RunDetailPage() {
         <LiveView run={r} onShowDetails={() => chooseView('details')} />
       ) : (
         <>
+          <RunProgress run={r} className="mb-6" />
           <Card className="mb-6 px-4 py-1">
             <Disclosure
               title="Controls and placement"

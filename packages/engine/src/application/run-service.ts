@@ -3,6 +3,7 @@ import type {
   ActorRef,
   Artifact,
   CreateRun,
+  Phase,
   Pack,
   PlacementRequest,
   PhaseOutcome,
@@ -457,6 +458,49 @@ export class RunService {
       if (rec.run.summary === summary) return [];
       rec.run.summary = summary;
       return [runEvent(rec.run, 'run.updated')];
+    });
+  }
+
+  /**
+   * A person asks for more on a run that finished. The run is running again, with one new phase for what they asked; its
+   * files, artifacts, spend and budget are the ones it already has. In review mode it needs a final approval again.
+   */
+  async followUp(runId: string, text: string, actor: ActorRef): Promise<Run> {
+    const { c } = this;
+    return this.mutate(runId, actor, async (rec, tx) => {
+      const run = rec.run;
+      if (run.status !== 'completed')
+        throw new DomainError(
+          'invalid_transition',
+          `A run that is ${run.status} cannot take a follow-up; only a completed run can`,
+          { from: run.status },
+        );
+      const { spent, max } = run.budget;
+      if (!rec.capWaived && spent && max.amount > 0 && spent.amount >= max.amount)
+        throw new DomainError(
+          'budget_exceeded',
+          'This run has used its whole budget. Raise the cap, or start a new run',
+        );
+      const now = nowIso(c);
+      const n = (run.followUps?.length ?? 0) + 1;
+      const phase: Phase = {
+        id: `follow-up-${n}`,
+        label: `Follow-up ${n}`,
+        status: 'active',
+        iteration: 1,
+        dependsOn: [],
+        agentRoles: [],
+        startedAt: now,
+      };
+      run.phases = [...(run.phases ?? []), phase];
+      run.status = transitionRun(run.status, 'reopen');
+      run.currentPhaseIds = [phase.id];
+      run.followUps = [...(run.followUps ?? []), { text, by: actor, at: now, phaseId: phase.id }];
+      delete run.endedAt;
+      delete run.statusReason;
+      delete rec.finalApproved;
+      await audit(c, tx, actor, 'run.follow_up', { type: 'run', id: runId }, { phaseId: phase.id });
+      return [runEvent(run, 'run.updated')];
     });
   }
 

@@ -22,6 +22,7 @@ export type BeatKind =
   | 'handback'
   | 'need_you'
   | 'you_answered'
+  | 'you_asked'
   | 'sleep'
   | 'wake'
   | 'done'
@@ -350,8 +351,11 @@ export const TOOL_WORDS: Record<string, ToolWords> = {
   Task: { text: 'is working with a helper', now: true },
 };
 
-/** Calls that are the agent's own plumbing and tell a person nothing. */
-const HIDDEN_TOOLS = new Set(['ToolSearch']);
+/**
+ * Calls that are the agent's own plumbing and tell a person nothing. `tell_person` is how the lead sends a note to the
+ * person; the note itself arrives as a message, which is the moment.
+ */
+const HIDDEN_TOOLS = new Set(['ToolSearch', 'tell_person']);
 
 /** The sentence for a tool call. `file` is the file the agent is known to be on. */
 export function toolCaption(who: string, tool: string, file?: string): string {
@@ -363,9 +367,11 @@ export function toolCaption(who: string, tool: string, file?: string): string {
 
 // ---- Building the story ---------------------------------------------------------------------------------------------
 
+type FollowUp = NonNullable<Run['followUps']>[number];
 type Ev =
   | { at: number; seq: number; item: ActivityItem }
-  | { at: number; seq: number; decision: Decision; phase: 'asked' | 'closed' };
+  | { at: number; seq: number; decision: Decision; phase: 'asked' | 'closed' }
+  | { at: number; seq: number; followUp: FollowUp; n: number };
 
 /** Run states in which nothing is going on, so no one is shown working. */
 const CALM: Run['status'][] = [
@@ -432,6 +438,15 @@ export function buildStage(input: StageInput): StageModel {
     if (closedAt && d.status !== 'pending')
       evs.push({ at: Date.parse(closedAt), seq: items.length + i, decision: d, phase: 'closed' });
   });
+  // What a person asked for after the run had finished: each one opened another round of work.
+  (run.followUps ?? []).forEach((f, i) =>
+    evs.push({
+      at: Date.parse(f.at),
+      seq: items.length + decisions.length + i,
+      followUp: f,
+      n: i + 1,
+    }),
+  );
   evs.sort((a, b) => a.at - b.at || a.seq - b.seq);
 
   const state: States = { [YOU]: 'idle', [lead.id]: 'idle' };
@@ -508,6 +523,24 @@ export function buildStage(input: StageInput): StageModel {
   };
 
   for (const ev of evs) {
+    if ('followUp' in ev) {
+      const text = plain(ev.followUp.text);
+      // A new round: whoever was shown finished is at work again.
+      for (const k of Object.keys(state)) if (state[k] === 'done') set(k, 'idle');
+      set(YOU, 'idle');
+      set(lead.id, 'working');
+      emit({
+        id: `fu:${ev.n}`,
+        at: ev.followUp.at,
+        from: YOU,
+        to: lead.id,
+        kind: 'you_asked',
+        caption: text ? `You asked: “${truncate(text)}”` : 'You asked for a change.',
+        say: text ?? 'a change',
+        itemIds: [],
+      });
+      continue;
+    }
     if ('decision' in ev) {
       const d = ev.decision;
       if (ev.phase === 'asked') {
@@ -828,7 +861,8 @@ export function buildStage(input: StageInput): StageModel {
           from: actor,
           to: toYou ? YOU : lead.id,
           kind: 'note',
-          caption: `${who} says: “${truncate(text)}”`,
+          // The lead's notes to the person are plain sentences about the work: they read best as said.
+          caption: toYou ? `${who}: ${truncate(text)}` : `${who} says: “${truncate(text)}”`,
           say: text,
           itemIds: [item.id],
         });

@@ -353,6 +353,10 @@ export const run = z.object({
   startedAt: iso.optional(),
   endedAt: iso.optional(),
   summary: z.string().optional(),
+  /** What a person asked for after the run had finished, oldest first. Each reopened the run with a phase of its own. */
+  followUps: z
+    .array(z.object({ text: z.string(), by: actorRef, at: iso, phaseId: z.string() }))
+    .optional(),
   links,
 });
 export type Run = z.infer<typeof run>;

@@ -434,6 +434,27 @@ export function workHandlers(o: WorkOptions): Handlers {
       return presentRun((await loadRun(orgOf(req), id)).value.run, true);
     },
 
+    followUpRun: async (req) => {
+      const { krama } = req.ctx;
+      const id = req.params['id']!;
+      const run = (await loadRun(orgOf(req), id)).value.run;
+      assertMayControl(run, req.principal, req.orgId);
+      if (run.status !== 'completed')
+        throw new ApiProblem(
+          'conflict',
+          `A run that is ${run.status} cannot take a follow-up; only a completed run can`,
+        );
+      const { text } = req.body as { text: string };
+      // The runner reopens the run and starts an orchestrator on what was asked.
+      await krama.runner.followUp(
+        id,
+        text,
+        { type: 'user', id: req.principal.id, name: req.principal.name },
+        req.orgId,
+      );
+      return presentRun((await loadRun(orgOf(req), id)).value.run, true);
+    },
+
     stopRun: async (req) => {
       const { krama } = req.ctx;
       const id = req.params['id']!;

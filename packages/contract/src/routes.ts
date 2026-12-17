@@ -540,6 +540,17 @@ const asyncOp: Opts = { status: 202, response: operation };
       response: run,
     },
   );
+  d(
+    'POST',
+    '/runs/{id}/follow-ups',
+    'followUpRun',
+    'Ask for more on a completed run',
+    'requester(own)/operator',
+    {
+      body: z.object({ text: z.string().trim().min(1).max(20_000) }),
+      response: run,
+    },
+  );
   d('POST', '/runs/{id}/stop', 'stopRun', 'Stop', 'requester(own)/operator', {
     body: z.object({ reason: str }).optional(),
     response: run,
