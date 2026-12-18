@@ -34,6 +34,7 @@ import { workspaceHandlers } from './workspaces.js';
 import { artifactHandlers, registerUpload } from './artifacts.js';
 import { auditHandlers } from './audit.js';
 import { packHandlers } from './packs.js';
+import { studioHandlers } from './studio.js';
 import { agentPoolHandlers } from './agent-pool.js';
 import { transcriptHandlers } from './transcript.js';
 import { changeHandlers } from './changes.js';
@@ -223,6 +224,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...catalogHandlers(),
     // After the catalogue's, so the manifest is the installed one's.
     ...packHandlers(),
+    ...studioHandlers(),
     ...agentPoolHandlers(),
     ...identityHandlers({ identity, tokenAuth: auth, ids: krama.ports.ids }),
     ...quotaHandlers(),

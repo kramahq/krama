@@ -33,6 +33,7 @@
     "@kramahq/contract": "workspace:*",
     "@kramahq/engine": "workspace:*",
     "@kramahq/gateway": "workspace:*",
+    "@kramahq/builder": "workspace:*",
     "@kramahq/git": "workspace:*",
     "@kramahq/orchestrator-mcp": "workspace:*",
     "@kramahq/pack": "workspace:*",

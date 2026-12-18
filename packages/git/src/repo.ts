@@ -247,6 +247,23 @@ export class Repo {
       : { text: out, truncated: false };
   }
 
+  /** A file as a commit holds it, or `undefined` when that commit has no such file. */
+  async read(ref: string, path: string): Promise<string | undefined> {
+    try {
+      return await this.git.run(['show', `${ref}:${path.replace(/\\/g, '/')}`], { cwd: this.dir });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The files of a commit as one zip archive: the pack as files, to take away. */
+  archive(ref: string, o: { prefix?: string } = {}): Promise<Buffer> {
+    return this.git.bytes(
+      ['archive', '--format=zip', ...(o.prefix ? [`--prefix=${o.prefix}/`] : []), ref],
+      { cwd: this.dir },
+    );
+  }
+
   // ---- drafts -------------------------------------------------------------------------------------------------------
 
   /** Starts a draft from production (or from `from`): a branch and a work tree of its own. */
@@ -664,6 +681,124 @@ export class Draft {
       const sha = await git.text(['rev-parse', 'HEAD'], { cwd: this.dir });
       this.repo.notify({ type: 'draft.saved', name: this.name, sha, files: names.length, by });
       return { sha, files: names.length };
+    });
+  }
+
+  /**
+   * Takes production into the draft's history and keeps the draft's files exactly as they are. After a rollback,
+   * production holds a commit the draft does not descend from; this joins the two so the next revision made from the
+   * draft can be promoted, and what gets published is the draft as its author left it, never a merge of the two.
+   */
+  async supersede(by: Person): Promise<{ joined: boolean }> {
+    return this.repo.lock(async () => {
+      const git = this.repo.runner;
+      if (!(await this.isClean()))
+        throw new GitError('conflict', 'Save the draft before bringing production into it');
+      if (await git.ok(['merge-base', '--is-ancestor', 'main', 'HEAD'], { cwd: this.dir }))
+        return { joined: false };
+      await git.run(
+        [
+          'merge',
+          '-s',
+          'ours',
+          '--no-edit',
+          '-q',
+          '-m',
+          `Continue ${this.name} from production`,
+          'main',
+        ],
+        { cwd: this.dir, env: identity(by) },
+      );
+      return { joined: true };
+    });
+  }
+
+  /** Throws away what was changed in the work tree since the last save. The saves themselves stay. */
+  async discardPending(): Promise<void> {
+    return this.repo.lock(async () => {
+      const git = this.repo.runner;
+      await git.run(['reset', '-q', '--hard', 'HEAD'], { cwd: this.dir });
+      await git.run(['clean', '-fdq'], { cwd: this.dir });
+    });
+  }
+
+  /** What the work tree holds that is not saved yet, by file and as a patch. Nothing is saved or staged afterwards. */
+  async pending(maxBytes = 512 * 1024): Promise<{
+    changes: FileChange[];
+    patch: { text: string; truncated: boolean };
+  }> {
+    return this.repo.lock(async () => {
+      const git = this.repo.runner;
+      await git.run(['add', '-A'], { cwd: this.dir });
+      try {
+        const names = (
+          await git.run(['diff', '--cached', '--name-status', '-z', 'HEAD', '--'], {
+            cwd: this.dir,
+          })
+        )
+          .split('\0')
+          .filter(Boolean);
+        const changes: FileChange[] = [];
+        for (let i = 0; i + 1 < names.length; i += 2) {
+          const kind = names[i]![0];
+          changes.push({
+            status:
+              kind === 'A'
+                ? 'added'
+                : kind === 'M'
+                  ? 'modified'
+                  : kind === 'D'
+                    ? 'deleted'
+                    : 'other',
+            path: names[i + 1]!,
+          });
+        }
+        const out = await git.run(
+          ['diff', '--cached', '--no-color', '--no-ext-diff', 'HEAD', '--'],
+          {
+            cwd: this.dir,
+          },
+        );
+        return {
+          changes,
+          patch:
+            out.length > maxBytes
+              ? { text: out.slice(0, maxBytes), truncated: true }
+              : { text: out, truncated: false },
+        };
+      } finally {
+        await git.run(['reset', '-q'], { cwd: this.dir });
+      }
+    });
+  }
+
+  /**
+   * Makes the draft hold the files of an earlier commit again, as a new save: what came after is undone, and stays in
+   * the history. Nothing to undo gives `undefined`.
+   */
+  async restore(
+    ref: string,
+    by: Person,
+    o: { message?: string } = {},
+  ): Promise<{ sha: string } | undefined> {
+    return this.repo.lock(async () => {
+      const git = this.repo.runner;
+      if (!(await this.isClean()))
+        throw new GitError('conflict', 'The draft has changes that are not saved');
+      const target = await this.repo.resolve(ref);
+      await git.run(['read-tree', '-u', '--reset', target], { cwd: this.dir });
+      if (await this.isClean()) return undefined;
+      await git.run(['add', '-A'], { cwd: this.dir });
+      await git.run(
+        ['commit', '-q', '-m', (o.message ?? '').trim() || 'Go back to an earlier save'],
+        {
+          cwd: this.dir,
+          env: identity(by),
+        },
+      );
+      const sha = await git.text(['rev-parse', 'HEAD'], { cwd: this.dir });
+      this.repo.notify({ type: 'draft.saved', name: this.name, sha, files: 0, by });
+      return { sha };
     });
   }
 

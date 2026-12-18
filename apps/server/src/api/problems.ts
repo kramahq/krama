@@ -2,6 +2,7 @@ import { PROBLEM_CODES, type Problem } from '@kramahq/contract';
 import { DomainError, VersionConflictError } from '@kramahq/engine';
 import { GitError } from '@kramahq/git';
 import { PackError } from '../packs/manager.js';
+import { StudioError } from '../studio/service.js';
 import { z } from 'zod';
 
 export const PROBLEM_TYPE_BASE = 'https://kramahq.dev/problems/';
@@ -91,6 +92,16 @@ export function toProblem(err: unknown, traceId: string): ApiProblem {
       traceId,
       ...(fieldErrors(err.details?.errors) ? { errors: fieldErrors(err.details?.errors)! } : {}),
     });
+  if (err instanceof StudioError)
+    return new ApiProblem(
+      err.code === 'invalid'
+        ? 'validation_failed'
+        : err.code === 'precondition'
+          ? 'precondition_failed'
+          : err.code,
+      err.message,
+      { traceId, ...(err.errors.length ? { errors: err.errors } : {}) },
+    );
   if (err instanceof PackError)
     return new ApiProblem(
       err.code === 'invalid'

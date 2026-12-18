@@ -29,12 +29,32 @@ import {
   agentMatchResult,
   installPack,
   pack,
+  permissionRequest,
   packPreviewRequest,
   packSandbox,
   setPackSandbox,
   skill,
 } from './schemas/catalog.js';
 import { orgSandboxes, orgUsage, setOrgSandboxes, setQuotas } from './schemas/quotas.js';
+import {
+  createStudioPack,
+  publishStudioPack,
+  rollbackStudioPack,
+  studioChangeRequest,
+  studioChangeResult,
+  studioCheckRequest,
+  studioDiff,
+  studioDocument,
+  studioHistory,
+  studioOptions,
+  studioPack,
+  studioPublishPreview,
+  studioPublishResult,
+  studioPushResult,
+  studioTrial,
+  tryStudioPack,
+  useStudioVersion,
+} from './schemas/studio.js';
 import {
   createEnrolmentToken,
   enrolmentTokenCreated,
@@ -879,6 +899,191 @@ const asyncOp: Opts = { status: 202, response: operation };
     'JSON Schema with ui hints',
     'viewer',
     { response: generic },
+  );
+}
+{
+  // The Studio (ADR-0022): where a pack is made, understood, changed, tried and put into use. The same routes serve a
+  // person's screen and an agent that builds packs. `author` edits and tries; `operator` publishes, goes back and pushes;
+  // allowing what a pack newly asks for stays with `admin`, checked when a version is put into use.
+  // Not part of the first cut of the web app, so the mock server answers 501 for these until it has a Studio of its own.
+  const studio = def('Studio');
+  const d: typeof studio = (method, path, operationId, summary, perm, o = {}) =>
+    studio(method, path, operationId, summary, perm, later(o));
+  const name = 'A pack of the Studio is named by its own name, the `name:` of its pack file.';
+  d('GET', '/studio/options', 'getStudioOptions', 'What there is to choose from', 'viewer', {
+    response: studioOptions,
+    description:
+      'The backends and models an agent can run on, the agents in the pool, the names of the secrets, the packs that can be opened or copied, and what the caller may do.',
+  });
+  d('GET', '/studio/packs', 'listStudioPacks', 'Packs made here', 'viewer', {
+    response: page(studioPack),
+  });
+  d('POST', '/studio/packs', 'createStudioPack', 'Start a pack', 'author', {
+    body: createStudioPack,
+    response: studioPack,
+    status: 201,
+    description:
+      'From nothing (a lead), or as a copy of a pack in the catalogue or of another pack of the Studio. The original is never changed.',
+  });
+  d('GET', '/studio/packs/{name}', 'getStudioPack', 'One pack and where it stands', 'viewer', {
+    response: studioPack,
+    description: name,
+  });
+  d(
+    'DELETE',
+    '/studio/packs/{name}',
+    'deleteStudioPack',
+    'Delete a pack that is not in use',
+    'author',
+    {
+      status: 204,
+    },
+  );
+  d(
+    'GET',
+    '/studio/packs/{name}/document',
+    'getStudioDocument',
+    'One state of a pack, whole',
+    'viewer',
+    {
+      query: z.object({ at: str }),
+      response: studioDocument,
+      description:
+        'The exact pack file, the same as data, the team and how it works as a person reads it, and what is wrong. `at` is `draft` (the default), `published`, a version number or a save id.',
+    },
+  );
+  d('GET', '/studio/packs/{name}/file', 'getStudioFile', 'A file beside the pack file', 'viewer', {
+    query: z.object({ path: z.string(), at: str }),
+    response: generic,
+  });
+  d('POST', '/studio/packs/{name}/changes', 'changeStudioPack', 'Change the draft', 'author', {
+    body: studioChangeRequest,
+    response: studioChangeResult,
+    description:
+      'Applies the changes and saves them as one step, by the caller. With `preview` nothing is saved: the answer is what the draft would be and what would change, to be shown and accepted or not. A change that holds a credential is refused, with where it was found.',
+  });
+  d(
+    'POST',
+    '/studio/packs/{name}/undo',
+    'undoStudioChanges',
+    'Go back to an earlier save',
+    'author',
+    {
+      body: z.object({ to: z.string().min(7) }),
+      response: studioChangeResult,
+      description:
+        'Makes the draft what it was at that save, as a new save. What came after is undone and stays in the history.',
+    },
+  );
+  d(
+    'DELETE',
+    '/studio/packs/{name}/draft',
+    'discardStudioDraft',
+    'Discard work in progress',
+    'author',
+    {
+      response: studioPack,
+    },
+  );
+  d(
+    'GET',
+    '/studio/packs/{name}/diff',
+    'getStudioDiff',
+    'What differs between two states',
+    'viewer',
+    {
+      query: z.object({ from: str, to: str }),
+      response: studioDiff,
+      description:
+        'By default what is published against the draft. Each of `from` and `to` is `draft`, `published`, a version number or a save id.',
+    },
+  );
+  d('GET', '/studio/packs/{name}/history', 'getStudioHistory', 'Versions and saves', 'viewer', {
+    response: studioHistory,
+  });
+  d(
+    'GET',
+    '/studio/packs/{name}/publish',
+    'previewStudioPublish',
+    'What publishing would do',
+    'viewer',
+    { response: studioPublishPreview },
+  );
+  d(
+    'POST',
+    '/studio/packs/{name}/publish',
+    'publishStudioPack',
+    'Publish a new version',
+    'operator',
+    {
+      body: publishStudioPack,
+      response: studioPublishResult,
+      description:
+        'Makes the draft a version that never changes, and puts it into use unless `use` is false. When it asks for something no version of the pack was allowed, it is published but not in use until a person who may allow that sends the permissions in `consent`.',
+    },
+  );
+  d('POST', '/studio/packs/{name}/use', 'useStudioVersion', 'Put a version into use', 'operator', {
+    body: useStudioVersion,
+    response: studioPublishResult,
+  });
+  d(
+    'POST',
+    '/studio/packs/{name}/rollback',
+    'rollbackStudioPack',
+    'Go back to a version',
+    'operator',
+    {
+      body: rollbackStudioPack,
+      response: studioPublishResult,
+      description:
+        'Publishes the content of an earlier version again as a new version and puts it into use. No version is changed or removed.',
+    },
+  );
+  d('POST', '/studio/packs/{name}/check', 'checkStudioPack', 'Check it will work here', 'author', {
+    body: studioCheckRequest.optional(),
+    ...asyncOp,
+    description:
+      "What is missing to run the pack on this instance (a backend, a credential, a secret). With `start`, every agent the lead can reach is also started once. The operation's result is a `studioCheckResult`.",
+  });
+  d('POST', '/studio/packs/{name}/try', 'tryStudioPack', 'Try it on a task', 'author', {
+    body: tryStudioPack,
+    response: z.object({
+      /** Absent when something has to be allowed first. */
+      run: run.optional(),
+      needs: z
+        .object({ permissions: z.array(permissionRequest), mayAllow: z.boolean() })
+        .optional(),
+    }),
+    description:
+      'Starts a run of the draft (or of a version) without putting it into use: only this run reads it, and every other run keeps getting what is in use.',
+  });
+  d('GET', '/studio/packs/{name}/trials', 'listStudioTrials', 'Runs that tried it', 'viewer', {
+    response: page(studioTrial),
+  });
+  d('PUT', '/studio/packs/{name}/remote', 'setStudioRemote', 'Say where to push it', 'operator', {
+    body: z.object({ url: z.string().min(1) }),
+    response: studioPack,
+  });
+  d('POST', '/studio/packs/{name}/push', 'pushStudioPack', 'Push it to its remote', 'operator', {
+    response: studioPushResult,
+    description:
+      'Sends what is published and its versions to the remote, with the git credentials of the machine Krama runs on. Nothing is forced; what the remote refuses is reported.',
+  });
+  d('GET', '/studio/packs/{name}/export', 'exportStudioPack', 'The pack as files', 'viewer', {
+    query: z.object({ at: str }),
+    description: 'A zip archive of the pack directory at the draft, or at `at`.',
+  });
+  d(
+    'GET',
+    '/studio/catalog/{id}/document',
+    'getCatalogPackDocument',
+    'Read any pack in the catalogue',
+    'viewer',
+    {
+      response: studioDocument,
+      description:
+        'The same reading as a pack of the Studio gets, for a pack that was installed or ships with Krama: to understand it before using or copying it.',
+    },
   );
 }
 {

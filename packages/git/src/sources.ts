@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Git, GitError, redactUrls } from './git.js';
 import type { FileChange } from './repo.js';
 
@@ -52,6 +52,12 @@ export interface SourcesOptions {
    * (`github.com/acme/*`). Empty or absent allows every remote, which suits local use.
    */
   allow?: readonly string[];
+  /**
+   * Directories of this installation whose repositories are its own (what people author here). A repository under one
+   * is a source like any other, pinned and read the same way, but it is never refused by the allow-list or asked to be
+   * signed: it did not come from anywhere.
+   */
+  local?: readonly string[];
   /** Every pinned commit (or tag) must pass `git verify-commit` or `verify-tag` with the person's own keyring. */
   requireSigned?: boolean;
   /** Told after each step, for the audit. A listener that throws never breaks the step. */
@@ -165,8 +171,23 @@ export class Sources {
 
   // ---- policy -------------------------------------------------------------------------------------------------------
 
+  /** Whether a source is a repository under one of this installation's own directories (`local`). */
+  isLocal(url: string): boolean {
+    const roots = this.opts.local ?? [];
+    // An address with a scheme, or `user@host:path`, is somewhere else by definition.
+    if (
+      roots.length === 0 ||
+      /^[a-z][a-z0-9+.-]+:\/\//i.test(url) ||
+      /^[^@/\\\s]+@[^:/\s]+:/.test(url)
+    )
+      return false;
+    const norm = (p: string) => resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const at = norm(url);
+    return roots.some((r) => at.startsWith(`${norm(r)}/`));
+  }
+
   private allow(url: string): void {
-    if (remoteAllowed(url, this.opts.allow)) return;
+    if (this.isLocal(url) || remoteAllowed(url, this.opts.allow)) return;
     const detail = `${normalizeRemote(url)} is not in the list of allowed sources`;
     this.emit({ type: 'source.refused', url: redactUrls(url), reason: 'not_allowed', detail });
     throw new GitError('refused', detail);
@@ -399,7 +420,8 @@ export class Sources {
       this.emit({ type: 'source.refused', url: redactUrls(src.url), reason: 'moved_tag', detail });
       throw new GitError('refused', detail);
     }
-    if (this.opts.requireSigned) await this.verifySigned(src.url, found, src.ref);
+    if (this.opts.requireSigned && !this.isLocal(src.url))
+      await this.verifySigned(src.url, found, src.ref);
     return { found, moved };
   }
 

@@ -49,6 +49,17 @@ interface Entry {
   trust: Pack['trust'];
   current: PackVersion;
   history: PackVersion[];
+  /** Made on this instance (the Studio): the name of its repository there. Absent for a pack installed from elsewhere. */
+  authored?: string;
+}
+
+/** What using a version of a pack made here came to: it is in use, or it waits for someone to allow what is new. */
+export interface AuthoredUse {
+  packId: string;
+  sha: string;
+  /** New permissions nobody has allowed yet. When there are any, nothing was changed. */
+  needs: PermissionRequest[];
+  pack?: Pack;
 }
 
 interface Held {
@@ -122,6 +133,11 @@ const asRef = (s: { url: string; ref: string; path: string }): SourceRef => s;
 export class PackManager implements PackRepository {
   private entries = new Map<string, Entry>();
   private readonly previews = new Map<string, Held>();
+  /**
+   * Versions of packs made here that are being tried and are not in use: a run of one reads it by its commit, and no
+   * other run ever sees it. By pack id.
+   */
+  private trials = new Map<string, { entry: Entry; versions: PackVersion[] }>();
   private readonly loaded = new Map<string, Pack>();
   /** Each loaded version's agent configs, by `pack@sha`, for the runtime (`agentFiles`). */
   private readonly files = new Map<string, Record<string, Record<string, unknown>>>();
@@ -137,8 +153,12 @@ export class PackManager implements PackRepository {
     await mkdir(o.dir, { recursive: true });
     const m = new PackManager(o);
     try {
-      const raw = JSON.parse(await readFile(join(o.dir, REGISTRY), 'utf8')) as { packs?: Entry[] };
+      const raw = JSON.parse(await readFile(join(o.dir, REGISTRY), 'utf8')) as {
+        packs?: Entry[];
+        trials?: { entry: Entry; versions: PackVersion[] }[];
+      };
       for (const e of raw.packs ?? []) m.entries.set(e.id, e);
+      for (const t of raw.trials ?? []) m.trials.set(t.entry.id, t);
     } catch {
       /* nothing installed yet */
     }
@@ -150,7 +170,7 @@ export class PackManager implements PackRepository {
     const tmp = `${file}.${process.pid}.tmp`;
     await writeFile(
       tmp,
-      `${JSON.stringify({ version: 1, packs: [...this.entries.values()] }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, packs: [...this.entries.values()], trials: [...this.trials.values()] }, null, 2)}\n`,
     );
     await rename(tmp, file);
   }
@@ -237,9 +257,33 @@ export class PackManager implements PackRepository {
     const builtin = this.bundled().find((p) => p.id === id);
     if (builtin) return builtin;
     const e = this.entries.get(id);
-    if (!e) return undefined;
-    const v = sha ? this.versionAt(e, sha) : e.current;
-    return v ? this.packOf(e, v).catch(() => undefined) : undefined;
+    const v = e ? (sha ? this.versionAt(e, sha) : e.current) : undefined;
+    if (e && v) return this.packOf(e, v).catch(() => undefined);
+    // A version being tried is found only by the commit a run was started with.
+    const trial = sha ? this.trials.get(id) : undefined;
+    const tried = trial?.versions.find((t) => t.sha === sha);
+    return trial && tried
+      ? this.packOf({ ...trial.entry, current: tried, history: [tried] }, tried).catch(
+          () => undefined,
+        )
+      : undefined;
+  }
+
+  /** The installed version of a pack and whether it was made here, without loading it. */
+  installed(
+    id: string,
+  ): { current: PackVersion; history: PackVersion[]; authored?: string } | undefined {
+    const e = this.entries.get(id);
+    return e
+      ? { current: e.current, history: e.history, ...(e.authored ? { authored: e.authored } : {}) }
+      : undefined;
+  }
+
+  /** Whether the catalogue has a pack of this id that did not come from the Studio repository `authored`. */
+  takenByAnother(id: string, authored: string): boolean {
+    if (this.bundled().some((p) => p.id === id)) return true;
+    const e = this.entries.get(id);
+    return !!e && e.authored !== authored;
   }
 
   private versionAt(e: Entry, sha: string): PackVersion | undefined {
@@ -318,7 +362,12 @@ export class PackManager implements PackRepository {
     const { load } = await this.loadInstalled(e, v);
     this.files.set(`${e.id}@${v.sha}`, agentConfigs(load));
     const pack = toPack(load, {
-      source: { ...v.source, sha: v.sha },
+      // A pack made here has no address to show: where its repository is on this machine is nobody's business.
+      source: {
+        ...v.source,
+        ...(e.authored ? { url: `krama-studio://${e.authored}` } : {}),
+        sha: v.sha,
+      },
       trust: e.trust,
       status: e.status,
       installedAt: v.at,
@@ -340,6 +389,8 @@ export class PackManager implements PackRepository {
   // ---- preview ------------------------------------------------------------------------------------------------------
 
   private trustOf(url: string): Pack['trust'] {
+    // What was made on this instance is its own; there is no source to distrust.
+    if (this.o.sources.isLocal(url)) return 'trusted';
     return this.o.trusted && this.o.trusted.length > 0 && remoteAllowed(url, this.o.trusted)
       ? 'trusted'
       : 'untrusted';
@@ -569,6 +620,102 @@ export class PackManager implements PackRepository {
     this.previews.delete(req.previewId);
     await this.record('pack.updated', actor, e, v);
     return (await this.get(id))!;
+  }
+
+  /**
+   * Puts a version of a pack made here (ADR-0015, "the authored flow") into use, or keeps it to be tried. Its repository
+   * is the source, read and pinned exactly as an installed pack's is, and it asks for consent the same way: what an
+   * earlier version of it was allowed stays allowed, and anything new must be in `granted`, from a person who may
+   * allow it. With something new and unanswered, nothing changes and `needs` says what.
+   */
+  async useAuthored(
+    req: {
+      /** The repository's name in the Studio. */
+      name: string;
+      src: PackSource;
+      granted: readonly string[];
+      mayAllow: boolean;
+      /** Keep it for a run to try, and leave what is in use as it is. */
+      trial?: boolean;
+    },
+    actor: ActorRef,
+  ): Promise<AuthoredUse> {
+    const src = normSrc(req.src);
+    if (!this.o.sources.isLocal(src.url))
+      throw new PackError('forbidden', 'Only a pack made on this instance can be used this way');
+    const peeked = await this.build(src);
+    const packId = peeked.held.packId;
+    if (this.takenByAnother(packId, req.name))
+      throw new PackError(
+        'conflict',
+        `There is already a pack called ${packId.replace(/^pack_/, '')} here that was not made in the Studio. Give this one another name.`,
+      );
+    const existing = this.entries.get(packId);
+    // The preview is not handed to anyone: what was read is used here and now.
+    this.previews.delete(peeked.preview.previewId);
+    const { held } = peeked;
+    if (held.errors)
+      throw new PackError('invalid', 'This pack has errors and cannot be used', held.errors);
+    if (!held.compatible)
+      throw new PackError('engine_incompatible', 'This pack needs a different version of Krama');
+    // Everything any version of it was ever allowed here: going back to one needs no second answer.
+    const tried = this.trials.get(packId)?.versions ?? [];
+    const already = new Set(
+      [...(existing?.history ?? []), ...tried].flatMap((v) => v.consent?.granted ?? []),
+    );
+    const fresh = held.permissions.filter((p) => !already.has(p.id));
+    const answered = new Set(req.granted);
+    if (fresh.length > 0 && (!req.mayAllow || !fresh.every((p) => answered.has(p.id))))
+      return { packId, sha: held.sha, needs: fresh };
+    const { version } = await this.pin(held);
+    const v: PackVersion = {
+      ...version,
+      at: this.now().toISOString(),
+      by: actor.id,
+      action: existing ? 'update' : 'install',
+      consent: { granted: held.permissions.map((p) => p.id), declined: [] },
+    };
+    const entry: Entry = existing ?? {
+      id: packId,
+      name: packId.replace(/^pack_/, ''),
+      source: held.src,
+      status: 'installed',
+      trust: 'trusted',
+      current: v,
+      history: [],
+      authored: req.name,
+    };
+    if (req.trial) {
+      const held2 = this.trials.get(packId) ?? { entry: { ...entry, history: [] }, versions: [] };
+      held2.versions = [...held2.versions.filter((t) => t.sha !== v.sha), v].slice(-20);
+      this.trials.set(packId, held2);
+      await this.save();
+      await this.record('pack.tried', actor, entry, v);
+      return { packId, sha: v.sha, needs: [] };
+    }
+    if (existing && existing.current.sha === v.sha && existing.current.digest === v.digest)
+      return { packId, sha: v.sha, needs: [], pack: (await this.get(packId))! };
+    entry.source = held.src;
+    entry.current = v;
+    entry.history.push(v);
+    entry.authored = req.name;
+    this.entries.set(packId, entry);
+    await this.save();
+    await this.record(existing ? 'pack.updated' : 'pack.installed', actor, entry, v);
+    return { packId, sha: v.sha, needs: [], pack: (await this.get(packId))! };
+  }
+
+  /** What a version of a pack made here asks to be allowed that no version of it has been allowed yet. */
+  async authoredNeeds(req: { name: string; src: PackSource }): Promise<PermissionRequest[]> {
+    const src = normSrc(req.src);
+    const { preview, held } = await this.build(src);
+    this.previews.delete(preview.previewId);
+    const existing = this.entries.get(held.packId);
+    const tried = this.trials.get(held.packId)?.versions ?? [];
+    const already = new Set(
+      [...(existing?.history ?? []), ...tried].flatMap((v) => v.consent?.granted ?? []),
+    );
+    return held.permissions.filter((p) => !already.has(p.id));
   }
 
   /** Puts an earlier version back: the pack's own commit and every pin the version used (its agents too). */

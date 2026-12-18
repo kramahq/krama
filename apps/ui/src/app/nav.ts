@@ -87,7 +87,7 @@ export const NAV: NavGroup[] = [
         built: false,
         show: on((f) => f.memory.enabled),
       },
-      { to: '/studio', label: 'Studio', icon: Hammer, built: false, show: on((f) => f.builder) },
+      { to: '/studio', label: 'Studio', icon: Hammer, built: true, show: on((f) => f.builder) },
     ],
   },
   {

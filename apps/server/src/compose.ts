@@ -81,6 +81,7 @@ import { TicketStore } from './api/tickets.js';
 import { createReplicas, type ReplicaOptions, type Replicas } from './replicas.js';
 import { localPrincipal, type Principal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
+import { StudioService } from './studio/service.js';
 import { AgentPool } from './agents/pool.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import { ServerPlacementPlanner, agentPlacer } from './agents/placement.js';
@@ -98,7 +99,7 @@ import {
 } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
-import { migrateLocalStorage, orgSnapshotsPath, orgStorePath } from './storage.js';
+import { migrateLocalStorage, orgSnapshotsPath, orgStorePath, orgStudioPath } from './storage.js';
 import { openIdentity, type IdentityStorage } from './identity/storage.js';
 import { providerFetch } from './identity/egress.js';
 import { OrgSecretService } from './secrets/service.js';
@@ -292,6 +293,8 @@ export interface Krama {
   agentPool: AgentPool;
   /** One organisation's agent pool: the shipped definitions and the ones it installed. */
   agentPoolFor(orgId: OrgId): Promise<AgentPool>;
+  /** The packs one organisation's people make here (the Studio): drafts, versions and what is published. */
+  studioFor(orgId: OrgId): Promise<StudioService>;
   /** The built-in organisation's other people's repositories: mirrors, pinned work trees and the lock file. */
   sources: Sources;
   /** One organisation's mirrors, work trees and lock file. Never shared: a remote private to one organisation stays so. */
@@ -874,6 +877,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // organisation can fetch is never fetched into, or served from, another's (ADR-0015, ADR-0036).
   const orgSources = new OrgSources({
     rootFor: (orgId) => orgStorePath(o.home, orgId, 'sources'),
+    // What an organisation's people make in the Studio is a source of its own, read and pinned like any other.
+    localFor: (orgId) => [orgStudioPath(o.home, orgId)],
     common: {
       ...(o.sources?.git ? { git: o.sources.git } : {}),
       ...(o.sources?.allow ? { allow: o.sources.allow } : {}),
@@ -903,6 +908,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     sources: Sources;
     packs: PackManager;
     agentPool: AgentPool;
+    studio: StudioService;
   }
   // Opened the first time an organisation needs them (the built-in one's at start-up). Packs that ship with this build
   // (`o.packs`) and definitions that ship with it (`o.definitions`) are the same for every organisation and read-only;
@@ -950,7 +956,47 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           audit,
           inUse: (definition) => definitionInUse(orgId, definition),
         });
-        const made = { sources, packs, agentPool };
+        const studio = new StudioService({
+          dir: orgStudioPath(o.home, orgId),
+          ...(o.sources?.git ? { git: o.sources.git } : {}),
+          sources,
+          packs,
+          pool: agentPool,
+          backends,
+          allowedBackends: o.policy?.allowedBackends,
+          checkProviderConfig: (d, section) =>
+            validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
+          secrets,
+          secretNames: async () => (await orgSecrets.list(orgId)).map((x) => x.name),
+          // Checking that an agent starts is starting it: once, in a directory of its own, and stopping it again.
+          start: async (agent) => {
+            const started = await runtime.spawn({
+              orgId,
+              definition: {
+                id: agent.id,
+                role: agent.id,
+                variant: 'default',
+                name: agent.id,
+                description: agent.id,
+                backend: { wrapper: agent.backend },
+                skills: [],
+                mcpServers: [],
+                permissions: { tools: {} },
+                memory: { enabled: false, scopes: [] },
+                capabilities: [],
+                source: { type: 'pack', packId: 'pack_studio-check' },
+                links: {},
+              },
+              // The runtime starts agents for runs; this is a run of nothing, named so it is recognisable in the logs.
+              assignment: { runId: `run_studiocheck${Date.now().toString(36)}` },
+              workspace: { mode: 'isolated', key: `studio-check-${agent.id}` },
+              baseConfig: { json: agent.config },
+            });
+            await runtime.stop(started.id);
+          },
+          audit,
+        });
+        const made = { sources, packs, agentPool, studio };
         opened.set(orgId, made);
         return made;
       })();
@@ -1389,6 +1435,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     packsFor: async (orgId) => (await homeOf(orgId)).packs,
     agentPool,
     agentPoolFor: async (orgId) => (await homeOf(orgId)).agentPool,
+    studioFor: async (orgId) => (await homeOf(orgId)).studio,
     sources,
     sourcesFor: (orgId) => orgSources.forOrg(orgId),
     backends,

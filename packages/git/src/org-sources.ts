@@ -5,8 +5,10 @@ import { Sources, type SourceEvent, type SourcesOptions } from './sources.js';
 export interface OrgSourcesOptions {
   /** The directory of one organisation's mirrors, work trees and lock file. Two organisations must never share one. */
   rootFor: (orgId: OrgId) => string;
+  /** Directories of one organisation whose repositories are its own (see `SourcesOptions.local`). */
+  localFor?: (orgId: OrgId) => readonly string[];
   /** What is the same for every organisation (the git runner, the allow-list, signing). `root` and `onEvent` are set per organisation. */
-  common?: Omit<SourcesOptions, 'root' | 'onEvent'>;
+  common?: Omit<SourcesOptions, 'root' | 'onEvent' | 'local'>;
   /** Told what one organisation's sources did, with the organisation. */
   onEvent?: (orgId: OrgId, e: SourceEvent) => void;
   /** Refuses an organisation the server does not hold (`org_unavailable`), so no mirror is made for it. */
@@ -38,6 +40,7 @@ export class OrgSources {
       sources = Sources.open({
         ...this.o.common,
         root: this.o.rootFor(orgId),
+        ...(this.o.localFor ? { local: this.o.localFor(orgId) } : {}),
         ...(onEvent ? { onEvent: (e: SourceEvent) => onEvent(orgId, e) } : {}),
       });
       sources.catch(() => this.opened.delete(orgId));
