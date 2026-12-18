@@ -1,0 +1,7 @@
+{
+  "message": "poll",
+  "body": {
+    "reason": "tls_failed",
+    "attempts": 4
+  }
+}

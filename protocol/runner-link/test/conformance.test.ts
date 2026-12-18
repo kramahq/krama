@@ -60,6 +60,26 @@ describe('the harness notices a subject that differs from the script', () => {
     await expect(runExchange(ex, 'server')).rejects.toThrow(/seq_gap/);
   });
 
+  it('a rescue poll that does not say what the script says', async () => {
+    const ex = find('rescue-poll-when-blocked--runner');
+    ex.steps[1]!.rescue = { reason: 'ws_refused', attempts: 2 };
+    await expect(runExchange(ex, 'runner')).rejects.toThrow(/step 1.*attempts/);
+  });
+
+  it('a control plane that answers a rescue poll before its hold ends', async () => {
+    const ex = find('rescue-desk--server');
+    ex.config!.server!.rescueHoldMs = 1000;
+    await expect(runExchange(ex, 'server')).rejects.toThrow(/answered the rescue poll/);
+  });
+
+  it('a runner that connects while told to wait', async () => {
+    const ex = find('rescue-wait-then-stop--runner');
+    for (const s of ex.steps)
+      if (s.rescue && (s.rescue.directive as { do?: string } | undefined)?.do === 'wait')
+        s.rescue = { directive: { do: 'retry', afterMs: 0 } };
+    await expect(runExchange(ex, 'runner')).rejects.toThrow(/connected again|polled/);
+  });
+
   it('a frame the subject should not have sent', async () => {
     const ex = find('flow-sender-waits-for-credit--server');
     // Without the credit the sender must stay quiet: grant it nothing and expect the rest anyway.

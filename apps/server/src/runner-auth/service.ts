@@ -82,6 +82,8 @@ export interface RunnerServiceOptions {
   forget?: (r: RunnerRecord) => Promise<void>;
   /** What the hub knows of a connected runner: its version, update state and what it reported it can run. */
   live?: (runnerId: string) => RunnerLive | undefined;
+  /** A runner that reaches the service only through the rescue channel (feature `rescue`), as the hub sees it. */
+  fallback?: (runnerId: string) => RunnerSummary['fallback'];
   /** Told after an organisation's settings changed (the update policy may have): decide again for its runners. */
   onSettingsChanged?: (orgId: OrgId) => void | Promise<void>;
 }
@@ -421,6 +423,7 @@ export class RunnerService {
   summary(r: RunnerRecord): RunnerSummary {
     const connected = r.status === 'active' && (this.o.connected?.(r.id) ?? false);
     const said = connected ? this.o.said?.(r.id) : undefined;
+    const fallback = !connected && r.status === 'active' ? this.o.fallback?.(r.id) : undefined;
     const live = connected ? this.o.live?.(r.id) : undefined;
     const version = live?.version ?? r.version;
     const update: RunnerUpdateState | undefined = live?.update
@@ -455,6 +458,7 @@ export class RunnerService {
         ? { acceptsUnattended: said.acceptsUnattended }
         : {}),
       ...(said?.keepAwake ? { keepAwake: said.keepAwake } : {}),
+      ...(fallback ? { fallback } : {}),
       ...(update ? { update } : {}),
       ...(live
         ? {

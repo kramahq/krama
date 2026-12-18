@@ -9,6 +9,7 @@ export * from './frames.js';
 export * from './invariants.js';
 export * from './overlay.js';
 export * from './auth.js';
+export * from './rescue.js';
 /** Copies of a few shared API shapes, kept here so the protocol imports nothing internal. A server test checks they match. */
 export * as primitives from './primitives.js';
 export * from './schema.js';

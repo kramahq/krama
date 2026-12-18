@@ -1,0 +1,132 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "rescue-feature-off--runner",
+  "title": "A runner does not poll a control plane that did not turn the feature on",
+  "description": "The runner offers rescue and the control plane does not turn it on. When the WebSocket is then refused, the runner keeps retrying it and never polls.",
+  "runnerKind": "client",
+  "subjects": ["runner"],
+  "requires": ["virtualTime"],
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["rescue"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": [],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    },
+    {
+      "do": "refuse",
+      "by": "runner"
+    },
+    {
+      "do": "drop"
+    },
+    {
+      "do": "advance",
+      "ms": 5000,
+      "note": "Many failed attempts, and no poll."
+    },
+    {
+      "do": "admit",
+      "by": "runner"
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["rescue"],
+        "resume": {
+          "sessionId": "rns_01JSESSION1",
+          "lastReceivedSeq": 0
+        }
+      },
+      "with": {
+        "capabilities": "$any",
+        "resume.sessionId": "$id:session"
+      }
+    }
+  ]
+}

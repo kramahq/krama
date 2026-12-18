@@ -39,5 +39,6 @@ export {
   DEFAULT_RUNNER_CONNECT_LIMITS,
   RUNNER_CONNECT_PATH,
   RUNNER_ID_HEADER,
+  RUNNER_RESCUE_PATH,
   type RunnerConnectLimits,
 } from './runner-connect.js';

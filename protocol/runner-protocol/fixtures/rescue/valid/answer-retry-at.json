@@ -1,0 +1,11 @@
+{
+  "note": "Another address of the same service; the runner uses it only if its origin is the service's own or allowed locally.",
+  "message": "answer",
+  "body": {
+    "directive": {
+      "do": "retry_at",
+      "url": "wss://ws.krama.example/api/v1/runners/connect",
+      "afterMs": 0
+    }
+  }
+}

@@ -16,8 +16,16 @@ export interface Transport {
   onClose(listener: (reason: string | undefined) => void): () => void;
 }
 
+/**
+ * Where to dial, when it is not the connector's own address: another address of the same service that the control plane
+ * named in a rescue `retry_at` and the runner accepted (`acceptRetryAt`). A connector that has one address may ignore it.
+ */
+export interface ConnectTarget {
+  url: URL;
+}
+
 /** Dials a new connection to the other end (the runner side's view). Rejects when it cannot connect. */
-export type Connector = () => Promise<Transport>;
+export type Connector = (target?: ConnectTarget) => Promise<Transport>;
 
 // ---- In memory -------------------------------------------------------------
 

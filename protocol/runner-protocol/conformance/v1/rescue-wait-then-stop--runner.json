@@ -1,0 +1,128 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "rescue-wait-then-stop--runner",
+  "title": "A runner told to wait does not try the WebSocket, and stops when told to",
+  "description": "The control plane answers the first poll with wait: the runner makes no attempt to connect for that long, then polls again. The second answer is stop (the runner was revoked): it does not connect or poll again.",
+  "runnerKind": "client",
+  "subjects": ["runner"],
+  "requires": ["virtualTime"],
+  "steps": [
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["rescue"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": ["rescue"],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    },
+    {
+      "do": "refuse",
+      "by": "runner"
+    },
+    {
+      "do": "drop"
+    },
+    {
+      "from": "runner",
+      "rescue": {
+        "sessionId": "$id:session",
+        "lastReceivedSeq": 0,
+        "reason": "ws_refused",
+        "attempts": 3
+      }
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "directive": {
+          "do": "wait",
+          "afterMs": 5000
+        }
+      }
+    },
+    {
+      "do": "quiet",
+      "ms": 4900,
+      "note": "No attempt to connect while told to wait."
+    },
+    {
+      "from": "runner",
+      "rescue": {
+        "reason": "ws_refused"
+      }
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "directive": {
+          "do": "stop",
+          "reason": "revoked"
+        }
+      }
+    },
+    {
+      "do": "quiet",
+      "ms": 60000,
+      "note": "Stopped: no attempt and no poll."
+    }
+  ]
+}

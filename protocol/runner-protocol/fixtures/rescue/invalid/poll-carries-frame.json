@@ -1,0 +1,15 @@
+{
+  "why": "A poll carries no frame of the link.",
+  "message": "poll",
+  "expect": ["no_frame_in_rescue"],
+  "body": {
+    "reason": "ws_refused",
+    "attempts": 3,
+    "frame": {
+      "t": "evt",
+      "seq": 7,
+      "event": "agent.status",
+      "data": {}
+    }
+  }
+}

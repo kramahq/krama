@@ -1,0 +1,13 @@
+{
+  "why": "`retry` names no host or port; only `retry_at` names an address.",
+  "message": "answer",
+  "expect": ["no_arbitrary_target"],
+  "body": {
+    "directive": {
+      "do": "retry",
+      "afterMs": 0,
+      "host": "198.51.100.7",
+      "port": 443
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "why": "The directives are a closed list.",
+  "message": "answer",
+  "expect": ["schema"],
+  "body": {
+    "directive": {
+      "do": "exec",
+      "afterMs": 0
+    }
+  }
+}

@@ -127,9 +127,18 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
     name: identity.name,
     url,
     // A fresh token and proof for each connection. A runner the server no longer knows stops here, and says what to do.
-    headers: async () => {
+    // The proof names the request it is for: the connect address (an upgrade is an HTTP GET, so `https:`), another
+    // address of the service a rescue `retry_at` gave, or the rescue address (POST).
+    headers: async (target) => {
       try {
-        return await credentials.connectHeaders();
+        const at = target ? new URL(target.url) : undefined;
+        if (at?.protocol === 'wss:') at.protocol = 'https:';
+        if (at?.protocol === 'ws:') at.protocol = 'http:';
+        return await credentials.connectHeaders(
+          at && target && (at.href !== url.href || target.method !== 'GET')
+            ? { url: at.href, method: target.method }
+            : {},
+        );
       } catch (e) {
         if (e instanceof RunnerRevokedError) needAttach();
         else reportSignInProblem(e);

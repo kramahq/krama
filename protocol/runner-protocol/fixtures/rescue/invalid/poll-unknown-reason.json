@@ -1,0 +1,9 @@
+{
+  "why": "The reason is one of a closed list.",
+  "message": "poll",
+  "expect": ["schema"],
+  "body": {
+    "reason": "firewall",
+    "attempts": 3
+  }
+}

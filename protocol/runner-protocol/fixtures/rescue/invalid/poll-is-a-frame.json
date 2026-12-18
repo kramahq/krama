@@ -1,0 +1,12 @@
+{
+  "why": "A poll is not a frame: no `t`, no `seq`.",
+  "message": "poll",
+  "expect": ["no_frame_in_rescue"],
+  "body": {
+    "t": "http.open",
+    "seq": 9,
+    "stream": 2,
+    "reason": "ws_closed",
+    "attempts": 3
+  }
+}

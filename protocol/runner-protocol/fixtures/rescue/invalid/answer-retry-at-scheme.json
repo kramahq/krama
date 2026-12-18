@@ -1,0 +1,12 @@
+{
+  "why": "`retry_at` is a WebSocket or HTTPS address.",
+  "message": "answer",
+  "expect": ["schema"],
+  "body": {
+    "directive": {
+      "do": "retry_at",
+      "url": "ftp://ws.krama.example/connect",
+      "afterMs": 0
+    }
+  }
+}

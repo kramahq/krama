@@ -158,6 +158,7 @@ export async function runnerAuthFromConfig(
         };
       },
       settingsChanged: (orgId) => hub.refreshUpdates(orgId),
+      fallback: (id) => hub.fallback(id),
     },
   });
 }
@@ -402,7 +403,9 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     await registerRunnerConnect(app, {
       hub: krama.runners.hub,
       ...(o.runnerConnect ? { limits: o.runnerConnect } : {}),
-      ...(runnerAuth ? { verify: (req) => runnerAuth.verifyRunnerAccess(req) } : {}),
+      ...(runnerAuth
+        ? { verify: (req, target) => runnerAuth.verifyRunnerAccess(req, target) }
+        : {}),
       joinTokens: krama.runners.hosted !== undefined,
       ...(config.devRunnerConnect
         ? {

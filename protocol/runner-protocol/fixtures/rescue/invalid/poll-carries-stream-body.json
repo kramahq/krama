@@ -1,0 +1,11 @@
+{
+  "why": "A poll carries no stream or body bytes.",
+  "message": "poll",
+  "expect": ["no_frame_in_rescue"],
+  "body": {
+    "reason": "ws_closed",
+    "attempts": 3,
+    "stream": 4,
+    "data": "eyJqc29ucnBjIjoiMi4wIn0="
+  }
+}

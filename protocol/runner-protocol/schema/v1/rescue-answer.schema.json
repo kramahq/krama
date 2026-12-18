@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "directive": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "do": {
+              "type": "string",
+              "const": "retry"
+            },
+            "afterMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "do",
+            "afterMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "do": {
+              "type": "string",
+              "const": "retry_at"
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "afterMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "do",
+            "url",
+            "afterMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "do": {
+              "type": "string",
+              "const": "wait"
+            },
+            "afterMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "do",
+            "afterMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "do": {
+              "type": "string",
+              "const": "update"
+            },
+            "version": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$"
+            }
+          },
+          "required": [
+            "do",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "do": {
+              "type": "string",
+              "const": "stop"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "revoked",
+                "unauthorized",
+                "runner_kind_not_allowed",
+                "version_unsupported"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "do",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "do": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "holdMs": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 120000
+    }
+  },
+  "required": [
+    "directive"
+  ],
+  "additionalProperties": false,
+  "$id": "https://schemas.krama.dev/runner-protocol/v1/rescue-answer.schema.json",
+  "title": "Runner protocol v1: rescue-answer",
+  "description": "Feature `rescue`: the one directive the control plane answers a rescue poll with. Not a frame."
+}

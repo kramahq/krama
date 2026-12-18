@@ -1,0 +1,12 @@
+{
+  "why": "A query could carry a token: none on `retry_at`.",
+  "message": "answer",
+  "expect": ["no_credential_in_rescue", "schema"],
+  "body": {
+    "directive": {
+      "do": "retry_at",
+      "url": "wss://ws.krama.example/api/v1/runners/connect?access_token=abc",
+      "afterMs": 0
+    }
+  }
+}

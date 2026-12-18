@@ -1,4 +1,4 @@
-import type { OrgId } from '@kramahq/contract';
+import type { OrgId, RunnerSummary } from '@kramahq/contract';
 import type {
   IdGenerator,
   OAuthStorage,
@@ -47,6 +47,8 @@ export interface RunnerAuthOptions {
     runner(runnerId: string): { capabilities: RunnerCapabilities } | undefined;
     /** What the hub knows of a connected runner (its version, update state, backends). */
     live?(runnerId: string): RunnerLive | undefined;
+    /** A runner that reaches the service only through the rescue channel (feature `rescue`). */
+    fallback?(runnerId: string): RunnerSummary['fallback'];
     /** An organisation's settings changed: decide again which version its runners are steered to. */
     settingsChanged?(orgId: OrgId): void | Promise<void>;
   };
@@ -89,6 +91,7 @@ export class RunnerAuth {
               };
             },
             ...(o.hub.live ? { live: (id: string) => o.hub!.live!(id) } : {}),
+            ...(o.hub.fallback ? { fallback: (id: string) => o.hub!.fallback!(id) } : {}),
             ...(o.hub.settingsChanged
               ? { onSettingsChanged: (orgId: OrgId) => o.hub!.settingsChanged!(orgId) }
               : {}),
@@ -147,8 +150,11 @@ export class RunnerAuth {
    * What the runner connect endpoint calls (M13.3a) with the upgrade request: the runner's organisation, id and kind, or a
    * `RunnerAuthError` whose `status` and `challenge` are the answer. Nothing but a valid, key-bound, current token passes.
    */
-  verifyRunnerAccess(request: AccessRequest): Promise<RunnerAccess> {
-    return this.verifier.verify(request);
+  verifyRunnerAccess(
+    request: AccessRequest,
+    target: 'connect' | 'rescue' = 'connect',
+  ): Promise<RunnerAccess> {
+    return this.verifier.verify(request, target);
   }
 
   close(): void {

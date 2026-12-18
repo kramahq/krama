@@ -1,0 +1,10 @@
+{
+  "why": "Authentication is in the headers, never in the body.",
+  "message": "poll",
+  "expect": ["no_credential_in_rescue"],
+  "body": {
+    "reason": "ws_refused",
+    "attempts": 3,
+    "authorization": "DPoP eyJhbGciOiJFUzI1NiJ9.e30.sig"
+  }
+}

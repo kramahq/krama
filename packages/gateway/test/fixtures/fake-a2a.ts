@@ -35,6 +35,8 @@ export interface Script {
   frames?: (Json | string)[];
   /** Delay before each frame. */
   delayMs?: number;
+  /** Delay before each frame, by its index (a long silence in the middle of a task); overrides `delayMs`. */
+  delays?: number[];
   /** Keep the stream open after the last frame (until the client leaves). */
   hang?: boolean;
   /** Respond with this status instead of streaming. */
@@ -186,8 +188,9 @@ export class FakeA2A {
       return;
     }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-    for (const f of s.frames ?? []) {
-      if (s.delayMs) await new Promise((r) => setTimeout(r, s.delayMs));
+    for (const [i, f] of (s.frames ?? []).entries()) {
+      const wait = s.delays?.[i] ?? s.delayMs;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
       res.write(
         typeof f === 'string'
           ? f

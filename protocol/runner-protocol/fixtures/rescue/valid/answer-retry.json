@@ -1,0 +1,11 @@
+{
+  "note": "Connect now: the control plane has work for this runner.",
+  "message": "answer",
+  "body": {
+    "directive": {
+      "do": "retry",
+      "afterMs": 0
+    },
+    "holdMs": 50000
+  }
+}

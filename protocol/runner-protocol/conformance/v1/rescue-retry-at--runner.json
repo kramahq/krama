@@ -1,0 +1,132 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "rescue-retry-at--runner",
+  "title": "A runner uses another address only when it is the service's own",
+  "description": "The first retry_at names a host that is not the service: the runner ignores it and its next attempt goes to its own address. The second names another path on the service's own origin: the runner dials it.",
+  "runnerKind": "client",
+  "subjects": ["runner"],
+  "requires": ["virtualTime"],
+  "steps": [
+    {
+      "do": "refuse",
+      "by": "runner"
+    },
+    {
+      "from": "runner",
+      "rescue": {
+        "reason": "ws_refused",
+        "attempts": 3
+      }
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "directive": {
+          "do": "retry_at",
+          "url": "wss://elsewhere.example/api/v1/runners/connect",
+          "afterMs": 0
+        }
+      }
+    },
+    {
+      "do": "advance",
+      "ms": 500
+    },
+    {
+      "do": "dialed",
+      "url": null,
+      "note": "Not the other host."
+    },
+    {
+      "from": "runner",
+      "rescue": {
+        "reason": "ws_refused"
+      }
+    },
+    {
+      "do": "admit",
+      "by": "runner"
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "directive": {
+          "do": "retry_at",
+          "url": "wss://kit.example/ws/api/v1/runners/connect",
+          "afterMs": 0
+        }
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["rescue"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "do": "dialed",
+      "url": "wss://kit.example/ws/api/v1/runners/connect"
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": ["rescue"],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    }
+  ]
+}

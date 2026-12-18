@@ -116,6 +116,20 @@
         "http.end",
         "http.abort"
       ]
+    },
+    {
+      "file": "rescue-poll.schema.json",
+      "describes": "Feature `rescue`: the body a runner POSTs to the rescue address when it cannot use the WebSocket. Not a frame.",
+      "messages": [
+        "rescue.poll"
+      ]
+    },
+    {
+      "file": "rescue-answer.schema.json",
+      "describes": "Feature `rescue`: the one directive the control plane answers a rescue poll with. Not a frame.",
+      "messages": [
+        "rescue.answer"
+      ]
     }
   ]
 }

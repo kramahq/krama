@@ -1,0 +1,10 @@
+{
+  "why": "A join token is a header too.",
+  "message": "poll",
+  "expect": ["no_credential_in_rescue"],
+  "body": {
+    "reason": "ws_refused",
+    "attempts": 3,
+    "joinToken": "krj1.not-a-real-token"
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "rescue-poll-when-blocked--runner",
+  "title": "A runner whose WebSocket is refused polls the rescue channel, then connects when told",
+  "description": "Three attempts to connect fail. The runner polls the rescue address, saying why and how many attempts failed (no frame, no address, no credential). The control plane answers retry now; the runner connects and says hello.",
+  "runnerKind": "client",
+  "subjects": ["runner"],
+  "requires": ["virtualTime"],
+  "steps": [
+    {
+      "do": "refuse",
+      "by": "runner",
+      "note": "A proxy refuses the WebSocket upgrade."
+    },
+    {
+      "from": "runner",
+      "rescue": {
+        "reason": "ws_refused",
+        "attempts": 3
+      }
+    },
+    {
+      "do": "admit",
+      "by": "runner",
+      "note": "The block is removed."
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "directive": {
+          "do": "retry",
+          "afterMs": 0
+        },
+        "holdMs": 50000
+      }
+    },
+    {
+      "from": "runner",
+      "frame": {
+        "t": "hello",
+        "protocol": {
+          "min": 1,
+          "max": 1
+        },
+        "runner": {
+          "id": "rnr_01JLAPTOP",
+          "kind": "client",
+          "version": "0.4.0",
+          "name": "dev-laptop"
+        },
+        "capabilities": {
+          "os": {
+            "platform": "linux",
+            "arch": "x64"
+          },
+          "backends": [],
+          "labels": ["laptop"],
+          "capacity": {
+            "maxAgents": 4,
+            "runningAgents": 0
+          },
+          "acceptsUnattended": false
+        },
+        "features": ["rescue"]
+      },
+      "with": {
+        "capabilities": "$any"
+      }
+    },
+    {
+      "from": "server",
+      "frame": {
+        "t": "welcome",
+        "protocol": 1,
+        "features": ["rescue"],
+        "orgId": "org_acme",
+        "runnerId": "rnr_01JLAPTOP",
+        "session": {
+          "id": "rns_01JSESSION1",
+          "resume": {
+            "status": "new"
+          }
+        },
+        "limits": {
+          "maxFrameBytes": 1048576,
+          "maxChunkBytes": 65536,
+          "initialStreamCredit": 262144,
+          "maxOpenStreams": 256,
+          "maxUnackedFrames": 4096,
+          "maxUnackedBytes": 16777216
+        },
+        "heartbeat": {
+          "intervalMs": 15000,
+          "timeoutMs": 45000
+        },
+        "serverTime": "2026-12-16T09:05:00Z"
+      },
+      "with": {
+        "session.id": "$id:session",
+        "serverTime": "$any"
+      }
+    }
+  ]
+}

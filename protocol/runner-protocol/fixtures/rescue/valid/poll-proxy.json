@@ -1,0 +1,7 @@
+{
+  "message": "poll",
+  "body": {
+    "reason": "proxy_error",
+    "attempts": 3
+  }
+}

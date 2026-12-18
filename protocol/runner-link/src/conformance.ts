@@ -1,9 +1,17 @@
+import type { RescueReason } from '@kramahq/runner-protocol';
+
 import { ControlFailure } from './errors.js';
 import { ManualClock } from './clock.js';
+import { RescueDesk, type RescuePoller, type RescueResponse } from './rescue.js';
 import { LinkServer, type RunnerIdentity } from './server-link.js';
 import { RunnerLink, type RunnerLinkOptions } from './runner-link.js';
 import type { IncomingStream, OutgoingStream } from './session.js';
-import { createMemoryPipe, type MemoryPipe, type Transport } from './transport.js';
+import {
+  createMemoryPipe,
+  type ConnectTarget,
+  type MemoryPipe,
+  type Transport,
+} from './transport.js';
 
 /**
  * A harness for the conformance kit of `@kramahq/runner-protocol` (`conformance/`). The kit is a set of scripted
@@ -18,8 +26,18 @@ import { createMemoryPipe, type MemoryPipe, type Transport } from './transport.j
 type Frame = Record<string, unknown>;
 export type KitRole = 'runner' | 'server';
 
-/** One step of an exchange. Exactly one of `frame`, `raw`, `act` or `do` is set. */
+/** One step of an exchange. Exactly one of `frame`, `raw`, `rescue`, `act` or `do` is set. */
 export interface KitStep {
+  /**
+   * A message of the rescue channel (feature `rescue`), with `from`: the runner's poll or the control plane's answer.
+   * For a step of the subject it is a pattern, like `frame`; for a step of the kit it is sent as written. `null` with
+   * `status`: the kit answers a poll with that HTTP status and no body.
+   */
+  rescue?: Record<string, unknown> | null;
+  /** With `rescue`: the HTTP status of the answer (default 200). */
+  status?: number;
+  /** With `do: 'dialed'`: the address the runner's last attempt went to; `null` for its own. */
+  url?: string | null;
   /** The end that sends `frame` (or `raw`). The subject sends the frames of its own end; the kit sends the other's. */
   from?: KitRole;
   /** A well-formed frame. For a step of the subject: what it must send. For a step of the kit: what the kit sends. */
@@ -35,8 +53,11 @@ export interface KitStep {
   /** `frame` is deliberately not a valid frame (so a replay of the exchange does not validate it). */
   invalid?: boolean;
 
-  /** The application at end `by` does something that makes the subject send frames. Only run when `by` is the subject. */
-  act?: 'request' | 'event' | 'openStream';
+  /**
+   * The application at end `by` does something that makes the subject send frames. Only run when `by` is the subject.
+   * `nudge`: the control plane wants the runner now (it answers a held rescue poll with `retry`).
+   */
+  act?: 'request' | 'event' | 'openStream' | 'nudge';
   by?: KitRole;
   method?: string;
   params?: unknown;
@@ -50,8 +71,11 @@ export interface KitStep {
   /** `refused`: the implementation must not send the open (a `replay: never` request already opened once). */
   result?: 'sent' | 'refused';
 
-  /** `drop`: cut the connection. `advance`: move time on. `quiet`: move time on and expect nothing. `closed`. */
-  do?: 'drop' | 'advance' | 'quiet' | 'closed';
+  /**
+   * `drop`: cut the connection. `advance`: move time on. `quiet`: move time on and expect nothing. `closed`. `refuse`:
+   * the runner's attempts to connect fail (`ws_refused`) until `admit`. `dialed`: the runner's last attempt went to `url`.
+   */
+  do?: 'drop' | 'advance' | 'quiet' | 'closed' | 'refuse' | 'admit' | 'dialed';
   ms?: number;
   note?: string;
 }
@@ -95,6 +119,8 @@ export interface KitExchange {
       /** The runner id the credential names, when it differs from the one in `hello`. */
       identityRunnerId?: string;
       sessionTtlMs?: number;
+      /** How long the rescue desk holds a poll (feature `rescue`). */
+      rescueHoldMs?: number;
     };
   };
   application?: KitApplication;
@@ -124,8 +150,12 @@ export interface SubjectContext {
   hello: Frame;
   /** The first `welcome` of the script: the limits, heartbeat and organisation of a server subject. */
   welcome: Frame | undefined;
-  /** For a runner subject: opens the next connection. The kit holds the other end. */
-  dial(): Transport;
+  /** For a runner subject: opens the next connection. The kit holds the other end. Throws while the kit refuses. */
+  dial(target?: ConnectTarget): Transport;
+  /** For a runner subject that offers `rescue`: sends a rescue poll to the kit, which answers it from the script. */
+  rescue: RescuePoller;
+  /** The connect address a runner subject's `retry_at` is checked against. */
+  home: string;
 }
 
 /** The implementation under test. */
@@ -134,6 +164,8 @@ export interface Subject {
   start(): void;
   /** A server subject takes a new connection. */
   accept?(transport: Transport): void;
+  /** A server subject with feature `rescue` receives a poll from the runner of the exchange and answers it. */
+  rescue?(body: unknown): Promise<RescueResponse>;
   /** Does what the application at the subject's end was scripted to do. Returns what became of an `openStream`. */
   act(step: KitStep): Promise<'sent' | 'refused' | undefined>;
   stop(): void;
@@ -206,8 +238,9 @@ export const linkRunner: SubjectFactory = (ctx) => {
     protocol?: { min: number; max: number };
     features?: string[];
   };
+  const offersRescue = (hello.features ?? []).includes('rescue');
   const link = new RunnerLink({
-    connect: () => Promise.resolve(ctx.dial()),
+    connect: (target) => Promise.resolve(ctx.dial(target)),
     runner: hello.runner,
     capabilities: hello.capabilities,
     ...(hello.protocol ? { protocol: hello.protocol } : {}),
@@ -215,6 +248,16 @@ export const linkRunner: SubjectFactory = (ctx) => {
     clock: ctx.clock,
     random: () => 0,
     backoff: { initialMs: 10, maxMs: 200 },
+    ...(offersRescue
+      ? {
+          rescue: {
+            poll: ctx.rescue,
+            classify: (e: unknown) => (e as { reason?: RescueReason }).reason ?? 'unknown',
+            home: ctx.home,
+            backoff: { initialMs: 100, maxMs: 1000 },
+          },
+        }
+      : {}),
     handlers: {
       request: (req) => answer(ctx.application, req.method),
       stream: (s) => void serveStream(s, ctx.application.streamResponse),
@@ -245,6 +288,10 @@ export const linkServer: SubjectFactory = (ctx) => {
     runnerId: cfg.identityRunnerId ?? hello.runner.id,
     kind: cfg.identityKind ?? ctx.exchange.runnerKind,
   });
+  const desk = new RescueDesk({
+    clock: ctx.clock,
+    ...(cfg.rescueHoldMs ? { holdMs: cfg.rescueHoldMs } : {}),
+  });
   const server = new LinkServer({
     clock: ctx.clock,
     ...(cfg.protocol ? { protocol: cfg.protocol } : {}),
@@ -263,10 +310,16 @@ export const linkServer: SubjectFactory = (ctx) => {
       stream: (_s, st) => void serveStream(st, ctx.application.streamResponse),
     },
   });
+  server.on('session', ({ session }) => desk.connected(session.runnerId));
   return {
     start: () => undefined,
     accept: (t) => server.accept(t, identity()),
+    rescue: (body) => desk.poll(identity(), body),
     act: (step) => {
+      if (step.act === 'nudge') {
+        desk.nudge(identity().runnerId);
+        return Promise.resolve(undefined);
+      }
       const session = server.session(identity().runnerId);
       if (!session) throw new Error('the control plane has no session to act on');
       return perform(step, {
@@ -274,7 +327,10 @@ export const linkServer: SubjectFactory = (ctx) => {
         openStream: (open) => session.openStream(open),
       });
     },
-    stop: () => server.close(),
+    stop: () => {
+      desk.close();
+      server.close();
+    },
   };
 };
 
@@ -429,7 +485,40 @@ export async function runExchange(
     throw new ConformanceFailure(ex.id, index, message);
   };
 
-  const connect = (): Transport => {
+  // The rescue channel: the polls a runner subject made, and the answers a server subject gave.
+  interface Poll {
+    body: unknown;
+    answer: (r: RescueResponse) => void;
+    aborted: boolean;
+    matched: boolean;
+    answered: boolean;
+  }
+  const polls: Poll[] = [];
+  const replies: { done: boolean; value?: RescueResponse }[] = [];
+  // An exchange that starts by refusing refuses the very first attempt, made when the subject starts.
+  let refusing = ex.steps[0]?.do === 'refuse' && ex.steps[0].by !== 'server';
+  let lastDial: string | undefined;
+  const home = 'wss://kit.example/api/v1/runners/connect';
+  const rescue: RescuePoller = (body, { signal }) =>
+    new Promise<RescueResponse>((resolve, reject) => {
+      const p: Poll = { body, answer: resolve, aborted: false, matched: false, answered: false };
+      polls.push(p);
+      signal.addEventListener(
+        'abort',
+        () => {
+          p.aborted = true;
+          reject(new Error('the poll was given up'));
+        },
+        { once: true },
+      );
+    });
+
+  const connect = (target?: ConnectTarget): Transport => {
+    lastDial = target?.url.href;
+    if (refusing) {
+      dials++;
+      throw Object.assign(new Error('the kit refuses the WebSocket'), { reason: 'ws_refused' });
+    }
     const pipe = createMemoryPipe({ clock });
     const c: Connection = { pipe, kit: pipe.a, inbox: [], closed: false };
     pipe.a.onMessage((text) => {
@@ -462,6 +551,8 @@ export async function runExchange(
     hello,
     welcome: firstFrame('server', 'welcome'),
     dial: connect,
+    rescue,
+    home,
   });
 
   /** Runs what is due and moves time on until `ready()`, for at most `WAIT_MS`. */
@@ -510,11 +601,70 @@ export async function runExchange(
         if (numbered(conn).length > 0)
           fail(`unexpected frame ${JSON.stringify(numbered(conn)[0])}`);
         if (dials !== before) fail('the runner connected again');
+        if (polls.some((p) => !p.matched && !p.aborted))
+          fail('the runner polled the rescue channel');
+        if (replies.some((r) => r.done)) fail('the control plane answered the rescue poll');
         continue;
       }
       if (step.do === 'closed') {
         if (!(await until(() => conn?.closed === true))) fail('the connection was not closed');
         conn = undefined;
+        continue;
+      }
+      if (step.do === 'refuse' || step.do === 'admit') {
+        refusing = step.do === 'refuse';
+        continue;
+      }
+      if (step.do === 'dialed') {
+        await clock.flush();
+        if (lastDial !== (step.url ?? undefined))
+          fail(
+            `the last attempt went to ${lastDial ?? 'its own address'}, not ${step.url ?? 'its own'}`,
+          );
+        continue;
+      }
+
+      if (step.rescue !== undefined) {
+        await clock.flush();
+        if (step.from === kitRole && role === 'runner') {
+          // The kit answers the poll the runner is waiting on.
+          const p = polls.find((x) => x.matched && !x.answered && !x.aborted);
+          if (!p) fail('there is no poll to answer');
+          p!.answered = true;
+          p!.answer({ status: step.status ?? 200, ...(step.rescue ? { body: step.rescue } : {}) });
+          await clock.flush();
+          continue;
+        }
+        if (step.from === kitRole) {
+          // The kit polls the control plane.
+          const r: { done: boolean; value?: RescueResponse } = { done: false };
+          replies.push(r);
+          void subject.rescue!(step.rescue).then((v) => Object.assign(r, { done: true, value: v }));
+          await clock.flush();
+          continue;
+        }
+        if (step.from !== role) fail('the step does not say which end sends it');
+        if (role === 'runner') {
+          let p: Poll | undefined;
+          const ok = await until(() => {
+            p = polls.find((x) => !x.matched && !x.aborted);
+            return p !== undefined;
+          });
+          if (!ok) fail('the runner did not poll the rescue channel');
+          const d = mismatch(step.rescue ?? {}, p!.body, captures);
+          if (d) fail(`${d}\n    got ${JSON.stringify(p!.body)}`);
+          p!.matched = true;
+          continue;
+        }
+        const ok = await until(() => replies[0]?.done === true);
+        if (!ok) fail('the control plane did not answer the rescue poll');
+        const got = replies.shift()!.value!;
+        if (got.status !== (step.status ?? 200))
+          fail(
+            `the answer was ${got.status}, not ${step.status ?? 200}: ${JSON.stringify(got.body)}`,
+          );
+        const d = mismatch(step.rescue ?? {}, got.body, captures);
+        if (d) fail(`${d}\n    got ${JSON.stringify(got.body)}`);
         continue;
       }
 
@@ -578,6 +728,9 @@ export async function runExchange(
     await clock.flush();
     const extra = numbered(conn)[0];
     if (extra) fail(`unexpected frame at the end: ${JSON.stringify(extra)}`);
+    const poll = polls.find((p) => !p.matched && !p.aborted);
+    if (poll) fail(`unexpected rescue poll: ${JSON.stringify(poll.body)}`);
+    if (replies.some((r) => r.done)) fail('unexpected rescue answer at the end');
   } finally {
     subject.stop();
   }

@@ -623,6 +623,44 @@ describe('access tokens and DPoP', () => {
     );
   });
 
+  it('authenticates a rescue poll like the connection: the same token, a proof that names the rescue address', async () => {
+    const { token } = await runner.creds.accessToken();
+    const RESCUE = `${ISSUER}/api/v1/runners/rescue`;
+    const headers = async (url: string, method: string) => ({
+      authorization: `DPoP ${token}`,
+      dpop: await dpopProof(runner.identity.key, { method, url, accessToken: token }),
+    });
+    const who = await env.auth.verifyRunnerAccess(
+      { method: 'POST', headers: await headers(RESCUE, 'POST') },
+      'rescue',
+    );
+    expect(who.runnerId).toBe(runner.identity.clientId);
+    // The runner's own credential helper makes the right headers for it.
+    expect(
+      (
+        await env.auth.verifyRunnerAccess(
+          {
+            method: 'POST',
+            headers: await runner.creds.connectHeaders({ url: RESCUE, method: 'POST' }),
+          },
+          'rescue',
+        )
+      ).runnerId,
+    ).toBe(runner.identity.clientId);
+    // A proof for the connect address does not open the rescue one, nor the other way round.
+    expect(
+      (
+        await refusal(
+          env.auth.verifyRunnerAccess(
+            { method: 'POST', headers: await headers(CONNECT, 'POST') },
+            'rescue',
+          ),
+        )
+      ).message,
+    ).toMatch(/htu/);
+    expect((await refusal(verify(await headers(RESCUE, 'GET')))).message).toMatch(/htu/);
+  });
+
   it('refuses a proof for another method or address, from another key, or that is stale or unbound', async () => {
     const { token } = await runner.creds.accessToken();
     const key = runner.identity.key;

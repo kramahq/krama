@@ -1,0 +1,11 @@
+{
+  "why": "A poll names no host or port.",
+  "message": "poll",
+  "expect": ["no_arbitrary_target"],
+  "body": {
+    "reason": "proxy_error",
+    "attempts": 3,
+    "host": "10.0.0.5",
+    "port": 3128
+  }
+}

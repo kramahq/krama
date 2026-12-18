@@ -1,0 +1,12 @@
+{
+  "why": "An answer hands out no credential.",
+  "message": "answer",
+  "expect": ["no_credential_in_rescue"],
+  "body": {
+    "directive": {
+      "do": "retry",
+      "afterMs": 0
+    },
+    "token": "krj1.not-a-real-token"
+  }
+}

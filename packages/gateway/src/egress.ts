@@ -34,6 +34,26 @@ export const EXTERNAL_EGRESS: EgressPolicy = {
   maxResponseBytes: 25 * 1024 * 1024,
 };
 
+/**
+ * The timers of the HTTP client that reaches an agent directly (issue #142). undici's defaults are a 300 s
+ * `bodyTimeout` and a 300 s `headersTimeout`; the body one would cut an A2A stream that is quiet for five minutes while
+ * its task works, which is normal for a long turn. So it is off (`0`) here, and the headers timer is set explicitly.
+ *
+ * A hung agent is found above the HTTP layer instead: by the gateway's own inactivity and total timers in `dispatch`
+ * and `subscribe` (`inactivityMs`, default 15 min, longer when the agent's runner may be away; `timeoutMs`, the step's
+ * deadline, default 30 min), which cancel the task and end the step as `timed_out`, and by the agent's status that its
+ * runner reports. The short calls (card, `GetTask`, cancel, `ListTasks`) carry their own `requestTimeoutMs` signal.
+ *
+ * The runner's loopback client to its agents uses the same values (`@kramahq/runner-core`, `forwardAgentStream`); the
+ * link between the two has no body timer at all (`@kramahq/runner-hub`, `a2a.ts`).
+ */
+export const AGENT_CLIENT_TIMERS = {
+  /** Off: a quiet stream is not a dead one. */
+  bodyTimeout: 0,
+  /** Until the response head: undici's own default, made explicit. An A2A server sends the head of a stream at once. */
+  headersTimeout: 300_000,
+} as const;
+
 const blocked = new BlockList();
 for (const [net, prefix] of [
   ['0.0.0.0', 8],
@@ -145,7 +165,10 @@ export interface SafeFetchOptions {
   authFor?: (origin: string) => RequestAuth | undefined;
   /** Headers to add for a destination origin (credentials). Never sent anywhere else. */
   credentialsFor?: (origin: string) => Record<string, string> | undefined;
-  /** Upper bound for non-streaming calls (card, cancel). Streams are bounded by the gateway's own timers. */
+  /**
+   * Upper bound for non-streaming calls (card, cancel). Streams are bounded by the gateway's own timers, never by an
+   * HTTP body timer (`AGENT_CLIENT_TIMERS`).
+   */
   signal?: AbortSignal;
 }
 
@@ -190,8 +213,9 @@ export function createSafeFetch(o: SafeFetchOptions): typeof fetch {
     // literal-address checks apply.
     const d: Dispatcher =
       proxy === 'none'
-        ? new Agent({ connect: { ...guard, ...material } })
+        ? new Agent({ ...AGENT_CLIENT_TIMERS, connect: { ...guard, ...material } })
         : new EnvHttpProxyAgent({
+            ...AGENT_CLIENT_TIMERS,
             connect: { ...guard, ...material },
             requestTls: material,
             ...(typeof proxy === 'object' && proxy.url

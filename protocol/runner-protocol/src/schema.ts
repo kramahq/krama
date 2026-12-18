@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { RUNNER_PROTOCOL_VERSION } from './common.js';
 import { toHostedRunnerFrame, toRunnerFrameWithoutSecrets, toServerFrame } from './frames.js';
+import { rescueAnswer, rescuePoll } from './rescue.js';
 
 /**
  * The JSON Schema of every frame, generated from the zod schemas (ADR-0035, "Compatibility across versions"). The
@@ -19,6 +20,11 @@ export interface SchemaFile {
   /** What the schema accepts. */
   describes: string;
   schema: Record<string, unknown>;
+  /**
+   * For a schema of something that is not a frame (the bodies of the rescue channel, feature `rescue`): its name. The
+   * manifest lists it under `messages` instead of `frames`.
+   */
+  message?: string;
 }
 
 const toJson = (schema: z.ZodType): Record<string, unknown> =>
@@ -54,6 +60,20 @@ export function protocolSchemas(): SchemaFile[] {
         'Every frame the control plane may send to a hosted runner: the only one in which a `secret.request` answer carries values.',
       schema: toJson(toHostedRunnerFrame),
     },
+    {
+      file: 'rescue-poll.schema.json',
+      describes:
+        'Feature `rescue`: the body a runner POSTs to the rescue address when it cannot use the WebSocket. Not a frame.',
+      schema: toJson(rescuePoll),
+      message: 'rescue.poll',
+    },
+    {
+      file: 'rescue-answer.schema.json',
+      describes:
+        'Feature `rescue`: the one directive the control plane answers a rescue poll with. Not a frame.',
+      schema: toJson(rescueAnswer),
+      message: 'rescue.answer',
+    },
   ];
   const id = (file: string) =>
     `https://schemas.krama.dev/runner-protocol/v${RUNNER_PROTOCOL_VERSION}/${file}`;
@@ -77,7 +97,7 @@ export function schemaManifest(files: SchemaFile[] = protocolSchemas()): Record<
     schemas: files.map((f) => ({
       file: f.file,
       describes: f.describes,
-      frames: frameNames(f.schema),
+      ...(f.message ? { messages: [f.message] } : { frames: frameNames(f.schema) }),
     })),
   };
 }

@@ -1,0 +1,7 @@
+{
+  "message": "poll",
+  "body": {
+    "reason": "unknown",
+    "attempts": 3
+  }
+}

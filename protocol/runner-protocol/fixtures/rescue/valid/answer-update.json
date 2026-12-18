@@ -1,0 +1,10 @@
+{
+  "note": "A version only: the runner builds the release address itself and checks the signature.",
+  "message": "answer",
+  "body": {
+    "directive": {
+      "do": "update",
+      "version": "1.5.0"
+    }
+  }
+}
