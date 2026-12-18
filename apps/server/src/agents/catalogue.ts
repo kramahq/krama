@@ -459,6 +459,14 @@ export class AgentCatalogueService {
         instructions: a.instructions,
         skills: a.skills,
         tools: a.tools,
+        ...(e.latest.pin
+          ? {
+              pinned: (backend: string) =>
+                this.o.backends().some((b) => b.id === backend)
+                  ? `${e.latest.pin!.url}@${e.latest.pin!.sha}#${e.latest.pin!.dir}/${backend}`
+                  : undefined,
+            }
+          : {}),
       };
     };
   }

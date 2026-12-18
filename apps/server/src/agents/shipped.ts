@@ -25,7 +25,16 @@ export interface ReviewedAgent {
   /** Krama's reading of what it can do through its tools, not a promise about the model. */
   risk: CatalogueAgent['risk'];
   riskNote: string;
+  /**
+   * Where its files are kept in git: one directory for each backend, `<id>/<backend>/config.json` under `agents/`, made
+   * from this definition (see the test that renders them). A pack then refers to the commit and not to a copy.
+   */
+  pin?: { url: string; sha: string; dir: string };
 }
+
+/** The repository the reviewed agents are kept in, and the commit they are pinned to. */
+export const REVIEWED_AGENTS_REPO = 'https://github.com/kramahq/krama-packs.git';
+export const REVIEWED_AGENTS_SHA = 'e046be698391425e7d3d7b48f92fa3ffcca9ee61';
 
 const OWN_FOLDER =
   'Like every agent it can read and write files in the working folder of its own run, and nowhere else.';
@@ -35,7 +44,7 @@ const OWN_FOLDER =
  * the reviewed tools it carries, so what is listed is what runs. An entry is only a candidate in an organisation until an
  * administrator there allows it.
  */
-export const reviewedAgents = (): ReviewedAgent[] => [
+const definitions = (): ReviewedAgent[] => [
   {
     id: 'web-researcher',
     name: 'Web researcher',
@@ -265,3 +274,10 @@ export const reviewedAgents = (): ReviewedAgent[] => [
     riskNote: `It carries no tools, so it reaches nothing outside its own run. ${OWN_FOLDER}`,
   },
 ];
+
+/** The reviewed set, each pinned to the commit its files are at. */
+export const reviewedAgents = (): ReviewedAgent[] =>
+  definitions().map((a) => ({
+    ...a,
+    pin: { url: REVIEWED_AGENTS_REPO, sha: REVIEWED_AGENTS_SHA, dir: `agents/${a.id}` },
+  }));

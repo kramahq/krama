@@ -65,6 +65,11 @@ export type CatalogueAgentWrite =
   | { kind: 'git'; source: string }
   | {
       kind: 'embedded';
+      /**
+       * Where the same agent is kept in git, for a backend: `repo@sha#dir`, or nothing when there is no such directory
+       * for it. When there is, that is what is written, so the pack names the commit and not a copy.
+       */
+      pinned?: (backend: string) => string | undefined;
       role: string;
       description: string;
       instructions: string;
@@ -163,6 +168,8 @@ function entryFor(id: string, src: StudioAgentSource, ctx: ChangeContext, lead =
         throw new ChangeError(e instanceof Error ? e.message : String(e), 'agent.agent');
       }
       if (made.kind === 'git') return { git: made.source };
+      const pinned = made.pinned?.(src.backend ?? ctx.backends[0]?.id ?? '');
+      if (pinned && !src.model) return { git: pinned };
       const entry = newEntry(
         id,
         {

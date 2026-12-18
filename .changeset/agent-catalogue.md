@@ -12,3 +12,5 @@ the agents an organisation installed from git are listed beside them. Nothing is
 administrator allows or blocks an agent, and each decision is audited. In the Studio a catalogue agent is added to a
 team with `{ kind: 'catalogue' }`: an installed agent as its git source pinned to its commit, a reviewed one written
 whole into the pack, so the pack runs on another instance with no catalogue. `POST /agents/match` is unchanged.
+
+The reviewed agents are kept in git (`kramahq/krama-packs`, `agents/`) and a team that adds one refers to the commit it is pinned to.

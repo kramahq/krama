@@ -61,8 +61,12 @@ tool, until the tool is allowed too.
 
 - An **installed** agent is written as its git source pinned to the commit it is installed at: `repo@<sha>#dir`. (The
   older `kind: 'pool'` writes the ref it was installed from and is unchanged.)
-- A **reviewed** agent is written whole into the pack (`config:`) for the backend chosen, with its tools written by the
-  tool catalogue's own renderer. The pack then needs neither this instance nor its catalogue.
+- A **reviewed** agent is kept in git too: `agents/<id>/<backend>/config.json` in `kramahq/krama-packs`, rendered from
+  its definition in code (`apps/server/src/agents/shipped.ts`) by a test that also checks a checkout of that repository
+  matches (`KRAMA_AGENTS_DIR`, and `KRAMA_AGENTS_WRITE=1` to write). It is written as `repo@<sha>#agents/<id>/<backend>`,
+  the commit named in `REVIEWED_AGENTS_SHA`, so a pack names exactly what runs. Changing a reviewed agent is: change the
+  definition, render, merge in `krama-packs`, move the pin. An agent written for a model chosen by hand is still written
+  whole, because the pinned files fix the model.
 
 An agent that is not in the catalogue, not allowed, or blocked is refused in words a person can act on, and nothing is
 saved. Only people allow: the Studio's builder can search and choose, and has no way to the route that allows.

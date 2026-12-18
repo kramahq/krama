@@ -7,7 +7,7 @@
  * not allowed is refused in words. Choosing an agent in the Studio over the API runs real git and is in the slow set.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackendRegistry, validateOptions } from '@kramahq/agent-runtime';
@@ -264,6 +264,14 @@ const env = {
 };
 const actor = { type: 'user' as const, id: 'u_ann', name: 'Ann', role: 'admin' };
 
+/** The reviewed agents as if they were not kept in git, so choosing one writes the whole agent. */
+const unpinned = (): ReturnType<typeof reviewedAgents> =>
+  reviewedAgents().map((a) => {
+    const { pin: _pin, ...rest } = a;
+    void _pin;
+    return rest;
+  });
+
 const installed: AgentDefinition = {
   id: 'review/strict',
   role: 'review',
@@ -289,6 +297,7 @@ const installed: AgentDefinition = {
 
 function service(
   o: {
+    shipped?: ReturnType<typeof reviewedAgents>;
     tools?: Tool[];
     agentTools?: { name: string; target: string }[];
     state?: MemoryAgentCatalogueState | FileAgentCatalogueState;
@@ -296,7 +305,7 @@ function service(
   } = {},
 ) {
   return new AgentCatalogueService({
-    shipped: reviewedAgents(),
+    shipped: o.shipped ?? reviewedAgents(),
     state: o.state ?? new MemoryAgentCatalogueState(),
     installed: async () => [{ definition: installed, tools: o.agentTools ?? [] }],
     tools: async () => o.tools ?? [],
@@ -323,7 +332,11 @@ describe('what choosing an agent writes into a pack', () => {
       (await krama.tools.list(ORG_A, {})).map((t) => ({ ...t, status: 'allowed' as const }));
     const tools = await allowedTools();
     const state = new MemoryAgentCatalogueState();
-    const svc = service({ tools, state });
+    const svc = service({
+      tools,
+      state,
+      shipped: unpinned(),
+    });
     for (const a of reviewedAgents()) await svc.update(ORG_A, a.id, actor, { status: 'allowed' });
     const catalogueAgent = await svc.writer(ORG_A);
     const lead = infos.find((b) => b.capabilities.canOrchestrate)!;
@@ -482,8 +495,9 @@ describe.skipIf(!hasGit)('an agent on a team, in the Studio', () => {
         ],
       });
       const agent = made.document.outline.agents.find((a) => a.id === 'checker')!;
-      expect(agent).toMatchObject({ kind: 'own', role: 'Reviewer' });
-      expect(agent.instructions?.text).toMatch(/You review work for a small team/);
+      // Kept in git, so the team refers to a commit and not to a copy.
+      expect(agent.kind).toBe('git');
+      expect(JSON.stringify(agent)).toMatch(/krama-packs.*agents\/reviewer\/a2a-claude/);
       expect(made.document.issues.filter((i) => i.severity === 'error')).toEqual([]);
 
       for (const [id, words] of [
@@ -499,4 +513,104 @@ describe.skipIf(!hasGit)('an agent on a team, in the Studio', () => {
     },
     180_000,
   );
+});
+
+// ---- The reviewed agents as files in git --------------------------------------------------------------------------------
+
+/**
+ * Each reviewed agent is kept in git, one directory for each backend, and a pack refers to it pinned to a commit. The files
+ * are made from the definitions in code, so they cannot be edited by hand and drift: this renders them, and when
+ * KRAMA_AGENTS_DIR names a checkout of the repository that holds them it checks they are what is rendered (or, with
+ * KRAMA_AGENTS_WRITE=1, writes them there).
+ */
+describe('the reviewed agents kept in git', () => {
+  it('are pinned to one commit, and a pack names that commit and the directory for its backend', async () => {
+    const tools = (await krama.tools.list(ORG_A, {})).map((t) => ({
+      ...t,
+      status: 'allowed' as const,
+    }));
+    const svc = service({ tools });
+    for (const a of reviewedAgents()) await svc.update(ORG_A, a.id, actor, { status: 'allowed' });
+    const lead = infos.find((b) => b.capabilities.canOrchestrate)!;
+    for (const a of reviewedAgents()) {
+      expect(a.pin?.sha, `${a.id} is pinned to a commit`).toMatch(/^[0-9a-f]{40}$/);
+      const made = applyChanges(
+        blankPack('team', 'A team.', lead),
+        [
+          {
+            op: 'addAgent',
+            id: 'helper',
+            agent: { kind: 'catalogue', agent: a.id, backend: 'a2a-codex' },
+            calledBy: [{ agent: 'lead' }],
+          },
+        ],
+        { backends: infos, catalogueAgent: await svc.writer(ORG_A) },
+      );
+      const entry = (parse(made.text) as { agents: Record<string, { git?: string }> }).agents[
+        'helper'
+      ]!;
+      expect(entry.git).toBe(`${a.pin!.url}@${a.pin!.sha}#agents/${a.id}/a2a-codex`);
+    }
+  });
+
+  const render = async (): Promise<Map<string, string>> => {
+    const tools = (await krama.tools.list(ORG_A, {})).map((t) => ({
+      ...t,
+      status: 'allowed' as const,
+    }));
+    // Written whole, not as a reference to the files this makes.
+    const svc = service({ tools, shipped: unpinned() });
+    for (const a of reviewedAgents()) await svc.update(ORG_A, a.id, actor, { status: 'allowed' });
+    const catalogueAgent = await svc.writer(ORG_A);
+    const lead = infos.find((b) => b.capabilities.canOrchestrate)!;
+    const out = new Map<string, string>();
+    for (const b of infos) {
+      for (const a of reviewedAgents()) {
+        const made = applyChanges(
+          blankPack('team', 'A team.', lead),
+          [
+            {
+              op: 'addAgent',
+              id: a.id,
+              agent: { kind: 'catalogue', agent: a.id, backend: b.id },
+              calledBy: [{ agent: 'lead' }],
+            },
+          ],
+          {
+            backends: infos,
+            catalogueAgent,
+            tool: (id, backend, name) =>
+              renderTool(
+                tools.find((x) => x.id === id)!,
+                backend,
+                'unattended',
+                name,
+              ),
+          },
+        );
+        const entry = (parse(made.text) as { agents: Record<string, { config: object }> }).agents[
+          a.id
+        ]!;
+        out.set(`${a.id}/${b.id}/config.json`, JSON.stringify(entry.config, null, 2) + '\n');
+      }
+    }
+    return out;
+  };
+
+  it('renders every agent for every backend', async () => {
+    const files = await render();
+    expect(files.size).toBeGreaterThanOrEqual(reviewedAgents().length * 3);
+    const dir = process.env['KRAMA_AGENTS_DIR'];
+    if (!dir) return;
+    for (const [path, text] of files) {
+      const file = join(dir, 'agents', path);
+      if (process.env['KRAMA_AGENTS_WRITE'] === '1') {
+        mkdirSync(join(file, '..'), { recursive: true });
+        writeFileSync(file, text);
+      } else {
+        expect(existsSync(file), `${path} is not in ${dir}`).toBe(true);
+        expect(readFileSync(file, 'utf8'), path).toBe(text);
+      }
+    }
+  });
 });
