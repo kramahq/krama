@@ -2822,6 +2822,14 @@ export interface OperationTypes {
           method?: string;
           reason?: string;
         };
+        fallback?: {
+          since: string;
+          lastPollAt: string;
+          reason:
+            'ws_refused' | 'ws_timeout' | 'ws_closed' | 'tls_failed' | 'proxy_error' | 'unknown';
+          attempts: number;
+          hint: string;
+        };
         update?: {
           state:
             | 'current'
@@ -2891,6 +2899,14 @@ export interface OperationTypes {
         method?: string;
         reason?: string;
       };
+      fallback?: {
+        since: string;
+        lastPollAt: string;
+        reason:
+          'ws_refused' | 'ws_timeout' | 'ws_closed' | 'tls_failed' | 'proxy_error' | 'unknown';
+        attempts: number;
+        hint: string;
+      };
       update?: {
         state:
           | 'current'
@@ -2956,6 +2972,14 @@ export interface OperationTypes {
         state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
         method?: string;
         reason?: string;
+      };
+      fallback?: {
+        since: string;
+        lastPollAt: string;
+        reason:
+          'ws_refused' | 'ws_timeout' | 'ws_closed' | 'tls_failed' | 'proxy_error' | 'unknown';
+        attempts: number;
+        hint: string;
       };
       update?: {
         state:
