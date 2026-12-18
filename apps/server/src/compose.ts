@@ -11,6 +11,7 @@ import {
   type OrgId,
   type Pack,
   type Run,
+  type StudioOutlineAgent,
 } from '@kramahq/contract';
 import {
   EnvSecretResolver,
@@ -911,6 +912,60 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     },
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
+  // Every agent of every pack an organisation has, as the Studio reads it. Reading each pack takes a while and the
+  // catalogue asks on every list, so the answer is kept for a moment and dropped whenever the organisation's record gets
+  // a new entry (a save, an install, a publish).
+  const packAgentsKept = new Map<OrgId, { at: number; value: Promise<PackAgentEntry[]> }>();
+  const forgetPackAgents = (orgId: OrgId): void => void packAgentsKept.delete(orgId);
+  const packAgents = (orgId: OrgId): Promise<PackAgentEntry[]> => {
+    const kept = packAgentsKept.get(orgId);
+    if (kept && Date.now() - kept.at < 30_000) return kept.value;
+    const value = (async () => {
+      const home = await homeOf(orgId);
+      const out: PackAgentEntry[] = [];
+      const read = async (
+        where: PackAgentEntry['where'],
+        pack: string,
+        doc: Promise<{ outline: { agents: StudioOutlineAgent[] } }>,
+      ) => {
+        const d = await doc.catch(() => undefined);
+        for (const a of d?.outline.agents ?? [])
+          out.push({
+            where,
+            pack,
+            agent: a.id,
+            kind: a.kind,
+            source: a.source,
+            role: a.role,
+            description: a.description,
+            backend: a.backend?.id,
+            model: a.model,
+            tools: a.tools.map((t) => ({ name: t.name, target: t.target })),
+            // The variable and, for an external agent, the name its token is kept under: never a value.
+            secrets: a.secrets.map((x) => x.variable),
+            ...(a.external
+              ? {
+                  external: {
+                    agentCardUrl: a.external.agentCardUrl,
+                    auth: a.external.auth,
+                    tokenSecret: a.secrets[0]?.secret,
+                  },
+                }
+              : {}),
+          });
+      };
+      const drafts = await home.studio.list().catch(() => []);
+      for (const p of drafts) await read('studio', p.name, home.studio.document(p.name));
+      const authored = new Set(drafts.map((p) => p.name));
+      for (const p of await home.packs.list().catch(() => []))
+        if (!authored.has(p.name))
+          await read('installed', p.name, home.studio.installedDocument(p.id));
+      return out;
+    })();
+    packAgentsKept.set(orgId, { at: Date.now(), value });
+    value.catch(() => forgetPackAgents(orgId));
+    return value;
+  };
   // The agent catalogue is the agent pool found by purpose: the reviewed agents that ship with this build and the ones an
   // organisation installed from git. Choosing one writes it into a pack; a run reads the pack and never this.
   const agentCatalogue: AgentCatalogueService = new AgentCatalogueService({
@@ -930,26 +985,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         label: b.label,
         allowed: !o.policy?.allowedBackends?.length || o.policy.allowedBackends.includes(b.id),
       })),
-    uses: async (orgId) => {
-      const home = await homeOf(orgId);
-      const out: PackAgentEntry[] = [];
-      const read = async (
-        where: PackAgentEntry['where'],
-        pack: string,
-        doc: Promise<{ outline: { agents: { id: string; source?: string | undefined }[] } }>,
-      ) => {
-        const d = await doc.catch(() => undefined);
-        for (const a of d?.outline.agents ?? [])
-          out.push({ where, pack, agent: a.id, source: a.source });
-      };
-      const drafts = await home.studio.list().catch(() => []);
-      for (const p of drafts) await read('studio', p.name, home.studio.document(p.name));
-      const authored = new Set(drafts.map((p) => p.name));
-      for (const p of await home.packs.list().catch(() => []))
-        if (!authored.has(p.name))
-          await read('installed', p.name, home.studio.installedDocument(p.id));
-      return out;
-    },
+    uses: (orgId) => packAgents(orgId),
     audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
@@ -1006,7 +1042,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     if (!home) {
       home = (async (): Promise<OrgHome> => {
         const sources = await orgSources.forOrg(orgId);
-        const audit = controlFor(orgId);
+        const control = controlFor(orgId);
+        // Whatever is recorded for the organisation may have changed what its packs hold.
+        const audit: typeof control = (...a) => {
+          forgetPackAgents(orgId);
+          return control(...a);
+        };
         const packs = await PackManager.open({
           dir: orgStorePath(o.home, orgId, 'packs'),
           sources,

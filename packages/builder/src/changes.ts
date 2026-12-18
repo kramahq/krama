@@ -63,6 +63,14 @@ export interface ChangeContext {
 /** What choosing a catalogue agent writes. `embedded` is everything its config is made from, for any backend. */
 export type CatalogueAgentWrite =
   | { kind: 'git'; source: string }
+  /** An agent someone else runs: its address, and the name of the secret its token is kept under. Never the token. */
+  | {
+      kind: 'external';
+      agentCardUrl: string;
+      description: string;
+      auth?: string;
+      tokenSecret?: string;
+    }
   | {
       kind: 'embedded';
       /**
@@ -168,6 +176,19 @@ function entryFor(id: string, src: StudioAgentSource, ctx: ChangeContext, lead =
         throw new ChangeError(e instanceof Error ? e.message : String(e), 'agent.agent');
       }
       if (made.kind === 'git') return { git: made.source };
+      if (made.kind === 'external')
+        return entryFor(
+          id,
+          {
+            kind: 'external',
+            agentCardUrl: made.agentCardUrl,
+            description: made.description.slice(0, 500),
+            ...(made.tokenSecret ? { tokenSecret: made.tokenSecret } : {}),
+            ...(made.auth === 'bearer' || made.auth === 'api_key' ? { auth: made.auth } : {}),
+          },
+          ctx,
+          lead,
+        );
       const pinned = made.pinned?.(src.backend ?? ctx.backends[0]?.id ?? '');
       if (pinned && !src.model) return { git: pinned };
       const entry = newEntry(

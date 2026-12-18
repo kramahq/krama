@@ -22,6 +22,8 @@ export const AGENT_RISK: Record<
 export const AGENT_ORIGIN: Record<CatalogueAgentOrigin, string> = {
   reviewed: 'Reviewed by Krama',
   installed: 'Installed here',
+  home: 'Made here',
+  pack: 'From a pack',
 };
 
 export const COST: Record<CatalogueAgent['cost']['level'], string> = {

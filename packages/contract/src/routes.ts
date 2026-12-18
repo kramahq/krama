@@ -87,6 +87,7 @@ import {
 import {
   catalogueAgent,
   catalogueAgentDetail,
+  catalogueAgentKind,
   catalogueAgentOrigin,
   catalogueAgentPage,
   updateCatalogueAgent,
@@ -1696,10 +1697,14 @@ const asyncOp: Opts = { status: 202, response: operation };
     agents(method, path, operationId, summary, perm, later(o));
   d('GET', '/agent-catalogue', 'listCatalogueAgents', 'Find an agent by what it is for', 'viewer', {
     // `q`: plain words for the work ("something that reviews contracts"). The answer is ranked, best first.
-    query: q({ status: toolStatus.optional(), origin: catalogueAgentOrigin.optional() }),
+    query: q({
+      status: toolStatus.optional(),
+      origin: catalogueAgentOrigin.optional(),
+      kind: catalogueAgentKind.optional(),
+    }),
     response: catalogueAgentPage,
     description:
-      'The reviewed agents that ship with Krama and the agents this organisation installed from git, each with what it is for, what it needs, what it can change and whether it is allowed here. Nothing is allowed by being listed. With `q` the answer is ranked and each agent says why it fits. An empty answer means no agent fits, and `note` says so: say that, and have a new agent made; do not make one up.',
+      'Every agent this organisation has: the reviewed agents that ship with Krama, the agents it installed from git, the ones made here and kept in its git home, and the agents found in its packs. Each says what it is for, what it needs, what it can change, whether it is allowed here, and its `kind`: `independent` (a place of its own in git or at an address, so any pack can use it by reference) or `part_of_pack` (written inside one pack, named in `partOf`; listed to be read and never offered to another pack). Nothing is allowed by being listed. With `q` the answer is ranked and each agent says why it fits. An empty answer means no agent fits, and `note` says so: say that, and have a new agent made; do not make one up.',
   });
   d(
     'GET',

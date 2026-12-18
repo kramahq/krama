@@ -12743,7 +12743,8 @@ export interface OperationTypes {
       q?: string;
       fields?: string;
       status?: 'candidate' | 'allowed' | 'blocked';
-      origin?: 'reviewed' | 'installed';
+      origin?: 'reviewed' | 'installed' | 'home' | 'pack';
+      kind?: 'independent' | 'part_of_pack';
     };
     body: undefined;
     response: {
@@ -12753,7 +12754,10 @@ export interface OperationTypes {
         purpose: string;
         description: string;
         purposes: string[];
-        origin: 'reviewed' | 'installed';
+        origin: 'reviewed' | 'installed' | 'home' | 'pack';
+        kind: 'independent' | 'part_of_pack';
+        partOf?: { where: 'studio' | 'installed'; pack: string; agent: string };
+        foundIn?: { where: 'studio' | 'installed'; pack: string; agent: string; ref?: string }[];
         status: 'candidate' | 'allowed' | 'blocked';
         version: string;
         backends: string[];
@@ -12768,7 +12772,11 @@ export interface OperationTypes {
         cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
         risk: 'read' | 'write' | 'send' | 'unknown';
         riskNote: string;
-        source: { kind: 'git'; git: string } | { kind: 'embedded' };
+        source:
+          | { kind: 'git'; git: string; perBackend?: boolean }
+          | { kind: 'external'; agentCardUrl: string }
+          | { kind: 'embedded' }
+          | { kind: 'config' };
         update?: { version: string };
         allowedBy?: string;
         allowedAt?: string;
@@ -12790,7 +12798,10 @@ export interface OperationTypes {
       purpose: string;
       description: string;
       purposes: string[];
-      origin: 'reviewed' | 'installed';
+      origin: 'reviewed' | 'installed' | 'home' | 'pack';
+      kind: 'independent' | 'part_of_pack';
+      partOf?: { where: 'studio' | 'installed'; pack: string; agent: string };
+      foundIn?: { where: 'studio' | 'installed'; pack: string; agent: string; ref?: string }[];
       status: 'candidate' | 'allowed' | 'blocked';
       version: string;
       backends: string[];
@@ -12805,7 +12816,11 @@ export interface OperationTypes {
       cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
       risk: 'read' | 'write' | 'send' | 'unknown';
       riskNote: string;
-      source: { kind: 'git'; git: string } | { kind: 'embedded' };
+      source:
+        | { kind: 'git'; git: string; perBackend?: boolean }
+        | { kind: 'external'; agentCardUrl: string }
+        | { kind: 'embedded' }
+        | { kind: 'config' };
       update?: { version: string };
       allowedBy?: string;
       allowedAt?: string;
@@ -12833,7 +12848,10 @@ export interface OperationTypes {
       purpose: string;
       description: string;
       purposes: string[];
-      origin: 'reviewed' | 'installed';
+      origin: 'reviewed' | 'installed' | 'home' | 'pack';
+      kind: 'independent' | 'part_of_pack';
+      partOf?: { where: 'studio' | 'installed'; pack: string; agent: string };
+      foundIn?: { where: 'studio' | 'installed'; pack: string; agent: string; ref?: string }[];
       status: 'candidate' | 'allowed' | 'blocked';
       version: string;
       backends: string[];
@@ -12848,7 +12866,11 @@ export interface OperationTypes {
       cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
       risk: 'read' | 'write' | 'send' | 'unknown';
       riskNote: string;
-      source: { kind: 'git'; git: string } | { kind: 'embedded' };
+      source:
+        | { kind: 'git'; git: string; perBackend?: boolean }
+        | { kind: 'external'; agentCardUrl: string }
+        | { kind: 'embedded' }
+        | { kind: 'config' };
       update?: { version: string };
       allowedBy?: string;
       allowedAt?: string;

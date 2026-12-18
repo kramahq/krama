@@ -33,8 +33,14 @@ import {
   AgentCatalogueService,
   FileAgentCatalogueState,
   MemoryAgentCatalogueState,
+  type HomeAgent,
+  type PackAgentEntry,
 } from '../src/agents/catalogue.js';
-import { reviewedAgents } from '../src/agents/shipped.js';
+import {
+  REVIEWED_AGENTS_REPO,
+  REVIEWED_AGENTS_SHA,
+  reviewedAgents,
+} from '../src/agents/shipped.js';
 import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
 
 const hasGit = (() => {
@@ -139,7 +145,13 @@ describe('the agent catalogue', () => {
       expect(a.purpose.length).toBeGreaterThan(20);
       expect(a.riskNote.length).toBeGreaterThan(20);
       expect(a.cost.level).not.toBe('unknown');
-      expect(a.source).toEqual({ kind: 'embedded' });
+      // What a pack is given is the pinned directory for its backend, and that is what is shown.
+      expect(a.source).toEqual({
+        kind: 'git',
+        git: `${REVIEWED_AGENTS_REPO}@${REVIEWED_AGENTS_SHA}#agents/${a.id}`,
+        perBackend: true,
+      });
+      expect(a.kind).toBe('independent');
       expect(a.backends).toContain('a2a-claude');
     }
   });
@@ -302,6 +314,8 @@ function service(
     agentTools?: { name: string; target: string }[];
     state?: MemoryAgentCatalogueState | FileAgentCatalogueState;
     audited?: { kind: string; detail: Record<string, unknown> }[];
+    uses?: PackAgentEntry[];
+    home?: HomeAgent[];
   } = {},
 ) {
   return new AgentCatalogueService({
@@ -310,7 +324,9 @@ function service(
     installed: async () => [{ definition: installed, tools: o.agentTools ?? [] }],
     tools: async () => o.tools ?? [],
     backends: () => infos.map((b) => ({ id: b.id, label: b.label, allowed: true })),
+    ...(o.home ? { home: async () => o.home! } : {}),
     uses: async () => [
+      ...(o.uses ?? []),
       {
         where: 'studio',
         pack: 'contracts',
@@ -516,6 +532,259 @@ describe.skipIf(!hasGit)('an agent on a team, in the Studio', () => {
 });
 
 // ---- The reviewed agents as files in git --------------------------------------------------------------------------------
+
+// ---- The two kinds: an agent with a place of its own, and an agent that is part of a pack --------------------------------
+
+const HOME_URL = 'https://git.acme.example/acme/krama-home.git';
+const HOME_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const homeAgent: HomeAgent = {
+  repository: 'main',
+  url: HOME_URL,
+  dir: 'agents/fact-checker/a2a-claude',
+  sha: HOME_SHA,
+  name: 'Fact checker',
+  backend: 'a2a-claude',
+  description:
+    'Checks every claim in a draft against its source. Says which ones it could not check.',
+  purposes: ['fact check', 'verify'],
+  model: 'claude-x',
+  tools: [],
+  secrets: [],
+};
+const inPacks: PackAgentEntry[] = [
+  // Written inside a pack's own file.
+  {
+    where: 'studio',
+    pack: 'newsroom',
+    agent: 'editor',
+    kind: 'own',
+    role: 'Editor',
+    description: 'Edits a draft for length and tone.',
+    backend: 'a2a-claude',
+    tools: [{ name: 'docs', target: 'npx -y @upstash/context7-mcp@4.9.14' }],
+    secrets: ['STYLE_TOKEN'],
+  },
+  {
+    where: 'installed',
+    pack: 'legal',
+    agent: 'lead',
+    kind: 'own',
+    role: 'Lead',
+    description: 'Plans the review.',
+    backend: 'a2a-codex',
+  },
+  // The same directory of a repository nobody installed, pinned by two packs at different commits.
+  {
+    where: 'studio',
+    pack: 'newsroom',
+    agent: 'translator',
+    kind: 'git',
+    source: 'github.com/other/agents@1111111111111111111111111111111111111111#workers/translator',
+    role: 'Translator',
+    description: 'Translates a text and keeps its layout.',
+    backend: 'a2a-claude',
+  },
+  {
+    where: 'installed',
+    pack: 'legal',
+    agent: 'translate',
+    kind: 'git',
+    source: 'https://github.com/Other/agents.git@v2#workers/translator',
+  },
+  // The agent kept in the git home, pinned by a pack at an older commit.
+  {
+    where: 'studio',
+    pack: 'newsroom',
+    agent: 'checker',
+    kind: 'git',
+    source: `${HOME_URL}@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#agents/fact-checker/a2a-claude`,
+  },
+  // A reviewed agent by its pinned directory.
+  {
+    where: 'studio',
+    pack: 'newsroom',
+    agent: 'writer',
+    kind: 'git',
+    source: `${REVIEWED_AGENTS_REPO}@${REVIEWED_AGENTS_SHA}#agents/writer/a2a-claude`,
+  },
+  {
+    where: 'installed',
+    pack: 'legal',
+    agent: 'counsel',
+    kind: 'external',
+    description: 'Outside counsel, asked for a second opinion.',
+    secrets: ['COUNSEL_TOKEN'],
+    external: {
+      agentCardUrl: 'https://counsel.example/.well-known/agent-card.json',
+      auth: 'bearer',
+      tokenSecret: 'counsel-token',
+    },
+  },
+];
+
+describe('the two kinds of agent', () => {
+  const both = () => service({ uses: inPacks, home: [homeAgent] });
+  const byName = async (name: string) => (await both().list(ORG_A)).find((a) => a.name === name)!;
+
+  it('lists every agent once, with its kind and where it comes from', async () => {
+    const all = await both().list(ORG_A);
+    expect(new Set(all.map((a) => a.id)).size).toBe(all.length);
+    // The reviewed set, the installed agent, the one in the git home, and what only the packs know: two written inside
+    // a pack, two directories in git (one named by two packs), one address.
+    expect(all.map((a) => a.origin).sort()).toEqual(
+      [
+        ...reviewedAgents().map(() => 'reviewed'),
+        'installed',
+        'home',
+        'pack',
+        'pack',
+        'pack',
+        'pack',
+        'pack',
+      ].sort(),
+    );
+    const part = all.filter((a) => a.kind === 'part_of_pack');
+    expect(part.map((a) => a.partOf)).toEqual([
+      { where: 'studio', pack: 'newsroom', agent: 'editor' },
+      { where: 'installed', pack: 'legal', agent: 'lead' },
+    ]);
+    for (const a of part) expect(a.source).toEqual({ kind: 'config' });
+    expect(await both().list(ORG_A, { kind: 'part_of_pack' })).toHaveLength(2);
+    expect((await both().list(ORG_A, { origin: 'home' })).map((a) => a.name)).toEqual([
+      'Fact checker',
+    ]);
+    // Every id is one the API's routes accept.
+    for (const a of all) expect(a.id).toMatch(/^[a-z][a-z0-9-]{0,62}(\/[a-z][a-z0-9-]{0,62})?$/);
+  });
+
+  it('describes an agent that is part of a pack from what its pack says, to be read', async () => {
+    const editor = await byName('Editor');
+    expect(editor).toMatchObject({
+      kind: 'part_of_pack',
+      origin: 'pack',
+      purpose: 'Edits a draft for length and tone.',
+      backends: ['a2a-claude'],
+      secrets: [{ variable: 'STYLE_TOKEN' }],
+    });
+    expect(editor.tools.map((t) => t.name)).toEqual(['docs']);
+    const detail = await both().get(ORG_A, editor.id, []);
+    expect(detail.usedBy).toEqual([{ where: 'studio', pack: 'newsroom', agent: 'editor' }]);
+  });
+
+  it('never offers an agent that is part of a pack to another pack, and has nothing to allow for it', async () => {
+    const svc = both();
+    const editor = (await svc.list(ORG_A)).find((a) => a.name === 'Editor')!;
+    const write = await svc.writer(ORG_A);
+    expect(() => write(editor.id)).toThrow(
+      /Editor is part of the pack newsroom and belongs to it only\. Make it independent/,
+    );
+    await expect(svc.update(ORG_A, editor.id, actor, { status: 'allowed' })).rejects.toThrow(
+      /part of the pack newsroom/,
+    );
+    // Still refused: the refusal is about what it is, not about a decision.
+    expect(() => write(editor.id)).toThrow(/belongs to it only/);
+  });
+
+  it('shows one agent for a directory in git that several packs name, with each pack and its pin', async () => {
+    const translator = await byName('Translator');
+    expect(translator).toMatchObject({
+      kind: 'independent',
+      origin: 'pack',
+      // Nobody here looked at it yet.
+      status: 'candidate',
+      source: {
+        kind: 'git',
+        git: 'github.com/other/agents@1111111111111111111111111111111111111111#workers/translator',
+      },
+    });
+    expect(translator.foundIn).toEqual([
+      {
+        where: 'studio',
+        pack: 'newsroom',
+        agent: 'translator',
+        ref: '1111111111111111111111111111111111111111',
+      },
+      { where: 'installed', pack: 'legal', agent: 'translate', ref: 'v2' },
+    ]);
+    const svc = both();
+    const write = async () => (await svc.writer(ORG_A))(translator.id);
+    await expect(write()).rejects.toThrow(/not allowed here yet/);
+    await svc.update(ORG_A, translator.id, actor, { status: 'allowed' });
+    // By reference: the same commit the other pack names.
+    expect(await write()).toEqual({
+      kind: 'git',
+      source: 'github.com/other/agents@1111111111111111111111111111111111111111#workers/translator',
+    });
+  });
+
+  it('lists an agent of the git home as the organisation`s own, written by its newest commit', async () => {
+    const svc = both();
+    const checker = (await svc.list(ORG_A, { q: 'check the facts in a draft' }))[0]!;
+    expect(checker).toMatchObject({
+      name: 'Fact checker',
+      origin: 'home',
+      kind: 'independent',
+      status: 'allowed',
+      version: HOME_SHA,
+      source: { kind: 'git', git: `${HOME_URL}@${HOME_SHA}#agents/fact-checker/a2a-claude` },
+    });
+    expect((await svc.writer(ORG_A))(checker.id)).toEqual({
+      kind: 'git',
+      source: `${HOME_URL}@${HOME_SHA}#agents/fact-checker/a2a-claude`,
+    });
+    // The pack that pins an older commit is told apart by its ref, and nothing changed it.
+    expect((await svc.get(ORG_A, checker.id, [])).usedBy).toEqual([
+      {
+        where: 'studio',
+        pack: 'newsroom',
+        agent: 'checker',
+        ref: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      },
+    ]);
+    await svc.update(ORG_A, checker.id, actor, { status: 'blocked' });
+    await expect((async () => (await svc.writer(ORG_A))(checker.id))()).rejects.toThrow(
+      /Fact checker is blocked/,
+    );
+  });
+
+  it('says which teams name a reviewed agent`s pinned directory, and that the list may be incomplete', async () => {
+    const detail = await both().get(ORG_A, 'writer', []);
+    expect(detail.usedBy).toEqual([
+      { where: 'studio', pack: 'newsroom', agent: 'writer', ref: REVIEWED_AGENTS_SHA },
+    ]);
+    expect(detail.usesTracked).toBe(false);
+  });
+
+  it('writes an agent someone else runs as its address and the name of its secret, never a token', async () => {
+    const svc = both();
+    const counsel = (await svc.list(ORG_A)).find((a) => a.source.kind === 'external')!;
+    expect(counsel).toMatchObject({
+      kind: 'independent',
+      risk: 'unknown',
+      source: {
+        kind: 'external',
+        agentCardUrl: 'https://counsel.example/.well-known/agent-card.json',
+      },
+    });
+    expect((await svc.get(ORG_A, counsel.id, [])).places).toEqual([]);
+    await svc.update(ORG_A, counsel.id, actor, { status: 'allowed' });
+    const lead = infos.find((b) => b.capabilities.canOrchestrate)!;
+    const made = applyChanges(
+      blankPack('team', 'A team.', lead),
+      [{ op: 'addAgent', id: 'counsel', agent: { kind: 'catalogue', agent: counsel.id } }],
+      { backends: infos, catalogueAgent: await svc.writer(ORG_A) },
+    );
+    const entry = (parse(made.text) as { agents: Record<string, Record<string, unknown>> }).agents[
+      'counsel'
+    ]!;
+    expect(entry['external']).toMatchObject({
+      agentCardUrl: 'https://counsel.example/.well-known/agent-card.json',
+      auth: { mode: 'bearer', token: '${COUNSEL_TOKEN}' },
+    });
+    expect(entry['secrets']).toEqual({ COUNSEL_TOKEN: 'counsel-token' });
+    expect(entry['config']).toBeUndefined();
+  });
+});
 
 /**
  * Each reviewed agent is kept in git, one directory for each backend, and a pack refers to it pinned to a commit. The files
