@@ -54,7 +54,7 @@ export const serverPlace = (): ToolPlaceFacts => ({
  * The places agents run for the caller: this server, each of the organisation's machines the caller may see, and the
  * hosted sandbox where the deployment has one. Only what is already known is used; nothing is started or probed.
  */
-async function placesOf(req: ApiRequest): Promise<ToolPlaceFacts[]> {
+export async function placesOf(req: ApiRequest): Promise<ToolPlaceFacts[]> {
   const out: ToolPlaceFacts[] = [serverPlace()];
   const runners = req.ctx.runnerAuth?.service;
   if (runners)

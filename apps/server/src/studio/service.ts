@@ -22,6 +22,7 @@ import {
   outlineOf,
   toStudioIssue,
   type BackendInfo,
+  type CatalogueAgentWrite,
   type Obj,
 } from '@kramahq/builder';
 import type {
@@ -109,6 +110,10 @@ export interface StudioServiceOptions {
   secrets: SecretResolver;
   /** The names of the secrets this organisation has, for choosing one by name. */
   secretNames?: () => Promise<string[]>;
+  /**
+   * What an agent of the organisation's agent catalogue is written into a pack as. Absent: adding one is not offered.
+   */
+  catalogueAgent?: () => Promise<(id: string) => CatalogueAgentWrite>;
   /** Starts one agent from its config, waits until it answers, and stops it. Absent: starting is not offered. */
   start?: (agent: { id: string; backend: string; config: Obj }) => Promise<void>;
   /** The organisation's tool catalogue, for giving an agent a tool by choosing it and for saying which are blocked. */
@@ -783,11 +788,18 @@ export class StudioService {
       const text = await readFile(file, 'utf8').catch(() => '');
       const pool = this.o.pool.list();
       try {
-        const tool = req.changes.some((c) => c.op === 'useTool')
-          ? await this.o.tools?.renderer()
-          : undefined;
+        // An agent chosen from the catalogue may carry catalogue tools, so both are read before the change is applied.
+        const fromCatalogue = req.changes.some(
+          (c) => (c.op === 'addAgent' || c.op === 'replaceAgent') && c.agent.kind === 'catalogue',
+        );
+        const tool =
+          fromCatalogue || req.changes.some((c) => c.op === 'useTool')
+            ? await this.o.tools?.renderer()
+            : undefined;
+        const catalogueAgent = fromCatalogue ? await this.o.catalogueAgent?.() : undefined;
         const applied = applyChanges(text, req.changes, {
           ...(tool ? { tool } : {}),
+          ...(catalogueAgent ? { catalogueAgent } : {}),
           backends: this.usableBackends(),
           poolSource: (id) => {
             const s = pool.find((d) => d.id === id)?.source;
