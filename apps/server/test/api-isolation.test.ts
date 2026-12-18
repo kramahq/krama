@@ -103,7 +103,18 @@ const STUDIO = BY(
   'studio-api.test.ts: an organisation lists only its own packs, and every route answers 404 for a pack of another',
 );
 
+const TOOLS = BY(
+  'tool-catalogue.test.ts: an organisation sees what ships and only its own tools and decisions, and every route answers 404 for a tool of another',
+);
+
 const CLASSIFIED: Record<string, Entry> = {
+  // The tool catalogue: a tool is named by an id two organisations may both use, so the sweep by id does not fit.
+  listTools: TOOLS,
+  getTool: TOOLS,
+  addTool: TOOLS,
+  updateTool: TOOLS,
+  removeTool: TOOLS,
+  renderTool: TOOLS,
   // The Studio: packs are named by their own name, which two organisations may both use, so the sweep by id does not fit.
   getStudioOptions: STUDIO,
   listStudioPacks: STUDIO,

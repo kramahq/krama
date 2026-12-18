@@ -156,6 +156,20 @@ export const studioChange = z.discriminatedUnion('op', [
     name: z.string().regex(/^[A-Za-z0-9_-]+$/),
     server: studioTool,
   }),
+  /**
+   * Gives the agent a tool from the catalogue by its id. The server writes the entry for the backend the agent runs on,
+   * from the tool's one description, so nobody writes a block. Only an allowed tool.
+   */
+  z.object({
+    op: z.literal('useTool'),
+    agent: z.string(),
+    tool: z.string(),
+    /** The name of the entry on the agent. Absent: the tool's id. */
+    name: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional(),
+  }),
   z.object({ op: z.literal('removeTool'), agent: z.string(), name: z.string() }),
   z.object({
     op: z.literal('addSkill'),

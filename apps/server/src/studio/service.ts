@@ -111,6 +111,19 @@ export interface StudioServiceOptions {
   secretNames?: () => Promise<string[]>;
   /** Starts one agent from its config, waits until it answers, and stops it. Absent: starting is not offered. */
   start?: (agent: { id: string; backend: string; config: Obj }) => Promise<void>;
+  /** The organisation's tool catalogue, for giving an agent a tool by choosing it and for saying which are blocked. */
+  tools?: {
+    renderer(): Promise<
+      (
+        id: string,
+        backend: string,
+        name?: string,
+      ) => { name: string; entry: Record<string, unknown> }
+    >;
+    blockedAmong(
+      entries: readonly { agent: string; name: string; target: string }[],
+    ): Promise<{ agent: string; name: string; tool: { name: string } }[]>;
+  };
   audit?: (
     kind: string,
     actor: ActorRef,
@@ -366,6 +379,26 @@ export class StudioService {
         target: { part: 'pack' },
         fix: `Set the name back to ${name}.`,
       });
+    // A tool the organisation blocked is said here, on the agent that has it: the pack keeps its own copy of the tool, so
+    // nothing else would tell its author.
+    if (this.o.tools) {
+      const blocked = await this.o.tools
+        .blockedAmong(
+          outline.agents.flatMap((a) =>
+            a.tools.map((t) => ({ agent: a.id, name: t.name, target: t.target })),
+          ),
+        )
+        .catch(() => []);
+      for (const b of blocked)
+        issues.push({
+          severity: 'error',
+          code: 'tool_blocked',
+          path: `agents.${b.agent}.config.mcp.${b.name}`,
+          message: `${b.tool.name} is blocked in this organisation, and ${b.agent} has it.`,
+          target: { agent: b.agent, part: 'tools' },
+          fix: `Take ${b.name} from ${b.agent}, or ask an administrator to allow it again.`,
+        });
+    }
     return {
       load,
       document: {
@@ -750,7 +783,11 @@ export class StudioService {
       const text = await readFile(file, 'utf8').catch(() => '');
       const pool = this.o.pool.list();
       try {
+        const tool = req.changes.some((c) => c.op === 'useTool')
+          ? await this.o.tools?.renderer()
+          : undefined;
         const applied = applyChanges(text, req.changes, {
+          ...(tool ? { tool } : {}),
           backends: this.usableBackends(),
           poolSource: (id) => {
             const s = pool.find((d) => d.id === id)?.source;

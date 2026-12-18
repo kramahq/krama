@@ -335,5 +335,14 @@ export const MIGRATIONS: Migration[] = [
     "statements": [
       "CREATE TABLE \"deployment_settings\" (\n\t\"key\" text PRIMARY KEY NOT NULL,\n\t\"value\" jsonb NOT NULL,\n\t\"updated_at\" text NOT NULL\n);"
     ]
+  },
+  {
+    "name": "0011_tool_catalogue",
+    "statements": [
+      "CREATE TABLE \"tool_catalogue\" (\n\t\"org_id\" text NOT NULL,\n\t\"id\" text NOT NULL,\n\t\"data\" jsonb NOT NULL,\n\t\"updated_at\" text NOT NULL,\n\tCONSTRAINT \"tool_catalogue_org_id_id_pk\" PRIMARY KEY(\"org_id\",\"id\")\n);",
+      "-- The tool catalogue: an organisation's decisions about tools and the tools it added. Tenant data under forced row-level\n-- security like every tenant table, so one organisation never reads another's.\nALTER TABLE \"tool_catalogue\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"tool_catalogue\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"tool_catalogue_org_isolation\" ON \"tool_catalogue\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));"
+    ]
   }
 ];

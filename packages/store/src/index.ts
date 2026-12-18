@@ -18,6 +18,7 @@ export {
 } from './scope.js';
 export { SecretBox } from './secret-box.js';
 export { PgOrgSecretStore, secretContext } from './org-secrets.js';
+export { PgToolCatalogueStore } from './tool-catalogue.js';
 export {
   PgIdentityDirectory,
   PgSessionStorage,

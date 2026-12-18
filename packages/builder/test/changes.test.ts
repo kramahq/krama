@@ -384,3 +384,60 @@ describe('issues', () => {
     ).toEqual({ part: 'pack' });
   });
 });
+
+describe('a tool chosen from the catalogue', () => {
+  const demo = `name: demo
+version: 0.1.0
+agents:
+  lead:
+    config:
+      claude:
+        model: claude-model
+  helper:
+    config:
+      codex:
+        model: codex-model
+`;
+  // What the catalogue would write: one description, an entry per backend.
+  const tool = (id: string, backend: string, name?: string) => {
+    if (id !== 'web-search') throw new Error(`There is no tool ${id} in the catalogue`);
+    return {
+      name: name ?? id,
+      entry: {
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', 'pkg@1.0.0'],
+        ...(backend === 'a2a-codex' ? { defaultToolsApprovalMode: 'approve' } : {}),
+      },
+    };
+  };
+
+  it('is written for the backend each agent runs on, by the same change', () => {
+    const changes: StudioChange[] = [
+      { op: 'useTool', agent: 'lead', tool: 'web-search' },
+      { op: 'useTool', agent: 'helper', tool: 'web-search', name: 'search' },
+    ];
+    const out = parse(applyChanges(demo, changes, { ...ctx, tool }).text) as {
+      agents: Record<string, { config: { mcp: Record<string, Record<string, unknown>> } }>;
+    };
+    expect(out.agents['lead']!.config.mcp['web-search']).toEqual({
+      type: 'stdio',
+      command: 'npx',
+      args: ['-y', 'pkg@1.0.0'],
+    });
+    expect(out.agents['helper']!.config.mcp['search']).toMatchObject({
+      defaultToolsApprovalMode: 'approve',
+    });
+  });
+
+  it('is refused in words when the catalogue has no such tool, or there is no catalogue', () => {
+    const missing: StudioChange[] = [{ op: 'useTool', agent: 'lead', tool: 'made-up' }];
+    expect(() => applyChanges(demo, missing, { ...ctx, tool })).toThrow(/no tool made-up/);
+    const any: StudioChange[] = [{ op: 'useTool', agent: 'lead', tool: 'web-search' }];
+    expect(() => applyChanges(demo, any, ctx)).toThrow(ChangeError);
+    const reserved: StudioChange[] = [
+      { op: 'useTool', agent: 'lead', tool: 'web-search', name: 'krama' },
+    ];
+    expect(() => applyChanges(demo, reserved, { ...ctx, tool })).toThrow(/keeps for itself/);
+  });
+});

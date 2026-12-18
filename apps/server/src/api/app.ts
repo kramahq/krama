@@ -44,6 +44,7 @@ import { registerRunnerConnect, type RunnerConnectLimits } from './runner-connec
 import { identityHandlers, registerSignIn } from './identity.js';
 import { runnerHandlers } from './runners.js';
 import { secretHandlers } from './secrets.js';
+import { toolHandlers } from './tools.js';
 import { RunnerAuth } from '../runner-auth/index.js';
 import { IdentityService } from '../identity/service.js';
 import { syncIdentityFile } from '../identity/storage.js';
@@ -231,6 +232,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...sandboxHandlers(),
     ...runnerHandlers(),
     ...secretHandlers(),
+    ...toolHandlers(),
     ...(o.handlers ?? {}),
   };
   const streams: StreamHandlers = events.streams;

@@ -12,6 +12,7 @@ export * from './schemas/audit.js';
 export * from './schemas/changes.js';
 export * from './schemas/quotas.js';
 export * from './schemas/studio.js';
+export * from './schemas/tools.js';
 export * from './routes.js';
 export { buildOpenApi, type OpenApiDocument } from './openapi.js';
 export * from './schemas/backends.js';

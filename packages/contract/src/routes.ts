@@ -75,6 +75,16 @@ import {
   updateOrgSecretSettings,
 } from './schemas/secrets.js';
 import {
+  addTool,
+  renderTool,
+  renderedTool,
+  tool,
+  toolDetail,
+  toolOrigin,
+  toolStatus,
+  updateTool,
+} from './schemas/tools.js';
+import {
   authSession,
   createIdentityConnection,
   identityConnection,
@@ -1622,6 +1632,52 @@ const asyncOp: Opts = { status: 202, response: operation };
       ...later(),
     },
   );
+}
+
+// ---- The tool catalogue ------------------------------------------------------
+{
+  // Anyone in the organisation looks; an `author` asks what to put on an agent; adding, allowing, blocking, changing and
+  // removing are an `admin`'s, and never an agent's. Like the Studio it serves, it is not part of the first cut of the web
+  // app, so the mock server answers 501 for these.
+  const tools = def('Tools');
+  const d: typeof tools = (method, path, operationId, summary, perm, o = {}) =>
+    tools(method, path, operationId, summary, perm, later(o));
+  d('GET', '/tools', 'listTools', 'The tools agents may be given', 'viewer', {
+    // `q`: words for what the tool is for, matched against its name, purpose and purposes.
+    query: q({ status: toolStatus.optional(), origin: toolOrigin.optional() }),
+    response: page(tool),
+    description:
+      "Krama's own tools, the reviewed ones that ship with it and the ones this organisation added, each with what it is for, what it can do, what it needs and whether it is allowed here. Nothing is allowed by being listed. An empty answer to a search means no tool fits: say so, and do not make one up.",
+  });
+  d('GET', '/tools/{id}', 'getTool', 'One tool, where it can run and who uses it', 'viewer', {
+    response: toolDetail,
+    description:
+      'Adds, for each place agents run here (this server, each runner, the hosted sandbox), whether the tool can run there and what is missing, and the agents that have it.',
+  });
+  d('POST', '/tools', 'addTool', 'Add a tool from outside', 'admin', {
+    body: addTool,
+    response: tool,
+    status: 201,
+    description:
+      'A package at an exact version, or a server at an address, with what it reaches and what it can do as declared by the person adding it. It is a candidate until an administrator allows it. An id that exists is `409`.',
+  });
+  d('PATCH', '/tools/{id}', 'updateTool', 'Allow, block, or change a tool', 'admin', {
+    body: updateTool,
+    response: tool,
+    description:
+      "Allowing pins the tool's description as it is now, with its hosts and secrets. A newer description is not used until it is allowed again. A tool Krama needs cannot be blocked.",
+  });
+  d('DELETE', '/tools/{id}', 'removeTool', 'Remove a tool the organisation added', 'admin', {
+    status: 204,
+    description:
+      'Only a tool this organisation added. Agents that already have it keep their own copy; block it to have them told.',
+  });
+  d('POST', '/tools/{id}/render', 'renderTool', 'What to put on an agent for this tool', 'author', {
+    body: renderTool,
+    response: renderedTool,
+    description:
+      "The entry for the `mcp` block of an agent on the named backend, written from the tool's one description. Only for a tool that is allowed. Nothing here is a secret's value.",
+  });
 }
 
 /** Every route the platform exposes under `/api/v1`. */

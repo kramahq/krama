@@ -26,6 +26,8 @@ export * from './ports/index.js';
 export * from './ports/identity.js';
 export * from './ports/runners.js';
 export * from './ports/org-secrets.js';
+export * from './ports/tool-catalogue.js';
+export * from './domain/tool-catalogue.js';
 export * from './ports/replicas.js';
 export * from './ports/leader.js';
 export * from './ports/sandbox-pool.js';

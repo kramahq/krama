@@ -43,6 +43,15 @@ export interface ChangeContext {
   backends: readonly BackendInfo[];
   /** The git source of an agent in the pool, by its definition id. */
   poolSource?: (definition: string) => string | undefined;
+  /**
+   * Writes a catalogue tool for a backend: the name of the entry and the entry itself. It throws, with words for a
+   * person, when there is no such tool or it is not allowed. Absent: this instance has no catalogue to choose from.
+   */
+  tool?: (
+    id: string,
+    backend: string,
+    name?: string,
+  ) => { name: string; entry: Record<string, unknown> };
 }
 
 const title = (id: string): string =>
@@ -575,6 +584,32 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
       ]);
     }
 
+    case 'useTool': {
+      const { backend } = own(change.agent, 'its tools');
+      if (!ctx.tool)
+        throw new ChangeError('This instance has no tool catalogue to choose from', 'tool');
+      if (!backend)
+        throw new ChangeError(
+          `${change.agent} has no backend this instance knows, so a tool cannot be written for it. Choose what it runs on first.`,
+          'agent',
+        );
+      if (change.name === 'a2a-subagents' || change.name === 'krama')
+        throw new ChangeError(`"${change.name}" is a name Krama keeps for itself`, 'name');
+      let made: { name: string; entry: Record<string, unknown> };
+      try {
+        made = ctx.tool(change.tool, backend.id, change.name);
+      } catch (e) {
+        throw new ChangeError(e instanceof Error ? e.message : String(e), 'tool');
+      }
+      return only([
+        {
+          op: 'set',
+          path: ['agents', change.agent, 'config', 'mcp', made.name],
+          value: made.entry as Json,
+        },
+      ]);
+    }
+
     case 'removeTool': {
       const { config } = own(change.agent, 'its tools');
       const mcp = isObj(config['mcp']) ? config['mcp'] : {};
@@ -810,6 +845,8 @@ export function describeChange(c: StudioChange): string {
       return `Set the model of ${c.agent} to ${c.model}`;
     case 'setTool':
       return `Give ${c.agent} the tool ${c.name}`;
+    case 'useTool':
+      return `Give ${c.agent} the tool ${c.name ?? c.tool}`;
     case 'removeTool':
       return `Take the tool ${c.name} from ${c.agent}`;
     case 'addSkill':

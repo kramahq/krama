@@ -291,6 +291,7 @@ describe('migration to organisations', () => {
       '0008_org_secrets',
       '0009_replicas',
       '0010_deployment_settings',
+      '0011_tool_catalogue',
     ]);
     const local = o.store.forOrg(ORG_LOCAL);
     expect(await local.runs.get('run_old')).toMatchObject({

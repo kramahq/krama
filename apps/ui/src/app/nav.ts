@@ -13,6 +13,7 @@ import {
   Package,
   Play,
   ShieldCheck,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { isAdmin } from '@/lib/roles';
@@ -80,6 +81,7 @@ export const NAV: NavGroup[] = [
     items: [
       { to: '/packs', label: 'Packs', icon: Package, built: true, show: on((f) => f.packs) },
       { to: '/agents', label: 'Agents', icon: Bot, built: true, show: on(() => true) },
+      { to: '/tools', label: 'Tools', icon: Wrench, built: true, show: on(() => true) },
       {
         to: '/memory',
         label: 'Memory',

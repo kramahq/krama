@@ -2306,6 +2306,78 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  listTools: {
+    method: 'GET',
+    path: '/tools',
+    tag: 'Tools',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getTool: {
+    method: 'GET',
+    path: '/tools/{id}',
+    tag: 'Tools',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  addTool: {
+    method: 'POST',
+    path: '/tools',
+    tag: 'Tools',
+    perm: 'admin',
+    kind: 'json',
+    status: 201,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateTool: {
+    method: 'PATCH',
+    path: '/tools/{id}',
+    tag: 'Tools',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  removeTool: {
+    method: 'DELETE',
+    path: '/tools/{id}',
+    tag: 'Tools',
+    perm: 'admin',
+    kind: 'empty',
+    status: 204,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  renderTool: {
+    method: 'POST',
+    path: '/tools/{id}/render',
+    tag: 'Tools',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
 } as const;
 
 /** The request and response shapes of every operation. */
@@ -8353,6 +8425,7 @@ export interface OperationTypes {
               | { url: string; type?: 'http' | 'sse' }
               | { command: string; args?: string[]; env?: { [key: string]: string } };
           }
+        | { op: 'useTool'; agent: string; tool: string; name?: string }
         | { op: 'removeTool'; agent: string; name: string }
         | { op: 'addSkill'; agent: string; name: string; description: string; body: string }
         | { op: 'removeSkill'; agent: string; path: string }
@@ -12320,5 +12393,282 @@ export interface OperationTypes {
     query: undefined;
     body: undefined;
     response: Response;
+  };
+  /** GET /tools: The tools agents may be given */
+  listTools: {
+    params: undefined;
+    query: {
+      limit?: number;
+      cursor?: string;
+      sort?: string;
+      q?: string;
+      fields?: string;
+      status?: 'candidate' | 'allowed' | 'blocked';
+      origin?: 'krama' | 'reviewed' | 'org';
+    };
+    body: undefined;
+    response: {
+      items: {
+        id: string;
+        name: string;
+        purpose: string;
+        description: string;
+        purposes: string[];
+        version: string;
+        runs: 'server' | 'agent' | 'remote';
+        server:
+          | { kind: 'stdio'; command: string; args: string[]; env?: { [key: string]: string } }
+          | {
+              kind: 'http';
+              url: string;
+              transport?: 'http' | 'sse';
+              headers?: { [key: string]: string };
+            };
+        needs: {
+          secrets: { variable: string; description: string; required: boolean }[];
+          hosts: string[];
+          anyHost?: boolean;
+          files?: string;
+          runtime: { node?: number; binaries?: string[] };
+          os?: ('linux' | 'macos' | 'windows')[];
+          prebaked?: boolean;
+        };
+        risk: 'read' | 'write' | 'send';
+        riskNote?: string;
+        homepage?: string;
+        origin: 'krama' | 'reviewed' | 'org';
+        status: 'candidate' | 'allowed' | 'blocked';
+        approval: 'unattended' | 'ask';
+        required: boolean;
+        update?: { version: string; newHosts: string[]; newSecrets: string[]; riskRaised: boolean };
+        allowedBy?: string;
+        allowedAt?: string;
+        addedBy?: string;
+        updatedAt?: string;
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** GET /tools/{id}: One tool, where it can run and who uses it */
+  getTool: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      id: string;
+      name: string;
+      purpose: string;
+      description: string;
+      purposes: string[];
+      version: string;
+      runs: 'server' | 'agent' | 'remote';
+      server:
+        | { kind: 'stdio'; command: string; args: string[]; env?: { [key: string]: string } }
+        | {
+            kind: 'http';
+            url: string;
+            transport?: 'http' | 'sse';
+            headers?: { [key: string]: string };
+          };
+      needs: {
+        secrets: { variable: string; description: string; required: boolean }[];
+        hosts: string[];
+        anyHost?: boolean;
+        files?: string;
+        runtime: { node?: number; binaries?: string[] };
+        os?: ('linux' | 'macos' | 'windows')[];
+        prebaked?: boolean;
+      };
+      risk: 'read' | 'write' | 'send';
+      riskNote?: string;
+      homepage?: string;
+      origin: 'krama' | 'reviewed' | 'org';
+      status: 'candidate' | 'allowed' | 'blocked';
+      approval: 'unattended' | 'ask';
+      required: boolean;
+      update?: { version: string; newHosts: string[]; newSecrets: string[]; riskRaised: boolean };
+      allowedBy?: string;
+      allowedAt?: string;
+      addedBy?: string;
+      updatedAt?: string;
+      places: {
+        kind: 'server' | 'runner' | 'sandbox';
+        id?: string;
+        label: string;
+        verdict: 'yes' | 'no' | 'unknown';
+        reasons: string[];
+      }[];
+      usedBy: {
+        where: 'studio' | 'installed';
+        pack: string;
+        agent: string;
+        entry: string;
+        version?: string;
+      }[];
+    };
+  };
+  /** POST /tools: Add a tool from outside */
+  addTool: {
+    params: undefined;
+    query: undefined;
+    body: {
+      id: string;
+      name: string;
+      purpose: string;
+      description?: string;
+      purposes?: string[];
+      source:
+        | { kind: 'package'; package: string; version: string; args?: string[] }
+        | {
+            kind: 'server';
+            url: string;
+            transport?: 'http' | 'sse';
+            version: string;
+            tokenVariable?: string;
+          };
+      risk: 'read' | 'write' | 'send';
+      riskNote?: string;
+      needs?: {
+        secrets?: { variable: string; description: string; required?: boolean }[];
+        hosts?: string[];
+        anyHost?: boolean;
+        files?: string;
+        runtime?: { node?: number; binaries?: string[] };
+        os?: ('linux' | 'macos' | 'windows')[];
+        prebaked?: boolean;
+      };
+      homepage?: string;
+    };
+    response: {
+      id: string;
+      name: string;
+      purpose: string;
+      description: string;
+      purposes: string[];
+      version: string;
+      runs: 'server' | 'agent' | 'remote';
+      server:
+        | { kind: 'stdio'; command: string; args: string[]; env?: { [key: string]: string } }
+        | {
+            kind: 'http';
+            url: string;
+            transport?: 'http' | 'sse';
+            headers?: { [key: string]: string };
+          };
+      needs: {
+        secrets: { variable: string; description: string; required: boolean }[];
+        hosts: string[];
+        anyHost?: boolean;
+        files?: string;
+        runtime: { node?: number; binaries?: string[] };
+        os?: ('linux' | 'macos' | 'windows')[];
+        prebaked?: boolean;
+      };
+      risk: 'read' | 'write' | 'send';
+      riskNote?: string;
+      homepage?: string;
+      origin: 'krama' | 'reviewed' | 'org';
+      status: 'candidate' | 'allowed' | 'blocked';
+      approval: 'unattended' | 'ask';
+      required: boolean;
+      update?: { version: string; newHosts: string[]; newSecrets: string[]; riskRaised: boolean };
+      allowedBy?: string;
+      allowedAt?: string;
+      addedBy?: string;
+      updatedAt?: string;
+    };
+  };
+  /** PATCH /tools/{id}: Allow, block, or change a tool */
+  updateTool: {
+    params: { id: string };
+    query: undefined;
+    body: {
+      status?: 'candidate' | 'allowed' | 'blocked';
+      approval?: 'unattended' | 'ask';
+      definition?: {
+        name: string;
+        purpose: string;
+        description?: string;
+        purposes?: string[];
+        source:
+          | { kind: 'package'; package: string; version: string; args?: string[] }
+          | {
+              kind: 'server';
+              url: string;
+              transport?: 'http' | 'sse';
+              version: string;
+              tokenVariable?: string;
+            };
+        risk: 'read' | 'write' | 'send';
+        riskNote?: string;
+        needs?: {
+          secrets?: { variable: string; description: string; required?: boolean }[];
+          hosts?: string[];
+          anyHost?: boolean;
+          files?: string;
+          runtime?: { node?: number; binaries?: string[] };
+          os?: ('linux' | 'macos' | 'windows')[];
+          prebaked?: boolean;
+        };
+        homepage?: string;
+      };
+    };
+    response: {
+      id: string;
+      name: string;
+      purpose: string;
+      description: string;
+      purposes: string[];
+      version: string;
+      runs: 'server' | 'agent' | 'remote';
+      server:
+        | { kind: 'stdio'; command: string; args: string[]; env?: { [key: string]: string } }
+        | {
+            kind: 'http';
+            url: string;
+            transport?: 'http' | 'sse';
+            headers?: { [key: string]: string };
+          };
+      needs: {
+        secrets: { variable: string; description: string; required: boolean }[];
+        hosts: string[];
+        anyHost?: boolean;
+        files?: string;
+        runtime: { node?: number; binaries?: string[] };
+        os?: ('linux' | 'macos' | 'windows')[];
+        prebaked?: boolean;
+      };
+      risk: 'read' | 'write' | 'send';
+      riskNote?: string;
+      homepage?: string;
+      origin: 'krama' | 'reviewed' | 'org';
+      status: 'candidate' | 'allowed' | 'blocked';
+      approval: 'unattended' | 'ask';
+      required: boolean;
+      update?: { version: string; newHosts: string[]; newSecrets: string[]; riskRaised: boolean };
+      allowedBy?: string;
+      allowedAt?: string;
+      addedBy?: string;
+      updatedAt?: string;
+    };
+  };
+  /** DELETE /tools/{id}: Remove a tool the organisation added */
+  removeTool: { params: { id: string }; query: undefined; body: undefined; response: void };
+  /** POST /tools/{id}/render: What to put on an agent for this tool */
+  renderTool: {
+    params: { id: string };
+    query: undefined;
+    body: { backend: string };
+    response: {
+      name: string;
+      backend: string;
+      entry: { [key: string]: unknown };
+      approval: 'unattended' | 'ask';
+      secrets: string[];
+      filledByKrama: string[];
+      notes: string[];
+      from: { tool: string; version: string };
+    };
   };
 }

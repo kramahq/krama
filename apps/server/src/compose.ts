@@ -71,6 +71,7 @@ import { endpointStandIn } from '@kramahq/runner-protocol';
 import { createTicker, nextFireAt, validateTrigger, type Ticker } from '@kramahq/scheduler';
 import {
   PgOrgSecretStore,
+  PgToolCatalogueStore,
   SecretBox,
   openPglite,
   openPostgres,
@@ -103,6 +104,8 @@ import { migrateLocalStorage, orgSnapshotsPath, orgStorePath, orgStudioPath } fr
 import { openIdentity, type IdentityStorage } from './identity/storage.js';
 import { providerFetch } from './identity/egress.js';
 import { OrgSecretService } from './secrets/service.js';
+import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
+import { shippedTools } from './tools/shipped.js';
 import { brokerSecretStore } from './secrets/broker-store.js';
 import { VaultKv2 } from './secrets/vault.js';
 
@@ -285,6 +288,8 @@ export interface Krama {
   poolController: PoolController | undefined;
   /** Each organisation's secrets: named values that hosted agents use, write-only (ADR-0036). */
   orgSecrets: OrgSecretService;
+  /** Each organisation's tool catalogue: the tools agents may be given, what each needs and who allowed it. */
+  tools: ToolCatalogueService;
   /** The built-in organisation's packs: those shipped with this build, those named at start-up and those installed from git. */
   packs: PackManager;
   /** The packs of one organisation: the shipped ones (shared, read-only) and those it installed from git. */
@@ -867,6 +872,37 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     mask: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
+  // The tool catalogue describes tools and writes each backend's entry. It reads where a tool is used from the agents'
+  // own entries (the Studio's drafts and the packs in use); nothing an agent runs with comes from it.
+  const tools: ToolCatalogueService = new ToolCatalogueService({
+    store: new PgToolCatalogueStore(db.db, db.rls),
+    shipped: shippedTools(o.engineVersion ?? '0.0.0'),
+    audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
+    uses: async (orgId) => {
+      const home = await homeOf(orgId);
+      const out: AgentToolEntry[] = [];
+      const read = async (
+        where: AgentToolEntry['where'],
+        pack: string,
+        doc: Promise<{
+          outline: { agents: { id: string; tools: { name: string; target: string }[] }[] };
+        }>,
+      ) => {
+        const d = await doc.catch(() => undefined);
+        for (const a of d?.outline.agents ?? [])
+          for (const t of a.tools)
+            out.push({ where, pack, agent: a.id, name: t.name, target: t.target });
+      };
+      const drafts = await home.studio.list().catch(() => []);
+      for (const p of drafts) await read('studio', p.name, home.studio.document(p.name));
+      const authored = new Set(drafts.map((p) => p.name));
+      for (const p of await home.packs.list().catch(() => []))
+        if (!authored.has(p.name))
+          await read('installed', p.name, home.studio.installedDocument(p.id));
+      return out;
+    },
+    ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
+  });
   late.secretStore = brokerSecretStore({
     secrets: orgSecrets,
     localOrg: ORG_LOCAL,
@@ -968,6 +1004,10 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
             validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
           secrets,
           secretNames: async () => (await orgSecrets.list(orgId)).map((x) => x.name),
+          tools: {
+            renderer: () => tools.renderer(orgId),
+            blockedAmong: (entries) => tools.blockedAmong(orgId, entries),
+          },
           // Checking that an agent starts is starting it: once, in a directory of its own, and stopping it again.
           start: async (agent) => {
             const started = await runtime.spawn({
@@ -1415,6 +1455,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     metrics: sandboxMetrics,
     poolController,
     orgSecrets,
+    tools,
     ticker,
     replicas,
     async readiness() {
