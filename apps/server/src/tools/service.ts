@@ -193,7 +193,7 @@ export class ToolCatalogueService {
     const def = this.current(e);
     const pinned = e.required ? undefined : e.row?.pinned;
     const changed =
-      pinned && JSON.stringify(pinned) !== JSON.stringify(e.latest)
+      pinned && canonical(pinned) !== canonical(e.latest)
         ? { version: e.latest.version, ...newAccess(pinned, e.latest) }
         : undefined;
     return {
@@ -404,6 +404,14 @@ export class ToolCatalogueService {
     }
   }
 }
+
+/** A value as text whatever order its keys are in: the database does not keep the order a description was written in. */
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b)))
+      : x,
+  );
 
 /** What a tool reaches and reads, for the record of who allowed what. Names only. */
 const access = (d: ToolDefinition): Record<string, unknown> => ({

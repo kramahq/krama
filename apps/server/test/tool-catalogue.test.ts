@@ -181,6 +181,9 @@ describe('the tool catalogue', () => {
     }
     const allowed = await ok<Tool>('ann', 'PATCH', '/tools/web-search', { status: 'allowed' });
     expect(allowed).toMatchObject({ status: 'allowed', allowedBy: 'u_ann', version: '2.2.0' });
+    // What was pinned is what ships: read back from the database, it is not mistaken for an update.
+    expect(allowed.update).toBeUndefined();
+    expect((await ok<Tool>('vic', 'GET', '/tools/web-search')).update).toBeUndefined();
   });
 
   it('gives the same choice to Claude and to OpenCode, each in its own shape, with no block written', async () => {
