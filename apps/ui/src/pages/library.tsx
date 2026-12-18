@@ -170,6 +170,12 @@ function LibraryList({
           : 'Reusable agents for your teams, registered here and started when a run needs them'
       }
     >
+      {kind === 'agent' && !adding && (
+        <Link to="/agent-catalogue" className={buttonStyle({ variant: 'ghost' })}>
+          <Search className="size-4" aria-hidden />
+          Find an agent
+        </Link>
+      )}
       {!adding && (
         <IconButton label={`Refresh ${noun}`} onClick={retry} disabled={refreshing}>
           <RefreshCw className={cn(refreshing && 'animate-spin')} aria-hidden />

@@ -17,6 +17,8 @@ import { ConnectRunnerPage, RunnersPage } from '@/pages/runners';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { CredentialsPage } from '@/pages/credentials';
+import { AgentCataloguePage } from '@/pages/agent-catalogue';
+import { AgentCatalogueDetailPage } from '@/pages/agent-catalogue-detail';
 import { ToolDetailPage } from '@/pages/tool-detail';
 import { ToolNewPage } from '@/pages/tool-new';
 import { ToolsPage } from '@/pages/tools';
@@ -150,6 +152,23 @@ export const toolsRoute = createRoute({
     ...given('status', s.status),
   }),
 });
+
+// The agent catalogue: the agents a team may be given, found by what they do. The search and the filter live in the
+// address. An installed agent's id holds a slash (`role/variant`); the router encodes it in the path.
+export const agentCatalogueRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/agent-catalogue',
+  component: AgentCataloguePage,
+  validateSearch: (s: Record<string, unknown>): { q?: string; status?: string } => ({
+    ...given('q', s.q),
+    ...given('status', s.status),
+  }),
+});
+const agentCatalogueDetailRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/agent-catalogue/$id',
+  component: AgentCatalogueDetailPage,
+});
 const toolNewRoute = createRoute({
   getParentRoute: () => root,
   path: '/tools/new',
@@ -275,6 +294,8 @@ const tree = root.addChildren([
   toolsRoute,
   toolNewRoute,
   toolDetailRoute,
+  agentCatalogueRoute,
+  agentCatalogueDetailRoute,
   schedulesRoute,
   newScheduleRoute,
   scheduleRoute,

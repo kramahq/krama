@@ -1,9 +1,15 @@
 import { Link, useNavigate } from '@tanstack/react-router';
-import type { StudioChange, StudioDocument, StudioOptions } from '@kramahq/contract';
-import { Bot, GitBranch, Globe, Library, UserPlus } from 'lucide-react';
+import type {
+  CatalogueAgent,
+  StudioChange,
+  StudioDocument,
+  StudioOptions,
+} from '@kramahq/contract';
+import { Bot, GitBranch, Globe, Search, UserPlus } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import type { StudioChanges } from '@/api/studio';
 import { ChoiceList } from '@/components/ui/choice-list';
+import { AgentPicker } from './agent-picker';
 import { Dialog } from '@/components/ui/overlay';
 import { Button, Disclosure, Field, Notice } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
@@ -23,7 +29,7 @@ export interface AddAgentDialogProps {
   name: string;
   /** The draft: who is on the team, so "an agent already on this team" offers only those that make no loop. */
   document: StudioDocument;
-  /** `pool` and `secrets` for the other choices. */
+  /** `secrets` for an agent someone else runs. */
   options: StudioOptions;
   /** The pack's change queue; the dialog awaits `send` to show the server's errors. */
   changes: StudioChanges;
@@ -31,7 +37,7 @@ export interface AddAgentDialogProps {
   caller: string;
 }
 
-type Kind = 'new' | 'team' | 'pool' | 'git' | 'external';
+type Kind = 'new' | 'team' | 'catalogue' | 'git' | 'external';
 
 /** "Add an agent <caller> can call" (UI-SPEC 5.1.2). */
 export function AddAgentDialog(props: AddAgentDialogProps) {
@@ -59,13 +65,12 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
   const outline = document.outline;
   const callerRole = roleOf(outline, caller);
   const team = possibleCallees(outline, caller);
-  const pool = options.pool;
 
   const [kind, setKind] = useState<Kind>('new');
   const [role, setRole] = useState('');
   const [description, setDescription] = useState('');
   const [teamAgent, setTeamAgent] = useState<string | undefined>(team[0]?.id);
-  const [poolAgent, setPoolAgent] = useState<string | undefined>(pool[0]?.id);
+  const [catalogueAgent, setCatalogueAgent] = useState<CatalogueAgent>();
   const [gitAddress, setGitAddress] = useState('');
   const [cardUrl, setCardUrl] = useState('');
   const [externalWhat, setExternalWhat] = useState('');
@@ -80,12 +85,11 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
     fields: {},
   });
 
-  const poolChosen = pool.find((p) => p.id === poolAgent);
   const madeId =
     kind === 'new'
       ? agentIdFrom(role)
-      : kind === 'pool'
-        ? agentIdFrom(poolChosen?.name ?? '')
+      : kind === 'catalogue'
+        ? agentIdFrom(catalogueAgent?.name ?? '')
         : kind === 'git'
           ? idFromGit(gitAddress)
           : kind === 'external'
@@ -110,7 +114,10 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
         : undefined,
     description:
       kind === 'external' && !externalWhat.trim() ? 'Say in a sentence what it does' : undefined,
-    agent: kind === 'team' && !teamAgent ? 'Choose an agent' : undefined,
+    agent:
+      (kind === 'team' && !teamAgent) || (kind === 'catalogue' && !catalogueAgent)
+        ? 'Choose an agent'
+        : undefined,
   };
   const problem = (field: string) => errors.fields[field] ?? (tried ? local[field] : undefined);
 
@@ -137,12 +144,12 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
           },
           calledBy,
         };
-      case 'pool':
-        return poolChosen
+      case 'catalogue':
+        return catalogueAgent
           ? {
               op: 'addAgent',
               id: agentId,
-              agent: { kind: 'pool', definition: poolChosen.id },
+              agent: { kind: 'catalogue', agent: catalogueAgent.id },
               calledBy,
             }
           : undefined;
@@ -183,8 +190,8 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
           ? roleOf(outline, teamAgent)
           : kind === 'new'
             ? role.trim()
-            : kind === 'pool'
-              ? (poolChosen?.name ?? agentId)
+            : kind === 'catalogue'
+              ? (catalogueAgent?.name ?? agentId)
               : agentId;
       toast.ok(`${capitalise(shown)} added`);
       onClose();
@@ -192,9 +199,9 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
         void navigate({ to: '/studio/p/$name/agent/$agentId', params: { name, agentId } });
     } catch (err) {
       const r = studioFieldErrors(err);
-      // The server names the source's fields by their place in the change; the form has one field for each.
+      // The server names the source's fields by their place in the change (`agent.agent` is `agent`); the form has one
+      // field for each.
       const fields = { ...r.fields };
-      if (fields.definition) fields.agent = fields.definition;
       setErrors({ fields, ...(r.other ? { other: r.other } : {}) });
       // A refusal of a field the form does not show goes to the top.
       const shownFields = ['role', 'id', 'source', 'agentCardUrl', 'description', 'agent', 'hint'];
@@ -226,16 +233,12 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
           },
         ]
       : []),
-    ...(pool.length > 0
-      ? [
-          {
-            value: 'pool' as const,
-            title: 'An agent from the pool',
-            help: 'One of the agents kept on this instance.',
-            icon: <Library />,
-          },
-        ]
-      : []),
+    {
+      value: 'catalogue' as const,
+      title: 'An agent from the catalogue',
+      help: 'Find one by what it does.',
+      icon: <Search />,
+    },
   ];
   const more = [
     {
@@ -407,24 +410,18 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
             </fieldset>
           )}
 
-          {kind === 'pool' && (
+          {kind === 'catalogue' && (
             <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
               <legend className="mb-1.5 p-0 text-[13px] font-medium text-ink">Which agent</legend>
-              <ChoiceList
-                label="Which agent from the pool"
-                value={poolAgent}
-                onChange={setPoolAgent}
-                options={pool.map((p) => ({
-                  value: p.id,
-                  title: p.name,
-                  help: p.description || undefined,
-                }))}
+              <AgentPicker
+                chosen={catalogueAgent}
+                onChoose={(a) => {
+                  setCatalogueAgent(a);
+                  setOwnId(undefined);
+                  setEditId(false);
+                }}
+                error={problem('agent')}
               />
-              {problem('agent') && (
-                <p role="alert" className="m-0 text-[13px] text-bad">
-                  {problem('agent')}
-                </p>
-              )}
               {idRow}
             </fieldset>
           )}
