@@ -1,7 +1,7 @@
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import type { Agent } from 'node:http';
 import { HttpsProxyAgent } from 'https-proxy-agent';
-import type { Connector, Transport } from '@kramahq/runner-link';
+import type { ConnectTarget, Connector, Transport } from '@kramahq/runner-link';
 import { WebSocket } from 'ws';
 import { parseProxyUrl, proxyFor, stripCredentials } from './proxy.js';
 import { certificateAuthorities, type CaOptions } from './tls.js';
@@ -48,10 +48,14 @@ export interface WebSocketConnectorOptions extends CaOptions {
   url: string | URL;
   /**
    * Request headers for each attempt (`Authorization`, ...), or a function that makes them, so a credential that expires
-   * is made again for each connection.
+   * is made again for each connection. The function is told the address of this attempt (a proof names it).
    */
   headers?:
-    Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+    | Record<string, string>
+    | ((target: {
+        url: URL;
+        method: 'GET';
+      }) => Record<string, string> | Promise<Record<string, string>>);
   /**
    * The proxy for this connection: an `http://` or `https://` address (HTTP CONNECT), or `false` for none. Default: from
    * `HTTPS_PROXY` (`HTTP_PROXY` for `ws:`), `ALL_PROXY` and `NO_PROXY` in `env`.
@@ -97,20 +101,48 @@ export function webSocketConnector(options: WebSocketConnectorOptions): Connecto
     );
 
   const env = options.env ?? process.env;
-  const proxyUrl =
-    options.proxy === false
-      ? undefined
-      : options.proxy
-        ? parseProxyUrl(options.proxy)
-        : proxyFor(url, env);
-  const ca = url.protocol === 'wss:' ? certificateAuthorities(options, env) : undefined;
-  const via = proxyUrl ? `proxy ${stripCredentials(proxyUrl.href)}` : undefined;
-  const agent: Agent | undefined = proxyUrl
-    ? (new HttpsProxyAgent(proxyUrl, ca ? { ca } : {}) as unknown as Agent)
-    : undefined;
+  const home = route(url);
 
-  return async (): Promise<Transport> => {
-    const extra = typeof options.headers === 'function' ? await options.headers() : options.headers;
+  /** The proxy, authorities and agent for one address. */
+  function route(u: URL) {
+    const proxyUrl =
+      options.proxy === false
+        ? undefined
+        : options.proxy
+          ? parseProxyUrl(options.proxy)
+          : proxyFor(u, env);
+    const ca = u.protocol === 'wss:' ? certificateAuthorities(options, env) : undefined;
+    return {
+      url: u,
+      proxyUrl,
+      ca,
+      via: proxyUrl ? `proxy ${stripCredentials(proxyUrl.href)}` : undefined,
+      agent: proxyUrl
+        ? (new HttpsProxyAgent(proxyUrl, ca ? { ca } : {}) as unknown as Agent)
+        : undefined,
+    };
+  }
+
+  return async (target?: ConnectTarget): Promise<Transport> => {
+    // Another address of the same service (a rescue `retry_at` the link accepted): held to the same rules as the first.
+    let r = home;
+    if (target && target.url.href !== url.href) {
+      const t = new URL(target.url);
+      if (t.protocol === 'https:') t.protocol = 'wss:';
+      if (t.protocol === 'http:') t.protocol = 'ws:';
+      if (
+        (t.protocol !== 'wss:' && t.protocol !== 'ws:') ||
+        (url.protocol === 'wss:' && t.protocol !== 'wss:') ||
+        (t.protocol === 'ws:' && !options.allowInsecure && !LOOPBACK.has(t.hostname))
+      )
+        throw new WebSocketConnectError(`Refusing to connect to ${t.host}: not a secure address`);
+      r = route(t);
+    }
+    const { proxyUrl, ca, via, agent } = r;
+    const extra =
+      typeof options.headers === 'function'
+        ? await options.headers({ url: r.url, method: 'GET' })
+        : options.headers;
     try {
       return await open();
     } catch (e) {
@@ -121,7 +153,7 @@ export function webSocketConnector(options: WebSocketConnectorOptions): Connecto
 
     function open(): Promise<Transport> {
       return new Promise<Transport>((resolve, reject) => {
-        const ws = new WebSocket(url, {
+        const ws = new WebSocket(r.url, {
           headers: {
             ...(options.userAgent ? { 'user-agent': options.userAgent } : {}),
             ...(extra ?? {}),
@@ -163,9 +195,14 @@ export function webSocketConnector(options: WebSocketConnectorOptions): Connecto
         ws.once('close', () => settle(() => reject(fail(new Error('closed before it opened')))));
       });
     }
+
+    function fail(e: unknown): WebSocketConnectError {
+      return failure(e, r);
+    }
   };
 
-  function fail(e: unknown): WebSocketConnectError {
+  function failure(e: unknown, r: ReturnType<typeof route>): WebSocketConnectError {
+    const { via, url } = r;
     const err = e as NodeJS.ErrnoException;
     const code = err.code;
     const to = via ?? url.host;

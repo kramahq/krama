@@ -5,5 +5,6 @@
  */
 export * from './connector.js';
 export * from './transport.js';
+export * from './rescue.js';
 export { proxyFor, parseProxyUrl, stripCredentials } from './proxy.js';
 export { certificateAuthorities, type CaOptions } from './tls.js';

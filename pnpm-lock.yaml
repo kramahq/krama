@@ -516,6 +516,9 @@ importers:
       '@kramahq/runner-link':
         specifier: workspace:*
         version: link:../runner-link
+      '@kramahq/runner-protocol':
+        specifier: workspace:*
+        version: link:../runner-protocol
       https-proxy-agent:
         specifier: ^7.0.6
         version: 7.0.6
