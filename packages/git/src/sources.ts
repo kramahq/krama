@@ -58,6 +58,13 @@ export interface SourcesOptions {
    * signed: it did not come from anywhere.
    */
   local?: readonly string[];
+  /**
+   * Where to fetch a remote from when this installation keeps a clone of it (a repository it writes to itself): the
+   * directory of that clone, or nothing for any other remote. Such a remote is fetched from the clone and never over the
+   * network here, so a commit made on this installation can be read before it has been pushed, and no credential for the
+   * remote is needed to read it. It was chosen by an administrator, so it is not asked of the allow-list or to be signed.
+   */
+  origin?: (url: string) => string | undefined;
   /** Every pinned commit (or tag) must pass `git verify-commit` or `verify-tag` with the person's own keyring. */
   requireSigned?: boolean;
   /** Told after each step, for the audit. A listener that throws never breaks the step. */
@@ -186,8 +193,17 @@ export class Sources {
     return roots.some((r) => at.startsWith(`${norm(r)}/`));
   }
 
+  /** The clone this installation keeps of a remote, when it keeps one (`origin`). */
+  private kept(url: string): string | undefined {
+    try {
+      return this.opts.origin?.(url) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private allow(url: string): void {
-    if (this.isLocal(url) || remoteAllowed(url, this.opts.allow)) return;
+    if (this.isLocal(url) || this.kept(url) || remoteAllowed(url, this.opts.allow)) return;
     const detail = `${normalizeRemote(url)} is not in the list of allowed sources`;
     this.emit({ type: 'source.refused', url: redactUrls(url), reason: 'not_allowed', detail });
     throw new GitError('refused', detail);
@@ -233,7 +249,7 @@ export class Sources {
             '-q',
             '--prune',
             '--no-tags',
-            url,
+            this.kept(url) ?? url,
             '+refs/heads/*:refs/heads/*',
             '+refs/tags/*:refs/remote-tags/*',
           ],
@@ -420,7 +436,7 @@ export class Sources {
       this.emit({ type: 'source.refused', url: redactUrls(src.url), reason: 'moved_tag', detail });
       throw new GitError('refused', detail);
     }
-    if (this.opts.requireSigned && !this.isLocal(src.url))
+    if (this.opts.requireSigned && !this.isLocal(src.url) && !this.kept(src.url))
       await this.verifySigned(src.url, found, src.ref);
     return { found, moved };
   }
