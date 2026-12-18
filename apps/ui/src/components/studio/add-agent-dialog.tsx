@@ -7,6 +7,7 @@ import type {
 } from '@kramahq/contract';
 import { Bot, GitBranch, Globe, Search, UserPlus } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
+import { useGitHome } from '@/api/git-home';
 import type { StudioChanges } from '@/api/studio';
 import { ChoiceList } from '@/components/ui/choice-list';
 import { AgentPicker } from './agent-picker';
@@ -76,6 +77,9 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
   const [externalWhat, setExternalWhat] = useState('');
   const [tokenSecret, setTokenSecret] = useState('');
   const [hint, setHint] = useState('');
+  const gitHome = useGitHome();
+  const hasHome = (gitHome.data?.repositories.length ?? 0) > 0;
+  const [independent, setIndependent] = useState(false);
   // The id follows what the person wrote until they open it and write their own.
   const [ownId, setOwnId] = useState<string>();
   const [editId, setEditId] = useState(false);
@@ -184,7 +188,8 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
     setBusy(true);
     setErrors({ fields: {} });
     try {
-      await changes.send(c);
+      const alone = kind === 'new' && hasHome && independent;
+      const result = await changes.send(alone ? [c, { op: 'makeIndependent', agent: agentId }] : c);
       const shown =
         kind === 'team'
           ? roleOf(outline, teamAgent)
@@ -193,7 +198,13 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
             : kind === 'catalogue'
               ? (catalogueAgent?.name ?? agentId)
               : agentId;
-      toast.ok(`${capitalise(shown)} added`);
+      const write = alone ? result.home?.[0] : undefined;
+      if (write && write.push.state !== 'pushed')
+        toast.ok(
+          'Added. It is saved here and not pushed yet.',
+          'Settings, Git home shows where it stands.',
+        );
+      else toast.ok(`${capitalise(shown)} added`);
       onClose();
       if (kind === 'new')
         void navigate({ to: '/studio/p/$name/agent/$agentId', params: { name, agentId } });
@@ -386,6 +397,16 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
                   className="w-full"
                 />
               </Field>
+              {hasHome && (
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
+                  <input
+                    type="checkbox"
+                    checked={independent}
+                    onChange={(e) => setIndependent(e.target.checked)}
+                  />
+                  Make it independent, so other packs can use it too
+                </label>
+              )}
             </>
           )}
 

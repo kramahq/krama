@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useCatalogueAgents } from '@/api/agent-catalogue';
 import { ChoiceList } from '@/components/ui/choice-list';
 import { Badge, Button, Notice, Skeleton } from '@/components/ui/primitives';
-import { AGENT_RISK } from '@/lib/agent-words';
+import { AGENT_ORIGIN, AGENT_RISK } from '@/lib/agent-words';
 
 const useDebounced = <T,>(value: T, ms: number): T => {
   const [v, setV] = useState(value);
@@ -32,8 +32,13 @@ export function AgentPicker({
 }) {
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 250);
-  const agents = useCatalogueAgents({ ...(q ? { q } : {}), status: 'allowed' });
-  const items = agents.data?.items ?? [];
+  const agents = useCatalogueAgents({
+    ...(q ? { q } : {}),
+    status: 'allowed',
+    kind: 'independent',
+  });
+  // An agent that is part of a pack is never offered, whatever the API returned.
+  const items = (agents.data?.items ?? []).filter((a) => a.kind === 'independent');
 
   return (
     <div className="flex flex-col gap-3">
@@ -86,6 +91,7 @@ export function AgentPicker({
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="break-words">{a.name}</span>
                 <Badge tone={AGENT_RISK[a.risk].tone}>{AGENT_RISK[a.risk].label}</Badge>
+                <span className="text-xs font-normal text-ink3">{AGENT_ORIGIN[a.origin]}</span>
               </span>
             ),
             help: a.purpose,
@@ -101,6 +107,11 @@ export function AgentPicker({
           <Link to="/agent-catalogue">Find an agent</Link>.
         </Notice>
       )}
+
+      <p className="m-0 text-[13px] text-ink3">
+        Agents that are part of another pack are not listed. Make one independent in its own pack to
+        use it here.
+      </p>
 
       {error && (
         <p role="alert" className="m-0 text-[13px] text-bad">

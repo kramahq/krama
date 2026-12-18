@@ -10,6 +10,7 @@ import {
   useUseStudioVersion,
   useStudioQueueSent,
 } from '@/api/studio';
+import { GitHomePushLine } from '@/components/git-home-push';
 import { ChangeList } from '@/components/studio/change-list';
 import { PermissionList } from '@/components/studio/permission-list';
 import {
@@ -79,14 +80,36 @@ function PublishForm({
   const noteMissing = note.trim() === '';
   const blocked = asks && preview.mayAllow && !allTicked;
 
-  if (done?.needs)
+  if (done)
     return (
       <div className="flex flex-col gap-4">
-        <Notice tone="warn" title={`Version ${done.version.number} is published`}>
-          It is not in use yet: it asks for the access below. An administrator can allow it from
-          this pack&apos;s page.
-        </Notice>
-        <PermissionList permissions={done.needs.permissions} />
+        {done.needs ? (
+          <>
+            <Notice tone="warn" title={`Version ${done.version.number} is published`}>
+              It is not in use yet: it asks for the access below. An administrator can allow it from
+              this pack&apos;s page.
+            </Notice>
+            <PermissionList permissions={done.needs.permissions} />
+          </>
+        ) : (
+          <p className="m-0 text-sm">
+            {done.inUse
+              ? `Version ${done.version.number} is published and in use.`
+              : `Version ${done.version.number} is published.`}
+          </p>
+        )}
+        {done.home && (
+          <div className="flex flex-col gap-1.5 text-sm">
+            <span>Kept in the git home</span>
+            <GitHomePushLine
+              push={done.home.push}
+              repository={done.home.repository}
+              retry
+              size="compact"
+            />
+          </div>
+        )}
+        {done.homeProblem && <Notice tone="warn">{done.homeProblem}</Notice>}
         <div>
           <Link to="/studio/p/$name" params={{ name }} className={buttonStyle({})}>
             Back to {name}
@@ -118,6 +141,12 @@ function PublishForm({
               ? `Version ${r.version.number} is published and in use`
               : `Version ${r.version.number} is published`,
           );
+          // What the git home did is told here, so the page stays until the person has seen it.
+          if (r.home || r.homeProblem) {
+            setDone(r);
+            window.scrollTo({ top: 0 });
+            return;
+          }
           back();
         },
       },

@@ -12,9 +12,15 @@ import { api } from './client';
 /** All under `agent-catalogue`, so one invalidation refreshes the list, a search and an agent's page. */
 export const agentCatalogueKeys = {
   all: ['agent-catalogue'] as const,
-  list: (q: { q?: string; status?: ToolStatus }) => ['agent-catalogue', 'list', q] as const,
+  list: (q: CatalogueAgentQuery) => ['agent-catalogue', 'list', q] as const,
   one: (id: string) => ['agent-catalogue', 'one', id] as const,
 };
+
+export interface CatalogueAgentQuery {
+  q?: string;
+  status?: ToolStatus;
+  kind?: CatalogueAgent['kind'];
+}
 
 export interface CatalogueAgentList {
   items: CatalogueAgent[];
@@ -23,7 +29,7 @@ export interface CatalogueAgentList {
   note?: string;
 }
 
-export const useCatalogueAgents = (q: { q?: string; status?: ToolStatus } = {}) =>
+export const useCatalogueAgents = (q: CatalogueAgentQuery = {}) =>
   useQuery({
     queryKey: agentCatalogueKeys.list(q),
     queryFn: async () =>
@@ -32,6 +38,7 @@ export const useCatalogueAgents = (q: { q?: string; status?: ToolStatus } = {}) 
           limit: 200,
           ...(q.q ? { q: q.q } : {}),
           ...(q.status ? { status: q.status } : {}),
+          ...(q.kind ? { kind: q.kind } : {}),
         },
       })) as CatalogueAgentList,
     staleTime: 30_000,

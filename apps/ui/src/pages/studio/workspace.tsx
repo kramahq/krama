@@ -12,6 +12,7 @@ import {
   useStudioPack,
   type StudioChanges,
 } from '@/api/studio';
+import { GitHomePushLine } from '@/components/git-home-push';
 import { PushDialog } from '@/components/studio/push-dialog';
 import { ChangesTab } from '@/components/studio/tab-changes';
 import { CheckTab } from '@/components/studio/tab-check';
@@ -413,6 +414,17 @@ export function StudioWorkspacePage() {
                 error={changes.error}
               />
             </div>
+            {pack.data?.home && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+                <span className="text-ink3">Git home:</span>
+                <GitHomePushLine
+                  push={pack.data.home.push}
+                  repository={pack.data.home.repository}
+                  retry
+                  size="compact"
+                />
+              </div>
+            )}
           </div>
         }
       >

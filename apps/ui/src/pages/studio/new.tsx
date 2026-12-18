@@ -2,11 +2,13 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { CreateStudioPack } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
 import { useId, useState, type FormEvent } from 'react';
+import { useGitHome } from '@/api/git-home';
 import { useCreateStudioPack, useStudioOptions } from '@/api/studio';
 import { ChoiceList } from '@/components/ui/choice-list';
 import {
   BackLink,
   Button,
+  Disclosure,
   Field,
   Notice,
   Page,
@@ -27,6 +29,13 @@ export function StudioNewPage() {
   const search = useSearch({ from: '/studio/new' });
   const options = useStudioOptions();
   const create = useCreateStudioPack();
+  const gitHome = useGitHome();
+  const repositories = gitHome.data?.repositories ?? [];
+  const hasHome = repositories.length > 0;
+  const defaultRepository = (repositories.find((r) => r.default) ?? repositories[0])?.name;
+  const [keepInHome, setKeepInHome] = useState(true);
+  const [repositoryChosen, setRepositoryChosen] = useState<string>();
+  const repository = repositoryChosen ?? defaultRepository ?? '';
 
   const [description, setDescription] = useState('');
   // The name follows the description until the person writes one themselves.
@@ -58,6 +67,11 @@ export function StudioNewPage() {
         : source.studio
           ? { kind: 'studio', name: source.name }
           : { kind: 'pack', packId: source.packId },
+      ...(hasHome && !keepInHome
+        ? { repository: null }
+        : hasHome && repository && repository !== defaultRepository
+          ? { repository }
+          : {}),
     };
     create.mutate(body, {
       onSuccess: (pack) => {
@@ -170,6 +184,44 @@ export function StudioNewPage() {
             />
           )}
         </fieldset>
+
+        {hasHome && (
+          <div className="flex flex-col gap-2">
+            <p className="m-0 text-[13px] text-ink2">
+              {keepInHome
+                ? 'It will be kept in the git home.'
+                : 'It will not be kept in the git home.'}
+            </p>
+            <Disclosure title="More options">
+              <div className="flex flex-col gap-4 pt-2">
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
+                  <input
+                    type="checkbox"
+                    checked={keepInHome}
+                    onChange={(e) => setKeepInHome(e.target.checked)}
+                  />
+                  Keep it in the git home
+                </label>
+                {repositories.length > 1 && keepInHome && (
+                  <Field label="Repository" htmlFor={`${id}-repository`}>
+                    <select
+                      id={`${id}-repository`}
+                      value={repository}
+                      onChange={(e) => setRepositoryChosen(e.target.value)}
+                      className="w-full"
+                    >
+                      {repositories.map((r) => (
+                        <option key={r.name} value={r.name}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+              </div>
+            </Disclosure>
+          </div>
+        )}
 
         {otherError && (
           <Notice tone="bad" title="The pack was not created">
