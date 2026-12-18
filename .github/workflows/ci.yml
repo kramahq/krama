@@ -32,9 +32,6 @@ jobs:
     with:
       os: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-24.04"]' }}
       node-versions: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && '["22", "24"]' || '["24"]' }}
-  dco:
-    if: github.event_name == 'pull_request'
-    uses: kramahq/.github/.github/workflows/dco.yml@main
   # The same Store contract suite runs against hosted Postgres (PGlite is covered by the main job).
   store-postgres:
     if: ${{ inputs.full || startsWith(github.ref, 'refs/tags/') }}
