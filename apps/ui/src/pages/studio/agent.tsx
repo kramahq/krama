@@ -17,6 +17,7 @@ import {
 } from '@/api/studio';
 import { AddAgentDialog } from '@/components/studio/add-agent-dialog';
 import { ConnectionDialog } from '@/components/studio/connection-dialog';
+import { ToolPicker } from '@/components/studio/tool-picker';
 import { GrowingTextarea } from '@/components/ui/growing-textarea';
 import { ConfirmDialog, Dialog, Menu } from '@/components/ui/overlay';
 import {
@@ -1155,7 +1156,7 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
   const navigate = useNavigate();
   const role = agent.role || agent.id;
   const remove = useRemove(changes);
-  const [dialog, setDialog] = useState<'tool' | 'skill' | 'secret' | 'rename'>();
+  const [dialog, setDialog] = useState<'pick' | 'tool' | 'skill' | 'secret' | 'rename'>();
   const [asking, setAsking] = useState<'lead' | 'remove'>();
   const [busy, setBusy] = useState(false);
   const own = agent.kind === 'own';
@@ -1196,38 +1197,47 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
       <div className="flex flex-col gap-8 pb-2">
         {own && (
           <Sub id="tools" title="Tools">
-            {agent.tools.length > 0 && (
-              <Rows>
-                {agent.tools.map((t) => (
-                  <li key={t.name} className="flex items-start gap-2 p-3 md:p-4">
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="measured text-sm break-all">{t.name}</span>
-                      <span className="text-[13px] break-all text-ink2">
-                        {t.runs === 'remote' ? 'Reaches ' : 'Runs '}
-                        <span className="measured">{t.target}</span>
-                      </span>
-                    </div>
-                    <Menu
-                      label={`More for ${t.name}`}
-                      items={[
-                        {
-                          label: 'Remove',
-                          danger: true,
-                          onSelect: () =>
-                            remove.ask({
-                              title: `Remove the tool ${t.name}?`,
-                              body: `${role} can no longer use it.`,
-                              change: { op: 'removeTool', agent: agent.id, name: t.name },
-                              done: `${t.name} removed`,
-                            }),
-                        },
-                      ]}
-                    />
-                  </li>
-                ))}
-              </Rows>
-            )}
-            <Button size="sm" className="self-start" onClick={() => setDialog('tool')}>
+            <Rows>
+              {/* Krama's own tool: given by Krama itself, so it has no remove. */}
+              <li className="flex flex-col gap-0.5 p-3 md:p-4">
+                <span className="text-sm">
+                  {agent.lead ? 'Krama orchestration' : 'Attached files'}
+                </span>
+                <span className="text-[13px] text-ink2">
+                  {agent.lead
+                    ? 'Krama gives this to the lead agent itself. It cannot be removed.'
+                    : 'Krama lets every agent read the files a person attached. It cannot be removed.'}
+                </span>
+              </li>
+              {agent.tools.map((t) => (
+                <li key={t.name} className="flex items-start gap-2 p-3 md:p-4">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="measured text-sm break-all">{t.name}</span>
+                    <span className="text-[13px] break-all text-ink2">
+                      {t.runs === 'remote' ? 'Reaches ' : 'Runs '}
+                      <span className="measured">{t.target}</span>
+                    </span>
+                  </div>
+                  <Menu
+                    label={`More for ${t.name}`}
+                    items={[
+                      {
+                        label: 'Remove',
+                        danger: true,
+                        onSelect: () =>
+                          remove.ask({
+                            title: `Remove the tool ${t.name}?`,
+                            body: `${role} can no longer use it.`,
+                            change: { op: 'removeTool', agent: agent.id, name: t.name },
+                            done: `${t.name} removed`,
+                          }),
+                      },
+                    ]}
+                  />
+                </li>
+              ))}
+            </Rows>
+            <Button size="sm" className="self-start" onClick={() => setDialog('pick')}>
               <Plus className="size-4" aria-hidden />
               Add a tool
             </Button>
@@ -1348,6 +1358,14 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
         </Sub>
       </div>
       {remove.dialog}
+      {dialog === 'pick' && (
+        <ToolPicker
+          agent={agent}
+          changes={changes}
+          onClose={() => setDialog(undefined)}
+          onByHand={() => setDialog('tool')}
+        />
+      )}
       {dialog === 'tool' && (
         <ToolDialog agent={agent} changes={changes} onClose={() => setDialog(undefined)} />
       )}

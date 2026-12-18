@@ -17,6 +17,9 @@ import { ConnectRunnerPage, RunnersPage } from '@/pages/runners';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { CredentialsPage } from '@/pages/credentials';
+import { ToolDetailPage } from '@/pages/tool-detail';
+import { ToolNewPage } from '@/pages/tool-new';
+import { ToolsPage } from '@/pages/tools';
 import { UsagePage } from '@/pages/usage';
 import { StudioAgentPage } from '@/pages/studio/agent';
 import { StudioFilePage } from '@/pages/studio/file';
@@ -137,6 +140,27 @@ const agentDetailRoute = createRoute({
   component: AgentDetailPage,
 });
 
+// The tool catalogue. The search and the chosen filter live in the address.
+export const toolsRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/tools',
+  component: ToolsPage,
+  validateSearch: (s: Record<string, unknown>): { q?: string; status?: string } => ({
+    ...given('q', s.q),
+    ...given('status', s.status),
+  }),
+});
+const toolNewRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/tools/new',
+  component: ToolNewPage,
+});
+const toolDetailRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/tools/$id',
+  component: ToolDetailPage,
+});
+
 export const schedulesRoute = createRoute({
   getParentRoute: () => root,
   path: '/schedules',
@@ -248,6 +272,9 @@ const tree = root.addChildren([
   packDetailRoute,
   agentsRoute,
   agentDetailRoute,
+  toolsRoute,
+  toolNewRoute,
+  toolDetailRoute,
   schedulesRoute,
   newScheduleRoute,
   scheduleRoute,

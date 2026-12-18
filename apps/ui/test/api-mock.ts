@@ -131,6 +131,12 @@ export function resetApi(): void {
       fireSchedule: vi.fn().mockResolvedValue(run({ id: 'run_fired' })),
       deleteSchedule: vi.fn().mockResolvedValue(undefined),
       listScheduleRuns: vi.fn().mockResolvedValue(page([])),
+      listTools: vi.fn().mockResolvedValue(page([])),
+      getTool: vi.fn(),
+      addTool: vi.fn(),
+      updateTool: vi.fn(),
+      removeTool: vi.fn().mockResolvedValue(undefined),
+      renderTool: vi.fn(),
       previewSchedule: vi.fn().mockResolvedValue({
         fireTimes: [1, 2, 3].map((d) => new Date(Date.now() + d * 86_400_000).toISOString()),
       }),
