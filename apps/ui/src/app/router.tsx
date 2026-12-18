@@ -17,6 +17,7 @@ import { ConnectRunnerPage, RunnersPage } from '@/pages/runners';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { CredentialsPage } from '@/pages/credentials';
+import { GitHomePage } from '@/pages/git-home';
 import { AgentCataloguePage } from '@/pages/agent-catalogue';
 import { AgentCatalogueDetailPage } from '@/pages/agent-catalogue-detail';
 import { ToolDetailPage } from '@/pages/tool-detail';
@@ -159,9 +160,10 @@ export const agentCatalogueRoute = createRoute({
   getParentRoute: () => root,
   path: '/agent-catalogue',
   component: AgentCataloguePage,
-  validateSearch: (s: Record<string, unknown>): { q?: string; status?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { q?: string; status?: string; kind?: string } => ({
     ...given('q', s.q),
     ...given('status', s.status),
+    ...given('kind', s.kind),
   }),
 });
 const agentCatalogueDetailRoute = createRoute({
@@ -220,6 +222,12 @@ const credentialsRoute = createRoute({
   getParentRoute: () => root,
   path: '/settings/credentials',
   component: CredentialsPage,
+});
+// Where what is made here is kept in git: the repositories, and whether each was pushed.
+const gitHomeRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/settings/git-home',
+  component: GitHomePage,
 });
 
 // The Studio (UI-SPEC section 2). The tab and the file shown live in the address, so a link keeps them.
@@ -303,6 +311,7 @@ const tree = root.addChildren([
   runnersRoute,
   connectRunnerRoute,
   credentialsRoute,
+  gitHomeRoute,
   later(
     '/memory',
     'Memory',
