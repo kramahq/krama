@@ -15,6 +15,7 @@ import {
   type Connector,
   type IncomingStream,
   type RunnerLinkOptions,
+  type RunnerRescueOptions,
 } from '@kramahq/runner-link';
 import {
   OVERLAY_ALLOW_ALL,
@@ -286,6 +287,11 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
   keepAwake?: KeepAwake | false;
   /** Self-update (M13.3i). */
   updates?: UpdateHooks;
+  /**
+   * The rescue channel (feature `rescue`): how to poll the control plane when the WebSocket cannot be established or
+   * kept. An `update` directive goes to `updates.available` unless `onUpdate` is given.
+   */
+  rescue?: RunnerRescueOptions;
   /** A run's lease was renewed, lapsed or released by the control plane. */
   onLease?: (e: { runId: string; state: 'renewed' | 'lapsed' | 'released' }) => void;
   /**
@@ -453,6 +459,7 @@ export class LinkedRunner {
       ],
       ...(o.clock ? { clock: o.clock } : {}),
       ...(o.backoff ? { backoff: o.backoff } : {}),
+      ...(o.rescue ? { rescue: this.rescueOptions(o.rescue, o.updates) } : {}),
       handlers: {
         request: (req) =>
           this.serve(req.method, req.params as never).finally(() => this.syncAwake()),
@@ -460,6 +467,9 @@ export class LinkedRunner {
       },
     });
     this.upstream.attach(this.link);
+    this.link.on('session', (s) => {
+      if (s.update) this.updateChannel = s.update.channel;
+    });
     if (o.updates?.notice) {
       const notice = o.updates.notice;
       this.link.on('session', (s) => notice(s.update));
@@ -1005,6 +1015,23 @@ export class LinkedRunner {
     } catch {
       throw new RunnerError('bundle_unavailable', 'The bundle is not readable.');
     }
+  }
+
+  // ---- The rescue channel ----------------------------------------------------
+
+  /** The channel of the last session's version policy: an `update` from the rescue channel is for that channel. */
+  private updateChannel: ReleaseChannel = 'stable';
+
+  private rescueOptions(r: RunnerRescueOptions, updates?: UpdateHooks): RunnerRescueOptions {
+    if (r.onUpdate || !updates) return r;
+    return {
+      ...r,
+      // The same flow as `update.available` on the link: the runner checks the signed release itself.
+      onUpdate: (version) =>
+        void updates
+          .available({ version, channel: this.updateChannel, reason: 'minimum' })
+          .catch((e: unknown) => this.onError?.(e, 'update from the rescue channel')),
+    };
   }
 
   // ---- A2A streams ---------------------------------------------------------

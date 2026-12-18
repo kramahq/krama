@@ -6,7 +6,13 @@ import type { UpdateReport } from './update/updater.js';
 import { describeBackends } from './backends-report.js';
 import { runCommand, type CommandRunner } from './exec.js';
 import { Wrappers, pinnedWrapper } from './wrappers.js';
-import { webSocketConnector, WebSocketConnectError } from '@kramahq/runner-ws';
+import {
+  rescuePoller,
+  rescueReason,
+  webSocketConnector,
+  WebSocketConnectError,
+} from '@kramahq/runner-ws';
+import { rescueUrlFor } from '@kramahq/runner-protocol';
 import { arch, platform, release } from 'node:os';
 import { RUNNER_VERSION } from './version.js';
 
@@ -35,8 +41,12 @@ export interface CreateRunnerOptions {
   name: string;
   /** The runner connect address (`wss://host/api/v1/runners/connect`). */
   url: URL;
-  /** Fresh credentials for one connection (token and proof). */
-  headers: () => Promise<Record<string, string>>;
+  /**
+   * Fresh credentials for one request (token and proof). `target` is the address and method the proof must name: the
+   * connect address (or another address of the service a rescue `retry_at` gave) for the WebSocket, the rescue address
+   * for a rescue poll. Without it, the connect address.
+   */
+  headers: (target?: { url: URL; method: 'GET' | 'POST' }) => Promise<Record<string, string>>;
   env: NodeJS.ProcessEnv;
   caFile?: string;
   proxy?: string | false;
@@ -85,12 +95,26 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
   const connect = webSocketConnector({
     url: o.url,
     env: o.env,
-    headers: o.headers,
+    headers: (t) => o.headers(t),
     ...(o.caFile ? { caFile: o.caFile } : {}),
     ...(o.proxy !== undefined ? { proxy: o.proxy } : {}),
     userAgent: `krama-runner/${RUNNER_VERSION}`,
     onError: o.onConnectError,
   });
+  // When the WebSocket is blocked, the runner says so over HTTPS (feature `rescue`): the same proxy, authorities and
+  // credential, a poll that carries no frame, and one directive back.
+  const rescue = {
+    poll: rescuePoller({
+      url: rescueUrlFor(o.url),
+      env: o.env,
+      headers: (t) => o.headers(t),
+      ...(o.caFile ? { caFile: o.caFile } : {}),
+      ...(o.proxy !== undefined ? { proxy: o.proxy } : {}),
+      userAgent: `krama-runner/${RUNNER_VERSION}`,
+    }),
+    classify: rescueReason,
+    home: o.url,
+  };
   const runner = new LinkedRunner({
     runtime: {
       catalog,
@@ -144,6 +168,7 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
       acceptsUnattended: o.trust.readPolicy().policy.acceptUnattended,
     },
     ...(o.updates ? { updates: o.updates } : {}),
+    rescue,
     onError: o.onError,
     onLease: (e) => emit('lease', e),
   });
@@ -161,6 +186,15 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
   runner.link.on('disconnected', (d) => emit('disconnected', d));
   runner.link.on('rejected', (r) => emit('rejected', { code: r.code, message: r.message }));
   runner.link.on('stopped', (e) => emit('stopped', { code: e.code, message: e.message }));
+  let rescuing = false;
+  runner.link.on('rescue', (s) => {
+    if (s.active && !rescuing)
+      o.log?.(
+        'The WebSocket to Krama is blocked here; the runner is reaching Krama through the fallback and keeps trying.',
+      );
+    if (s.refused) o.log?.(`Ignored an answer from the fallback: ${s.refused}.`);
+    rescuing = s.active;
+  });
   return {
     on: (event, fn) => void (handlers[event] ??= []).push(fn as never),
     start: async () => {
