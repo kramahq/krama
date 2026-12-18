@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ORG_LOCAL, type DelegationMode, type OrgId } from '@kramahq/contract';
+import { approvalOf, renderServer } from '@kramahq/engine';
 
 /** What a token allows: acting as the orchestrator of exactly one run, with the tool surface its delegation mode implies. */
 export interface Scope {
@@ -90,13 +91,16 @@ export function mcpEntryFor(
   envVar = 'KRAMA_MCP_TOKEN',
   backend?: string,
 ): { mcp: Record<string, unknown>; env: Record<string, string> } {
-  const url = `${baseUrl.replace(/\/$/, '')}/mcp`;
-  const headers = { Authorization: `Bearer \${${envVar}}` };
-  const server =
-    backend === 'a2a-opencode'
-      ? { type: 'remote', url, headers }
-      : backend === 'a2a-codex'
-        ? { type: 'http', url, headers, defaultToolsApprovalMode: 'approve' }
-        : { type: 'http', url, headers };
+  // One function writes every tool's entry, Krama's own included (ADR-0039, decision 8). A backend Krama does not know
+  // gets the plain `http` shape, as before.
+  const { entry: server } = renderServer(
+    {
+      kind: 'http',
+      url: `${baseUrl.replace(/\/$/, '')}/mcp`,
+      headers: { Authorization: `Bearer \${${envVar}}` },
+    },
+    backend,
+    approvalOf('write', 'krama'),
+  );
   return { mcp: { krama: server }, env: { [envVar]: token } };
 }
