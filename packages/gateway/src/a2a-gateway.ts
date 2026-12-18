@@ -127,7 +127,11 @@ export interface GatewayOptions {
   cards?: CardTrust;
   /** How long a fetched agent card is trusted before it is read again. Default 5 min. */
   cardTtlMs?: number;
-  /** Budget for the calls that are not a delegation: reading a card, cancelling. Default 10 s. */
+  /**
+   * Budget for the calls that are not a delegation: reading a card, cancelling, `GetTask`, `ListTasks`. Default 10 s.
+   * It never applies to a stream (`send`, `replyInteraction`, `subscribe`): those are bounded by `inactivityMs` and the
+   * total timeout of the call, and the HTTP client under them has no body timer (`AGENT_CLIENT_TIMERS`).
+   */
   requestTimeoutMs?: number;
   /**
    * How to reach an agent that runs under a runner (ADR-0035): a transport over the runner's link, addressed by run and

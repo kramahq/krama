@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeDefinition, RuntimeSpawnSpec, SecretSource } from '@kramahq/agent-runtime';
@@ -1075,6 +1076,20 @@ export class LinkedRunner {
 }
 
 /**
+ * The timers of the runner's loopback client to its agents (issue #142). undici's defaults (300 s `bodyTimeout` and
+ * `headersTimeout`, which Node's global `fetch` also uses) would cut an A2A stream that stays quiet for five minutes while
+ * its task works. The body timer is off; the head timer is undici's default, made explicit. A hung agent is found above
+ * this: by the control plane's gateway (its inactivity timer and the step's deadline cancel the task) and by the agent's
+ * health, which this runner reports as `agent.status`. The gateway's own client to agents it reaches directly uses the
+ * same values (`AGENT_CLIENT_TIMERS` in `@kramahq/gateway`).
+ */
+export const LOOPBACK_CLIENT_TIMERS = { bodyTimeout: 0, headersTimeout: 300_000 } as const;
+
+let loopback: Agent | undefined;
+/** One connection pool for every agent of this process; agents listen on loopback only. */
+const loopbackAgent = (): Agent => (loopback ??= new Agent({ ...LOOPBACK_CLIENT_TIMERS }));
+
+/**
  * Forwards one A2A stream from the control plane to an agent's own loopback listener at `url`, and the agent's answer
  * back, piece by piece. Once a byte may have reached the agent the request is never made again here; a refused
  * connection means nothing reached it, and says so (`dispatched: false`).
@@ -1097,15 +1112,14 @@ export async function forwardAgentStream(
   try {
     const body = open.noBody ? undefined : await stream.body.bytes();
     turn = await watch.beginTurn?.(body);
-    const headers = new Headers();
-    for (const [k, v] of open.headers) headers.append(k, v);
-    res = await fetch(`${url}${open.path}`, {
+    res = (await undiciFetch(`${url}${open.path}`, {
       method: open.method,
-      headers,
+      headers: open.headers.map(([k, v]): [string, string] => [k, v]),
       ...(body && body.length ? { body } : {}),
       redirect: 'manual',
       signal: ctl.signal,
-    });
+      dispatcher: loopbackAgent(),
+    })) as unknown as Response;
   } catch (e) {
     turn?.responseEnded(false);
     // A refused connection means nothing reached the agent.
