@@ -262,6 +262,18 @@ answers `pong` with the same `nonce`. Any frame counts as a sign of life. An end
 runner may reconnect at once and resume); the runner drops the connection and reconnects with backoff, resuming. A
 `ping` is answered with a `pong` and an `ack` (section 4.2).
 
+The interval must be shorter than the shortest idle timeout of any proxy likely to sit between the two (nginx 60 s,
+common cloud load balancers 60 to 100 s). This control plane sends `intervalMs` 15 s and `timeoutMs` 45 s
+(`DEFAULT_HEARTBEAT` in `@kramahq/runner-link`), and the WebSocket under it pings every 20 s and drops a socket silent
+for 60 s, so a quiet link always has traffic well inside a minute.
+
+**Quiet streams.** The heartbeat keeps the connection alive however quiet its streams are; the link never invents body
+bytes and has no idle timer of its own on a stream. The HTTP clients at either end of a relayed stream must not add one
+either: a body idle timer would cut an A2A task that says nothing for minutes while it works. In this implementation the
+runner's loopback client to its agents and the gateway's client to agents it reaches directly set no body timeout
+(`LOOPBACK_CLIENT_TIMERS` in `@kramahq/runner-core`, `AGENT_CLIENT_TIMERS` in `@kramahq/gateway`). A hung agent is found
+above the HTTP layer: by the caller's own inactivity timer and deadline, and by the agent's status.
+
 **A lease** is about a run. A spawn grants one: `lease.ttlMs`. The runner renews with `lease.renew` (at about a third
 of the time) and the control plane answers `held` or `released` per run. Durations are counted by the runner from when
 it received the grant, so the two clocks need not agree.
@@ -494,7 +506,52 @@ The runner decides the limit (`limits.maxFileBytes`, default 1 MiB, lowered by t
 records what it is told and never asks for more. A runner offers the feature in `hello`; the control plane never needs to
 send anything for it. Without the feature neither the stream nor the event is used.
 
-### 8.7 Codes
+### 8.7 The rescue channel (feature `rescue`)
+
+A WebSocket is sometimes blocked, stripped or broken by a proxy, an inspection device or a captive network, and a
+runner that only knows WebSockets then has no way to say it is alive. The rescue channel is a small HTTPS long poll that
+works where a WebSocket does not and does one job: get the runner back onto the WebSocket, or tell a person why it
+cannot. It is not a transport: **it carries no frame, no stream and no control message** in this version.
+
+- **Where.** `POST` to `RUNNER_RESCUE_PATH` (`/api/v1/runners/rescue`), beside the connect address
+  (`rescueUrlFor`), over `https:` and through the same proxy as the connection. It is authenticated exactly like the
+  connection request (section 1): the runner's access token and a DPoP proof that names this method and address, or
+  the join token of a hosted sandbox. The identity is the credential's, never the body's.
+- **When.** A runner that offered `rescue` polls when the WebSocket cannot be established or kept: after three
+  failed attempts in a row (this implementation), where a connection that closes before its `welcome`, or less than 30
+  seconds after it, counts as failed. It does not poll a control plane whose last `welcome` did not turn the feature
+  on, and it stops polling one that answers `404`, `405` or `501` (an older control plane has no such address). It
+  keeps trying the WebSocket on its own schedule while it polls, so a block that is lifted is noticed without a
+  directive.
+- **The poll** (`rescuePoll`): `sessionId` and `lastReceivedSeq` of the session it would resume, if any; `reason`, from
+  a closed list (`ws_refused`, `ws_timeout`, `ws_closed`, `tls_failed`, `proxy_error`, `unknown`); `attempts`, failed
+  in a row; and optionally `runnerVersion` as `hello` says it. Nothing else: unknown fields are refused, not dropped.
+- **The answer** (`rescueAnswer`): exactly one directive, from a closed list, and the control plane's `holdMs`. The
+  control plane holds a poll for up to 50 seconds (`RESCUE_HOLD_MS`) when it has nothing to say.
+
+| Directive                   | The runner                                                                                                                                                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `retry { afterMs }`         | Tries the WebSocket after `afterMs` (0: now; the control plane has work for it), then polls again if that fails.                                                                                                     |
+| `retry_at { url, afterMs }` | The same at another address of the same service, used only if its origin is the connect address's own or one the runner's local settings allow, and never from `wss:` to `ws:` (`acceptRetryAt`). Otherwise ignored. |
+| `wait { afterMs }`          | Makes no attempt to connect for `afterMs`, then polls again.                                                                                                                                                         |
+| `update { version }`        | Starts its own update flow for that version, as for `update.available` (section 8.1): the control plane names a version, never a place.                                                                              |
+| `stop { reason }`           | Stops: it is not allowed to connect (`revoked`, `unauthorized`, `runner_kind_not_allowed`, `version_unsupported`) until something changes.                                                                           |
+| `none`                      | Nothing to say: polls again, and keeps trying the WebSocket on its own schedule.                                                                                                                                     |
+
+Both ends pass every poll and every answer through `checkRescueMessage`. It refuses a body that carries a frame, a
+stream or a request (`no_frame_in_rescue`), a host, a port or an address other than the one `retry_at` names
+(`no_arbitrary_target`), or a credential (`no_credential_in_rescue`), and a body over 4 KiB. A control plane that
+receives such a poll answers `400` and does not act on it.
+
+The control plane keeps the list of runners that reach it only through this channel, with when they started, the last
+reason and the number of failed attempts, so the web app can show a person that a machine is "reaching Krama through
+the fallback" and what usually blocks a WebSocket. A runner leaves the list when its WebSocket is up again, or when it
+stops polling. A held poll is also how the control plane says "connect now" to a runner on its way back.
+
+Carrying frames over polls, so that the whole link works without a WebSocket, is possible because every frame is
+numbered and acknowledged. It would be another feature, with ordering and flow control rules of its own.
+
+### 8.8 Codes
 
 Three closed lists in `common.ts`: why a connection is refused or closed (`CLOSE_CODES`), why a control request failed
 (`CONTROL_ERROR_CODES`), why a stream was aborted (`STREAM_ABORT_CODES`). A code keeps its meaning for ever.
@@ -506,7 +563,10 @@ wait (`going_away`, `heartbeat_timeout`, `busy`, `replaced`). Without it, it mus
 ## 9. Security invariants
 
 These hold in version 1 and must hold in every later version. Each is enforced in `invariants.ts` and has fixtures
-under `fixtures/invalid` that must keep failing.
+under `fixtures/invalid` that must keep failing. The rescue channel (section 8.7) is held to the same rules by
+`checkRescueMessage` in `rescue.ts`, with fixtures under `fixtures/rescue/invalid`: it carries no frame, names no host or
+port (the one address it may name, `retry_at`, is checked by the runner against its own list), and carries no
+credential in a body.
 
 1. **No generic execution.** The method catalogue is closed and has no method that takes a program, arguments, a
    shell line or a script. Beyond the schemas, `checkFrame` refuses any frame to a runner in which such a key appears
@@ -551,13 +611,14 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines five features:
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines six features:
   `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on),
   `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
   on), `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
   without it), `workspace.changes` (section 8.6; a runner does not send the event or the bodies unless the control
-  plane turned it on) and `run.snapshot` (section 8.1; a control plane does not hibernate a run whose runner has not
-  turned it on).
+  plane turned it on), `run.snapshot` (section 8.1; a control plane does not hibernate a run whose runner has not
+  turned it on) and `rescue` (section 8.7; a runner does not poll a control plane that did not turn it on, and one that
+  never had a `welcome` stops at the first `404`).
 - **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
   highest version in both ranges. Features are the names both ends know.
 - **A breaking change is a new version**, and the control plane keeps the previous one for a window.
@@ -596,7 +657,9 @@ For every protocol version `N` the package `@kramahq/runner-protocol` publishes:
   committed files are stale. The schemas say the shape of a frame. They cannot say what compares two fields or needs
   state: numbering, stream ownership, base64, the path and header rules, the invariants of section 9. The `invalid`
   fixtures and the kit cover those.
-- **Fixtures**, in `fixtures/`: a valid frame for everything that exists and an invalid frame for each rule.
+- **Fixtures**, in `fixtures/`: a valid frame for everything that exists and an invalid frame for each rule; the
+  bodies of the rescue channel in `fixtures/rescue/`, with JSON Schema `rescue-poll.schema.json` and
+  `rescue-answer.schema.json` beside the frames' (listed under `messages` in `index.json`).
 - **The conformance kit**, in `conformance/vN/`: scripted exchanges as JSON (the handshake and its refusals, resume and
   reset, never-resend, credit, invalid frames and their close codes, heartbeat) and `conformance/README.md`, which says
   how an implementation must behave in each.

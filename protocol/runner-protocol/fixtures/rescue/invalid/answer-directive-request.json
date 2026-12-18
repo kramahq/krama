@@ -1,0 +1,13 @@
+{
+  "why": "A directive is not a control request.",
+  "message": "answer",
+  "expect": ["no_frame_in_rescue", "schema"],
+  "body": {
+    "directive": {
+      "do": "retry",
+      "afterMs": 0,
+      "method": "agent.spawn",
+      "params": {}
+    }
+  }
+}

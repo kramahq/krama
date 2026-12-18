@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "sessionId": {
+      "type": "string",
+      "pattern": "^rns_[\\s\\S]{0,}$"
+    },
+    "lastReceivedSeq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "ws_refused",
+        "ws_timeout",
+        "ws_closed",
+        "tls_failed",
+        "proxy_error",
+        "unknown"
+      ]
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "runnerVersion": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$"
+    }
+  },
+  "required": [
+    "reason",
+    "attempts"
+  ],
+  "additionalProperties": false,
+  "$id": "https://schemas.krama.dev/runner-protocol/v1/rescue-poll.schema.json",
+  "title": "Runner protocol v1: rescue-poll",
+  "description": "Feature `rescue`: the body a runner POSTs to the rescue address when it cannot use the WebSocket. Not a frame."
+}

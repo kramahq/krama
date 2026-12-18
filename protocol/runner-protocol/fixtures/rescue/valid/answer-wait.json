@@ -1,0 +1,9 @@
+{
+  "message": "answer",
+  "body": {
+    "directive": {
+      "do": "wait",
+      "afterMs": 120000
+    }
+  }
+}

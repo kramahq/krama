@@ -1,0 +1,11 @@
+{
+  "note": "A runner whose WebSocket keeps closing names the session it would resume.",
+  "message": "poll",
+  "body": {
+    "sessionId": "rns_01JSESSION",
+    "lastReceivedSeq": 412,
+    "runnerVersion": "1.4.2",
+    "reason": "ws_closed",
+    "attempts": 5
+  }
+}

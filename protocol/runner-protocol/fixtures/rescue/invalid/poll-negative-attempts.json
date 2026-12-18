@@ -1,0 +1,9 @@
+{
+  "why": "Attempts is a count.",
+  "message": "poll",
+  "expect": ["schema"],
+  "body": {
+    "reason": "ws_refused",
+    "attempts": -1
+  }
+}

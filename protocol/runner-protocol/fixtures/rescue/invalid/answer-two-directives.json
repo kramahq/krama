@@ -1,0 +1,17 @@
+{
+  "why": "Exactly one directive.",
+  "message": "answer",
+  "expect": ["schema"],
+  "body": {
+    "directive": [
+      {
+        "do": "retry",
+        "afterMs": 0
+      },
+      {
+        "do": "wait",
+        "afterMs": 1000
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "message": "poll",
+  "body": {
+    "reason": "ws_timeout",
+    "attempts": 3
+  }
+}

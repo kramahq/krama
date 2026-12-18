@@ -9,6 +9,7 @@ that are released separately, so it is published in a form a program in any lang
 | The text            | [`PROTOCOL.md`](./PROTOCOL.md)                              | What each frame means and the rules a schema cannot say         |
 | JSON Schema         | `schema/v1/`                                                | Check every frame you send and receive                          |
 | Fixtures            | `fixtures/valid`, `fixtures/invalid`                        | One valid frame for everything, one invalid frame for each rule |
+| Rescue channel      | `fixtures/rescue/`, `schema/v1/rescue-*.schema.json`        | The bodies of the HTTPS fallback poll (feature `rescue`)        |
 | Conformance kit     | `conformance/v1/` and [its README](./conformance/README.md) | Scripted exchanges that show what the link layer must do        |
 | TypeScript contract | `import ... from '@kramahq/runner-protocol'`                | The zod schemas the above are generated from, with types        |
 

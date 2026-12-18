@@ -1,0 +1,8 @@
+{
+  "note": "A runner that never got a WebSocket up: no session to name.",
+  "message": "poll",
+  "body": {
+    "reason": "ws_refused",
+    "attempts": 3
+  }
+}

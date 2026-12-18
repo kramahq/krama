@@ -1,0 +1,10 @@
+{
+  "message": "answer",
+  "body": {
+    "directive": {
+      "do": "stop",
+      "reason": "revoked",
+      "message": "This runner was removed by an administrator."
+    }
+  }
+}

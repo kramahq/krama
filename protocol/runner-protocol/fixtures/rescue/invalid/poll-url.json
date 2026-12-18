@@ -1,0 +1,10 @@
+{
+  "why": "A poll names no address.",
+  "message": "poll",
+  "expect": ["no_arbitrary_target"],
+  "body": {
+    "reason": "ws_refused",
+    "attempts": 3,
+    "url": "wss://elsewhere.example/connect"
+  }
+}

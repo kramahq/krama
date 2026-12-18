@@ -1,0 +1,20 @@
+{
+  "why": "An answer carries no frame for the runner to act on.",
+  "message": "answer",
+  "expect": ["no_frame_in_rescue"],
+  "body": {
+    "directive": {
+      "do": "retry",
+      "afterMs": 0
+    },
+    "frames": [
+      {
+        "t": "req",
+        "seq": 1,
+        "id": "c1",
+        "method": "agent.stop",
+        "params": {}
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "why": "`update` names a version only; the runner builds the release address itself.",
+  "message": "answer",
+  "expect": ["no_arbitrary_target"],
+  "body": {
+    "directive": {
+      "do": "update",
+      "version": "1.5.0",
+      "url": "https://downloads.example/runner.exe"
+    }
+  }
+}
