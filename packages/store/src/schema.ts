@@ -567,6 +567,22 @@ export const orgSecretSettings = pgTable('org_secret_settings', {
 });
 
 /**
+ * An organisation's tool catalogue: its decision about each tool (allowed, blocked, the description it pinned) and the
+ * description of each tool it added itself. The tools that ship with Krama are not rows. No value of a secret is here:
+ * a tool names the variables it reads.
+ */
+export const toolCatalogue = pgTable(
+  'tool_catalogue',
+  {
+    orgId: orgId(),
+    id: text('id').notNull(),
+    data: jsonb('data').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.id] })],
+);
+
+/**
  * The control-plane replicas that are running, each with the time of its last heartbeat (M13.6b). Not tenant data, so it
  * has no row-level security: it says which processes are alive, nothing about any organisation.
  */

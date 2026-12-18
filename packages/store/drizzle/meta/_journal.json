@@ -78,6 +78,13 @@
       "when": 1797392579461,
       "tag": "0010_deployment_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797589609998,
+      "tag": "0011_tool_catalogue",
+      "breakpoints": true
     }
   ]
 }

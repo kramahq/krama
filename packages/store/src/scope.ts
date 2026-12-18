@@ -29,6 +29,7 @@ export const TENANT_TABLES = [
   'org_secrets',
   'org_secret_settings',
   'run_leases',
+  'tool_catalogue',
 ] as const;
 
 /**
