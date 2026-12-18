@@ -98,6 +98,37 @@ export const runnerBackendView = z.object({
 });
 export type RunnerBackendView = z.infer<typeof runnerBackendView>;
 
+/**
+ * Why a runner's WebSocket fails, as it reported on the rescue channel. A copy of the closed list in
+ * `@kramahq/runner-protocol` (`RESCUE_REASONS`); a server test checks they match.
+ */
+export const RUNNER_RESCUE_REASONS = [
+  'ws_refused',
+  'ws_timeout',
+  'ws_closed',
+  'tls_failed',
+  'proxy_error',
+  'unknown',
+] as const;
+
+/**
+ * A runner that is alive but reaches Krama only through the fallback (the rescue channel, an HTTPS long poll), because
+ * its WebSocket cannot be established or kept. `hint` is one sentence for anyone; the rest is the detail an
+ * administrator needs.
+ */
+export const runnerFallbackView = z.object({
+  /** When it started reaching Krama this way. */
+  since: iso,
+  /** Its last poll. */
+  lastPollAt: iso,
+  reason: z.enum(RUNNER_RESCUE_REASONS),
+  /** Attempts to open the WebSocket that failed in a row. */
+  attempts: z.number().int().nonnegative(),
+  /** What usually causes it, for a person. */
+  hint: z.string(),
+});
+export type RunnerFallbackView = z.infer<typeof runnerFallbackView>;
+
 export const runnerSummary = z.object({
   id: runnerRecordId,
   orgId,
@@ -120,6 +151,11 @@ export const runnerSummary = z.object({
   acceptsUnattended: z.boolean().optional(),
   /** What the runner last said about keeping the machine awake for runs. Absent: it does not say. */
   keepAwake: runnerKeepAwakeView.optional(),
+  /**
+   * Present while the runner is not connected but polls the rescue channel: "reaching Krama through the fallback". The
+   * web app shows it instead of plain "offline".
+   */
+  fallback: runnerFallbackView.optional(),
 
   /** Version policy and update state; absent while the runner has not connected. */
   update: runnerUpdateState.optional(),

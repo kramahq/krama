@@ -1,5 +1,5 @@
 import type { OAuthStorage, RunnerRecord, RunnerStore } from '@kramahq/engine';
-import { SCOPE_CONNECT } from '@kramahq/runner-protocol';
+import { SCOPE_CONNECT, rescueUrlFor } from '@kramahq/runner-protocol';
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify, type JWK } from 'jose';
 import { ProofError, verifyProof } from './dpop.js';
 import type { SigningKeys } from './signing-keys.js';
@@ -65,7 +65,15 @@ export class RunnerVerifier {
     this.now = o.now ?? Date.now;
   }
 
-  async verify(request: AccessRequest): Promise<RunnerAccess> {
+  /**
+   * `target` is the endpoint the request is for: the connection request (`connect`, the default) or the rescue poll
+   * (`rescue`, feature `rescue`). The token is the same (its audience is the connect address); the DPoP proof must name
+   * the address actually called, and only these two are accepted.
+   */
+  async verify(
+    request: AccessRequest,
+    target: 'connect' | 'rescue' = 'connect',
+  ): Promise<RunnerAccess> {
     const { authorization, dpop } = request.headers;
     const m = /^DPoP ([A-Za-z0-9._~+/-]{20,4096}=*)$/.exec(
       typeof authorization === 'string' ? authorization : '',
@@ -124,7 +132,7 @@ export class RunnerVerifier {
       await verifyProof(this.o.storage, {
         proof: dpop,
         method: request.method ?? 'GET',
-        url: this.o.connectUrl,
+        url: target === 'rescue' ? rescueUrlFor(this.o.connectUrl).href : this.o.connectUrl,
         accessToken: token,
         expectedJkt: jkt,
         now,

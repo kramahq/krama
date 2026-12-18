@@ -3,6 +3,7 @@ import {
   ControlFailure,
   LinkServer,
   ReplayRefusedError,
+  RescueDesk,
   type AgentOpenSpec,
   type IncomingStream,
   type LinkServerOptions,
@@ -16,6 +17,7 @@ import {
 } from '@kramahq/runner-link';
 import {
   RELAY_AGENT_FEATURE,
+  RESCUE_FEATURE,
   RUN_SNAPSHOT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   UPDATE_POLICY_FEATURE,
@@ -50,6 +52,7 @@ import { JoinTokenError, type JoinTokens } from './join-tokens.js';
 import { AgentRelay, type RelayOptions } from './relay.js';
 import { RunReplayGuard } from './replay.js';
 import type { UpdateDecision } from './updates.js';
+import { fallbackOf, type RunnerFallback } from './rescue.js';
 
 /** A runner the hub knows: who it is (from its credential), what it said it can do, and whether it is connected. */
 export interface RunnerInfo {
@@ -317,6 +320,12 @@ export class RunnerHub {
   private readonly restores = new Map<string, SnapshotOffer>();
   /** The other replicas, when there are some. */
   private fed: HubFederation | undefined;
+  /**
+   * The rescue channel (feature `rescue`): runners that cannot keep a WebSocket poll here. The desk holds their polls,
+   * says "connect now" when the hub wants one of them, and lists them for a person. Per replica: a runner's poll reaches
+   * whichever replica the load balancer picks, and that replica's list is the one that knows it.
+   */
+  readonly rescue: RescueDesk;
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
@@ -335,6 +344,18 @@ export class RunnerHub {
         runEnded: (runId) => this.releaseRun(runId),
         ...(o.onError ? { onError: o.onError } : {}),
       });
+    this.rescue = new RescueDesk({
+      ...(o.link?.clock ? { clock: o.link.clock } : {}),
+      // A runner too old to connect is told the version to update to, as `update.available` would on the link.
+      decide: (who, poll) => {
+        const version = poll.runnerVersion ?? this.infos.get(who.runnerId)?.version;
+        if (!version) return undefined;
+        const d = this.decide(who.orgId, who.runnerId, who.kind, version);
+        return d?.target && (d.notice.belowMinimum || d.reason === 'minimum')
+          ? { do: 'update', version: d.target }
+          : undefined;
+      },
+    });
     this.server = new LinkServer({
       // A session is kept for as long as the engine waits for the runner, so a runner back within the grace period resumes
       // where it stopped instead of starting over.
@@ -347,6 +368,7 @@ export class RunnerHub {
           ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
           WORKSPACE_CHANGES_FEATURE,
           RUN_SNAPSHOT_FEATURE,
+          RESCUE_FEATURE,
           ...(o.link?.features ?? []),
         ]),
       ],
@@ -385,6 +407,8 @@ export class RunnerHub {
       },
     });
     this.server.on('session', ({ session, status }) => {
+      // Back on its WebSocket: no longer reaching the service through the fallback.
+      this.rescue.connected(session.runnerId);
       // A runner that comes back without its old session lost what was in flight on it; one that resumes did not.
       const known = this.registry.get(session.runnerId);
       this.registry.report({
@@ -675,6 +699,8 @@ export class RunnerHub {
 
   /** Ends this replica's link to the runner, if it holds one. */
   private revokeLocal(runnerId: string, message: string): boolean {
+    // A runner that polls the rescue channel is told to stop as well.
+    this.rescue.nudge(runnerId, { do: 'stop', reason: 'revoked', message: message.slice(0, 2000) });
     const s = this.session(runnerId);
     this.infos.delete(runnerId);
     if (!s) return false;
@@ -723,6 +749,8 @@ export class RunnerHub {
     options: { timeoutMs: number; signal?: AbortSignal },
   ): Promise<void> {
     if (this.runner(runnerId)?.connected) return Promise.resolve();
+    // A runner on the rescue channel is told to connect now rather than at the end of its backoff.
+    this.rescue.nudge(runnerId);
     return new Promise<void>((resolve, reject) => {
       const done = (fn: () => void) => {
         clearTimeout(timer);
@@ -1292,8 +1320,19 @@ export class RunnerHub {
     }
   }
 
+  /**
+   * A runner that reaches the service only through the rescue channel, as a person should see it (the web app's
+   * "reaching Krama through the fallback"). `undefined` while it is connected, or not polling.
+   */
+  fallback(runnerId: string): RunnerFallback | undefined {
+    if (this.session(runnerId)?.connected) return undefined;
+    const e = this.rescue.entry(runnerId);
+    return e ? fallbackOf(e) : undefined;
+  }
+
   /** Closes every runner connection (they may come back) and ends their sessions. */
   close(): void {
+    this.rescue.close();
     this.fed?.close();
     this.server.close();
   }

@@ -291,3 +291,61 @@ describe('limits', () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 });
+
+describe('the rescue channel beside it (feature rescue)', () => {
+  const rescueAt = (url: string) => url.replace('ws', 'http').replace(/connect$/, 'rescue');
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(rescueAt(url), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+
+  it('is there, authenticated exactly like the connection: no credential is 401', async () => {
+    const { url } = await serverAt();
+    expect(rescueAt(url)).toMatch(/\/api\/v1\/runners\/rescue$/);
+    expect((await post(url, { reason: 'ws_refused', attempts: 3 })).status).toBe(401);
+    expect(
+      (await post(url, { reason: 'ws_refused', attempts: 3 }, { authorization: 'Bearer nope' }))
+        .status,
+    ).toBe(401);
+  });
+
+  it('refuses a poll that carries a frame, an address or a credential, with 400', async () => {
+    const { url } = await serverAt();
+    for (const extra of [
+      { frame: { t: 'req', seq: 1, method: 'agent.spawn' } },
+      { host: '10.0.0.1', port: 22 },
+      { token: 'krj1.not-a-token' },
+    ]) {
+      const r = await post(
+        url,
+        { reason: 'ws_refused', attempts: 3, ...extra },
+        asRunner('rnr_bad1'),
+      );
+      expect(r.status).toBe(400);
+      expect(await r.json()).toMatchObject({ error: 'invalid_rescue_poll' });
+    }
+    expect(krama.runners.hub.rescue.entry('rnr_bad1')).toBeUndefined();
+  });
+
+  it('holds a poll, lists the runner as reaching Krama through the fallback, and answers retry when it is wanted', async () => {
+    const { url } = await serverAt();
+    const answer = post(url, { reason: 'proxy_error', attempts: 4 }, asRunner('rnr_fb1'));
+    const hub = krama.runners.hub;
+    const stop = Date.now() + 3000;
+    while (!hub.fallback('rnr_fb1') && Date.now() < stop)
+      await new Promise((r) => setTimeout(r, 5));
+    expect(hub.fallback('rnr_fb1')).toMatchObject({ reason: 'proxy_error', attempts: 4 });
+    expect(hub.fallback('rnr_fb1')!.hint).toMatch(/proxy/);
+    void hub.whenConnected('rnr_fb1', { timeoutMs: 50 }).catch(() => undefined);
+    const r = await answer;
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ directive: { do: 'retry', afterMs: 0 }, holdMs: 50_000 });
+
+    // It connects: it leaves the list.
+    const link = linkTo(url, 'rnr_fb1');
+    await link.start();
+    expect(hub.fallback('rnr_fb1')).toBeUndefined();
+  });
+});

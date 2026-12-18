@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { API_BASE_PATH, agent, gitStatus, treeEntry } from '@kramahq/contract';
-import { primitives } from '@kramahq/runner-protocol';
+import {
+  API_BASE_PATH,
+  RUNNER_RESCUE_REASONS,
+  agent,
+  gitStatus,
+  treeEntry,
+} from '@kramahq/contract';
+import { RESCUE_REASONS, primitives } from '@kramahq/runner-protocol';
 import { z } from 'zod';
 
 /** The runner protocol keeps its own copies of these shapes (it may import nothing internal); they must not drift. */
@@ -18,5 +24,8 @@ describe('runner protocol primitives match the API contract', () => {
   });
   it('reports git state the same way', () => {
     expect(shape(primitives.gitStatus)).toEqual(shape(gitStatus));
+  });
+  it('names the same reasons a runner reaches Krama through the fallback', () => {
+    expect([...RUNNER_RESCUE_REASONS]).toEqual([...RESCUE_REASONS]);
   });
 });
