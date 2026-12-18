@@ -42,4 +42,4 @@ A test is moved behind the flag with `it.skipIf(process.env.KRAMA_SLOW_TESTS !==
 
 ### Lint and commits
 
-`pnpm lint` also enforces the package dependency rule (`.dependency-cruiser.cjs`). Commits use Conventional Commits and a DCO sign-off (`git commit -s`). See the [contributing guide](https://github.com/kramahq/.github/blob/main/CONTRIBUTING.md).
+`pnpm lint` also enforces the package dependency rule (`.dependency-cruiser.cjs`). Commits use Conventional Commits. See the [contributing guide](https://github.com/kramahq/.github/blob/main/CONTRIBUTING.md).
