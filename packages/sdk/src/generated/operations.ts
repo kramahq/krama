@@ -2378,6 +2378,42 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  listCatalogueAgents: {
+    method: 'GET',
+    path: '/agent-catalogue',
+    tag: 'Agent catalogue',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getCatalogueAgent: {
+    method: 'GET',
+    path: '/agent-catalogue/{id}',
+    tag: 'Agent catalogue',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateCatalogueAgent: {
+    method: 'PATCH',
+    path: '/agent-catalogue/{id}',
+    tag: 'Agent catalogue',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
 } as const;
 
 /** The request and response shapes of every operation. */
@@ -8397,6 +8433,7 @@ export interface OperationTypes {
                   instructions?: string;
                 }
               | { kind: 'pool'; definition: string }
+              | { kind: 'catalogue'; agent: string; backend?: string; model?: string }
               | { kind: 'git'; source: string }
               | {
                   kind: 'external';
@@ -8421,6 +8458,7 @@ export interface OperationTypes {
                   instructions?: string;
                 }
               | { kind: 'pool'; definition: string }
+              | { kind: 'catalogue'; agent: string; backend?: string; model?: string }
               | { kind: 'git'; source: string }
               | {
                   kind: 'external';
@@ -12693,6 +12731,128 @@ export interface OperationTypes {
       filledByKrama: string[];
       notes: string[];
       from: { tool: string; version: string };
+    };
+  };
+  /** GET /agent-catalogue: Find an agent by what it is for */
+  listCatalogueAgents: {
+    params: undefined;
+    query: {
+      limit?: number;
+      cursor?: string;
+      sort?: string;
+      q?: string;
+      fields?: string;
+      status?: 'candidate' | 'allowed' | 'blocked';
+      origin?: 'reviewed' | 'installed';
+    };
+    body: undefined;
+    response: {
+      items: {
+        id: string;
+        name: string;
+        purpose: string;
+        description: string;
+        purposes: string[];
+        origin: 'reviewed' | 'installed';
+        status: 'candidate' | 'allowed' | 'blocked';
+        version: string;
+        backends: string[];
+        tools: {
+          name: string;
+          tool?: string;
+          label: string;
+          risk?: 'read' | 'write' | 'send';
+          status?: 'candidate' | 'allowed' | 'blocked';
+        }[];
+        secrets: { variable: string; description?: string }[];
+        cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
+        risk: 'read' | 'write' | 'send' | 'unknown';
+        riskNote: string;
+        source: { kind: 'git'; git: string } | { kind: 'embedded' };
+        update?: { version: string };
+        allowedBy?: string;
+        allowedAt?: string;
+        match?: { score: number; reasons: string[] };
+      }[];
+      nextCursor?: string;
+      total?: number;
+      note?: string;
+    };
+  };
+  /** GET /agent-catalogue/{id}: One agent, where it can run and who uses it */
+  getCatalogueAgent: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      id: string;
+      name: string;
+      purpose: string;
+      description: string;
+      purposes: string[];
+      origin: 'reviewed' | 'installed';
+      status: 'candidate' | 'allowed' | 'blocked';
+      version: string;
+      backends: string[];
+      tools: {
+        name: string;
+        tool?: string;
+        label: string;
+        risk?: 'read' | 'write' | 'send';
+        status?: 'candidate' | 'allowed' | 'blocked';
+      }[];
+      secrets: { variable: string; description?: string }[];
+      cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
+      risk: 'read' | 'write' | 'send' | 'unknown';
+      riskNote: string;
+      source: { kind: 'git'; git: string } | { kind: 'embedded' };
+      update?: { version: string };
+      allowedBy?: string;
+      allowedAt?: string;
+      match?: { score: number; reasons: string[] };
+      places: {
+        kind: 'server' | 'runner' | 'sandbox';
+        id?: string;
+        label: string;
+        verdict: 'yes' | 'no' | 'unknown';
+        reasons: string[];
+      }[];
+      usedBy: { where: 'studio' | 'installed'; pack: string; agent: string; ref?: string }[];
+      usesTracked: boolean;
+      instructions?: string;
+    };
+  };
+  /** PATCH /agent-catalogue/{id}: Allow or block an agent */
+  updateCatalogueAgent: {
+    params: { id: string };
+    query: undefined;
+    body: { status: 'candidate' | 'allowed' | 'blocked' };
+    response: {
+      id: string;
+      name: string;
+      purpose: string;
+      description: string;
+      purposes: string[];
+      origin: 'reviewed' | 'installed';
+      status: 'candidate' | 'allowed' | 'blocked';
+      version: string;
+      backends: string[];
+      tools: {
+        name: string;
+        tool?: string;
+        label: string;
+        risk?: 'read' | 'write' | 'send';
+        status?: 'candidate' | 'allowed' | 'blocked';
+      }[];
+      secrets: { variable: string; description?: string }[];
+      cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
+      risk: 'read' | 'write' | 'send' | 'unknown';
+      riskNote: string;
+      source: { kind: 'git'; git: string } | { kind: 'embedded' };
+      update?: { version: string };
+      allowedBy?: string;
+      allowedAt?: string;
+      match?: { score: number; reasons: string[] };
     };
   };
 }
