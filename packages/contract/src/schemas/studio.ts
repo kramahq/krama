@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { permissionRequest } from './catalog.js';
 import { iso } from './common.js';
+import { gitHomePush, gitHomeRepositoryName, gitHomeWrite } from './git-home.js';
 
 /**
  * The Studio: where a pack is made, understood, changed, tried and put into use (ADR-0022). Everything here is about an
@@ -120,6 +121,21 @@ export const studioChange = z.discriminatedUnion('op', [
       .optional(),
   }),
   z.object({ op: z.literal('replaceAgent'), id: z.string(), agent: studioAgentSource }),
+  /**
+   * Gives an agent written in this pack a place of its own, so other packs can use it by reference: its config and the
+   * files it reads are committed to a directory of the organisation's git home (`agents/<name>/<backend>/`), and this
+   * pack's entry becomes a reference to that commit. Nothing is copied into another pack, now or later. It writes a
+   * commit, so it cannot be previewed. Refused when the organisation has no git home, and when the home already holds a
+   * different agent under that name.
+   */
+  z.object({
+    op: z.literal('makeIndependent'),
+    agent: z.string(),
+    /** What it is called in the git home. Absent: its id in this pack. */
+    name: studioAgentId.optional(),
+    /** A repository of the git home, by name. Absent: the default one. */
+    repository: gitHomeRepositoryName.optional(),
+  }),
   z.object({ op: z.literal('removeAgent'), id: z.string() }),
   z.object({ op: z.literal('renameAgent'), id: z.string(), to: studioAgentId }),
   z.object({
@@ -448,6 +464,11 @@ export const studioChangeResult = z.object({
   diff: studioDiff,
   /** `false` when a change could not be made on its lines alone and the pack file was written out again. */
   exact: z.boolean(),
+  /**
+   * What these changes committed to the git home (an agent made independent), each with whether it reached the remote.
+   * A push that failed is said here and loses nothing: it is tried again on the git home.
+   */
+  home: z.array(gitHomeWrite).optional(),
 });
 export type StudioChangeResult = z.infer<typeof studioChangeResult>;
 
@@ -515,6 +536,13 @@ export const studioPack = z.object({
   remote: z.object({ url: z.string() }).optional(),
   /** The installed pack it was copied from. */
   copiedFrom: z.string().optional(),
+  /**
+   * Where it is kept in the organisation's git home, when it is: the repository, its directory there, and whether what
+   * that repository holds has reached its remote.
+   */
+  home: z
+    .object({ repository: gitHomeRepositoryName, dir: z.string(), push: gitHomePush })
+    .optional(),
   updatedAt: iso,
 });
 export type StudioPack = z.infer<typeof studioPack>;
@@ -536,6 +564,11 @@ export const createStudioPack = z.object({
       }),
     ])
     .optional(),
+  /**
+   * The repository of the git home to keep it in, by name. Absent: the default one, when the organisation has a git
+   * home. `null`: it is not kept in the git home.
+   */
+  repository: gitHomeRepositoryName.nullable().optional(),
 });
 export type CreateStudioPack = z.infer<typeof createStudioPack>;
 
@@ -567,6 +600,10 @@ export const studioPublishResult = z.object({
   inUse: z.boolean(),
   /** Why not, when it is not: what still has to be allowed, and whether the caller may allow it. */
   needs: z.object({ permissions: z.array(permissionRequest), mayAllow: z.boolean() }).optional(),
+  /** The commit that keeps this version in the git home, and whether it reached the remote. */
+  home: gitHomeWrite.optional(),
+  /** Why the version could not be kept in the git home, when it could not. The version is published all the same. */
+  homeProblem: z.string().optional(),
 });
 export type StudioPublishResult = z.infer<typeof studioPublishResult>;
 

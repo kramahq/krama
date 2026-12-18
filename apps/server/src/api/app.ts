@@ -46,6 +46,7 @@ import { runnerHandlers } from './runners.js';
 import { secretHandlers } from './secrets.js';
 import { toolHandlers } from './tools.js';
 import { agentCatalogueHandlers } from './agent-catalogue.js';
+import { gitHomeHandlers } from './git-home.js';
 import { RunnerAuth } from '../runner-auth/index.js';
 import { IdentityService } from '../identity/service.js';
 import { syncIdentityFile } from '../identity/storage.js';
@@ -236,6 +237,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...secretHandlers(),
     ...toolHandlers(),
     ...agentCatalogueHandlers(),
+    ...gitHomeHandlers(),
     ...(o.handlers ?? {}),
   };
   const streams: StreamHandlers = events.streams;

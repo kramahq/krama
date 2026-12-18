@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
 import { A2AGateway } from '@kramahq/gateway';
-import { Git, OrgSources, type Sources, type SourceEvent } from '@kramahq/git';
+import { Git, OrgSources, remoteAllowed, type Sources, type SourceEvent } from '@kramahq/git';
 import {
   ORG_LOCAL,
   type ActorRef,
@@ -11,6 +11,7 @@ import {
   type OrgId,
   type Pack,
   type Run,
+  type StudioOutlineAgent,
 } from '@kramahq/contract';
 import {
   EnvSecretResolver,
@@ -100,7 +101,16 @@ import {
 } from '@kramahq/runner-hub';
 import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
-import { migrateLocalStorage, orgSnapshotsPath, orgStorePath, orgStudioPath } from './storage.js';
+import {
+  migrateLocalStorage,
+  orgGitHomePath,
+  orgSnapshotsPath,
+  orgStorePath,
+  orgStudioPath,
+} from './storage.js';
+import { GitHome } from './git-home/service.js';
+import { outlineAgent, type Obj } from '@kramahq/builder';
+import { KRAMA_VARS } from '@kramahq/pack';
 import { openIdentity, type IdentityStorage } from './identity/storage.js';
 import { providerFetch } from './identity/egress.js';
 import { OrgSecretService } from './secrets/service.js';
@@ -109,6 +119,7 @@ import { shippedTools } from './tools/shipped.js';
 import {
   AgentCatalogueService,
   FileAgentCatalogueState,
+  type HomeAgent,
   type PackAgentEntry,
 } from './agents/catalogue.js';
 import { reviewedAgents } from './agents/shipped.js';
@@ -168,6 +179,11 @@ export interface KramaOptions {
     requireSigned?: boolean;
     /** The git runner; tests isolate it from the machine's own configuration. */
     git?: Git;
+    /**
+     * Let a repository of the git home be a `file://` address. For tests only: a repository on the machine Krama runs
+     * on could be another organisation's.
+     */
+    allowLocalHome?: boolean;
   };
   /** This Krama's version, for each pack's `engine` range. */
   engineVersion?: string;
@@ -308,6 +324,8 @@ export interface Krama {
   agentPoolFor(orgId: OrgId): Promise<AgentPool>;
   /** The packs one organisation's people make here (the Studio): drafts, versions and what is published. */
   studioFor(orgId: OrgId): Promise<StudioService>;
+  /** The repositories one organisation keeps what its people make in: its settings, its commits and its pushes. */
+  gitHomeFor(orgId: OrgId): Promise<GitHome>;
   /** The built-in organisation's other people's repositories: mirrors, pinned work trees and the lock file. */
   sources: Sources;
   /** One organisation's mirrors, work trees and lock file. Never shared: a remote private to one organisation stays so. */
@@ -911,6 +929,60 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     },
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
+  // Every agent of every pack an organisation has, as the Studio reads it. Reading each pack takes a while and the
+  // catalogue asks on every list, so the answer is kept for a moment and dropped whenever the organisation's record gets
+  // a new entry (a save, an install, a publish).
+  const packAgentsKept = new Map<OrgId, { at: number; value: Promise<PackAgentEntry[]> }>();
+  const forgetPackAgents = (orgId: OrgId): void => void packAgentsKept.delete(orgId);
+  const packAgents = (orgId: OrgId): Promise<PackAgentEntry[]> => {
+    const kept = packAgentsKept.get(orgId);
+    if (kept && Date.now() - kept.at < 30_000) return kept.value;
+    const value = (async () => {
+      const home = await homeOf(orgId);
+      const out: PackAgentEntry[] = [];
+      const read = async (
+        where: PackAgentEntry['where'],
+        pack: string,
+        doc: Promise<{ outline: { agents: StudioOutlineAgent[] } }>,
+      ) => {
+        const d = await doc.catch(() => undefined);
+        for (const a of d?.outline.agents ?? [])
+          out.push({
+            where,
+            pack,
+            agent: a.id,
+            kind: a.kind,
+            source: a.source,
+            role: a.role,
+            description: a.description,
+            backend: a.backend?.id,
+            model: a.model,
+            tools: a.tools.map((t) => ({ name: t.name, target: t.target })),
+            // The variable and, for an external agent, the name its token is kept under: never a value.
+            secrets: a.secrets.map((x) => x.variable),
+            ...(a.external
+              ? {
+                  external: {
+                    agentCardUrl: a.external.agentCardUrl,
+                    auth: a.external.auth,
+                    tokenSecret: a.secrets[0]?.secret,
+                  },
+                }
+              : {}),
+          });
+      };
+      const drafts = await home.studio.list().catch(() => []);
+      for (const p of drafts) await read('studio', p.name, home.studio.document(p.name));
+      const authored = new Set(drafts.map((p) => p.name));
+      for (const p of await home.packs.list().catch(() => []))
+        if (!authored.has(p.name))
+          await read('installed', p.name, home.studio.installedDocument(p.id));
+      return out;
+    })();
+    packAgentsKept.set(orgId, { at: Date.now(), value });
+    value.catch(() => forgetPackAgents(orgId));
+    return value;
+  };
   // The agent catalogue is the agent pool found by purpose: the reviewed agents that ship with this build and the ones an
   // organisation installed from git. Choosing one writes it into a pack; a run reads the pack and never this.
   const agentCatalogue: AgentCatalogueService = new AgentCatalogueService({
@@ -930,25 +1002,49 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         label: b.label,
         allowed: !o.policy?.allowedBackends?.length || o.policy.allowedBackends.includes(b.id),
       })),
-    uses: async (orgId) => {
-      const home = await homeOf(orgId);
-      const out: PackAgentEntry[] = [];
-      const read = async (
-        where: PackAgentEntry['where'],
-        pack: string,
-        doc: Promise<{ outline: { agents: { id: string; source?: string | undefined }[] } }>,
-      ) => {
-        const d = await doc.catch(() => undefined);
-        for (const a of d?.outline.agents ?? [])
-          out.push({ where, pack, agent: a.id, source: a.source });
-      };
-      const drafts = await home.studio.list().catch(() => []);
-      for (const p of drafts) await read('studio', p.name, home.studio.document(p.name));
-      const authored = new Set(drafts.map((p) => p.name));
-      for (const p of await home.packs.list().catch(() => []))
-        if (!authored.has(p.name))
-          await read('installed', p.name, home.studio.installedDocument(p.id));
-      return out;
+    uses: (orgId) => packAgents(orgId),
+    home: async (orgId) => {
+      const infos = backends.list();
+      return (await (await homeOf(orgId)).gitHome.agents()).map((a): HomeAgent => {
+        const read = outlineAgent(a.name, { config: a.config }, infos);
+        const card = a.config['agentCard'];
+        const skills =
+          typeof card === 'object' && card !== null && Array.isArray((card as Obj)['skills'])
+            ? ((card as Obj)['skills'] as unknown[])
+            : [];
+        return {
+          repository: a.repository,
+          url: a.url,
+          dir: a.dir,
+          sha: a.sha,
+          name:
+            typeof card === 'object' && card !== null && typeof (card as Obj)['name'] === 'string'
+              ? ((card as Obj)['name'] as string)
+              : a.name,
+          backend: read.backend?.id ?? a.backend,
+          description: read.description,
+          purposes: [
+            ...new Set(
+              skills.flatMap((x) => {
+                const k = (typeof x === 'object' && x !== null ? x : {}) as Obj;
+                return [k['name'], ...(Array.isArray(k['tags']) ? k['tags'] : [])].filter(
+                  (w): w is string => typeof w === 'string',
+                );
+              }),
+            ),
+          ],
+          model: read.model,
+          tools: read.tools.map((t) => ({ name: t.name, target: t.target })),
+          // The variables its config reads, apart from the ones Krama itself provides.
+          secrets: [
+            ...new Set(
+              [...JSON.stringify(a.config).matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map(
+                (m) => m[1]!,
+              ),
+            ),
+          ].filter((v) => !KRAMA_VARS.includes(v)),
+        };
+      });
     },
     audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
@@ -965,6 +1061,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     rootFor: (orgId) => orgStorePath(o.home, orgId, 'sources'),
     // What an organisation's people make in the Studio is a source of its own, read and pinned like any other.
     localFor: (orgId) => [orgStudioPath(o.home, orgId)],
+    // A repository of the organisation's git home is read from the clone Krama keeps of it, so what was committed here
+    // can be used before it is pushed and reading it needs no credential.
+    originFor: (orgId) => (url) => gitHomes.get(orgId)?.cloneOf(url),
     common: {
       ...(o.sources?.git ? { git: o.sources.git } : {}),
       ...(o.sources?.allow ? { allow: o.sources.allow } : {}),
@@ -990,7 +1089,9 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     'blocked',
     'interrupted',
   ] as const;
+  const gitHomes = new Map<OrgId, GitHome>();
   interface OrgHome {
+    gitHome: GitHome;
     sources: Sources;
     packs: PackManager;
     agentPool: AgentPool;
@@ -1005,8 +1106,28 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     let home = homes.get(orgId);
     if (!home) {
       home = (async (): Promise<OrgHome> => {
+        const control = controlFor(orgId);
+        const gitHome = await GitHome.open({
+          dir: orgGitHomePath(o.home, orgId),
+          ...(o.sources?.git ? { git: o.sources.git } : {}),
+          secret: async (name) => late.secretStore?.(orgId, name),
+          secretNames: async () => (await orgSecrets.list(orgId)).map((x) => x.name),
+          allowed: (url) => remoteAllowed(url, o.sources?.allow),
+          ...(o.sources?.allowLocalHome ? { allowLocal: true } : {}),
+          mask: (value) => redactor.addValue(value, 'secret:git-home'),
+          audit: (kind, actor, subject, detail) => {
+            forgetPackAgents(orgId);
+            return control(kind, actor, subject, detail);
+          },
+          ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
+        });
+        gitHomes.set(orgId, gitHome);
         const sources = await orgSources.forOrg(orgId);
-        const audit = controlFor(orgId);
+        // Whatever is recorded for the organisation may have changed what its packs hold.
+        const audit: typeof control = (...a) => {
+          forgetPackAgents(orgId);
+          return control(...a);
+        };
         const packs = await PackManager.open({
           dir: orgStorePath(o.home, orgId, 'packs'),
           sources,
@@ -1059,6 +1180,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
             blockedAmong: (entries) => tools.blockedAmong(orgId, entries),
           },
           catalogueAgent: () => agentCatalogue.writer(orgId),
+          home: gitHome,
           // Checking that an agent starts is starting it: once, in a directory of its own, and stopping it again.
           start: async (agent) => {
             const started = await runtime.spawn({
@@ -1087,7 +1209,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           },
           audit,
         });
-        const made = { sources, packs, agentPool, studio };
+        const made = { gitHome, sources, packs, agentPool, studio };
         opened.set(orgId, made);
         return made;
       })();
@@ -1529,6 +1651,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     agentPoolFor: async (orgId) => (await homeOf(orgId)).agentPool,
     agentCatalogue,
     studioFor: async (orgId) => (await homeOf(orgId)).studio,
+    gitHomeFor: async (orgId) => (await homeOf(orgId)).gitHome,
     sources,
     sourcesFor: (orgId) => orgSources.forOrg(orgId),
     backends,

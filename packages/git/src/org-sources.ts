@@ -7,8 +7,10 @@ export interface OrgSourcesOptions {
   rootFor: (orgId: OrgId) => string;
   /** Directories of one organisation whose repositories are its own (see `SourcesOptions.local`). */
   localFor?: (orgId: OrgId) => readonly string[];
+  /** The clones one organisation keeps of remotes it writes to itself (see `SourcesOptions.origin`). */
+  originFor?: (orgId: OrgId) => (url: string) => string | undefined;
   /** What is the same for every organisation (the git runner, the allow-list, signing). `root` and `onEvent` are set per organisation. */
-  common?: Omit<SourcesOptions, 'root' | 'onEvent' | 'local'>;
+  common?: Omit<SourcesOptions, 'root' | 'onEvent' | 'local' | 'origin'>;
   /** Told what one organisation's sources did, with the organisation. */
   onEvent?: (orgId: OrgId, e: SourceEvent) => void;
   /** Refuses an organisation the server does not hold (`org_unavailable`), so no mirror is made for it. */
@@ -41,6 +43,7 @@ export class OrgSources {
         ...this.o.common,
         root: this.o.rootFor(orgId),
         ...(this.o.localFor ? { local: this.o.localFor(orgId) } : {}),
+        ...(this.o.originFor ? { origin: this.o.originFor(orgId) } : {}),
         ...(onEvent ? { onEvent: (e: SourceEvent) => onEvent(orgId, e) } : {}),
       });
       sources.catch(() => this.opened.delete(orgId));

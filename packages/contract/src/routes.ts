@@ -36,6 +36,7 @@ import {
   skill,
 } from './schemas/catalog.js';
 import { orgSandboxes, orgUsage, setOrgSandboxes, setQuotas } from './schemas/quotas.js';
+import { gitHome, gitHomeRepository, setGitHomeRepository } from './schemas/git-home.js';
 import {
   createStudioPack,
   publishStudioPack,
@@ -87,6 +88,7 @@ import {
 import {
   catalogueAgent,
   catalogueAgentDetail,
+  catalogueAgentKind,
   catalogueAgentOrigin,
   catalogueAgentPage,
   updateCatalogueAgent,
@@ -1696,10 +1698,14 @@ const asyncOp: Opts = { status: 202, response: operation };
     agents(method, path, operationId, summary, perm, later(o));
   d('GET', '/agent-catalogue', 'listCatalogueAgents', 'Find an agent by what it is for', 'viewer', {
     // `q`: plain words for the work ("something that reviews contracts"). The answer is ranked, best first.
-    query: q({ status: toolStatus.optional(), origin: catalogueAgentOrigin.optional() }),
+    query: q({
+      status: toolStatus.optional(),
+      origin: catalogueAgentOrigin.optional(),
+      kind: catalogueAgentKind.optional(),
+    }),
     response: catalogueAgentPage,
     description:
-      'The reviewed agents that ship with Krama and the agents this organisation installed from git, each with what it is for, what it needs, what it can change and whether it is allowed here. Nothing is allowed by being listed. With `q` the answer is ranked and each agent says why it fits. An empty answer means no agent fits, and `note` says so: say that, and have a new agent made; do not make one up.',
+      'Every agent this organisation has: the reviewed agents that ship with Krama, the agents it installed from git, the ones made here and kept in its git home, and the agents found in its packs. Each says what it is for, what it needs, what it can change, whether it is allowed here, and its `kind`: `independent` (a place of its own in git or at an address, so any pack can use it by reference) or `part_of_pack` (written inside one pack, named in `partOf`; listed to be read and never offered to another pack). Nothing is allowed by being listed. With `q` the answer is ranked and each agent says why it fits. An empty answer means no agent fits, and `note` says so: say that, and have a new agent made; do not make one up.',
   });
   d(
     'GET',
@@ -1719,6 +1725,57 @@ const asyncOp: Opts = { status: 202, response: operation };
     description:
       'Allowing a reviewed agent pins it at the version it has now; a newer one is not used until it is allowed again. Blocking stops an agent being added to teams; teams that already have it keep their own copy.',
   });
+}
+
+// ---- The git home ------------------------------------------------------------
+{
+  // Where what is made in the app is kept in git. An administrator names the repositories; the app commits when a person
+  // confirms and then pushes, and anyone who authors can see whether that worked and try it again.
+  const home = def('Git home');
+  const d: typeof home = (method, path, operationId, summary, perm, o = {}) =>
+    home(method, path, operationId, summary, perm, later(o));
+  d('GET', '/git-home', 'getGitHome', 'The repositories what is made here is kept in', 'author', {
+    response: gitHome,
+    description:
+      'Each repository with its address, branch, the name of the secret it is pushed with (never the secret), and whether what was committed has reached the remote: `pushed`, `committed_not_pushed`, or `push_failed` with the reason. A repository is shared: it holds many agents (`agents/<name>/<backend>/`) and many packs (`packs/<name>/`).',
+  });
+  d(
+    'PUT',
+    '/git-home/repositories/{name}',
+    'setGitHomeRepository',
+    'Add or change a repository of the git home',
+    'admin',
+    {
+      body: setGitHomeRepository,
+      response: gitHomeRepository,
+      description:
+        'The address is https or ssh and holds no user name and no token: an address with one is refused. `credential` names a secret of this organisation that holds the token to push with; it is used for an https address, and an ssh address uses the key of the machine Krama runs on. The first repository is the default.',
+    },
+  );
+  d(
+    'DELETE',
+    '/git-home/repositories/{name}',
+    'removeGitHomeRepository',
+    'Stop using a repository',
+    'admin',
+    {
+      status: 204,
+      description:
+        'Refused (`409`) while it holds commits that were not pushed, so nothing that was made is lost: push first. Packs that refer to it keep their references.',
+    },
+  );
+  d(
+    'POST',
+    '/git-home/repositories/{name}/push',
+    'pushGitHomeRepository',
+    'Push what was committed',
+    'author',
+    {
+      response: gitHomeRepository,
+      description:
+        'Sends the commits kept on this instance to the remote, and answers with the state afterwards. What the remote has that this instance does not is fetched and joined first; nothing is ever forced. A push that fails is an answer (`push_failed` with the reason), not an error, and can be tried again: the commits stay.',
+    },
+  );
 }
 
 /** Every route the platform exposes under `/api/v1`. */

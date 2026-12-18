@@ -8,6 +8,8 @@ import type {
 } from '@kramahq/contract';
 import { Pencil, Plus } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useGitHome } from '@/api/git-home';
+import { useMe } from '@/api/queries';
 import {
   useStudioChanges,
   useStudioDocument,
@@ -17,6 +19,7 @@ import {
 } from '@/api/studio';
 import { AddAgentDialog } from '@/components/studio/add-agent-dialog';
 import { ConnectionDialog } from '@/components/studio/connection-dialog';
+import { MakeIndependentDialog } from '@/components/studio/make-independent-dialog';
 import { ToolPicker } from '@/components/studio/tool-picker';
 import { GrowingTextarea } from '@/components/ui/growing-textarea';
 import { ConfirmDialog, Dialog, Menu } from '@/components/ui/overlay';
@@ -42,6 +45,7 @@ import { SaveState } from '@/components/ui/save-state';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { pluralise } from '@/lib/format';
+import { isAdmin } from '@/lib/roles';
 import {
   agentIdProblem,
   agentOf,
@@ -1156,7 +1160,13 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
   const navigate = useNavigate();
   const role = agent.role || agent.id;
   const remove = useRemove(changes);
-  const [dialog, setDialog] = useState<'pick' | 'tool' | 'skill' | 'secret' | 'rename'>();
+  const [dialog, setDialog] = useState<
+    'pick' | 'tool' | 'skill' | 'secret' | 'rename' | 'independent'
+  >();
+  const home = useGitHome();
+  const me = useMe();
+  const admin = isAdmin(me.data?.roles);
+  const hasHome = (home.data?.repositories.length ?? 0) > 0;
   const [asking, setAsking] = useState<'lead' | 'remove'>();
   const [busy, setBusy] = useState(false);
   const own = agent.kind === 'own';
@@ -1330,6 +1340,39 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
             <ReplaceButton {...part} label="Replace this agent…" />
           </Sub>
         )}
+        {own && (
+          <Sub id="independent" title="Use this agent in other packs">
+            <p className="m-0 text-[13px] text-ink2">
+              It is part of this pack. Making it independent gives it a place of its own, so other
+              packs can use the same agent.
+            </p>
+            <Button
+              size="sm"
+              className="self-start"
+              disabled={!hasHome}
+              aria-describedby={hasHome ? undefined : 'studio-no-home'}
+              onClick={() => setDialog('independent')}
+            >
+              Make independent
+            </Button>
+            {!hasHome && (
+              <p id="studio-no-home" className="m-0 text-[13px] text-ink3">
+                An administrator sets up the{' '}
+                {admin ? <Link to="/settings/git-home">git home</Link> : 'git home'} first.
+              </p>
+            )}
+          </Sub>
+        )}
+        {agent.kind === 'git' && (
+          <Sub id="independent" title="Independent">
+            <p className="m-0 text-[13px] text-ink2">Independent: other packs can use it.</p>
+            <Disclosure quiet title="Details">
+              <code className="measured block text-[13px] break-all whitespace-normal">
+                {agent.source}
+              </code>
+            </Disclosure>
+          </Sub>
+        )}
         <Sub id="manage" title="Rename, lead, remove">
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => setDialog('rename')}>
@@ -1381,6 +1424,13 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
         />
       )}
       {dialog === 'rename' && <RenameDialog {...part} onClose={() => setDialog(undefined)} />}
+      {dialog === 'independent' && (
+        <MakeIndependentDialog
+          agent={agent}
+          changes={changes}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
       <ConfirmDialog
         open={asking === 'lead'}
         tone="primary"

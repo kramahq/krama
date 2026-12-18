@@ -24,6 +24,7 @@ import { requireOrgId } from '@kramahq/engine';
  *   orgs/<orgId>/sources/      git mirrors, pinned work trees and the lock file
  *   orgs/<orgId>/snapshots/    what was saved of hibernated runs, until each is put back (ADR-0035)
  *   orgs/<orgId>/studio/       the packs its people make here: one git repository each (ADR-0015, ADR-0022)
+ *   orgs/<orgId>/git-home/     the repositories its people's agents and packs are kept in: the settings, and a clone of each
  *
  * What is not an organisation's own stays where it was: the database (`db/`, `audit-db/`) holds every organisation under
  * row-level security, and `agents-data/` is the agent runtime's.
@@ -47,6 +48,11 @@ export function orgSnapshotsPath(home: string, orgId: OrgId): string {
 /** Where the packs an organisation's people make are kept, each a git repository of its own. */
 export function orgStudioPath(home: string, orgId: OrgId): string {
   return join(orgDir(home, orgId), 'studio');
+}
+
+/** Where an organisation's git home is kept: which repositories it names, and the clone Krama keeps of each. */
+export function orgGitHomePath(home: string, orgId: OrgId): string {
+  return join(orgDir(home, orgId), 'git-home');
 }
 
 /** The directory of one kind of an organisation's files. */

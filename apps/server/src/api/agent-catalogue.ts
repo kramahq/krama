@@ -1,4 +1,9 @@
-import type { CatalogueAgentOrigin, ToolStatus, UpdateCatalogueAgent } from '@kramahq/contract';
+import type {
+  CatalogueAgentKind,
+  CatalogueAgentOrigin,
+  ToolStatus,
+  UpdateCatalogueAgent,
+} from '@kramahq/contract';
 import { searchWords } from '@kramahq/engine';
 import { AgentCatalogueError } from '../agents/catalogue.js';
 import type { ApiRequest, Handlers } from './context.js';
@@ -37,6 +42,7 @@ export function agentCatalogueHandlers(): Handlers {
         q?: string;
         status?: ToolStatus;
         origin?: CatalogueAgentOrigin;
+        kind?: CatalogueAgentKind;
         limit?: number;
         cursor?: string;
       };

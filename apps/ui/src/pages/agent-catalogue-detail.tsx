@@ -37,6 +37,20 @@ const back = (
   </BackLink>
 );
 
+/** `repo@commit#dir` into its three parts, when it splits safely: the last `@` before the `#`. */
+function splitGit(ref: string): { repository: string; commit: string; directory?: string } | null {
+  const hash = ref.indexOf('#');
+  const head = hash < 0 ? ref : ref.slice(0, hash);
+  const at = head.lastIndexOf('@');
+  if (at <= 0 || at === head.length - 1) return null;
+  const directory = hash < 0 ? undefined : ref.slice(hash + 1);
+  return {
+    repository: head.slice(0, at),
+    commit: head.slice(at + 1),
+    ...(directory ? { directory } : {}),
+  };
+}
+
 const VERDICT_ICON: Record<ToolPlace['verdict'], typeof Check> = {
   yes: Check,
   no: X,
@@ -91,6 +105,7 @@ export function AgentCatalogueDetailPage() {
 }
 
 function AgentView({ agent, admin }: { agent: CatalogueAgentDetail; admin: boolean }) {
+  const part = agent.kind === 'part_of_pack';
   const risk = AGENT_RISK[agent.risk];
   const toolsWaiting = agent.tools.some((t) => t.status && t.status !== 'allowed');
   // The person's one action, unless an administrator has a decision to make first.
@@ -101,7 +116,11 @@ function AgentView({ agent, admin }: { agent: CatalogueAgentDetail; admin: boole
       <PageHeader title={agent.name} sub={agent.purpose} back={back} />
 
       <div className="flex flex-col gap-8">
-        <CatalogueAgentBadges agent={agent} />
+        {part && <PartOfPackNotice agent={agent} />}
+        <div className="flex flex-col gap-2">
+          <CatalogueAgentBadges agent={agent} />
+          <OriginLine agent={agent} />
+        </div>
 
         {agent.description && (
           <Section title="What it does">
@@ -238,9 +257,11 @@ function AgentView({ agent, admin }: { agent: CatalogueAgentDetail; admin: boole
           )}
         </Section>
 
+        {!part && <SourceDetails agent={agent} />}
+
         <div className="flex flex-col gap-3">
           <p className="m-0 text-sm text-ink2">{WRITES[agent.source.kind]}</p>
-          {agent.status === 'allowed' && (
+          {!part && agent.status === 'allowed' && (
             <Link
               to="/studio"
               className={`${buttonStyle({ variant: adminAsked ? 'secondary' : 'primary', size: 'lg' })} w-full sm:w-auto sm:self-start`}
@@ -250,7 +271,7 @@ function AgentView({ agent, admin }: { agent: CatalogueAgentDetail; admin: boole
           )}
         </div>
 
-        {admin ? (
+        {part ? null : admin ? (
           <AdminPart agent={agent} />
         ) : (
           <p className="m-0 border-t border-line pt-4 text-[13px] text-ink3">
@@ -259,6 +280,129 @@ function AgentView({ agent, admin }: { agent: CatalogueAgentDetail; admin: boole
         )}
       </div>
     </Page>
+  );
+}
+
+/** An agent that is part of a pack: read only, and what to do to use it elsewhere. */
+function PartOfPackNotice({ agent }: { agent: CatalogueAgentDetail }) {
+  const of = agent.partOf;
+  const pack = of?.pack ?? 'a pack';
+  return (
+    <Notice>
+      <p className="m-0 break-words">
+        This agent is part of the pack {pack}. It belongs to that pack and cannot be added to
+        another one.
+      </p>
+      {of?.where === 'installed' ? (
+        <p className="m-0 mt-2">Copy the pack into the Studio to change it.</p>
+      ) : (
+        <p className="m-0 mt-2">
+          To use it elsewhere, open the pack and make the agent independent.
+        </p>
+      )}
+      {of?.where === 'studio' && (
+        <Link
+          to="/studio/p/$name"
+          params={{ name: of.pack }}
+          className={`${buttonStyle({ variant: 'secondary' })} mt-3 max-w-full`}
+        >
+          <span className="truncate">Open {of.pack}</span>
+        </Link>
+      )}
+    </Notice>
+  );
+}
+
+/** Where an independent agent was made or found. */
+function OriginLine({ agent }: { agent: CatalogueAgentDetail }) {
+  if (agent.kind !== 'independent') return null;
+  if (agent.origin === 'home')
+    return <p className="m-0 text-sm text-ink2">Made here and kept in the git home.</p>;
+  if (agent.origin === 'pack') {
+    const n = agent.foundIn?.length ?? 0;
+    if (n > 0)
+      return (
+        <p className="m-0 text-sm text-ink2">{`Found in ${n} ${n === 1 ? 'pack' : 'packs'} here.`}</p>
+      );
+  }
+  return null;
+}
+
+/** For an administrator, one tap away: where the agent is kept, and the commit each pack pins. */
+function SourceDetails({ agent }: { agent: CatalogueAgentDetail }) {
+  const src = agent.source;
+  const pins = agent.usedBy.filter((u) => u.ref);
+  const commits = new Set(pins.map((u) => u.ref));
+  const differs = (agent.origin === 'home' || agent.origin === 'pack') && commits.size > 1;
+  const parts = src.kind === 'git' ? splitGit(src.git) : null;
+  const code = 'measured m-0 block max-w-full text-xs break-all whitespace-pre-wrap text-ink';
+  if (src.kind !== 'git' && src.kind !== 'external' && pins.length === 0) return null;
+  return (
+    <Disclosure title="Details">
+      <div className="flex flex-col gap-4">
+        {src.kind === 'git' && (
+          <div className="flex flex-col gap-2">
+            <p className="m-0 text-sm font-medium">Kept in git</p>
+            {parts ? (
+              <dl className="m-0 flex flex-col gap-1.5 text-[13px]">
+                <div>
+                  <dt className="text-ink3">Repository</dt>
+                  <dd className="m-0">
+                    <code className={code}>{parts.repository}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink3">Commit</dt>
+                  <dd className="m-0">
+                    <code className={code}>{parts.commit}</code>
+                  </dd>
+                </div>
+                {parts.directory && (
+                  <div>
+                    <dt className="text-ink3">Directory</dt>
+                    <dd className="m-0">
+                      <code className={code}>{parts.directory}</code>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            ) : (
+              <code className={code}>{src.git}</code>
+            )}
+            {src.perBackend && (
+              <p className="m-0 text-[13px] text-ink2">
+                One directory for each backend; a pack is given the one for the backend it chooses.
+              </p>
+            )}
+          </div>
+        )}
+        {src.kind === 'external' && (
+          <div className="flex flex-col gap-2">
+            <p className="m-0 text-sm font-medium">Run by someone else</p>
+            <code className={code}>{src.agentCardUrl}</code>
+            <p className="m-0 text-[13px] text-ink2">What is sent to it leaves this instance.</p>
+          </div>
+        )}
+        {pins.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <p className="m-0 text-sm font-medium">Commit each pack uses</p>
+            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px]">
+              {pins.map((u) => (
+                <li key={`${u.where}:${u.pack}:${u.agent}`} className="break-words">
+                  {u.pack} ({u.agent}):{' '}
+                  <span className="measured break-all">{(u.ref ?? '').slice(0, 8)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {differs && (
+          <p className="m-0 text-[13px] text-ink2">
+            These packs use different versions of this agent.
+          </p>
+        )}
+      </div>
+    </Disclosure>
   );
 }
 
@@ -354,51 +498,49 @@ function AdminPart({ agent }: { agent: CatalogueAgentDetail }) {
       </Section>
 
       <Section title="Where it is used">
-        {!agent.usesTracked ? (
+        {agent.usedBy.length === 0 ? (
           <p className="m-0 text-sm text-ink2">
-            Krama cannot list the teams that have a copy. A copy in a pack has no link back to this
-            agent.
+            {agent.usesTracked
+              ? 'No team uses it yet.'
+              : 'Krama cannot list the teams that have a copy. A copy in a pack has no link back to this agent.'}
           </p>
-        ) : agent.usedBy.length === 0 ? (
-          <p className="m-0 text-sm text-ink2">No team uses it yet.</p>
         ) : (
-          <Card className="overflow-hidden">
-            <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-              {agent.usedBy.map((u) => {
-                const words = (
-                  <>
-                    <span className="text-sm break-words">
-                      {u.agent} in {u.pack}
-                    </span>
-                    <span className="text-[13px] text-ink2">
-                      {u.where === 'studio' ? 'In the Studio' : 'In use'}
-                      {u.ref && (
-                        <>
-                          {', pinned to '}
-                          <span className="measured break-all">{u.ref}</span>
-                        </>
+          <div className="flex flex-col gap-2">
+            <Card className="overflow-hidden">
+              <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
+                {agent.usedBy.map((u) => {
+                  const words = (
+                    <>
+                      <span className="text-sm break-words">
+                        {u.agent} in {u.pack}
+                      </span>
+                      <span className="text-[13px] text-ink2">
+                        {u.where === 'studio' ? 'In the Studio' : 'In use'}
+                      </span>
+                    </>
+                  );
+                  return (
+                    <li key={`${u.where}:${u.pack}:${u.agent}`}>
+                      {u.where === 'studio' ? (
+                        <Link
+                          to="/studio/p/$name/agent/$agentId"
+                          params={{ name: u.pack, agentId: u.agent }}
+                          className="flex min-h-12 flex-col gap-0.5 p-3 text-ink no-underline transition-colors duration-150 hover:bg-hover"
+                        >
+                          {words}
+                        </Link>
+                      ) : (
+                        <div className="flex flex-col gap-0.5 p-3">{words}</div>
                       )}
-                    </span>
-                  </>
-                );
-                return (
-                  <li key={`${u.where}:${u.pack}:${u.agent}`}>
-                    {u.where === 'studio' ? (
-                      <Link
-                        to="/studio/p/$name/agent/$agentId"
-                        params={{ name: u.pack, agentId: u.agent }}
-                        className="flex min-h-12 flex-col gap-0.5 p-3 text-ink no-underline transition-colors duration-150 hover:bg-hover"
-                      >
-                        {words}
-                      </Link>
-                    ) : (
-                      <div className="flex flex-col gap-0.5 p-3">{words}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+            {!agent.usesTracked && (
+              <p className="m-0 text-[13px] text-ink2">This list may be incomplete.</p>
+            )}
+          </div>
         )}
       </Section>
 

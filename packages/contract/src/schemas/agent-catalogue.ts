@@ -9,9 +9,21 @@ import { toolPlace, toolRisk, toolStatus } from './tools.js';
 // pack (a pinned git source, or its whole config), and nothing reads this list when a run starts. No field here holds a
 // secret's value.
 
-/** `reviewed`: ships with Krama, the same for everyone. `installed`: this organisation installed it from git. */
-export const catalogueAgentOrigin = z.enum(['reviewed', 'installed']);
+/**
+ * Where the catalogue knows an agent from. `reviewed`: ships with Krama, the same for everyone. `installed`: this
+ * organisation installed it in its pool from git. `home`: made in this app and kept in the organisation's git home.
+ * `pack`: found in a pack the organisation has (one it makes in the Studio, or one it installed).
+ */
+export const catalogueAgentOrigin = z.enum(['reviewed', 'installed', 'home', 'pack']);
 export type CatalogueAgentOrigin = z.infer<typeof catalogueAgentOrigin>;
+
+/**
+ * The two kinds of agent. `independent`: it has a place of its own (a directory in git, or an address someone else
+ * serves it at), so any pack can use it by reference. `part_of_pack`: it is written inside one pack's file and belongs
+ * to that pack only; it is listed to be read and is never offered to another pack.
+ */
+export const catalogueAgentKind = z.enum(['independent', 'part_of_pack']);
+export type CatalogueAgentKind = z.infer<typeof catalogueAgentKind>;
 
 /**
  * What an agent can do, at its most, through the tools it carries. `unknown`: nobody declared it and Krama cannot tell
@@ -39,9 +51,22 @@ export const catalogueAgentCost = z.object({
   note: z.string(),
 });
 
-/** An agent of the pool as the catalogue shows it to one organisation. */
+/** A team that has the agent. */
+export const catalogueAgentUse = z.object({
+  where: z.enum(['studio', 'installed']),
+  pack: z.string(),
+  agent: z.string(),
+  /** The ref or commit that team's copy is pinned to. */
+  ref: z.string().optional(),
+});
+export type CatalogueAgentUse = z.infer<typeof catalogueAgentUse>;
+
+/** An agent as the catalogue shows it to one organisation. */
 export const catalogueAgent = z.object({
-  /** A reviewed agent's name (`web-researcher`), or an installed agent's pool id (`role/variant`). */
+  /**
+   * A reviewed agent's name (`web-researcher`), an installed agent's pool id (`role/variant`), or an id the catalogue
+   * makes for an agent it found in the git home or in a pack (`h-`, `g-`, `x-` or `p-` and twelve characters).
+   */
   id: z.string(),
   name: z.string(),
   /** One plain sentence on what it is for. Searched. */
@@ -51,6 +76,13 @@ export const catalogueAgent = z.object({
   /** What it is for, as words a person would search. For an installed agent: the skills and tags of its agent card. */
   purposes: z.array(z.string()),
   origin: catalogueAgentOrigin,
+  kind: catalogueAgentKind,
+  /** The pack an agent of kind `part_of_pack` is written in. Absent for an independent agent. */
+  partOf: z
+    .object({ where: z.enum(['studio', 'installed']), pack: z.string(), agent: z.string() })
+    .optional(),
+  /** The packs an agent found in packs was found in, each with the ref it pins. Absent for the other origins. */
+  foundIn: z.array(catalogueAgentUse).optional(),
   /** `candidate`: listed, not usable. `allowed`: may be added to a team. `blocked`: may not. */
   status: toolStatus,
   /** A reviewed agent's version, or the commit an installed agent is pinned to. */
@@ -64,12 +96,17 @@ export const catalogueAgent = z.object({
   risk: catalogueAgentRisk,
   riskNote: z.string(),
   /**
-   * What choosing it writes into a pack. `git`: a reference pinned to a commit (`repo@sha#dir`). `embedded`: its whole
-   * config, so the pack needs nothing from this instance.
+   * Where the agent is, and so what choosing it writes into a pack. `git`: a reference pinned to a commit
+   * (`repo@sha#dir`); with `perBackend` the directory holds one directory for each backend, and the one for the backend
+   * chosen is what a pack names. `external`: the address of an agent someone else runs. `embedded`: its whole config is
+   * written, so the pack needs nothing from this instance. `config`: it is written inside a pack's own file (an agent of
+   * kind `part_of_pack`), and nothing is written for it anywhere else.
    */
   source: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('git'), git: z.string() }),
+    z.object({ kind: z.literal('git'), git: z.string(), perBackend: z.boolean().optional() }),
+    z.object({ kind: z.literal('external'), agentCardUrl: z.string() }),
     z.object({ kind: z.literal('embedded') }),
+    z.object({ kind: z.literal('config') }),
   ]),
   /** A newer version of a reviewed agent exists than the one that was allowed. Allowing again takes it. */
   update: z.object({ version: z.string() }).optional(),
@@ -80,21 +117,14 @@ export const catalogueAgent = z.object({
 });
 export type CatalogueAgent = z.infer<typeof catalogueAgent>;
 
-/** A team that has the agent. */
-export const catalogueAgentUse = z.object({
-  where: z.enum(['studio', 'installed']),
-  pack: z.string(),
-  agent: z.string(),
-  /** The ref or commit that team's copy is pinned to. */
-  ref: z.string().optional(),
-});
-export type CatalogueAgentUse = z.infer<typeof catalogueAgentUse>;
-
 /** One agent with where it can run and who uses it. */
 export const catalogueAgentDetail = catalogueAgent.extend({
   places: z.array(toolPlace),
   usedBy: z.array(catalogueAgentUse),
-  /** Whether Krama can list the teams that have it. An embedded copy carries no link back, so it cannot. */
+  /**
+   * Whether `usedBy` is every team that has it. `false` for a reviewed agent: a copy written whole into a pack carries no
+   * link back, so only the teams that name its pinned directory are listed.
+   */
   usesTracked: z.boolean(),
   /** A reviewed agent's instructions, to read before allowing it. */
   instructions: z.string().optional(),

@@ -15,7 +15,7 @@ import {
   Skeleton,
   buttonStyle,
 } from '@/components/ui/primitives';
-import { AGENT_ORIGIN, AGENT_RISK, COST } from '@/lib/agent-words';
+import { AGENT_KIND, AGENT_ORIGIN, AGENT_RISK, COST } from '@/lib/agent-words';
 import { STATUS } from '@/lib/tool-words';
 
 const FILTERS: readonly { value: ToolStatus | undefined; label: string }[] = [
@@ -25,15 +25,30 @@ const FILTERS: readonly { value: ToolStatus | undefined; label: string }[] = [
   { value: 'blocked', label: 'Blocked' },
 ];
 
+type Kind = CatalogueAgent['kind'];
+
+const KINDS: readonly { value: Kind | undefined; label: string }[] = [
+  { value: undefined, label: 'All' },
+  { value: 'independent', label: AGENT_KIND.independent },
+  { value: 'part_of_pack', label: AGENT_KIND.part_of_pack },
+];
+
+const isKind = (v: unknown): v is Kind => v === 'independent' || v === 'part_of_pack';
+
 const isStatus = (v: unknown): v is ToolStatus =>
   v === 'allowed' || v === 'candidate' || v === 'blocked';
 
-/** The address's search, read loosely: this page owns `q` and `status`. */
-function useCatalogueSearch(): { q: string; status: ToolStatus | undefined } {
-  const s = useSearch({ strict: false }) as { q?: unknown; status?: unknown };
+/** The address's search, read loosely: this page owns `q`, `status` and `kind`. */
+function useCatalogueSearch(): {
+  q: string;
+  status: ToolStatus | undefined;
+  kind: Kind | undefined;
+} {
+  const s = useSearch({ strict: false }) as { q?: unknown; status?: unknown; kind?: unknown };
   return {
     q: typeof s.q === 'string' ? s.q : '',
     status: isStatus(s.status) ? s.status : undefined,
+    kind: isKind(s.kind) ? s.kind : undefined,
   };
 }
 
@@ -41,11 +56,20 @@ function useCatalogueSearch(): { q: string; status: ToolStatus | undefined } {
 export function CatalogueAgentBadges({ agent }: { agent: CatalogueAgent }) {
   const risk = AGENT_RISK[agent.risk];
   const status = STATUS[agent.status];
+  const part = agent.kind === 'part_of_pack';
+  const pack = agent.partOf?.pack;
   return (
     <div className="flex flex-wrap gap-1.5">
+      {part && (
+        <Badge className="max-w-full" tone="neutral">
+          <span className="max-w-[14rem] truncate" title={pack}>
+            Part of {pack ?? 'a pack'}
+          </span>
+        </Badge>
+      )}
       <Badge tone={risk.tone}>{risk.label}</Badge>
-      <Badge tone={status.tone}>{status.label}</Badge>
-      <Badge>{AGENT_ORIGIN[agent.origin]}</Badge>
+      {!part && <Badge tone={status.tone}>{status.label}</Badge>}
+      {!part && <Badge>{AGENT_ORIGIN[agent.origin]}</Badge>}
       {agent.cost.level !== 'unknown' && <Badge>{COST[agent.cost.level]}</Badge>}
       {agent.update && <Badge tone="warn">Update to review</Badge>}
     </div>
@@ -57,11 +81,12 @@ export function CatalogueAgentBadges({ agent }: { agent: CatalogueAgent }) {
  * words. An administrator allows them from an agent's page; installing from git stays on the Agents page.
  */
 export function AgentCataloguePage() {
-  const { q, status } = useCatalogueSearch();
+  const { q, status, kind } = useCatalogueSearch();
   const navigate = useNavigate();
   const agents = useCatalogueAgents({
     ...(q.trim() ? { q: q.trim() } : {}),
     ...(status ? { status } : {}),
+    ...(kind ? { kind } : {}),
   });
   const [text, setText] = useState(q);
   const typed = useRef(false);
@@ -72,19 +97,32 @@ export function AgentCataloguePage() {
     const t = setTimeout(() => {
       void navigate({
         to: '/agent-catalogue',
-        search: { ...(text.trim() ? { q: text } : {}), ...(status ? { status } : {}) },
+        search: {
+          ...(text.trim() ? { q: text } : {}),
+          ...(status ? { status } : {}),
+          ...(kind ? { kind } : {}),
+        },
         replace: true,
       });
     }, 300);
     return () => clearTimeout(t);
-  }, [text, status, navigate]);
+  }, [text, status, kind, navigate]);
 
-  const setStatus = (s: ToolStatus | undefined) =>
+  const setFilters = (next: { status?: ToolStatus | undefined; kind?: Kind | undefined }) => {
+    const s = 'status' in next ? next.status : status;
+    const k = 'kind' in next ? next.kind : kind;
     void navigate({
       to: '/agent-catalogue',
-      search: { ...(text.trim() ? { q: text } : {}), ...(s ? { status: s } : {}) },
+      search: {
+        ...(text.trim() ? { q: text } : {}),
+        ...(s ? { status: s } : {}),
+        ...(k ? { kind: k } : {}),
+      },
       replace: true,
     });
+  };
+  const setStatus = (s: ToolStatus | undefined) => setFilters({ status: s });
+  const setKind = (k: Kind | undefined) => setFilters({ kind: k });
 
   const items = agents.data?.items ?? [];
 
@@ -96,6 +134,10 @@ export function AgentCataloguePage() {
         </Link>
       </PageHeader>
       <div className="flex flex-col gap-4">
+        <p className="m-0 text-sm text-ink2">
+          Independent agents can be used by any pack. An agent that is part of a pack belongs to
+          that pack only.
+        </p>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <label className="relative w-full lg:order-2 lg:w-96">
             <span className="sr-only">Describe the work</span>
@@ -127,6 +169,17 @@ export function AgentCataloguePage() {
               </Chip>
             ))}
           </div>
+        </div>
+        <div
+          role="group"
+          aria-label="Kind of agent"
+          className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0"
+        >
+          {KINDS.map((f) => (
+            <Chip key={f.label} active={kind === f.value} onClick={() => setKind(f.value)}>
+              {f.label}
+            </Chip>
+          ))}
         </div>
 
         {agents.isPending ? (
@@ -161,11 +214,19 @@ export function AgentCataloguePage() {
                 Nothing here does that yet. Try other words, or make a new agent for it in the
                 Studio.
               </EmptyState>
-            ) : status ? (
+            ) : status || kind ? (
               <EmptyState
                 icon={<Bot aria-hidden />}
-                title={`No agent is ${STATUS[status].label.toLowerCase()}`}
-                action={<Button onClick={() => setStatus(undefined)}>Show all agents</Button>}
+                title={
+                  status
+                    ? `No agent is ${STATUS[status].label.toLowerCase()}`
+                    : 'No agent of that kind'
+                }
+                action={
+                  <Button onClick={() => setFilters({ status: undefined, kind: undefined })}>
+                    Show all agents
+                  </Button>
+                }
               />
             ) : (
               <EmptyState icon={<Bot aria-hidden />} title="No agents yet">

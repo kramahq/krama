@@ -33,6 +33,7 @@ const agent = (over: Record<string, unknown> = {}) => ({
   description: 'Reads the contract you give it and lists the risky clauses.',
   purposes: ['contracts', 'legal review'],
   origin: 'reviewed',
+  kind: 'independent',
   status: 'allowed',
   version: '1.2.0',
   backends: ['a2a-claude'],
@@ -62,6 +63,20 @@ const detail = (over: Record<string, unknown> = {}) => ({
   instructions: 'Read the contract. List the clauses.',
   ...over,
 });
+
+const partOfPack = (over: Record<string, unknown> = {}) =>
+  agent({
+    id: 'p-abc123abc123',
+    name: 'Clause checker',
+    purpose: 'Checks each clause',
+    origin: 'pack',
+    kind: 'part_of_pack',
+    partOf: { where: 'studio', pack: 'legal-pack', agent: 'checker' },
+    status: 'candidate',
+    tools: [],
+    source: { kind: 'config' },
+    ...over,
+  });
 
 const asUser = () =>
   (apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({ ...me, roles: ['requester'] });
@@ -108,6 +123,50 @@ describe('Find an agent, the list', () => {
     expect(screen.getByRole('link', { name: 'Installed agents' }).getAttribute('href')).toBe(
       '/agents',
     );
+  });
+
+  it('keeps the kind filter in the address and sends it', async () => {
+    asUser();
+    calls().listCatalogueAgents!.mockResolvedValue(page([agent()]));
+    const { router } = renderApp('/agent-catalogue');
+    expect(
+      await screen.findByText(
+        'Independent agents can be used by any pack. An agent that is part of a pack belongs to that pack only.',
+      ),
+    ).toBeTruthy();
+    const kinds = screen.getByRole('group', { name: 'Kind of agent' });
+    await userEvent.click(within(kinds).getByRole('button', { name: 'Part of a pack' }));
+    await waitFor(() =>
+      expect(calls().listCatalogueAgents).toHaveBeenCalledWith({
+        query: expect.objectContaining({ kind: 'part_of_pack' }),
+      }),
+    );
+    expect(router.state.location.search).toMatchObject({ kind: 'part_of_pack' });
+    expect(
+      within(screen.getByRole('group', { name: 'Kind of agent' }))
+        .getByRole('button', { name: 'Part of a pack' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
+  it('reads the kind from the address', async () => {
+    asUser();
+    calls().listCatalogueAgents!.mockResolvedValue(page([agent()]));
+    renderApp('/agent-catalogue?kind=independent');
+    await screen.findByText('Contract reviewer');
+    expect(calls().listCatalogueAgents).toHaveBeenCalledWith({
+      query: expect.objectContaining({ kind: 'independent' }),
+    });
+  });
+
+  it('says Part of the pack on a row, with no allowed status', async () => {
+    asUser();
+    calls().listCatalogueAgents!.mockResolvedValue(page([partOfPack()]));
+    renderApp('/agent-catalogue');
+    const row = (await screen.findByText('Clause checker')).closest('a')!;
+    expect(within(row).getByText('Part of legal-pack')).toBeTruthy();
+    expect(within(row).queryByText(/^(Allowed|Not allowed yet|Blocked)$/)).toBeNull();
+    expect(within(row).getByText('Only reads')).toBeTruthy();
   });
 
   it('says plainly when nothing fits a search', async () => {
@@ -193,6 +252,63 @@ describe('Find an agent, one agent', () => {
     expect(await screen.findByText('Invoice sender is allowed')).toBeTruthy();
   });
 
+  it('says an agent that is part of a pack is read only, with a link to the pack', async () => {
+    calls().getCatalogueAgent!.mockResolvedValue(detail(partOfPack()));
+    renderApp('/agent-catalogue/p-abc123abc123');
+    expect(await screen.findByRole('heading', { name: 'Clause checker' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'This agent is part of the pack legal-pack. It belongs to that pack and cannot be added to another one.',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('To use it elsewhere, open the pack and make the agent independent.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open legal-pack' }).getAttribute('href')).toBe(
+      '/studio/p/legal-pack',
+    );
+    expect(screen.queryByRole('button', { name: /Allow|Block/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Allowed here?' })).toBeNull();
+    expect(screen.queryByText(/^(Allowed|Not allowed yet|Blocked)$/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add it to a team in the Studio' })).toBeNull();
+  });
+
+  it('shows no link for an installed pack, and no change controls even to an administrator', async () => {
+    calls().getCatalogueAgent!.mockResolvedValue(
+      detail(partOfPack({ partOf: { where: 'installed', pack: 'finance-pack', agent: 'c' } })),
+    );
+    renderApp('/agent-catalogue/p-abc123abc123');
+    expect(await screen.findByText('Copy the pack into the Studio to change it.')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /^Open / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Allow|Block/ })).toBeNull();
+  });
+
+  it('shows where an independent home agent is kept only after opening Details', async () => {
+    calls().getCatalogueAgent!.mockResolvedValue(
+      detail({
+        id: 'h-abc123abc123',
+        name: 'Letter writer',
+        origin: 'home',
+        source: { kind: 'git', git: 'github.com/acme/home@0123456789abcdef#agents/letters/a2a' },
+        usesTracked: true,
+        usedBy: [
+          { where: 'studio', pack: 'one', agent: 'w', ref: '0123456789abcdef' },
+          { where: 'studio', pack: 'two', agent: 'w', ref: 'fedcba9876543210' },
+        ],
+      }),
+    );
+    renderApp('/agent-catalogue/h-abc123abc123');
+    expect(await screen.findByText('Made here and kept in the git home.')).toBeTruthy();
+    const ref = screen.getByText('github.com/acme/home');
+    expect(ref.closest('[inert]')).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(ref.closest('[inert]')).toBeNull();
+    expect(screen.getByText('Kept in git')).toBeTruthy();
+    expect(screen.getByText('agents/letters/a2a')).toBeTruthy();
+    expect(screen.getByText('01234567')).toBeTruthy();
+    expect(screen.getByText('These packs use different versions of this agent.')).toBeTruthy();
+  });
+
   it('says there is no such agent for an id that does not exist', async () => {
     calls().getCatalogueAgent!.mockRejectedValue(new ApiError('No such agent', 404));
     renderApp('/agent-catalogue/nope');
@@ -258,6 +374,22 @@ describe('Find an agent, in the Studio', () => {
       }),
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('asks only for independent agents and never lists one that is part of a pack', async () => {
+    calls().listCatalogueAgents!.mockResolvedValue(
+      page([agent(), partOfPack({ status: 'allowed' })]),
+    );
+    renderDialog();
+    await userEvent.click(
+      await screen.findByRole('radio', { name: /An agent from the catalogue/ }),
+    );
+    expect(await screen.findByRole('radio', { name: /Contract reviewer/ })).toBeTruthy();
+    expect(calls().listCatalogueAgents).toHaveBeenCalledWith({
+      query: expect.objectContaining({ status: 'allowed', kind: 'independent' }),
+    });
+    expect(screen.queryByRole('radio', { name: /Clause checker/ })).toBeNull();
+    expect(screen.getByText(/Agents that are part of another pack are not listed/)).toBeTruthy();
   });
 
   it('says so when no agent is allowed yet', async () => {

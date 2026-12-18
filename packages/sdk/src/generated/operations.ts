@@ -2414,6 +2414,54 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  getGitHome: {
+    method: 'GET',
+    path: '/git-home',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  setGitHomeRepository: {
+    method: 'PUT',
+    path: '/git-home/repositories/{name}',
+    tag: 'Git home',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  removeGitHomeRepository: {
+    method: 'DELETE',
+    path: '/git-home/repositories/{name}',
+    tag: 'Git home',
+    perm: 'admin',
+    kind: 'empty',
+    status: 204,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  pushGitHomeRepository: {
+    method: 'POST',
+    path: '/git-home/repositories/{name}/push',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
 } as const;
 
 /** The request and response shapes of every operation. */
@@ -8181,6 +8229,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       }[];
       nextCursor?: string;
@@ -8198,6 +8258,7 @@ export interface OperationTypes {
         | { kind: 'blank' }
         | { kind: 'pack'; packId: string }
         | { kind: 'studio'; name: string; version?: number };
+      repository?: string | null;
     };
     response: {
       name: string;
@@ -8256,6 +8317,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };
@@ -8321,6 +8394,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };
@@ -8469,6 +8554,7 @@ export interface OperationTypes {
                   headerName?: string;
                 };
           }
+        | { op: 'makeIndependent'; agent: string; name?: string; repository?: string }
         | { op: 'removeAgent'; id: string }
         | { op: 'renameAgent'; id: string; to: string }
         | { op: 'describeAgent'; id: string; role?: string; description?: string }
@@ -8645,6 +8731,21 @@ export interface OperationTypes {
         patchTruncated: boolean;
       };
       exact: boolean;
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      }[];
     };
   };
   /** POST /studio/packs/{name}/undo: Go back to an earlier save */
@@ -8775,6 +8876,21 @@ export interface OperationTypes {
         patchTruncated: boolean;
       };
       exact: boolean;
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      }[];
     };
   };
   /** DELETE /studio/packs/{name}/draft: Discard work in progress */
@@ -8839,6 +8955,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };
@@ -9085,6 +9213,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       };
       version: {
@@ -9118,6 +9258,22 @@ export interface OperationTypes {
         }[];
         mayAllow: boolean;
       };
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
+      homeProblem?: string;
     };
   };
   /** POST /studio/packs/{name}/use: Put a version into use */
@@ -9183,6 +9339,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       };
       version: {
@@ -9216,6 +9384,22 @@ export interface OperationTypes {
         }[];
         mayAllow: boolean;
       };
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
+      homeProblem?: string;
     };
   };
   /** POST /studio/packs/{name}/rollback: Go back to a version */
@@ -9281,6 +9465,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       };
       version: {
@@ -9314,6 +9510,22 @@ export interface OperationTypes {
         }[];
         mayAllow: boolean;
       };
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
+      homeProblem?: string;
     };
   };
   /** POST /studio/packs/{name}/check: Check it will work here */
@@ -9658,6 +9870,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };
@@ -12743,7 +12967,8 @@ export interface OperationTypes {
       q?: string;
       fields?: string;
       status?: 'candidate' | 'allowed' | 'blocked';
-      origin?: 'reviewed' | 'installed';
+      origin?: 'reviewed' | 'installed' | 'home' | 'pack';
+      kind?: 'independent' | 'part_of_pack';
     };
     body: undefined;
     response: {
@@ -12753,7 +12978,10 @@ export interface OperationTypes {
         purpose: string;
         description: string;
         purposes: string[];
-        origin: 'reviewed' | 'installed';
+        origin: 'reviewed' | 'installed' | 'home' | 'pack';
+        kind: 'independent' | 'part_of_pack';
+        partOf?: { where: 'studio' | 'installed'; pack: string; agent: string };
+        foundIn?: { where: 'studio' | 'installed'; pack: string; agent: string; ref?: string }[];
         status: 'candidate' | 'allowed' | 'blocked';
         version: string;
         backends: string[];
@@ -12768,7 +12996,11 @@ export interface OperationTypes {
         cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
         risk: 'read' | 'write' | 'send' | 'unknown';
         riskNote: string;
-        source: { kind: 'git'; git: string } | { kind: 'embedded' };
+        source:
+          | { kind: 'git'; git: string; perBackend?: boolean }
+          | { kind: 'external'; agentCardUrl: string }
+          | { kind: 'embedded' }
+          | { kind: 'config' };
         update?: { version: string };
         allowedBy?: string;
         allowedAt?: string;
@@ -12790,7 +13022,10 @@ export interface OperationTypes {
       purpose: string;
       description: string;
       purposes: string[];
-      origin: 'reviewed' | 'installed';
+      origin: 'reviewed' | 'installed' | 'home' | 'pack';
+      kind: 'independent' | 'part_of_pack';
+      partOf?: { where: 'studio' | 'installed'; pack: string; agent: string };
+      foundIn?: { where: 'studio' | 'installed'; pack: string; agent: string; ref?: string }[];
       status: 'candidate' | 'allowed' | 'blocked';
       version: string;
       backends: string[];
@@ -12805,7 +13040,11 @@ export interface OperationTypes {
       cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
       risk: 'read' | 'write' | 'send' | 'unknown';
       riskNote: string;
-      source: { kind: 'git'; git: string } | { kind: 'embedded' };
+      source:
+        | { kind: 'git'; git: string; perBackend?: boolean }
+        | { kind: 'external'; agentCardUrl: string }
+        | { kind: 'embedded' }
+        | { kind: 'config' };
       update?: { version: string };
       allowedBy?: string;
       allowedAt?: string;
@@ -12833,7 +13072,10 @@ export interface OperationTypes {
       purpose: string;
       description: string;
       purposes: string[];
-      origin: 'reviewed' | 'installed';
+      origin: 'reviewed' | 'installed' | 'home' | 'pack';
+      kind: 'independent' | 'part_of_pack';
+      partOf?: { where: 'studio' | 'installed'; pack: string; agent: string };
+      foundIn?: { where: 'studio' | 'installed'; pack: string; agent: string; ref?: string }[];
       status: 'candidate' | 'allowed' | 'blocked';
       version: string;
       backends: string[];
@@ -12848,11 +13090,94 @@ export interface OperationTypes {
       cost: { level: 'low' | 'medium' | 'high' | 'unknown'; note: string };
       risk: 'read' | 'write' | 'send' | 'unknown';
       riskNote: string;
-      source: { kind: 'git'; git: string } | { kind: 'embedded' };
+      source:
+        | { kind: 'git'; git: string; perBackend?: boolean }
+        | { kind: 'external'; agentCardUrl: string }
+        | { kind: 'embedded' }
+        | { kind: 'config' };
       update?: { version: string };
       allowedBy?: string;
       allowedAt?: string;
       match?: { score: number; reasons: string[] };
+    };
+  };
+  /** GET /git-home: The repositories what is made here is kept in */
+  getGitHome: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      repositories: {
+        name: string;
+        url: string;
+        branch: string;
+        credential?: string;
+        default: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+        updatedBy?: string;
+        updatedAt?: string;
+      }[];
+      canEdit: boolean;
+    };
+  };
+  /** PUT /git-home/repositories/{name}: Add or change a repository of the git home */
+  setGitHomeRepository: {
+    params: { name: string };
+    query: undefined;
+    body: { url: string; branch?: string; credential?: string | null; default?: boolean };
+    response: {
+      name: string;
+      url: string;
+      branch: string;
+      credential?: string;
+      default: boolean;
+      push: {
+        state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+        reason?: string;
+        ahead: number;
+        head?: string;
+        attemptedAt?: string;
+        pushedAt?: string;
+      };
+      updatedBy?: string;
+      updatedAt?: string;
+    };
+  };
+  /** DELETE /git-home/repositories/{name}: Stop using a repository */
+  removeGitHomeRepository: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: void;
+  };
+  /** POST /git-home/repositories/{name}/push: Push what was committed */
+  pushGitHomeRepository: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      name: string;
+      url: string;
+      branch: string;
+      credential?: string;
+      default: boolean;
+      push: {
+        state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+        reason?: string;
+        ahead: number;
+        head?: string;
+        attemptedAt?: string;
+        pushedAt?: string;
+      };
+      updatedBy?: string;
+      updatedAt?: string;
     };
   };
 }
