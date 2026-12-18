@@ -50,6 +50,17 @@ export const studioAgentSource = z.discriminatedUnion('kind', [
   }),
   /** An agent from this instance's agent pool, by its definition id. It is written as its git source. */
   z.object({ kind: z.literal('pool'), definition: z.string() }),
+  /**
+   * An agent from the agent catalogue, by its id there. A reviewed agent is written into the pack whole, for the backend
+   * named (absent: the instance's first allowed one); an installed one as its git source pinned to its commit. Only an
+   * agent that is allowed here.
+   */
+  z.object({
+    kind: z.literal('catalogue'),
+    agent: z.string().min(1),
+    backend: z.string().optional(),
+    model: z.string().optional(),
+  }),
   /** An agent directory in git: `repo@ref#dir`. */
   z.object({ kind: z.literal('git'), source: z.string().min(1) }),
   /** An agent someone else runs, reached over A2A. */
