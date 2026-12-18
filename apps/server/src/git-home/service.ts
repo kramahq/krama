@@ -1,0 +1,776 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type {
+  ActorRef,
+  GitHomePush,
+  GitHomeRepository,
+  GitHomeWrite,
+  SetGitHomeRepository,
+} from '@kramahq/contract';
+import {
+  Git,
+  GitError,
+  looksBinary,
+  normalizeRemote,
+  redactUrls,
+  scanText,
+  type Person,
+} from '@kramahq/git';
+
+/** Something asked of the git home that is refused, with the problem the API answers. */
+export class GitHomeError extends Error {
+  constructor(
+    readonly code: 'not_found' | 'conflict' | 'validation_failed',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'GitHomeError';
+  }
+}
+
+/** A repository as it is kept in the organisation's settings file. It names a secret; it never holds one. */
+interface Stored {
+  name: string;
+  url: string;
+  branch: string;
+  credential?: string;
+  default: boolean;
+  /** How the last push went. `reason` is words for a person, with anything secret taken out. */
+  lastPush?: { ok: boolean; at: string; reason?: string };
+  pushedAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface GitHomeOptions {
+  /** The organisation's own directory for this: its settings file and one clone for each repository. */
+  dir: string;
+  git?: Git;
+  /** The value of one of the organisation's secrets, by name. Used for a push and a fetch, and kept nowhere. */
+  secret: (name: string) => Promise<string | undefined>;
+  /** The names of the organisation's secrets, to refuse a credential that does not exist. Absent: not checked. */
+  secretNames?: () => Promise<string[]>;
+  /** Whether this instance may use a remote at all (the operator's list of allowed sources). */
+  allowed?: (url: string) => boolean;
+  /** Accept a `file://` address. For tests: a repository on this machine could be another organisation's. */
+  allowLocal?: boolean;
+  /** Told a secret's value so it is masked wherever text is recorded. */
+  mask?: (value: string) => void;
+  audit?: (
+    kind: string,
+    actor: ActorRef,
+    subject: { type: string; id: string },
+    detail: Record<string, unknown>,
+  ) => Promise<void>;
+  now?: () => Date;
+}
+
+/** One thing to keep in a repository: a directory, and every file it holds afterwards. */
+export interface HomeWrite {
+  /** The repository's name in the settings. Absent: the default one. */
+  repository?: string | undefined;
+  /** `agents/<name>/<backend>` or `packs/<name>`. Nothing outside it is touched. */
+  dir: string;
+  files: readonly { path: string; content: Buffer | string }[];
+  message: string;
+}
+
+/** An agent directory found in a repository of the git home, with its config as it is at the newest commit. */
+export interface HomeAgentFiles {
+  repository: string;
+  url: string;
+  dir: string;
+  /** The newest commit that changed the directory. */
+  sha: string;
+  name: string;
+  backend: string;
+  config: Record<string, unknown>;
+}
+
+const FILE = 'home.json';
+const REPO_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const NETWORK_MS = 45_000;
+
+/** The directory an agent has in a repository of the git home: the layout the reviewed agents already use. */
+export const homeAgentDir = (name: string, backend: string): string => `agents/${name}/${backend}`;
+/** The directory a pack has in a repository of the git home. */
+export const homePackDir = (name: string): string => `packs/${name}`;
+
+const locks = new Map<string, Promise<unknown>>();
+async function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  locks.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (locks.get(key) === tail) locks.delete(key);
+  }
+}
+
+const identity = (p: Person) => ({
+  GIT_AUTHOR_NAME: p.name,
+  GIT_AUTHOR_EMAIL: p.email,
+  GIT_COMMITTER_NAME: p.name,
+  GIT_COMMITTER_EMAIL: p.email,
+});
+
+const isSsh = (url: string): boolean => /^ssh:\/\//i.test(url) || /^[^@/\s]+@[^:/\s]+:/.test(url);
+
+/**
+ * What git is given to authenticate over https: a header for this repository's address only, passed in the environment
+ * of the one command. It is never written to a config file, never part of the address and never an argument, so it is
+ * in no file, no log line and no process listing. A value with a colon is `user:password`; any other is a token.
+ */
+export function credentialEnv(url: string, value: string): Record<string, string> {
+  const pair = value.includes(':') ? value : `x-access-token:${value}`;
+  return {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `http.${url}.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(pair, 'utf8').toString('base64')}`,
+  };
+}
+
+/** Text that may be shown and recorded: no credential in an address, and none of the values given. */
+export function scrub(text: string, values: readonly string[]): string {
+  let out = redactUrls(text);
+  for (const v of values) {
+    if (v.length < 4) continue;
+    const pair = v.includes(':') ? v : `x-access-token:${v}`;
+    for (const form of [v, pair, Buffer.from(pair, 'utf8').toString('base64')])
+      out = out.split(form).join('***');
+  }
+  return out.replace(/(Authorization:\s*)(Basic|Bearer)\s+\S+/gi, '$1$2 ***');
+}
+
+/**
+ * The address of a repository of the git home, checked. It is https or ssh, and it holds no user name, no password and
+ * no query: a credential is named as a secret and never written into an address, which ends up in pack files.
+ */
+export function checkHomeUrl(raw: string, o: { allowLocal?: boolean } = {}): string {
+  const url = raw.trim();
+  const refuse = (message: string): never => {
+    throw new GitHomeError('validation_failed', message);
+  };
+  if (!url || /\s/.test(url)) refuse('That is not the address of a git repository.');
+  if (/^[^@/\s:]+@[^:/\s]+:[^\s]+$/.test(url) && !url.includes('://')) return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return refuse('That is not the address of a git repository. Use an https or ssh address.');
+  }
+  if (parsed.protocol === 'file:' && o.allowLocal) return url;
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'ssh:')
+    refuse('Use an https or ssh address of a repository this organisation can write to.');
+  if (parsed.search || parsed.hash) refuse('The address of a repository has no "?" and no "#".');
+  if (parsed.protocol === 'https:' && (parsed.username || parsed.password))
+    refuse(
+      'That address holds a user name or a token. Take it out of the address, keep the token as a secret, and name that secret here.',
+    );
+  if (parsed.password) refuse('That address holds a password. Take it out of the address.');
+  return url;
+}
+
+/**
+ * The git home of one organisation: the repositories its administrators named, where what its people make in the app is
+ * kept. A repository is shared and holds many agents and many packs, each in a directory of its own, so writing one
+ * commits that directory and nothing else. Krama keeps a clone of each repository; a write is a commit in that clone by
+ * the person who confirmed it, and sending it to the remote is a step of its own whose outcome is kept and shown.
+ *
+ * What never happens: a push is never forced; a commit is never rewritten (what the remote has is joined with a merge, so
+ * a commit a pack pinned keeps its id); a failed push never loses a commit; and no credential is written to a file, an
+ * address, a log or the record.
+ */
+export class GitHome {
+  private readonly git: Git;
+  private readonly now: () => Date;
+  private repos: Stored[] = [];
+  private agentsKept = new Map<string, { head: string; agents: HomeAgentFiles[] }>();
+
+  private constructor(private readonly o: GitHomeOptions) {
+    this.git = o.git ?? new Git();
+    this.now = o.now ?? (() => new Date());
+  }
+
+  static async open(o: GitHomeOptions): Promise<GitHome> {
+    const home = new GitHome(o);
+    try {
+      const raw = JSON.parse(await readFile(join(o.dir, FILE), 'utf8')) as {
+        repositories?: Stored[];
+      };
+      home.repos = Array.isArray(raw.repositories) ? raw.repositories : [];
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+    return home;
+  }
+
+  // ---- the settings ---------------------------------------------------------------------------------------------------
+
+  private async persist(): Promise<void> {
+    await mkdir(this.o.dir, { recursive: true });
+    const file = join(this.o.dir, FILE);
+    const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+    const repositories = [...this.repos].sort((a, b) => a.name.localeCompare(b.name));
+    await writeFile(temp, `${JSON.stringify({ version: 1, repositories }, null, 2)}\n`, {
+      mode: 0o600,
+    });
+    await rename(temp, file);
+  }
+
+  private cloneDir(url: string): string {
+    return join(
+      this.o.dir,
+      'repos',
+      createHash('sha256').update(normalizeRemote(url)).digest('hex').slice(0, 16),
+    );
+  }
+
+  /** The clone kept of a remote, when it is one of this organisation's home repositories and something was written. */
+  cloneOf(url: string): string | undefined {
+    const n = normalizeRemote(url);
+    const repo = this.repos.find((r) => normalizeRemote(r.url) === n);
+    if (!repo) return undefined;
+    const dir = this.cloneDir(repo.url);
+    return existsSync(join(dir, '.git')) ? dir : undefined;
+  }
+
+  /** Whether there is a repository to write to. */
+  get configured(): boolean {
+    return this.repos.length > 0;
+  }
+
+  private stored(name: string | undefined): Stored {
+    if (name === undefined) {
+      const repo = this.repos.find((r) => r.default) ?? this.repos[0];
+      if (!repo)
+        throw new GitHomeError(
+          'conflict',
+          'This organisation has no git home yet. An administrator names a repository under Settings first.',
+        );
+      return repo;
+    }
+    const repo = REPO_NAME.test(name) ? this.repos.find((r) => r.name === name) : undefined;
+    if (!repo) throw new GitHomeError('not_found', `There is no repository called ${name} here`);
+    return repo;
+  }
+
+  async list(): Promise<GitHomeRepository[]> {
+    const out: GitHomeRepository[] = [];
+    for (const r of [...this.repos].sort((a, b) => a.name.localeCompare(b.name)))
+      out.push(await this.view(r));
+    return out;
+  }
+
+  async get(name: string): Promise<GitHomeRepository> {
+    return this.view(this.stored(name));
+  }
+
+  private async view(r: Stored): Promise<GitHomeRepository> {
+    return {
+      name: r.name,
+      url: redactUrls(r.url),
+      branch: r.branch,
+      ...(r.credential ? { credential: r.credential } : {}),
+      default: r.default,
+      push: await this.pushState(r),
+      ...(r.updatedBy ? { updatedBy: r.updatedBy } : {}),
+      ...(r.updatedAt ? { updatedAt: r.updatedAt } : {}),
+    };
+  }
+
+  async set(name: string, req: SetGitHomeRepository, by: ActorRef): Promise<GitHomeRepository> {
+    if (!REPO_NAME.test(name))
+      throw new GitHomeError(
+        'validation_failed',
+        'A repository is named with lowercase letters, digits and hyphens.',
+      );
+    const url = checkHomeUrl(req.url, { ...(this.o.allowLocal ? { allowLocal: true } : {}) });
+    if (this.o.allowed && !/^file:/i.test(url) && !this.o.allowed(url))
+      throw new GitHomeError(
+        'validation_failed',
+        `${normalizeRemote(url)} is not in this instance's list of allowed sources, so nothing kept there could be read back. Ask whoever runs this instance to allow it.`,
+      );
+    const have = this.repos.find((r) => r.name === name);
+    const other = this.repos.find(
+      (r) => r.name !== name && normalizeRemote(r.url) === normalizeRemote(url),
+    );
+    if (other)
+      throw new GitHomeError(
+        'conflict',
+        `That repository is already here under the name ${other.name}.`,
+      );
+    const credential =
+      req.credential === null ? undefined : (req.credential?.trim() ?? have?.credential);
+    if (credential && isSsh(url))
+      throw new GitHomeError(
+        'validation_failed',
+        'A secret is used for an https address. An ssh address uses the key of the machine Krama runs on, so name no secret for it.',
+      );
+    if (credential && this.o.secretNames) {
+      const names = await this.o.secretNames().catch(() => undefined);
+      if (names && !names.includes(credential))
+        throw new GitHomeError(
+          'validation_failed',
+          `This organisation has no secret called ${credential}. Add it under Credentials first, then name it here.`,
+        );
+    }
+    if (have && normalizeRemote(have.url) !== normalizeRemote(url)) {
+      const state = await this.pushState(have);
+      if (state.ahead > 0)
+        throw new GitHomeError(
+          'conflict',
+          `${name} holds ${state.ahead === 1 ? 'a commit' : `${state.ahead} commits`} that ${state.ahead === 1 ? 'was' : 'were'} not pushed to the address it has now. Push first, then change the address.`,
+        );
+    }
+    const makeDefault = req.default === true || this.repos.length === 0 || (have?.default ?? false);
+    const next: Stored = {
+      name,
+      url,
+      branch: req.branch?.trim() || have?.branch || 'main',
+      ...(credential ? { credential } : {}),
+      default: makeDefault,
+      ...(have?.lastPush && normalizeRemote(have.url) === normalizeRemote(url)
+        ? { lastPush: have.lastPush }
+        : {}),
+      ...(have?.pushedAt && normalizeRemote(have.url) === normalizeRemote(url)
+        ? { pushedAt: have.pushedAt }
+        : {}),
+      updatedBy: by.id,
+      updatedAt: this.now().toISOString(),
+    };
+    this.repos = [
+      ...this.repos
+        .filter((r) => r.name !== name)
+        .map((r) => (makeDefault ? { ...r, default: false } : r)),
+      next,
+    ];
+    await this.persist();
+    await this.o.audit?.(
+      'git_home.repository_set',
+      by,
+      { type: 'git_home_repository', id: name },
+      {
+        url: redactUrls(url),
+        branch: next.branch,
+        default: next.default,
+        // The name of the secret, never its value.
+        ...(credential ? { credential } : {}),
+      },
+    );
+    return this.view(next);
+  }
+
+  async remove(name: string, by: ActorRef): Promise<void> {
+    const repo = this.stored(name);
+    const state = await this.pushState(repo);
+    if (state.ahead > 0)
+      throw new GitHomeError(
+        'conflict',
+        `${name} holds ${state.ahead === 1 ? 'a commit' : `${state.ahead} commits`} that ${state.ahead === 1 ? 'was' : 'were'} not pushed. Push first, so nothing that was made is lost.`,
+      );
+    this.repos = this.repos.filter((r) => r.name !== name);
+    if (repo.default && this.repos[0]) this.repos[0] = { ...this.repos[0], default: true };
+    await this.persist();
+    await this.o.audit?.(
+      'git_home.repository_removed',
+      by,
+      { type: 'git_home_repository', id: name },
+      { url: redactUrls(repo.url) },
+    );
+  }
+
+  // ---- the clone ------------------------------------------------------------------------------------------------------
+
+  private rev(dir: string, ref: string): Promise<string | undefined> {
+    return this.git
+      .text(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: dir })
+      .then(
+        (s) => s || undefined,
+        () => undefined,
+      );
+  }
+
+  private async ensureClone(repo: Stored): Promise<string> {
+    const dir = this.cloneDir(repo.url);
+    if (!existsSync(join(dir, '.git'))) {
+      await mkdir(dir, { recursive: true });
+      await this.git.run(['init', '-q', '-b', repo.branch], { cwd: dir });
+      // The same bytes on every machine, and paths longer than Windows' default are fine.
+      for (const [k, v] of [
+        ['core.autocrlf', 'false'],
+        ['core.longpaths', 'true'],
+        ['core.safecrlf', 'false'],
+      ] as const)
+        await this.git.run(['config', k, v], { cwd: dir });
+      await this.git.run(['remote', 'add', 'origin', repo.url], { cwd: dir });
+      return dir;
+    }
+    const url = await this.git.text(['remote', 'get-url', 'origin'], { cwd: dir }).catch(() => '');
+    if (url !== repo.url)
+      await this.git.run(['remote', url ? 'set-url' : 'add', 'origin', repo.url], { cwd: dir });
+    // A write that stopped half way leaves nothing behind for the next one to commit by accident.
+    if (await this.rev(dir, 'HEAD')) {
+      await this.git.run(['merge', '--abort'], { cwd: dir }).catch(() => undefined);
+      await this.git.run(['reset', '-q', '--hard'], { cwd: dir });
+      await this.git.run(['clean', '-fdq'], { cwd: dir });
+    }
+    const branch = await this.git
+      .text(['symbolic-ref', '--short', '-q', 'HEAD'], { cwd: dir })
+      .catch(() => '');
+    // The branch was changed in the settings: what was committed moves to the branch of that name.
+    if (branch !== repo.branch)
+      await this.git.run(['checkout', '-q', '-B', repo.branch], { cwd: dir });
+    return dir;
+  }
+
+  /** What to add to git's environment to reach the remote, and the values that must never be shown. */
+  private async remoteEnv(
+    repo: Stored,
+  ): Promise<{ env: Record<string, string>; hidden: string[] }> {
+    const env: Record<string, string> = {};
+    const hidden: string[] = [];
+    if (isSsh(repo.url)) {
+      // Git over SSH must fail rather than ask for a passphrase on a terminal nobody is watching.
+      if (!process.env['GIT_SSH_COMMAND'] && !process.env['GIT_SSH'])
+        env['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes';
+      return { env, hidden };
+    }
+    if (!repo.credential) return { env, hidden };
+    const value = await this.o.secret(repo.credential).catch(() => undefined);
+    if (!value)
+      throw new GitHomeError(
+        'conflict',
+        `The secret ${repo.credential} that this repository is pushed with was not found, or could not be read. Add it under Credentials, or name another one.`,
+      );
+    this.o.mask?.(value);
+    hidden.push(value);
+    return { env: { ...env, ...credentialEnv(repo.url, value) }, hidden };
+  }
+
+  /**
+   * Brings in what the remote has. A clone with nothing of its own starts from the remote; one that is only behind moves
+   * forward; one that has diverged is joined with a merge, so no commit on either side is rewritten or lost. Two people
+   * who changed the same file is a conflict: the merge is undone and said, and nothing is overwritten.
+   */
+  private async bringIn(
+    repo: Stored,
+    dir: string,
+    env: Record<string, string>,
+    by: Person,
+  ): Promise<void> {
+    const tracking = `refs/remotes/origin/${repo.branch}`;
+    try {
+      await this.git.run(
+        ['fetch', '-q', '--no-tags', 'origin', `+refs/heads/${repo.branch}:${tracking}`],
+        { cwd: dir, env, timeoutMs: NETWORK_MS },
+      );
+    } catch (e) {
+      // A repository with nothing in it yet, or no such branch yet: there is nothing to bring in.
+      if (e instanceof GitError && /couldn't find remote ref/i.test(e.stderr)) return;
+      throw e;
+    }
+    const theirs = await this.rev(dir, tracking);
+    if (!theirs) return;
+    const ours = await this.rev(dir, 'HEAD');
+    if (!ours) {
+      await this.git.run(['reset', '-q', '--hard', theirs], { cwd: dir });
+      return;
+    }
+    if (ours === theirs) return;
+    if (await this.git.ok(['merge-base', '--is-ancestor', theirs, ours], { cwd: dir })) return;
+    try {
+      await this.git.run(
+        [
+          'merge',
+          '-q',
+          '--no-edit',
+          '--allow-unrelated-histories',
+          '-m',
+          `Join what ${normalizeRemote(repo.url)} has`,
+          theirs,
+        ],
+        { cwd: dir, env: identity(by) },
+      );
+    } catch (e) {
+      await this.git.run(['merge', '--abort'], { cwd: dir }).catch(() => undefined);
+      await this.git.run(['reset', '-q', '--hard', ours], { cwd: dir }).catch(() => undefined);
+      throw new GitError(
+        'conflict',
+        'The remote has changes to the same files as what was committed here, and they could not be joined',
+        e instanceof GitError ? e.stderr : '',
+      );
+    }
+  }
+
+  private async pushState(repo: Stored): Promise<GitHomePush> {
+    const dir = this.cloneDir(repo.url);
+    const head = existsSync(join(dir, '.git')) ? await this.rev(dir, 'HEAD') : undefined;
+    if (!head) return { state: 'empty', ahead: 0 };
+    const remote = await this.rev(dir, `refs/remotes/origin/${repo.branch}`);
+    const ahead = Number(
+      await this.git
+        .text(['rev-list', '--count', remote ? `${remote}..HEAD` : 'HEAD'], { cwd: dir })
+        .catch(() => '0'),
+    );
+    const failed = ahead > 0 && repo.lastPush?.ok === false;
+    return {
+      state: ahead === 0 ? 'pushed' : failed ? 'push_failed' : 'committed_not_pushed',
+      ...(failed && repo.lastPush?.reason ? { reason: repo.lastPush.reason } : {}),
+      ahead,
+      head,
+      ...(repo.lastPush ? { attemptedAt: repo.lastPush.at } : {}),
+      ...(repo.pushedAt ? { pushedAt: repo.pushedAt } : {}),
+    };
+  }
+
+  // ---- writing --------------------------------------------------------------------------------------------------------
+
+  /**
+   * Keeps one directory in a repository: after this the directory holds exactly `files`, in one commit by the person, and
+   * nothing outside the directory changed. A directory that already holds exactly this makes no commit, and the commit
+   * that last changed it is the answer. Nothing is sent anywhere: `push` does that.
+   */
+  async write(
+    w: HomeWrite,
+    by: { person: Person; actor: ActorRef },
+  ): Promise<Omit<GitHomeWrite, 'push'>> {
+    const repo = this.stored(w.repository);
+    const parts = w.dir.split('/');
+    if (
+      parts.length < 2 ||
+      (parts[0] !== 'agents' && parts[0] !== 'packs') ||
+      !parts.every((p) => SEGMENT.test(p) && p !== '.git')
+    )
+      throw new GitHomeError('validation_failed', `${w.dir} is not a directory of the git home`);
+    const files = w.files.map((f) => {
+      const path = f.path.replace(/\\/g, '/').replace(/^\.\//, '');
+      if (
+        !path ||
+        path.includes('\0') ||
+        /^([a-zA-Z]:)?\//.test(path) ||
+        path.split('/').some((p) => p === '' || p === '.' || p === '..' || p === '.git')
+      )
+        throw new GitHomeError('validation_failed', `${f.path} is not a path inside ${w.dir}`);
+      const bytes = typeof f.content === 'string' ? Buffer.from(f.content, 'utf8') : f.content;
+      // What is kept in git is read by everyone who can read the repository: a credential is refused, with where it is.
+      if (!looksBinary(bytes) && bytes.length <= 1024 * 1024) {
+        const found = scanText(path, bytes.toString('utf8'));
+        if (found.length)
+          throw new GitHomeError(
+            'validation_failed',
+            `This looks like a credential, so nothing was committed: ${path}. Name a secret instead; a secret's value never goes into git.`,
+          );
+      }
+      return { path, bytes };
+    });
+    if (files.length === 0)
+      throw new GitHomeError('validation_failed', `There is nothing to keep in ${w.dir}`);
+    return exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
+      const dir = await this.ensureClone(repo);
+      // Starting from what the remote has keeps the history in one line when it can be. When the remote cannot be reached
+      // the commit is made all the same: it is kept here, and the push says what is wrong.
+      try {
+        const { env } = await this.remoteEnv(repo);
+        await this.bringIn(repo, dir, env, by.person);
+      } catch {
+        /* said by the push */
+      }
+      const target = join(dir, ...parts);
+      await rm(target, { recursive: true, force: true, maxRetries: 3 });
+      for (const f of files) {
+        const at = join(target, ...f.path.split('/'));
+        await mkdir(dirname(at), { recursive: true });
+        await writeFile(at, f.bytes);
+      }
+      await this.git.run(['add', '-A', '--', w.dir], { cwd: dir });
+      const same = await this.git.ok(['diff', '--cached', '--quiet', '--', w.dir], { cwd: dir });
+      if (same) {
+        const last = await this.git
+          .text(['log', '-1', '--format=%H', '--', w.dir], { cwd: dir })
+          .catch(() => '');
+        if (last)
+          return {
+            repository: repo.name,
+            url: redactUrls(repo.url),
+            dir: w.dir,
+            sha: last,
+            committed: false,
+          };
+      }
+      await this.git.run(
+        ['commit', '-q', ...(same ? ['--allow-empty'] : []), '-m', w.message, '--', w.dir],
+        { cwd: dir, env: identity(by.person) },
+      );
+      const sha = (await this.rev(dir, 'HEAD'))!;
+      this.agentsKept.delete(repo.name);
+      await this.o.audit?.(
+        'git_home.committed',
+        by.actor,
+        { type: 'git_home_repository', id: repo.name },
+        { url: redactUrls(repo.url), dir: w.dir, sha, message: w.message },
+      );
+      return { repository: repo.name, url: redactUrls(repo.url), dir: w.dir, sha, committed: true };
+    });
+  }
+
+  /**
+   * Sends what was committed to the remote and says how it went. What the remote has is fetched and joined first, and the
+   * push is an ordinary one: a remote that moved in between is fetched and joined once more, and never overwritten. A
+   * push that fails is an answer and not an error: the commits stay where they are and it can be tried again.
+   */
+  async push(
+    name: string | undefined,
+    by: { person: Person; actor: ActorRef },
+  ): Promise<GitHomeRepository> {
+    const repo = this.stored(name);
+    return exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
+      const before = await this.pushState(repo);
+      if (before.state === 'empty') return this.view(repo);
+      const dir = await this.ensureClone(repo);
+      const at = this.now().toISOString();
+      let hidden: string[] = [];
+      let outcome: { ok: true } | { ok: false; reason: string };
+      try {
+        const remote = await this.remoteEnv(repo);
+        hidden = remote.hidden;
+        const send = async () => {
+          await this.bringIn(repo, dir, remote.env, by.person);
+          await this.git.run(['push', '-q', 'origin', `HEAD:refs/heads/${repo.branch}`], {
+            cwd: dir,
+            env: remote.env,
+            timeoutMs: NETWORK_MS,
+          });
+        };
+        try {
+          await send();
+        } catch (e) {
+          // Someone pushed between the fetch and the push: bring that in and send once more.
+          if (!(e instanceof GitError) || e.code !== 'refused') throw e;
+          await send();
+        }
+        // The remote has it now, whatever the fetch settings of the clone say.
+        await this.git.run(
+          ['update-ref', `refs/remotes/origin/${repo.branch}`, (await this.rev(dir, 'HEAD'))!],
+          { cwd: dir },
+        );
+        outcome = { ok: true };
+      } catch (e) {
+        outcome = { ok: false, reason: scrub(pushProblem(e), hidden) };
+      }
+      const stored = this.repos.find((r) => r.name === repo.name);
+      if (stored) {
+        stored.lastPush = { ok: outcome.ok, at, ...(outcome.ok ? {} : { reason: outcome.reason }) };
+        if (outcome.ok) stored.pushedAt = at;
+        await this.persist();
+      }
+      const after = await this.view(stored ?? repo);
+      await this.o.audit?.(
+        outcome.ok ? 'git_home.pushed' : 'git_home.push_failed',
+        by.actor,
+        { type: 'git_home_repository', id: repo.name },
+        {
+          url: redactUrls(repo.url),
+          branch: repo.branch,
+          head: after.push.head,
+          commits: before.ahead,
+          ...(outcome.ok ? {} : { reason: outcome.reason }),
+        },
+      );
+      return after;
+    });
+  }
+
+  // ---- reading --------------------------------------------------------------------------------------------------------
+
+  /** Every agent directory in the repositories of the git home, as each is at the newest commit kept here. */
+  async agents(): Promise<HomeAgentFiles[]> {
+    const out: HomeAgentFiles[] = [];
+    for (const repo of this.repos) {
+      const dir = this.cloneDir(repo.url);
+      const head = existsSync(join(dir, '.git')) ? await this.rev(dir, 'HEAD') : undefined;
+      if (!head) continue;
+      const kept = this.agentsKept.get(repo.name);
+      if (kept?.head === head) {
+        out.push(...kept.agents);
+        continue;
+      }
+      const found: HomeAgentFiles[] = [];
+      const listed = await this.git
+        .text(['ls-tree', '-r', '--name-only', head, '--', 'agents'], { cwd: dir })
+        .catch(() => '');
+      for (const file of listed.split('\n')) {
+        const m = /^agents\/([^/]+)\/([^/]+)\/config\.json$/.exec(file);
+        if (!m) continue;
+        const at = `agents/${m[1]}/${m[2]}`;
+        try {
+          const config: unknown = JSON.parse(
+            await this.git.run(['show', `${head}:${file}`], { cwd: dir }),
+          );
+          if (typeof config !== 'object' || config === null || Array.isArray(config)) continue;
+          const sha = await this.git.text(['log', '-1', '--format=%H', head, '--', at], {
+            cwd: dir,
+          });
+          found.push({
+            repository: repo.name,
+            url: redactUrls(repo.url),
+            dir: at,
+            sha,
+            name: m[1]!,
+            backend: m[2]!,
+            config: config as Record<string, unknown>,
+          });
+        } catch {
+          /* a config that cannot be read is not an agent to offer */
+        }
+      }
+      this.agentsKept.set(repo.name, { head, agents: found });
+      out.push(...found);
+    }
+    return out;
+  }
+
+  /** Whether a directory is already kept in a repository, so a second thing is not written over the first. */
+  async has(repository: string | undefined, dir: string): Promise<boolean> {
+    const repo = this.stored(repository);
+    const clone = this.cloneDir(repo.url);
+    if (!existsSync(join(clone, '.git'))) return false;
+    return stat(join(clone, ...dir.split('/'))).then(
+      () => true,
+      () => false,
+    );
+  }
+}
+
+/** Why a push did not work, in words a person can act on. */
+function pushProblem(e: unknown): string {
+  if (e instanceof GitHomeError) return e.message;
+  if (!(e instanceof GitError)) return (e as Error).message || 'The push did not work.';
+  const said = e.stderr
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(' ');
+  switch (e.code) {
+    case 'auth_failed':
+      return `The remote did not accept the credential, or none was given. Check the secret this repository is pushed with and that it may write there. (${said})`;
+    case 'not_found':
+      return `The repository was not found at that address, or it cannot be reached from the machine Krama runs on. (${said})`;
+    case 'conflict':
+      return `${e.message}. Nothing was overwritten. Bring the two together in the repository itself, then push again.`;
+    case 'refused':
+      return `The remote refused the push. Nothing was forced. (${said})`;
+    case 'timeout':
+      return 'The remote took too long to answer. Try again.';
+    case 'git_missing':
+      return e.message;
+    default:
+      return `The push did not work. (${said || e.message})`;
+  }
+}

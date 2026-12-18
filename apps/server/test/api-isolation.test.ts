@@ -111,7 +111,16 @@ const AGENT_CATALOGUE = BY(
   'agent-catalogue.test.ts: an organisation sees what ships and only its own installed agents and decisions; an agent is named by an id two organisations may both use',
 );
 
+const GIT_HOME = BY(
+  'git-home-api.test.ts: an organisation sees and changes only its own repositories; a repository is named by a name two organisations may both use',
+);
+
 const CLASSIFIED: Record<string, Entry> = {
+  // The git home: a repository is named by a name of the organisation's choosing, so the sweep by id does not fit.
+  getGitHome: GIT_HOME,
+  setGitHomeRepository: GIT_HOME,
+  removeGitHomeRepository: GIT_HOME,
+  pushGitHomeRepository: GIT_HOME,
   // The agent catalogue: the reviewed agents have the same ids everywhere, so the sweep by id does not fit.
   listCatalogueAgents: AGENT_CATALOGUE,
   getCatalogueAgent: AGENT_CATALOGUE,

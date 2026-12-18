@@ -2414,6 +2414,54 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  getGitHome: {
+    method: 'GET',
+    path: '/git-home',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  setGitHomeRepository: {
+    method: 'PUT',
+    path: '/git-home/repositories/{name}',
+    tag: 'Git home',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  removeGitHomeRepository: {
+    method: 'DELETE',
+    path: '/git-home/repositories/{name}',
+    tag: 'Git home',
+    perm: 'admin',
+    kind: 'empty',
+    status: 204,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  pushGitHomeRepository: {
+    method: 'POST',
+    path: '/git-home/repositories/{name}/push',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
 } as const;
 
 /** The request and response shapes of every operation. */
@@ -12875,6 +12923,85 @@ export interface OperationTypes {
       allowedBy?: string;
       allowedAt?: string;
       match?: { score: number; reasons: string[] };
+    };
+  };
+  /** GET /git-home: The repositories what is made here is kept in */
+  getGitHome: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      repositories: {
+        name: string;
+        url: string;
+        branch: string;
+        credential?: string;
+        default: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+        updatedBy?: string;
+        updatedAt?: string;
+      }[];
+      canEdit: boolean;
+    };
+  };
+  /** PUT /git-home/repositories/{name}: Add or change a repository of the git home */
+  setGitHomeRepository: {
+    params: { name: string };
+    query: undefined;
+    body: { url: string; branch?: string; credential?: string | null; default?: boolean };
+    response: {
+      name: string;
+      url: string;
+      branch: string;
+      credential?: string;
+      default: boolean;
+      push: {
+        state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+        reason?: string;
+        ahead: number;
+        head?: string;
+        attemptedAt?: string;
+        pushedAt?: string;
+      };
+      updatedBy?: string;
+      updatedAt?: string;
+    };
+  };
+  /** DELETE /git-home/repositories/{name}: Stop using a repository */
+  removeGitHomeRepository: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: void;
+  };
+  /** POST /git-home/repositories/{name}/push: Push what was committed */
+  pushGitHomeRepository: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      name: string;
+      url: string;
+      branch: string;
+      credential?: string;
+      default: boolean;
+      push: {
+        state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+        reason?: string;
+        ahead: number;
+        head?: string;
+        attemptedAt?: string;
+        pushedAt?: string;
+      };
+      updatedBy?: string;
+      updatedAt?: string;
     };
   };
 }
