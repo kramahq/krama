@@ -85,6 +85,13 @@ import {
   updateTool,
 } from './schemas/tools.js';
 import {
+  catalogueAgent,
+  catalogueAgentDetail,
+  catalogueAgentOrigin,
+  catalogueAgentPage,
+  updateCatalogueAgent,
+} from './schemas/agent-catalogue.js';
+import {
   authSession,
   createIdentityConnection,
   identityConnection,
@@ -1677,6 +1684,40 @@ const asyncOp: Opts = { status: 202, response: operation };
     response: renderedTool,
     description:
       "The entry for the `mcp` block of an agent on the named backend, written from the tool's one description. Only for a tool that is allowed. Nothing here is a secret's value.",
+  });
+}
+
+// ---- The agent catalogue -----------------------------------------------------
+{
+  // The agent pool, found by purpose. Anyone in the organisation looks; allowing and blocking are an `admin`'s, and never
+  // an agent's. Installing, updating and removing an agent stay on `/agent-definitions`.
+  const agents = def('Agent catalogue');
+  const d: typeof agents = (method, path, operationId, summary, perm, o = {}) =>
+    agents(method, path, operationId, summary, perm, later(o));
+  d('GET', '/agent-catalogue', 'listCatalogueAgents', 'Find an agent by what it is for', 'viewer', {
+    // `q`: plain words for the work ("something that reviews contracts"). The answer is ranked, best first.
+    query: q({ status: toolStatus.optional(), origin: catalogueAgentOrigin.optional() }),
+    response: catalogueAgentPage,
+    description:
+      'The reviewed agents that ship with Krama and the agents this organisation installed from git, each with what it is for, what it needs, what it can change and whether it is allowed here. Nothing is allowed by being listed. With `q` the answer is ranked and each agent says why it fits. An empty answer means no agent fits, and `note` says so: say that, and have a new agent made; do not make one up.',
+  });
+  d(
+    'GET',
+    '/agent-catalogue/{id}',
+    'getCatalogueAgent',
+    'One agent, where it can run and who uses it',
+    'viewer',
+    {
+      response: catalogueAgentDetail,
+      description:
+        'Adds, for each place agents run here (this server, each runner, the hosted sandbox), whether the agent can run there and what is missing, and the teams that have it. An installed agent has a `/` in its id: send it encoded (`role%2Fvariant`).',
+    },
+  );
+  d('PATCH', '/agent-catalogue/{id}', 'updateCatalogueAgent', 'Allow or block an agent', 'admin', {
+    body: updateCatalogueAgent,
+    response: catalogueAgent,
+    description:
+      'Allowing a reviewed agent pins it at the version it has now; a newer one is not used until it is allowed again. Blocking stops an agent being added to teams; teams that already have it keep their own copy.',
   });
 }
 

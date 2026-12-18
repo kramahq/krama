@@ -441,3 +441,74 @@ agents:
     expect(() => applyChanges(demo, reserved, { ...ctx, tool })).toThrow(/keeps for itself/);
   });
 });
+
+describe('an agent from the agent catalogue', () => {
+  const reviewed = {
+    kind: 'embedded' as const,
+    role: 'Reviewer',
+    description: 'Reviews work.',
+    instructions: 'You review work.\n',
+    skills: [{ id: 'review', name: 'Review', description: 'Reviews work.', tags: ['review'] }],
+    tools: ['docs'],
+  };
+  const withCatalogue = {
+    ...ctx,
+    catalogueAgent: (id: string) => {
+      if (id === 'reviewer') return reviewed;
+      if (id === 'review/strict')
+        return { kind: 'git' as const, source: 'github.com/acme/agents@0123abc#reviewer' };
+      throw new Error(`There is no agent ${id} in the catalogue.`);
+    },
+    tool: (id: string, backend: string) => ({ name: id, entry: { type: 'http', url: backend } }),
+  };
+  const add = (agent: StudioChange & { op: 'addAgent' }) =>
+    pack(applyChanges(start, [agent], withCatalogue).text).agents[agent.id];
+
+  it('writes a reviewed agent whole, for the backend chosen, with its tools', () => {
+    const a = add({
+      op: 'addAgent',
+      id: 'checker',
+      agent: { kind: 'catalogue', agent: 'reviewer', backend: 'a2a-codex' },
+    });
+    expect(a.role).toBe('Reviewer');
+    expect(a.config.codex.developerInstructions).toBe('You review work.\n');
+    expect(a.config.agentCard.skills).toEqual(reviewed.skills);
+    expect(a.config.mcp).toEqual({ docs: { type: 'http', url: 'a2a-codex' } });
+    expect(a.git).toBeUndefined();
+  });
+
+  it('writes an installed agent as its git source, pinned to its commit', () => {
+    const a = add({
+      op: 'addAgent',
+      id: 'strict',
+      agent: { kind: 'catalogue', agent: 'review/strict' },
+    });
+    expect(a).toEqual({ git: 'github.com/acme/agents@0123abc#reviewer' });
+  });
+
+  it('refuses an agent that is not in the catalogue, in words, and writes nothing', () => {
+    const change: StudioChange = {
+      op: 'addAgent',
+      id: 'ghost',
+      agent: { kind: 'catalogue', agent: 'made-up' },
+    };
+    expect(() => applyChanges(start, [change], withCatalogue)).toThrow(/no agent made-up/);
+    expect(() => applyChanges(start, [change], ctx)).toThrow(/no agent catalogue/);
+  });
+
+  it('refuses when a tool the agent carries cannot be written', () => {
+    const noTool = {
+      ...withCatalogue,
+      tool: () => {
+        throw new Error('Docs is not allowed here yet.');
+      },
+    };
+    expect(() =>
+      applyChanges(
+        start,
+        [{ op: 'addAgent', id: 'checker', agent: { kind: 'catalogue', agent: 'reviewer' } }],
+        noTool,
+      ),
+    ).toThrow(/carries the tool docs.*not allowed here yet/);
+  });
+});

@@ -106,6 +106,12 @@ import { providerFetch } from './identity/egress.js';
 import { OrgSecretService } from './secrets/service.js';
 import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
 import { shippedTools } from './tools/shipped.js';
+import {
+  AgentCatalogueService,
+  FileAgentCatalogueState,
+  type PackAgentEntry,
+} from './agents/catalogue.js';
+import { reviewedAgents } from './agents/shipped.js';
 import { brokerSecretStore } from './secrets/broker-store.js';
 import { VaultKv2 } from './secrets/vault.js';
 
@@ -290,6 +296,8 @@ export interface Krama {
   orgSecrets: OrgSecretService;
   /** Each organisation's tool catalogue: the tools agents may be given, what each needs and who allowed it. */
   tools: ToolCatalogueService;
+  /** Each organisation's agent catalogue: the agent pool found by purpose, with what each agent needs and who allowed it. */
+  agentCatalogue: AgentCatalogueService;
   /** The built-in organisation's packs: those shipped with this build, those named at start-up and those installed from git. */
   packs: PackManager;
   /** The packs of one organisation: the shipped ones (shared, read-only) and those it installed from git. */
@@ -903,6 +911,48 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     },
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
+  // The agent catalogue is the agent pool found by purpose: the reviewed agents that ship with this build and the ones an
+  // organisation installed from git. Choosing one writes it into a pack; a run reads the pack and never this.
+  const agentCatalogue: AgentCatalogueService = new AgentCatalogueService({
+    shipped: reviewedAgents(),
+    state: new FileAgentCatalogueState((orgId) => orgStorePath(o.home, orgId, 'agent-pool')),
+    installed: async (orgId) => {
+      const pool = (await homeOf(orgId)).agentPool;
+      return pool.installed().map((definition) => ({
+        definition,
+        tools: pool.toolEntries(definition),
+      }));
+    },
+    tools: (orgId) => tools.list(orgId, {}),
+    backends: () =>
+      backends.list().map((b) => ({
+        id: b.id,
+        label: b.label,
+        allowed: !o.policy?.allowedBackends?.length || o.policy.allowedBackends.includes(b.id),
+      })),
+    uses: async (orgId) => {
+      const home = await homeOf(orgId);
+      const out: PackAgentEntry[] = [];
+      const read = async (
+        where: PackAgentEntry['where'],
+        pack: string,
+        doc: Promise<{ outline: { agents: { id: string; source?: string | undefined }[] } }>,
+      ) => {
+        const d = await doc.catch(() => undefined);
+        for (const a of d?.outline.agents ?? [])
+          out.push({ where, pack, agent: a.id, source: a.source });
+      };
+      const drafts = await home.studio.list().catch(() => []);
+      for (const p of drafts) await read('studio', p.name, home.studio.document(p.name));
+      const authored = new Set(drafts.map((p) => p.name));
+      for (const p of await home.packs.list().catch(() => []))
+        if (!authored.has(p.name))
+          await read('installed', p.name, home.studio.installedDocument(p.id));
+      return out;
+    },
+    audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
+    ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
+  });
   late.secretStore = brokerSecretStore({
     secrets: orgSecrets,
     localOrg: ORG_LOCAL,
@@ -1008,6 +1058,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
             renderer: () => tools.renderer(orgId),
             blockedAmong: (entries) => tools.blockedAmong(orgId, entries),
           },
+          catalogueAgent: () => agentCatalogue.writer(orgId),
           // Checking that an agent starts is starting it: once, in a directory of its own, and stopping it again.
           start: async (agent) => {
             const started = await runtime.spawn({
@@ -1476,6 +1527,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     packsFor: async (orgId) => (await homeOf(orgId)).packs,
     agentPool,
     agentPoolFor: async (orgId) => (await homeOf(orgId)).agentPool,
+    agentCatalogue,
     studioFor: async (orgId) => (await homeOf(orgId)).studio,
     sources,
     sourcesFor: (orgId) => orgSources.forOrg(orgId),

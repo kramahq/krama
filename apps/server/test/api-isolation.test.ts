@@ -107,7 +107,15 @@ const TOOLS = BY(
   'tool-catalogue.test.ts: an organisation sees what ships and only its own tools and decisions, and every route answers 404 for a tool of another',
 );
 
+const AGENT_CATALOGUE = BY(
+  'agent-catalogue.test.ts: an organisation sees what ships and only its own installed agents and decisions; an agent is named by an id two organisations may both use',
+);
+
 const CLASSIFIED: Record<string, Entry> = {
+  // The agent catalogue: the reviewed agents have the same ids everywhere, so the sweep by id does not fit.
+  listCatalogueAgents: AGENT_CATALOGUE,
+  getCatalogueAgent: AGENT_CATALOGUE,
+  updateCatalogueAgent: AGENT_CATALOGUE,
   // The tool catalogue: a tool is named by an id two organisations may both use, so the sweep by id does not fit.
   listTools: TOOLS,
   getTool: TOOLS,

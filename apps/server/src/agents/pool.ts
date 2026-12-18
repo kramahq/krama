@@ -159,6 +159,30 @@ export class AgentPool {
     }
     return { json: derived };
   }
+  /**
+   * The tool (MCP) entries of an installed agent's config, each with its command line or its address: what the catalogue
+   * needs to say which tools the agent carries. Never an environment value or a header.
+   */
+  toolEntries(def: AgentDefinition): { name: string; target: string }[] {
+    if (def.source.type !== 'git') return [];
+    const mcp = this.configs.get(`${def.id}@${def.source.digest}`)?.['mcp'];
+    if (!mcp || typeof mcp !== 'object') return [];
+    return Object.entries(mcp as Record<string, unknown>).flatMap(([name, raw]) => {
+      if (!raw || typeof raw !== 'object') return [];
+      const e = raw as Record<string, unknown>;
+      const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+      const command = Array.isArray(e['command'])
+        ? e['command'].join(' ')
+        : [text(e['command']), ...(Array.isArray(e['args']) ? e['args'] : [])]
+            .filter(Boolean)
+            .join(' ');
+      return [{ name, target: text(e['url']) ?? command }];
+    });
+  }
+  /** The agents installed from git: not the built-in definitions, which no pack can refer to. */
+  installed(): AgentDefinition[] {
+    return [...this.entries.values()].map((e) => structuredClone(e.current.definition));
+  }
   versions(id: string) {
     const entry = this.entry(id);
     return structuredClone(

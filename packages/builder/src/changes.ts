@@ -44,6 +44,12 @@ export interface ChangeContext {
   /** The git source of an agent in the pool, by its definition id. */
   poolSource?: (definition: string) => string | undefined;
   /**
+   * What an agent of the agent catalogue is written into a pack as: a git source pinned to a commit, or what its whole
+   * config is made from. It throws, with words for a person, when there is no such agent or it is not allowed here.
+   * Absent: this instance has no agent catalogue to choose from.
+   */
+  catalogueAgent?: (id: string) => CatalogueAgentWrite;
+  /**
    * Writes a catalogue tool for a backend: the name of the entry and the entry itself. It throws, with words for a
    * person, when there is no such tool or it is not allowed. Absent: this instance has no catalogue to choose from.
    */
@@ -53,6 +59,25 @@ export interface ChangeContext {
     name?: string,
   ) => { name: string; entry: Record<string, unknown> };
 }
+
+/** What choosing a catalogue agent writes. `embedded` is everything its config is made from, for any backend. */
+export type CatalogueAgentWrite =
+  | { kind: 'git'; source: string }
+  | {
+      kind: 'embedded';
+      /**
+       * Where the same agent is kept in git, for a backend: `repo@sha#dir`, or nothing when there is no such directory
+       * for it. When there is, that is what is written, so the pack names the commit and not a copy.
+       */
+      pinned?: (backend: string) => string | undefined;
+      role: string;
+      description: string;
+      instructions: string;
+      /** The skills its agent card says it has, as the A2A card wants them. */
+      skills: readonly { id: string; name: string; description: string; tags: readonly string[] }[];
+      /** The tools it carries, by their ids in the tool catalogue. */
+      tools: readonly string[];
+    };
 
 const title = (id: string): string =>
   id.replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -132,6 +157,59 @@ function entryFor(id: string, src: StudioAgentSource, ctx: ChangeContext, lead =
           'agent.definition',
         );
       return { git: source };
+    }
+    case 'catalogue': {
+      if (!ctx.catalogueAgent)
+        throw new ChangeError('This instance has no agent catalogue to choose from', 'agent.agent');
+      let made: CatalogueAgentWrite;
+      try {
+        made = ctx.catalogueAgent(src.agent);
+      } catch (e) {
+        throw new ChangeError(e instanceof Error ? e.message : String(e), 'agent.agent');
+      }
+      if (made.kind === 'git') return { git: made.source };
+      const pinned = made.pinned?.(src.backend ?? ctx.backends[0]?.id ?? '');
+      if (pinned && !src.model) return { git: pinned };
+      const entry = newEntry(
+        id,
+        {
+          kind: 'new',
+          role: made.role,
+          description: made.description,
+          instructions: made.instructions,
+          ...(src.backend ? { backend: src.backend } : {}),
+          ...(src.model ? { model: src.model } : {}),
+        },
+        ctx,
+        lead,
+      );
+      const config = entry['config'] as Obj;
+      const backend = backendOf(config, ctx.backends)!;
+      (config['agentCard'] as Obj)['skills'] = made.skills.map((s) => ({
+        ...s,
+        tags: [...s.tags],
+      }));
+      if (made.tools.length) {
+        if (!ctx.tool)
+          throw new ChangeError(
+            'This instance has no tool catalogue to choose from',
+            'agent.agent',
+          );
+        const mcp: Obj = {};
+        for (const tool of made.tools) {
+          try {
+            const t = ctx.tool(tool, backend.id);
+            mcp[t.name] = t.entry;
+          } catch (e) {
+            throw new ChangeError(
+              `This agent carries the tool ${tool}, and that cannot be written: ${e instanceof Error ? e.message : String(e)}`,
+              'agent.agent',
+            );
+          }
+        }
+        config['mcp'] = mcp;
+      }
+      return entry;
     }
     case 'git':
       return { git: src.source.trim() };

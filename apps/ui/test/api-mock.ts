@@ -137,6 +137,9 @@ export function resetApi(): void {
       updateTool: vi.fn(),
       removeTool: vi.fn().mockResolvedValue(undefined),
       renderTool: vi.fn(),
+      listCatalogueAgents: vi.fn().mockResolvedValue(page([])),
+      getCatalogueAgent: vi.fn(),
+      updateCatalogueAgent: vi.fn(),
       previewSchedule: vi.fn().mockResolvedValue({
         fireTimes: [1, 2, 3].map((d) => new Date(Date.now() + d * 86_400_000).toISOString()),
       }),
