@@ -26,6 +26,7 @@ export {
   type RequestInfo,
 } from './session.js';
 export * from './a2a.js';
+export * from './rescue.js';
 export * from './runner-link.js';
 export * from './server-link.js';
 export type {

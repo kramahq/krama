@@ -1,0 +1,84 @@
+{
+  "kit": 1,
+  "protocol": 1,
+  "id": "rescue-desk--server",
+  "title": "The control plane holds a poll, answers none when the hold ends, and connect now when it wants the runner",
+  "description": "A poll is held for the control plane's hold time and answered none. The next is answered retry at once when the control plane has work for the runner. A poll that carries a frame is refused with 400, not acted on.",
+  "runnerKind": "client",
+  "subjects": ["server"],
+  "requires": ["virtualTime"],
+  "config": {
+    "server": {
+      "features": ["rescue"]
+    }
+  },
+  "steps": [
+    {
+      "from": "runner",
+      "rescue": {
+        "reason": "ws_refused",
+        "attempts": 3,
+        "runnerVersion": "0.4.0"
+      }
+    },
+    {
+      "do": "quiet",
+      "ms": 49000,
+      "note": "Held."
+    },
+    {
+      "do": "advance",
+      "ms": 1000
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "directive": {
+          "do": "none"
+        },
+        "holdMs": 50000
+      }
+    },
+    {
+      "from": "runner",
+      "rescue": {
+        "reason": "ws_refused",
+        "attempts": 4
+      }
+    },
+    {
+      "act": "nudge",
+      "by": "server"
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "directive": {
+          "do": "retry",
+          "afterMs": 0
+        }
+      }
+    },
+    {
+      "from": "runner",
+      "rescue": {
+        "reason": "ws_refused",
+        "attempts": 5,
+        "frame": {
+          "t": "evt",
+          "seq": 1,
+          "event": "agent.status",
+          "data": {}
+        }
+      },
+      "invalid": true
+    },
+    {
+      "from": "server",
+      "rescue": {
+        "error": "invalid_rescue_poll"
+      },
+      "status": 400
+    }
+  ]
+}

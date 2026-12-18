@@ -25,6 +25,8 @@ interface InvalidFixture extends Fixture {
 interface KitStep {
   from?: 'runner' | 'server';
   frame?: Record<string, unknown>;
+  rescue?: Record<string, unknown> | null;
+  status?: number;
   raw?: string;
   act?: string;
   do?: string;
@@ -484,14 +486,48 @@ describe('exchanges (sequencing and resume)', () => {
     );
   }
 
-  it('every step of the kit is exactly one of a frame, raw text, an act or a do', () => {
+  it('every step of the kit is exactly one of a frame, raw text, a rescue message, an act or a do', () => {
     for (const [file, ex] of exchanges)
       for (const [i, step] of ex.steps.entries()) {
-        const kinds = [step.frame, step.raw, step.act, step.do].filter((k) => k !== undefined);
+        const kinds = [step.frame, step.raw, step.rescue, step.act, step.do].filter(
+          (k) => k !== undefined,
+        );
         expect(kinds.length, `${file} step ${i}`).toBe(1);
-        if (step.frame || step.raw !== undefined)
+        if (step.frame || step.raw !== undefined || step.rescue !== undefined)
           expect(['runner', 'server'], `${file} step ${i}`).toContain(step.from);
       }
+  });
+
+  it('every rescue message of the kit passes the gate, except the ones marked invalid', () => {
+    let seen = 0;
+    for (const [file, ex] of exchanges)
+      for (const [i, step] of ex.steps.entries()) {
+        if (!step.rescue || step.invalid || (step.status ?? 200) !== 200) continue;
+        seen++;
+        // A pattern may leave fields out; what it writes must still be a valid message.
+        const check =
+          step.from === 'runner'
+            ? rp.rescuePoll
+                .partial()
+                .safeParse(
+                  Object.fromEntries(
+                    Object.entries(step.rescue).filter(
+                      ([, v]) => !(typeof v === 'string' && v.startsWith('$')),
+                    ),
+                  ),
+                )
+            : rp.checkRescueMessage('answer', step.rescue);
+        expect(
+          'success' in check ? check.success : check.ok,
+          `${file} step ${i}: ${JSON.stringify(step.rescue)}`,
+        ).toBe(true);
+      }
+    expect(seen).toBeGreaterThan(5);
+    const invalid = exchanges
+      .flatMap(([, ex]) => ex.steps)
+      .filter((s) => s.rescue && s.invalid && s.from === 'runner');
+    expect(invalid.length).toBeGreaterThan(0);
+    for (const s of invalid) expect(rp.checkRescueMessage('poll', s.rescue).ok).toBe(false);
   });
 
   it('after a reset the send is not opened again; what follows is a read', () => {
