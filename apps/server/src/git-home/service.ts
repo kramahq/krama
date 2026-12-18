@@ -75,6 +75,13 @@ export interface HomeWrite {
   dir: string;
   files: readonly { path: string; content: Buffer | string }[];
   message: string;
+  /**
+   * The directory is new: when it already holds something else the write is refused, so one agent is never written over
+   * another of the same name. A directory that already holds exactly these files is fine (the same thing, kept twice).
+   */
+  create?: boolean;
+  /** What to say when `create` is refused. */
+  taken?: string;
 }
 
 /** An agent directory found in a repository of the git home, with its config as it is at the newest commit. */
@@ -581,6 +588,11 @@ export class GitHome {
       } catch {
         /* said by the push */
       }
+      const had =
+        w.create && (await this.rev(dir, 'HEAD'))
+          ? (await this.git.text(['ls-tree', '--name-only', 'HEAD', '--', w.dir], { cwd: dir })) !==
+            ''
+          : false;
       const target = join(dir, ...parts);
       await rm(target, { recursive: true, force: true, maxRetries: 3 });
       for (const f of files) {
@@ -590,6 +602,14 @@ export class GitHome {
       }
       await this.git.run(['add', '-A', '--', w.dir], { cwd: dir });
       const same = await this.git.ok(['diff', '--cached', '--quiet', '--', w.dir], { cwd: dir });
+      if (had && !same) {
+        await this.git.run(['reset', '-q', '--hard'], { cwd: dir });
+        await this.git.run(['clean', '-fdq'], { cwd: dir });
+        throw new GitHomeError(
+          'conflict',
+          w.taken ?? `The git home already holds something else at ${w.dir}. Choose another name.`,
+        );
+      }
       if (same) {
         const last = await this.git
           .text(['log', '-1', '--format=%H', '--', w.dir], { cwd: dir })

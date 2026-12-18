@@ -151,7 +151,8 @@ describe('the git home through the API', () => {
     ).toBe(404);
     // A real secret is named, and only named.
     expect(
-      (await call('ann', 'POST', '/secrets', { name: 'git-token', kind: 'other', value: secret })).status,
+      (await call('ann', 'POST', '/secrets', { name: 'git-token', kind: 'other', value: secret }))
+        .status,
     ).toBeLessThan(300);
     const named = await call<GitHomeRepository>('ann', 'PUT', '/git-home/repositories/other', {
       url: 'https://git.acme.example/acme/other.git',

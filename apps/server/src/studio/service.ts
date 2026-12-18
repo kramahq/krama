@@ -21,6 +21,9 @@ import {
   diffPacks,
   outlineOf,
   toStudioIssue,
+  agentsOf,
+  backendOf,
+  type Applied,
   type BackendInfo,
   type CatalogueAgentWrite,
   type Obj,
@@ -28,6 +31,7 @@ import {
 import type {
   ActorRef,
   CreateStudioPack,
+  GitHomeWrite,
   Pack,
   PermissionRequest,
   PublishStudioPack,
@@ -68,6 +72,7 @@ import {
 } from '@kramahq/pack';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { AgentPool } from '../agents/pool.js';
+import { GitHomeError, homeAgentDir, homePackDir, type GitHome } from '../git-home/service.js';
 import type { PackManager } from '../packs/manager.js';
 
 /** Why something in the Studio did not happen, in terms a route can map to a status. */
@@ -114,6 +119,11 @@ export interface StudioServiceOptions {
    * What an agent of the organisation's agent catalogue is written into a pack as. Absent: adding one is not offered.
    */
   catalogueAgent?: () => Promise<(id: string) => CatalogueAgentWrite>;
+  /**
+   * The organisation's git home: where an agent made independent, and a pack made here, are kept. Absent: this instance
+   * keeps nothing outside each pack's own repository.
+   */
+  home?: GitHome;
   /** Starts one agent from its config, waits until it answers, and stops it. Absent: starting is not offered. */
   start?: (agent: { id: string; backend: string; config: Obj }) => Promise<void>;
   /** The organisation's tool catalogue, for giving an agent a tool by choosing it and for saying which are blocked. */
@@ -215,6 +225,8 @@ interface Meta {
   createdAt: string;
   createdBy: string;
   copiedFrom?: string;
+  /** The repository of the git home it is kept in, by name. */
+  home?: { repository: string };
 }
 
 /**
@@ -602,6 +614,11 @@ export class StudioService {
     }
     const description =
       isObj(manifest) && typeof manifest['description'] === 'string' ? manifest['description'] : '';
+    let home: StudioPack['home'];
+    if (meta?.home && this.o.home) {
+      const kept = await this.o.home.get(meta.home.repository).catch(() => undefined);
+      if (kept) home = { repository: kept.name, dir: homePackDir(name), push: kept.push };
+    }
     return {
       name,
       packId: `pack_${name}`,
@@ -632,6 +649,7 @@ export class StudioService {
       ...(waiting ? { waiting } : {}),
       ...(remote ? { remote: { url: redactUrls(remote.url) } } : {}),
       ...(meta?.copiedFrom ? { copiedFrom: meta.copiedFrom } : {}),
+      ...(home ? { home } : {}),
       updatedAt: new Date(last?.at ?? latestRev?.at ?? meta?.createdAt ?? this.now()).toISOString(),
     };
   }
@@ -724,12 +742,34 @@ export class StudioService {
             ? `Start ${name} as a copy of ${copiedFrom.replace(/^pack_/, '')}`
             : `Start ${name}`,
         });
+        // Kept in the git home from the start, when there is one: the commit is made now, by the person who made the pack.
+        let kept: Omit<GitHomeWrite, 'push'> | undefined;
+        if (this.o.home?.configured && req.repository !== null)
+          kept = await this.o.home.write(
+            {
+              ...(req.repository ? { repository: req.repository } : {}),
+              dir: homePackDir(name),
+              files: await this.packFiles(draft.dir),
+              message: `Start ${name}`,
+              create: true,
+              taken: `The git home already holds a different pack called ${name}. Choose another name, or do not keep this one in the git home.`,
+            },
+            who,
+          );
+        else if (req.repository)
+          throw new StudioError(
+            'conflict',
+            'This organisation has no git home to keep a pack in. An administrator names a repository under Settings first.',
+          );
         const meta: Meta = {
           createdAt: this.now().toISOString(),
           createdBy: who.actor.id,
           ...(copiedFrom ? { copiedFrom } : {}),
+          ...(kept ? { home: { repository: kept.repository } } : {}),
         };
         await writeFile(join(this.o.dir, `${name}.json`), `${JSON.stringify(meta, null, 2)}\n`);
+        // The push is a step of its own: when it fails the pack is made all the same, and its state says so.
+        if (kept) await this.o.home!.push(kept.repository, who);
       } catch (e) {
         await this.destroy(name);
         throw this.problem(e);
@@ -766,6 +806,15 @@ export class StudioService {
     if (e instanceof ChangeError)
       return new StudioError('invalid', e.message, [{ field: e.field, message: e.message }]);
     if (e instanceof EditError) return new StudioError('invalid', e.message);
+    if (e instanceof GitHomeError)
+      return new StudioError(
+        e.code === 'validation_failed'
+          ? 'invalid'
+          : e.code === 'not_found'
+            ? 'not_found'
+            : 'conflict',
+        e.message,
+      );
     if (e instanceof GitError && e.code === 'secret_found')
       return new StudioError('invalid', e.message, [
         { field: 'secret', message: 'A credential was found, so nothing was saved' },
@@ -797,17 +846,45 @@ export class StudioService {
             ? await this.o.tools?.renderer()
             : undefined;
         const catalogueAgent = fromCatalogue ? await this.o.catalogueAgent?.() : undefined;
-        const applied = applyChanges(text, req.changes, {
+        // Where each agent made independent by these changes was kept. The commit is made first: the pack can only
+        // name a commit that exists.
+        const kept = new Map<string, string>();
+        const home = this.o.home;
+        const ctx = {
           ...(tool ? { tool } : {}),
           ...(catalogueAgent ? { catalogueAgent } : {}),
+          ...(home?.configured ? { independent: (agent: string) => kept.get(agent) } : {}),
           backends: this.usableBackends(),
-          poolSource: (id) => {
+          poolSource: (id: string) => {
             const s = pool.find((d) => d.id === id)?.source;
             return s?.type === 'git' && s.url
               ? `${s.url}${s.ref ? `@${s.ref}` : ''}${s.path ? `#${s.path}` : ''}`
               : undefined;
           },
-        });
+        };
+        const written: Omit<GitHomeWrite, 'push'>[] = [];
+        for (const [i, c] of req.changes.entries()) {
+          if (c.op !== 'makeIndependent') continue;
+          if (req.preview)
+            throw new StudioError(
+              'invalid',
+              'Making an agent independent writes a commit to the git home, so it cannot be previewed. Send it without preview.',
+            );
+          if (!home?.configured)
+            throw new StudioError(
+              'conflict',
+              'This organisation has no git home to keep an independent agent in. An administrator names a repository under Settings first.',
+            );
+          // The agent as the changes before this one leave it.
+          const before = applyChanges(text, req.changes.slice(0, i), ctx);
+          const made = await home.write(
+            await this.independentAgent(name, draft.dir, before, c),
+            who,
+          );
+          written.push(made);
+          kept.set(c.agent, `${made.url}@${made.sha}#${made.dir}`);
+        }
+        const applied = applyChanges(text, req.changes, ctx);
         const exact = applied.exact;
         const secretsBefore = new Set(
           (await loadPackDir(draft.dir, this.loadEnv())).issues
@@ -886,12 +963,144 @@ export class StudioService {
           ...(saved ? { saved: { id: saved.sha, at, message } } : {}),
           diff: await this.diffOf(repo, name, before, head),
           exact,
+          ...(written.length ? { home: await this.pushed(written, who) } : {}),
         };
       } catch (e) {
         await draft.discardPending().catch(() => undefined);
         throw this.problem(e);
       }
     });
+  }
+
+  /**
+   * Sends what was just committed to the git home, one push for each repository, and says for each commit how that went.
+   * A push that fails is part of the answer: the commit is kept, and the push is tried again on the git home.
+   */
+  private async pushed(
+    written: readonly Omit<GitHomeWrite, 'push'>[],
+    who: Who,
+  ): Promise<GitHomeWrite[]> {
+    const states = new Map<string, GitHomeWrite['push']>();
+    for (const repository of new Set(written.map((w) => w.repository)))
+      states.set(repository, (await this.o.home!.push(repository, who)).push);
+    return written.map((w) => ({ ...w, push: states.get(w.repository)! }));
+  }
+
+  /**
+   * An agent of a draft as a directory of its own: its config, and the files that config reads (its instructions file and
+   * its skills), moved beside it so the directory is whole. The config then points at them there. Nothing of the pack
+   * that is not this agent's is taken.
+   */
+  private async independentAgent(
+    pack: string,
+    draftDir: string,
+    state: Applied,
+    change: { agent: string; name?: string | undefined; repository?: string | undefined },
+  ): Promise<Parameters<GitHome['write']>[0]> {
+    const refuse = (message: string): never => {
+      throw new StudioError('invalid', message, [{ field: 'agent', message }]);
+    };
+    const entry = agentsOf(safeParse(state.text))[change.agent];
+    if (!entry) refuse(`There is no agent "${change.agent}" in this pack`);
+    const config = entry!['config'];
+    if (!isObj(config))
+      refuse(
+        entry!['external'] || entry!['git'] !== undefined
+          ? `${change.agent} is already independent: it has a place of its own, and this pack refers to it.`
+          : `${change.agent} has no config to keep`,
+      );
+    const backend = backendOf(config as Obj, this.backendInfos());
+    if (!backend)
+      refuse(
+        `${change.agent} has no backend this instance knows, so it cannot be kept on its own. Choose what it runs on first.`,
+      );
+    // What these changes wrote and have not saved yet is read before what the draft holds.
+    const pending = new Map<string, Buffer | undefined>();
+    for (const f of state.files)
+      pending.set(
+        packPath(f.path),
+        'delete' in f
+          ? undefined
+          : Buffer.from(f.content, f.encoding === 'base64' ? 'base64' : 'utf8'),
+      );
+    const inPack = (raw: string): string => {
+      if (/^([a-zA-Z]:)?[\\/]/.test(raw) || raw.split(/[\\/]/).includes('..'))
+        refuse(
+          `${change.agent} reads ${raw}, which is outside the pack, so it cannot be kept on its own.`,
+        );
+      return raw.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+    };
+    const read = async (path: string): Promise<Buffer | undefined> => {
+      if (pending.has(path)) return pending.get(path);
+      if (!(await staysInside(draftDir, path))) return undefined;
+      return readFile(join(draftDir, path)).catch(() => undefined);
+    };
+    const under = async (dir: string): Promise<string[]> => {
+      const found = new Set<string>();
+      if (await staysInside(draftDir, dir))
+        for (const f of await this.filesOf(join(draftDir, dir))) found.add(`${dir}/${f.path}`);
+      for (const [path, bytes] of pending) {
+        if (!path.startsWith(`${dir}/`)) continue;
+        if (bytes) found.add(path);
+        else found.delete(path);
+      }
+      return [...found].sort();
+    };
+    const files: { path: string; content: Buffer | string }[] = [];
+    const next: Obj = structuredClone(config as Obj);
+    const memory = isObj(next['memory']) ? next['memory'] : undefined;
+    if (memory && typeof memory['instructions'] === 'string') {
+      const from = inPack(memory['instructions']);
+      const bytes = await read(from);
+      if (!bytes)
+        refuse(
+          `${change.agent} reads its instructions from ${from}, and that file is not in the pack.`,
+        );
+      const to = `instructions/${from.split('/').pop()!}`;
+      files.push({ path: to, content: bytes! });
+      memory['instructions'] = `./${to}`;
+    }
+    if (memory && Array.isArray(memory['skills'])) {
+      const taken = new Set<string>();
+      memory['skills'] = await Promise.all(
+        (memory['skills'] as unknown[]).map(async (raw) => {
+          if (typeof raw !== 'string') return raw;
+          const from = inPack(raw);
+          let to = from.split('/').pop()!;
+          while (taken.has(to)) to = `${to}-2`;
+          taken.add(to);
+          for (const path of await under(from)) {
+            const bytes = await read(path);
+            if (bytes)
+              files.push({ path: `skills/${to}/${path.slice(from.length + 1)}`, content: bytes });
+          }
+          return `./skills/${to}`;
+        }),
+      );
+    }
+    files.push({ path: 'config.json', content: `${JSON.stringify(next, null, 2)}\n` });
+    const called = change.name ?? change.agent;
+    if (!NAME.test(called))
+      refuse('An independent agent is named with lowercase letters, digits and hyphens.');
+    return {
+      ...(change.repository ? { repository: change.repository } : {}),
+      dir: homeAgentDir(called, backend!.id),
+      files,
+      message: `Make ${change.agent} of ${pack} independent`,
+      create: true,
+      taken: `The git home already holds a different agent called ${called} for ${backend!.label}. Give this one another name.`,
+    };
+  }
+
+  /** Every file of a pack directory, for keeping the pack in the git home. */
+  private async packFiles(dir: string): Promise<{ path: string; content: Buffer }[]> {
+    const out: { path: string; content: Buffer }[] = [
+      { path: PACK_FILE, content: await readFile(join(dir, PACK_FILE)) },
+    ];
+    for (const f of await this.filesOf(dir))
+      if (await staysInside(dir, f.path))
+        out.push({ path: f.path, content: await readFile(join(dir, f.path)) });
+    return out;
   }
 
   /** Puts the draft back to how it was at an earlier save, as a new save: what came after is undone and stays on record. */
@@ -1170,11 +1379,44 @@ export class StudioService {
           req.use === false
             ? { inUse: false }
             : await this.useRevision(repo, name, revision, req.consent?.granted ?? [], who, may);
-        return await this.published(repo, name, revision, use);
+        const kept = await this.keepVersion(repo, name, revision, who);
+        return { ...(await this.published(repo, name, revision, use)), ...kept };
       } catch (e) {
         throw this.problem(e);
       }
     });
+  }
+
+  /**
+   * Keeps a published version in the git home, for a pack that is kept there: its directory then holds that version, in a
+   * commit by the person who published, and the push follows. The version is published whatever happens here, so a
+   * problem is said and not thrown.
+   */
+  private async keepVersion(
+    repo: Repo,
+    name: string,
+    revision: Revision,
+    who: Who,
+  ): Promise<Pick<StudioPublishResult, 'home' | 'homeProblem'>> {
+    const repository = (await this.meta(name))?.home?.repository;
+    if (!repository || !this.o.home) return {};
+    try {
+      const dir = await this.o.sources.at({ url: repo.dir, path: '' }, revision.sha);
+      const made = await this.o.home.write(
+        {
+          repository,
+          dir: homePackDir(name),
+          files: await this.packFiles(dir),
+          message: `Publish ${name} version ${revision.n}`,
+        },
+        who,
+      );
+      return { home: (await this.pushed([made], who))[0]! };
+    } catch (e) {
+      return {
+        homeProblem: `Version ${revision.n} is published, but it could not be kept in the git home: ${(e as Error).message}`,
+      };
+    }
   }
 
   /** Puts a published version into use on this instance: what a run started from now on gets. */

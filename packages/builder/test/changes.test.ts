@@ -512,3 +512,77 @@ describe('an agent from the agent catalogue', () => {
     ).toThrow(/carries the tool docs.*not allowed here yet/);
   });
 });
+
+describe('making an agent independent', () => {
+  const SOURCE =
+    'https://git.acme.example/acme/home.git@0123456789abcdef0123456789abcdef01234567#agents/helper/a2a-claude';
+  const withHelper = applyChanges(
+    blankPack('team', 'A team.', backends[0]!),
+    [
+      {
+        op: 'addAgent',
+        id: 'helper',
+        agent: { kind: 'new', role: 'Helper', description: 'Helps.' },
+        calledBy: [{ agent: 'lead', hint: 'when stuck' }],
+      },
+      { op: 'setSecret', agent: 'helper', variable: 'API_TOKEN', secret: 'helper-token' },
+    ],
+    ctx,
+  ).text;
+  const independent = (agent: string) => (agent === 'helper' ? SOURCE : undefined);
+
+  it('turns the entry into a reference to the commit, and keeps what is the pack`s own', () => {
+    const made = applyChanges(withHelper, [{ op: 'makeIndependent', agent: 'helper' }], {
+      ...ctx,
+      independent,
+    });
+    const pack = parse(made.text) as {
+      agents: Record<string, Record<string, unknown>>;
+    };
+    const helper = pack.agents['helper']!;
+    expect(helper['git']).toBe(SOURCE);
+    // The config is not in the pack any more, and it is nowhere else in it either.
+    expect(helper['config']).toBeUndefined();
+    expect(helper['role']).toBe('Helper');
+    expect(helper['secrets']).toEqual({ API_TOKEN: 'helper-token' });
+    expect(pack.agents['lead']!['subAgents']).toEqual([{ agent: 'helper', hint: 'when stuck' }]);
+    // Nothing is written beside the pack file: the agent's files are the host's to commit.
+    expect(made.files).toEqual([]);
+    expect(outlineOf(pack, backends).agents.find((a) => a.id === 'helper')).toMatchObject({
+      kind: 'git',
+      source: SOURCE,
+    });
+  });
+
+  it('is refused in words without a git home, for an agent that already has a place, and for one not there', () => {
+    const attempt =
+      (text: string, agent: string, c: object = { independent }) =>
+      () =>
+        applyChanges(text, [{ op: 'makeIndependent', agent }], { ...ctx, ...c });
+    expect(attempt(withHelper, 'helper', {})).toThrow(/no git home.*Settings/);
+    // The host kept nothing for it (it refused, or was never asked).
+    expect(attempt(withHelper, 'lead')).toThrow(/no git home/);
+    expect(attempt(withHelper, 'nobody')).toThrow(/no agent "nobody"/);
+    const already = applyChanges(withHelper, [{ op: 'makeIndependent', agent: 'helper' }], {
+      ...ctx,
+      independent,
+    }).text;
+    expect(attempt(already, 'helper')).toThrow(/already independent/);
+    const external = applyChanges(
+      withHelper,
+      [
+        {
+          op: 'addAgent',
+          id: 'counsel',
+          agent: {
+            kind: 'external',
+            agentCardUrl: 'https://counsel.example/card.json',
+            description: 'Outside counsel.',
+          },
+        },
+      ],
+      ctx,
+    ).text;
+    expect(attempt(external, 'counsel')).toThrow(/run by someone else.*already independent/);
+  });
+});

@@ -37,4 +37,6 @@ export const COST: Record<CatalogueAgent['cost']['level'], string> = {
 export const WRITES: Record<CatalogueAgent['source']['kind'], string> = {
   embedded: 'A full copy is written into the team, so the pack needs nothing from this instance.',
   git: 'The team refers to it in git, pinned to this exact commit.',
+  external: 'Adding it writes its address into the pack. Someone else runs it.',
+  config: 'It is written inside its pack. Make it independent there to use it in another pack.',
 };

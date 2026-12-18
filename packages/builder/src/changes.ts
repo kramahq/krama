@@ -50,6 +50,12 @@ export interface ChangeContext {
    */
   catalogueAgent?: (id: string) => CatalogueAgentWrite;
   /**
+   * Where an agent of this pack was kept when it was made independent: `repo@commit#dir`, written by the host before the
+   * change is applied (the commit is the host's to make). Nothing for an agent that was not. Absent: this instance has no
+   * git home to keep an independent agent in.
+   */
+  independent?: (agent: string) => string | undefined;
+  /**
    * Writes a catalogue tool for a backend: the name of the entry and the entry itself. It throws, with words for a
    * person, when there is no such tool or it is not allowed. Absent: this instance has no catalogue to choose from.
    */
@@ -436,6 +442,34 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
         ];
       }
       return only([{ op: 'set', path: ['agents', change.id], value: kept as Json }]);
+    }
+
+    case 'makeIndependent': {
+      const entry = need(change.agent, 'agent');
+      if (entry['external'])
+        throw new ChangeError(
+          `${change.agent} is run by someone else, at an address of its own. It is already independent.`,
+          'agent',
+        );
+      if (entry['git'] !== undefined)
+        throw new ChangeError(
+          `${change.agent} is already independent: it is kept in a repository, and this pack refers to it.`,
+          'agent',
+        );
+      if (!isObj(entry['config']))
+        throw new ChangeError(`${change.agent} has no config to keep`, 'agent');
+      const source = ctx.independent?.(change.agent);
+      if (!source)
+        throw new ChangeError(
+          'This organisation has no git home to keep an independent agent in. An administrator names a repository under Settings first.',
+          'agent',
+        );
+      // The pack keeps what is its own about the agent (its role here, the secrets it is given, who it calls); what the
+      // agent is moves to its directory, and the pack names the commit.
+      return only([
+        { op: 'remove', path: ['agents', change.agent, 'config'] },
+        { op: 'set', path: ['agents', change.agent, 'git'], value: source },
+      ]);
     }
 
     case 'removeAgent': {
@@ -922,6 +956,8 @@ export function describeChange(c: StudioChange): string {
       return `Add ${c.id}`;
     case 'replaceAgent':
       return `Replace ${c.id}`;
+    case 'makeIndependent':
+      return `Make ${c.agent} independent`;
     case 'removeAgent':
       return `Remove ${c.id}`;
     case 'renameAgent':

@@ -8229,6 +8229,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       }[];
       nextCursor?: string;
@@ -8246,6 +8258,7 @@ export interface OperationTypes {
         | { kind: 'blank' }
         | { kind: 'pack'; packId: string }
         | { kind: 'studio'; name: string; version?: number };
+      repository?: string | null;
     };
     response: {
       name: string;
@@ -8304,6 +8317,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };
@@ -8369,6 +8394,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };
@@ -8517,6 +8554,7 @@ export interface OperationTypes {
                   headerName?: string;
                 };
           }
+        | { op: 'makeIndependent'; agent: string; name?: string; repository?: string }
         | { op: 'removeAgent'; id: string }
         | { op: 'renameAgent'; id: string; to: string }
         | { op: 'describeAgent'; id: string; role?: string; description?: string }
@@ -8693,6 +8731,21 @@ export interface OperationTypes {
         patchTruncated: boolean;
       };
       exact: boolean;
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      }[];
     };
   };
   /** POST /studio/packs/{name}/undo: Go back to an earlier save */
@@ -8823,6 +8876,21 @@ export interface OperationTypes {
         patchTruncated: boolean;
       };
       exact: boolean;
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      }[];
     };
   };
   /** DELETE /studio/packs/{name}/draft: Discard work in progress */
@@ -8887,6 +8955,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };
@@ -9133,6 +9213,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       };
       version: {
@@ -9166,6 +9258,22 @@ export interface OperationTypes {
         }[];
         mayAllow: boolean;
       };
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
+      homeProblem?: string;
     };
   };
   /** POST /studio/packs/{name}/use: Put a version into use */
@@ -9231,6 +9339,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       };
       version: {
@@ -9264,6 +9384,22 @@ export interface OperationTypes {
         }[];
         mayAllow: boolean;
       };
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
+      homeProblem?: string;
     };
   };
   /** POST /studio/packs/{name}/rollback: Go back to a version */
@@ -9329,6 +9465,18 @@ export interface OperationTypes {
         };
         remote?: { url: string };
         copiedFrom?: string;
+        home?: {
+          repository: string;
+          dir: string;
+          push: {
+            state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+            reason?: string;
+            ahead: number;
+            head?: string;
+            attemptedAt?: string;
+            pushedAt?: string;
+          };
+        };
         updatedAt: string;
       };
       version: {
@@ -9362,6 +9510,22 @@ export interface OperationTypes {
         }[];
         mayAllow: boolean;
       };
+      home?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
+      homeProblem?: string;
     };
   };
   /** POST /studio/packs/{name}/check: Check it will work here */
@@ -9706,6 +9870,18 @@ export interface OperationTypes {
       };
       remote?: { url: string };
       copiedFrom?: string;
+      home?: {
+        repository: string;
+        dir: string;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+        };
+      };
       updatedAt: string;
     };
   };

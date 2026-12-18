@@ -1180,6 +1180,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
             blockedAmong: (entries) => tools.blockedAmong(orgId, entries),
           },
           catalogueAgent: () => agentCatalogue.writer(orgId),
+          home: gitHome,
           // Checking that an agent starts is starting it: once, in a directory of its own, and stopping it again.
           start: async (agent) => {
             const started = await runtime.spawn({
