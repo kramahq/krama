@@ -127,6 +127,10 @@ export const studioChange = z.discriminatedUnion('op', [
    * pack's entry becomes a reference to that commit. Nothing is copied into another pack, now or later. It writes a
    * commit, so it cannot be previewed. Refused when the organisation has no git home, and when the home already holds a
    * different agent under that name.
+   *
+   * On an agent this pack takes from git somewhere else (a reviewed agent, pinned so nobody changes it under the pack),
+   * it makes an editable copy: the directory at the commit the pack pins is committed to the git home, and the pack then
+   * names that copy. Refused for an agent that is already in the git home: it is changed there.
    */
   z.object({
     op: z.literal('makeIndependent'),
@@ -135,6 +139,21 @@ export const studioChange = z.discriminatedUnion('op', [
     name: studioAgentId.optional(),
     /** A repository of the git home, by name. Absent: the default one. */
     repository: gitHomeRepositoryName.optional(),
+  }),
+  /**
+   * The reverse of `makeIndependent`: an agent this pack takes from git becomes part of this pack again. Its config, as
+   * the commit the pack pins has it, is written into the pack's entry and the files it reads beside the pack
+   * (`agents/<id>/`); the pack no longer names the commit. The directory in git is not touched, so other packs keep it.
+   */
+  z.object({ op: z.literal('bringIntoPack'), agent: z.string() }),
+  /**
+   * Moves the commit an agent taken from git is pinned to (`ref`), keeping its repository and directory and everything
+   * the pack says about it. What an "update available" does.
+   */
+  z.object({
+    op: z.literal('pinAgent'),
+    agent: z.string(),
+    ref: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/, 'That is not a commit or a ref'),
   }),
   z.object({ op: z.literal('removeAgent'), id: z.string() }),
   z.object({ op: z.literal('renameAgent'), id: z.string(), to: studioAgentId }),
@@ -337,6 +356,18 @@ export const studioOutlineAgent = z.object({
   secrets: z.array(z.object({ variable: z.string(), secret: z.string() })),
   /** `repo@ref#dir` for an agent from git. */
   source: z.string().optional(),
+  /**
+   * For an agent from git that is kept in this organisation's git home: its id in the agent catalogue (where it is
+   * changed), the repository, the newest commit of it, and whether this pack pins an older one (an update is available).
+   */
+  home: z
+    .object({
+      agent: z.string(),
+      repository: z.string(),
+      newest: z.string(),
+      behind: z.boolean(),
+    })
+    .optional(),
   external: z
     .object({ name: z.string(), agentCardUrl: z.string(), auth: z.string().optional() })
     .optional(),

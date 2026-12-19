@@ -36,7 +36,18 @@ import {
   skill,
 } from './schemas/catalog.js';
 import { orgSandboxes, orgUsage, setOrgSandboxes, setQuotas } from './schemas/quotas.js';
-import { gitHome, gitHomeRepository, setGitHomeRepository } from './schemas/git-home.js';
+import {
+  editGitHomeAgent,
+  gitHome,
+  gitHomeAgent,
+  gitHomeAgentChangeResult,
+  gitHomeAgentUpdateResult,
+  gitHomeContents,
+  gitHomeRepository,
+  gitHomeWrite,
+  setGitHomeRepository,
+  updateGitHomeAgentUses,
+} from './schemas/git-home.js';
 import {
   createStudioPack,
   publishStudioPack,
@@ -1773,7 +1784,74 @@ const asyncOp: Opts = { status: 202, response: operation };
     {
       response: gitHomeRepository,
       description:
-        'Sends the commits kept on this instance to the remote, and answers with the state afterwards. What the remote has that this instance does not is fetched and joined first; nothing is ever forced. A push that fails is an answer (`push_failed` with the reason), not an error, and can be tried again: the commits stay.',
+        'Sends the commits kept on this instance to the remote, and answers with the state afterwards. What the remote has that this instance does not is fetched and joined first; nothing is ever forced. A push that fails is an answer (`push_failed` with the reason), not an error, and can be tried again: the commits stay. A push that did not work is also tried again by the app itself, waiting longer each time up to a limit (`push.retry`); asking here starts that over.',
+    },
+  );
+  d(
+    'GET',
+    '/git-home/repositories/{name}/contents',
+    'getGitHomeContents',
+    'What a repository of the git home holds',
+    'author',
+    {
+      response: gitHomeContents,
+      description:
+        'The agents (`agents/<name>/<backend>/`) and packs (`packs/<name>/`) kept in the repository, each with the newest commit that changed it, as this instance has them.',
+    },
+  );
+  d(
+    'DELETE',
+    '/git-home/repositories/{name}/packs/{pack}',
+    'removeGitHomePack',
+    'Remove a pack from the git home',
+    'author',
+    {
+      response: gitHomeWrite,
+      description:
+        "Commits the removal of `packs/<pack>/` and pushes it, answering with the commit and the push's state. Refused (`409`) while an installed pack is installed from that directory, saying which. A Studio pack kept there stops being kept there; its draft and versions stay. The history keeps every earlier commit, so a pack that pinned one still reads it.",
+    },
+  );
+  d('GET', '/git-home/agents/{id}', 'getGitHomeAgent', 'An agent of the git home', 'author', {
+    response: gitHomeAgent,
+    description:
+      'An independent agent kept in the git home, by its id in the agent catalogue: its config, its instructions, its files, and the packs that use it with the commit each pins and whether a newer one exists.',
+  });
+  d(
+    'PUT',
+    '/git-home/agents/{id}',
+    'editGitHomeAgent',
+    'Change an agent of the git home',
+    'author',
+    {
+      body: editGitHomeAgent,
+      response: gitHomeAgentChangeResult,
+      description:
+        "Commits a change to the agent's directory, by the person, and pushes it; the answer has the diff, the commit and the push's state. With `preview` it gives the diff and writes nothing. Refused (`412`) when the agent was changed since `expectedSha`, and when the config would hold something shaped like a credential. Packs keep the commit they pin until they are moved to the new one (`/update`).",
+    },
+  );
+  d(
+    'POST',
+    '/git-home/agents/{id}/update',
+    'updateGitHomeAgentUses',
+    'Move the packs that use an agent to its newest commit',
+    'author',
+    {
+      body: updateGitHomeAgentUses,
+      response: gitHomeAgentUpdateResult,
+      description:
+        "One step for 'update available': each pack made in the Studio that pins an older commit of the agent is moved to `to` (absent: the newest), as a save of its draft that keeps everything else the pack says about the agent. With `preview` it gives what changed in the agent and moves nothing. An installed pack is not moved here (`skipped`): it moves with a new version of its own.",
+    },
+  );
+  d(
+    'DELETE',
+    '/git-home/agents/{id}',
+    'removeGitHomeAgent',
+    'Remove an agent from the git home',
+    'author',
+    {
+      response: gitHomeWrite,
+      description:
+        "Commits the removal of the agent's directory and pushes it, answering with the commit and the push's state. Refused (`409`) while a pack, an installed agent or a run still uses it, saying which: take it out of those packs, or bring it back into them, first. The history keeps every earlier commit.",
     },
   );
 }

@@ -2462,6 +2462,78 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  getGitHomeContents: {
+    method: 'GET',
+    path: '/git-home/repositories/{name}/contents',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  removeGitHomePack: {
+    method: 'DELETE',
+    path: '/git-home/repositories/{name}/packs/{pack}',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['name', 'pack'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  getGitHomeAgent: {
+    method: 'GET',
+    path: '/git-home/agents/{id}',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  editGitHomeAgent: {
+    method: 'PUT',
+    path: '/git-home/agents/{id}',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  updateGitHomeAgentUses: {
+    method: 'POST',
+    path: '/git-home/agents/{id}/update',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  removeGitHomeAgent: {
+    method: 'DELETE',
+    path: '/git-home/agents/{id}',
+    tag: 'Git home',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
 } as const;
 
 /** The request and response shapes of every operation. */
@@ -8239,6 +8311,7 @@ export interface OperationTypes {
             head?: string;
             attemptedAt?: string;
             pushedAt?: string;
+            retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
           };
         };
         updatedAt: string;
@@ -8327,6 +8400,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       };
       updatedAt: string;
@@ -8404,6 +8478,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       };
       updatedAt: string;
@@ -8442,6 +8517,7 @@ export interface OperationTypes {
           skills: { path: string; name: string }[];
           secrets: { variable: string; secret: string }[];
           source?: string;
+          home?: { agent: string; repository: string; newest: string; behind: boolean };
           external?: { name: string; agentCardUrl: string; auth?: string };
           calls: { agent: string; hint?: string }[];
           calledBy: string[];
@@ -8555,6 +8631,8 @@ export interface OperationTypes {
                 };
           }
         | { op: 'makeIndependent'; agent: string; name?: string; repository?: string }
+        | { op: 'bringIntoPack'; agent: string }
+        | { op: 'pinAgent'; agent: string; ref: string }
         | { op: 'removeAgent'; id: string }
         | { op: 'renameAgent'; id: string; to: string }
         | { op: 'describeAgent'; id: string; role?: string; description?: string }
@@ -8635,6 +8713,7 @@ export interface OperationTypes {
             skills: { path: string; name: string }[];
             secrets: { variable: string; secret: string }[];
             source?: string;
+            home?: { agent: string; repository: string; newest: string; behind: boolean };
             external?: { name: string; agentCardUrl: string; auth?: string };
             calls: { agent: string; hint?: string }[];
             calledBy: string[];
@@ -8744,6 +8823,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       }[];
     };
@@ -8780,6 +8860,7 @@ export interface OperationTypes {
             skills: { path: string; name: string }[];
             secrets: { variable: string; secret: string }[];
             source?: string;
+            home?: { agent: string; repository: string; newest: string; behind: boolean };
             external?: { name: string; agentCardUrl: string; auth?: string };
             calls: { agent: string; hint?: string }[];
             calledBy: string[];
@@ -8889,6 +8970,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       }[];
     };
@@ -8965,6 +9047,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       };
       updatedAt: string;
@@ -9223,6 +9306,7 @@ export interface OperationTypes {
             head?: string;
             attemptedAt?: string;
             pushedAt?: string;
+            retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
           };
         };
         updatedAt: string;
@@ -9271,6 +9355,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       };
       homeProblem?: string;
@@ -9349,6 +9434,7 @@ export interface OperationTypes {
             head?: string;
             attemptedAt?: string;
             pushedAt?: string;
+            retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
           };
         };
         updatedAt: string;
@@ -9397,6 +9483,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       };
       homeProblem?: string;
@@ -9475,6 +9562,7 @@ export interface OperationTypes {
             head?: string;
             attemptedAt?: string;
             pushedAt?: string;
+            retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
           };
         };
         updatedAt: string;
@@ -9523,6 +9611,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       };
       homeProblem?: string;
@@ -9880,6 +9969,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
       };
       updatedAt: string;
@@ -9935,6 +10025,7 @@ export interface OperationTypes {
           skills: { path: string; name: string }[];
           secrets: { variable: string; secret: string }[];
           source?: string;
+          home?: { agent: string; repository: string; newest: string; behind: boolean };
           external?: { name: string; agentCardUrl: string; auth?: string };
           calls: { agent: string; hint?: string }[];
           calledBy: string[];
@@ -13120,6 +13211,7 @@ export interface OperationTypes {
           head?: string;
           attemptedAt?: string;
           pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
         };
         updatedBy?: string;
         updatedAt?: string;
@@ -13145,6 +13237,7 @@ export interface OperationTypes {
         head?: string;
         attemptedAt?: string;
         pushedAt?: string;
+        retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
       };
       updatedBy?: string;
       updatedAt?: string;
@@ -13175,9 +13268,178 @@ export interface OperationTypes {
         head?: string;
         attemptedAt?: string;
         pushedAt?: string;
+        retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
       };
       updatedBy?: string;
       updatedAt?: string;
+    };
+  };
+  /** GET /git-home/repositories/{name}/contents: What a repository of the git home holds */
+  getGitHomeContents: {
+    params: { name: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      repository: string;
+      agents: { id: string; name: string; backend: string; dir: string; sha: string }[];
+      packs: { name: string; dir: string; sha: string; studio: boolean }[];
+    };
+  };
+  /** DELETE /git-home/repositories/{name}/packs/{pack}: Remove a pack from the git home */
+  removeGitHomePack: {
+    params: { name: string; pack: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      repository: string;
+      url: string;
+      dir: string;
+      sha: string;
+      committed: boolean;
+      push: {
+        state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+        reason?: string;
+        ahead: number;
+        head?: string;
+        attemptedAt?: string;
+        pushedAt?: string;
+        retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
+      };
+    };
+  };
+  /** GET /git-home/agents/{id}: An agent of the git home */
+  getGitHomeAgent: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      id: string;
+      repository: string;
+      url: string;
+      dir: string;
+      name: string;
+      backend: string;
+      sha: string;
+      source: string;
+      description: string;
+      model?: string;
+      instructions?: { where: 'inline' | 'file'; path?: string; text: string };
+      config: { [key: string]: unknown };
+      files: string[];
+      uses: {
+        where: 'studio' | 'installed';
+        pack: string;
+        agent: string;
+        ref: string;
+        behind: boolean;
+        canUpdate: boolean;
+      }[];
+      activeRuns: number;
+      removeBlocked?: string;
+    };
+  };
+  /** PUT /git-home/agents/{id}: Change an agent of the git home */
+  editGitHomeAgent: {
+    params: { id: string };
+    query: undefined;
+    body: {
+      expectedSha: string;
+      description?: string;
+      model?: string;
+      instructions?: string;
+      config?: { [key: string]: unknown };
+      message?: string;
+      preview?: boolean;
+    };
+    response: {
+      agent: {
+        id: string;
+        repository: string;
+        url: string;
+        dir: string;
+        name: string;
+        backend: string;
+        sha: string;
+        source: string;
+        description: string;
+        model?: string;
+        instructions?: { where: 'inline' | 'file'; path?: string; text: string };
+        config: { [key: string]: unknown };
+        files: string[];
+        uses: {
+          where: 'studio' | 'installed';
+          pack: string;
+          agent: string;
+          ref: string;
+          behind: boolean;
+          canUpdate: boolean;
+        }[];
+        activeRuns: number;
+        removeBlocked?: string;
+      };
+      diff: {
+        from: string;
+        to: string;
+        files: { path: string; status: 'added' | 'modified' | 'deleted' | 'renamed' | 'other' }[];
+        patch: string;
+        truncated: boolean;
+      };
+      write?: {
+        repository: string;
+        url: string;
+        dir: string;
+        sha: string;
+        committed: boolean;
+        push: {
+          state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+          reason?: string;
+          ahead: number;
+          head?: string;
+          attemptedAt?: string;
+          pushedAt?: string;
+          retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
+        };
+      };
+    };
+  };
+  /** POST /git-home/agents/{id}/update: Move the packs that use an agent to its newest commit */
+  updateGitHomeAgentUses: {
+    params: { id: string };
+    query: undefined;
+    body: { to?: string; uses?: { pack: string; agent: string }[]; preview?: boolean };
+    response: {
+      to: string;
+      diffs: {
+        from: string;
+        to: string;
+        files: { path: string; status: 'added' | 'modified' | 'deleted' | 'renamed' | 'other' }[];
+        patch: string;
+        truncated: boolean;
+      }[];
+      updated: { pack: string; agent: string; from: string; to: string; saved?: string }[];
+      skipped: { where: 'studio' | 'installed'; pack: string; agent: string; reason: string }[];
+    };
+  };
+  /** DELETE /git-home/agents/{id}: Remove an agent from the git home */
+  removeGitHomeAgent: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      repository: string;
+      url: string;
+      dir: string;
+      sha: string;
+      committed: boolean;
+      push: {
+        state: 'empty' | 'pushed' | 'committed_not_pushed' | 'push_failed';
+        reason?: string;
+        ahead: number;
+        head?: string;
+        attemptedAt?: string;
+        pushedAt?: string;
+        retry?: { attempts: number; max: number; nextAt?: string; stopped: boolean };
+      };
     };
   };
 }

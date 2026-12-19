@@ -22,6 +22,16 @@ export interface GitHomePushLineProps {
 const said = (e: unknown) =>
   e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Something went wrong';
 
+const tries = (n: number) => (n === 1 ? '1 try' : `${n} tries`);
+
+/** What the app does by itself about a push that has not worked, in words. Only said while commits wait. */
+const retrySentence = (retry: NonNullable<GitHomePush['retry']>): string => {
+  if (retry.stopped) return `Krama stopped trying by itself after ${tries(retry.attempts)}.`;
+  if (!retry.nextAt) return 'Krama will try again by itself.';
+  const at = new Date(retry.nextAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `Krama will try again by itself at ${at}.`;
+};
+
 const changes = (n: number) => (n === 1 ? '1 change is' : `${n} changes are`);
 
 /**
@@ -81,6 +91,8 @@ export function GitHomePushLine({
   }
 
   const reason = push.state === 'push_failed' ? push.reason : undefined;
+  const waiting = push.state === 'committed_not_pushed' || push.state === 'push_failed';
+  const retrying = waiting ? push.retry : undefined;
 
   return (
     <div className="flex min-w-0 flex-col gap-2" aria-live="polite">
@@ -91,10 +103,22 @@ export function GitHomePushLine({
         </div>
         {action && <div className="sm:ml-auto">{action}</div>}
       </div>
-      {reason &&
+      {retrying && (
+        <p className="m-0 text-[13px] break-words text-ink2">{retrySentence(retrying)}</p>
+      )}
+      {(reason || (compact && retrying)) &&
         (compact ? (
           <Disclosure title="Why" quiet open={why} onOpenChange={setWhy}>
-            {why && <p className="m-0 text-[13px] break-words text-ink2">{reason}</p>}
+            {why && (
+              <div className="flex flex-col gap-1">
+                {reason && <p className="m-0 text-[13px] break-words text-ink2">{reason}</p>}
+                {retrying && (
+                  <p className="m-0 text-[13px] break-words text-ink3">
+                    {`Try ${retrying.attempts} of ${retrying.max}.`}
+                  </p>
+                )}
+              </div>
+            )}
           </Disclosure>
         ) : (
           <Notice tone="bad">

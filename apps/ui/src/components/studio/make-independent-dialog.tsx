@@ -12,13 +12,24 @@ export interface MakeIndependentDialogProps {
   agent: StudioOutlineAgent;
   changes: StudioChanges;
   onClose: () => void;
+  /**
+   * `copy`: the agent is taken from git somewhere else (a reviewed agent, pinned so a team cannot change it), so what is
+   * made is an editable copy in the git home, and this pack then uses the copy.
+   */
+  mode?: 'independent' | 'copy';
 }
 
 /**
  * "Make independent": a plain confirmation, then the two steps with how each went (saved to the git home, pushed), in
  * the same dialog. A refusal stays on the confirmation, so the name can be changed.
  */
-export function MakeIndependentDialog({ agent, changes, onClose }: MakeIndependentDialogProps) {
+export function MakeIndependentDialog({
+  agent,
+  changes,
+  onClose,
+  mode = 'independent',
+}: MakeIndependentDialogProps) {
+  const copy = mode === 'copy';
   const id = useId();
   const home = useGitHome();
   const repositories = home.data?.repositories ?? [];
@@ -60,7 +71,7 @@ export function MakeIndependentDialog({ agent, changes, onClose }: MakeIndepende
       <Dialog
         open
         onClose={onClose}
-        title={`${role} is independent`}
+        title={copy ? `A copy of ${role} is kept` : `${role} is independent`}
         footer={
           <Button variant="primary" onClick={onClose}>
             Done
@@ -112,25 +123,34 @@ export function MakeIndependentDialog({ agent, changes, onClose }: MakeIndepende
     <Dialog
       open
       onClose={() => !busy && onClose()}
-      title={`Make ${role} independent?`}
+      title={copy ? `Make an editable copy of ${role}?` : `Make ${role} independent?`}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <Button variant="primary" busy={busy} onClick={() => void submit()}>
-            {busy ? 'Saving…' : 'Make independent'}
+            {busy ? 'Saving…' : copy ? 'Make a copy' : 'Make independent'}
           </Button>
         </>
       }
     >
       <form noValidate className="flex flex-col gap-4 pb-2" onSubmit={(e) => void submit(e)}>
         {error && <Notice tone="bad">{error}</Notice>}
-        <div className="flex flex-col gap-1 text-sm">
-          <p className="m-0">It is saved to the git home as an agent of its own.</p>
-          <p className="m-0">This pack keeps using it, by reference.</p>
-          <p className="m-0">Other packs can then add it from Find an agent.</p>
-        </div>
+        {copy ? (
+          <div className="flex flex-col gap-1 text-sm">
+            <p className="m-0">
+              A copy of this agent is kept in your git home, where you can change it.
+            </p>
+            <p className="m-0">This pack then uses the copy; the original is not changed.</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1 text-sm">
+            <p className="m-0">It is saved to the git home as an agent of its own.</p>
+            <p className="m-0">This pack keeps using it, by reference.</p>
+            <p className="m-0">Other packs can then add it from Find an agent.</p>
+          </div>
+        )}
         <Disclosure title="More options">
           <div className="flex flex-col gap-4 pt-2">
             <Field

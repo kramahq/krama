@@ -121,6 +121,12 @@ const CLASSIFIED: Record<string, Entry> = {
   setGitHomeRepository: GIT_HOME,
   removeGitHomeRepository: GIT_HOME,
   pushGitHomeRepository: GIT_HOME,
+  getGitHomeContents: GIT_HOME,
+  removeGitHomePack: GIT_HOME,
+  getGitHomeAgent: GIT_HOME,
+  editGitHomeAgent: GIT_HOME,
+  updateGitHomeAgentUses: GIT_HOME,
+  removeGitHomeAgent: GIT_HOME,
   // The agent catalogue: the reviewed agents have the same ids everywhere, so the sweep by id does not fit.
   listCatalogueAgents: AGENT_CATALOGUE,
   getCatalogueAgent: AGENT_CATALOGUE,

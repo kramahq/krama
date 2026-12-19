@@ -567,7 +567,8 @@ describe('making an agent independent', () => {
       ...ctx,
       independent,
     }).text;
-    expect(attempt(already, 'helper')).toThrow(/already independent/);
+    // The host copies an agent from git only when it is not in the git home already, and says so by giving nothing.
+    expect(attempt(already, 'helper', {})).toThrow(/already independent/);
     const external = applyChanges(
       withHelper,
       [
@@ -584,5 +585,124 @@ describe('making an agent independent', () => {
       ctx,
     ).text;
     expect(attempt(external, 'counsel')).toThrow(/run by someone else.*already independent/);
+  });
+});
+
+describe('an agent taken from git: a copy, an update and back into the pack', () => {
+  const REVIEWED =
+    'https://github.com/kramahq/krama-packs@1111111111111111111111111111111111111111#agents/web-researcher/a2a-claude';
+  const COPY =
+    'https://git.acme.example/acme/home.git@2222222222222222222222222222222222222222#agents/researcher/a2a-claude';
+  const withResearcher = applyChanges(
+    blankPack('team', 'A team.', backends[0]!),
+    [
+      {
+        op: 'addAgent',
+        id: 'researcher',
+        agent: { kind: 'git', source: REVIEWED },
+        calledBy: [{ agent: 'lead', hint: 'to look things up' }],
+      },
+      { op: 'describeAgent', id: 'researcher', role: 'Researcher' },
+      { op: 'setSecret', agent: 'researcher', variable: 'SEARCH_KEY', secret: 'search' },
+    ],
+    ctx,
+  ).text;
+  const entry = (text: string, id = 'researcher') =>
+    (parse(text) as { agents: Record<string, Record<string, unknown>> }).agents[id]!;
+
+  it('makes an editable copy of a reviewed agent: the pack then names the copy and keeps what is its own', () => {
+    const made = applyChanges(withResearcher, [{ op: 'makeIndependent', agent: 'researcher' }], {
+      ...ctx,
+      independent: (a) => (a === 'researcher' ? COPY : undefined),
+    });
+    expect(entry(made.text)).toMatchObject({
+      git: COPY,
+      role: 'Researcher',
+      secrets: { SEARCH_KEY: 'search' },
+    });
+    expect(made.files).toEqual([]);
+  });
+
+  it('moves the commit a pack pins, and nothing else about the agent', () => {
+    const to = '3333333333333333333333333333333333333333';
+    const moved = applyChanges(
+      withResearcher,
+      [{ op: 'pinAgent', agent: 'researcher', ref: to }],
+      ctx,
+    );
+    expect(entry(moved.text)).toMatchObject({
+      git: `https://github.com/kramahq/krama-packs@${to}#agents/web-researcher/a2a-claude`,
+      role: 'Researcher',
+      secrets: { SEARCH_KEY: 'search' },
+    });
+    expect(
+      (parse(moved.text) as { agents: Record<string, Record<string, unknown>> }).agents['lead']![
+        'subAgents'
+      ],
+    ).toEqual([{ agent: 'researcher', hint: 'to look things up' }]);
+    // An ssh address keeps its "user@host:" and gains the ref; an object source moves its `ref`.
+    const ssh = applyChanges(
+      blankPack('t', 'T.', backends[0]!),
+      [
+        {
+          op: 'addAgent',
+          id: 'a',
+          agent: { kind: 'git', source: 'git@git.example:acme/home.git#agents/a/a2a-claude' },
+        },
+        { op: 'pinAgent', agent: 'a', ref: to },
+      ],
+      ctx,
+    );
+    expect(entry(ssh.text, 'a')['git']).toBe(
+      `git@git.example:acme/home.git@${to}#agents/a/a2a-claude`,
+    );
+    const obj = applyChanges(
+      blankPack('t', 'T.', backends[0]!),
+      [
+        {
+          op: 'set',
+          path: ['agents', 'b'],
+          value: { git: { url: 'https://g.example/r.git', ref: 'v1', path: 'b' } },
+        },
+        { op: 'pinAgent', agent: 'b', ref: to },
+      ],
+      ctx,
+    );
+    expect(entry(obj.text, 'b')['git']).toEqual({
+      url: 'https://g.example/r.git',
+      ref: to,
+      path: 'b',
+    });
+    expect(() =>
+      applyChanges(withResearcher, [{ op: 'pinAgent', agent: 'lead', ref: to }], ctx),
+    ).toThrow(/not taken from git/);
+  });
+
+  it('brings an agent back into the pack from what the host read at its commit', () => {
+    const config = {
+      agentCard: { name: 'researcher', description: 'Finds things.' },
+      claude: { model: 'claude-model' },
+      memory: { instructions: './agents/researcher/instructions/AGENT.md' },
+    };
+    const files = [{ path: 'agents/researcher/instructions/AGENT.md', content: 'Look things up.' }];
+    const back = applyChanges(withResearcher, [{ op: 'bringIntoPack', agent: 'researcher' }], {
+      ...ctx,
+      inPack: (a) => (a === 'researcher' ? { config, files } : undefined),
+    });
+    const e = entry(back.text);
+    expect(e['git']).toBeUndefined();
+    expect(e['config']).toEqual(config);
+    expect(e).toMatchObject({ role: 'Researcher', secrets: { SEARCH_KEY: 'search' } });
+    expect(back.files).toEqual(files);
+    expect(
+      outlineOf(parse(back.text), backends).agents.find((a) => a.id === 'researcher')?.kind,
+    ).toBe('own');
+    // Refused in words: one that was not read, one already in the pack, and one run by someone else.
+    expect(() =>
+      applyChanges(withResearcher, [{ op: 'bringIntoPack', agent: 'researcher' }], ctx),
+    ).toThrow(/could not be read/);
+    expect(() =>
+      applyChanges(withResearcher, [{ op: 'bringIntoPack', agent: 'lead' }], ctx),
+    ).toThrow(/already part of this pack/);
   });
 });

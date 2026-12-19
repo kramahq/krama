@@ -66,6 +66,12 @@ independent in that pack first"). A config is never copied from one pack into an
 4. The draft is saved, then the repository is pushed (section 5), and the answer says how each went (`home` on the
    change result).
 
+**On an agent taken from git somewhere else** (a reviewed agent, pinned to `kramahq/krama-packs` so a team cannot change
+it under the pack), the same change makes an _editable copy_: the agent's directory at the commit the pack pins is
+committed whole to `agents/<name>/<backend>/` of the git home, and the pack's entry then names the copy. The original is
+not touched, and the copy is the organisation's own to change (section 6a). An agent that is already in the git home is
+refused ("change it there").
+
 It writes a commit, so it cannot be previewed, and it is refused where the organisation has no git home. A new agent is
 made independent by sending `addAgent` and `makeIndependent` in the same request; the second sees what the first made.
 
@@ -136,6 +142,52 @@ who changed the same file are a conflict: the merge is undone, the state is `pus
 remote is untouched and the local commit is kept. A push the remote refuses because it moved in between is fetched,
 joined and tried once more.
 
+## 5a. Trying the push again by itself
+
+A push that did not get every commit to the remote is tried again by the app, waiting longer each time: half a minute,
+one, two, five, fifteen and thirty minutes, then an hour twice. After the eighth it stops and says so, and a person's
+push (the retry) starts the tries over. The state is on the repository's push as `retry`: how many tries were made, when
+the next is, and whether it stopped. A try is recorded like any push (`git_home.pushed` or `git_home.push_failed`, by
+the system, with `automatic: true`).
+
+Nothing about the tries is written down. When the server starts, each organisation that has a git home is opened and its
+git home tells from each clone whether it holds commits the remote does not have; those are tried again from the first
+wait. So a restart misses nothing, and nothing is tried that was already sent.
+
+## 6a. Changing, updating, bringing back and removing
+
+**Changing an independent agent.** `PUT /git-home/agents/{id}` (the agent catalogue's `h-` id) changes the agent's
+directory as one commit by the person, then pushes, with the same states and retry as every write. The plain fields are
+`description`, `model` and `instructions`; they are made with the same changes the Studio makes to an agent of a pack,
+applied to the agent's own directory, so instructions kept in a file are written to that file. `config` replaces the
+whole `config.json` for anything else (tools, skills, settings); it may not change the backend, since a directory is for
+one. `expectedSha` is the commit the change was made on: when the agent changed since, nothing is written (`412`).
+`preview` answers with git's diff and writes nothing. A credential in what would be committed is refused, as for every
+write.
+
+**Update available.** A change never moves a pack: each pack pins a commit. An agent taken from the git home says, in
+the Studio outline (`home.behind`) and on its page (`uses[].behind`), whether the pack pins its newest commit.
+`POST /git-home/agents/{id}/update` moves the packs that pin an older commit to the newest (or `to`), in one step: each
+pack made in the Studio gets a save of its draft with the change `pinAgent`, which moves the commit and keeps everything
+else the pack says about the agent. `preview` answers with what changed in the agent since each pinned commit and moves
+nothing. An installed pack is not moved there (`skipped`, with why): it takes the newer agent with a new version of its
+own.
+
+**Back into the pack.** The Studio change `bringIntoPack` is the reverse of making an agent independent: the agent's
+config at the commit the pack pins is written into the pack's entry, and the files of its directory beside the pack under
+`agents/<id>/`, with the config's paths moved there. The pack stops naming the commit. The directory in the git home is
+not touched, so other packs keep using it. It is a change to the draft like any other, so it can be previewed and undone.
+
+**Removing.** `DELETE /git-home/agents/{id}` and `DELETE /git-home/repositories/{name}/packs/{pack}` commit the removal
+of the directory and push it. An agent is refused (`409`) while a pack names it at any commit, an agent of the pool is
+installed from it, or a run of such a pack is going on, and the answer names each. A pack is refused while an installed
+pack is installed from its directory. A Studio pack kept there stops being kept there; its draft and versions stay. The
+history keeps every earlier commit, so nothing that pinned one stops working. `GET /git-home/repositories/{name}/contents`
+lists what a repository holds.
+
+Who: anyone who authors, as for making an agent independent. A removal is safe for others because it is refused while
+anything names the directory, and it is a commit that can be undone in git.
+
 ## 6. Credentials
 
 A repository names a secret of the organisation's secret store; it never holds one.
@@ -158,19 +210,25 @@ The audit records the repository's name, its address, the branch, the commit and
 
 ## 7. HTTP API
 
-| Route                                     | Who    | What                                                             |
-| ----------------------------------------- | ------ | ---------------------------------------------------------------- |
-| `GET /agent-catalogue?kind=&origin=`      | viewer | Now every agent; `kind` and the new origins filter.              |
-| `GET /git-home`                           | author | The repositories, each with its push state. `canEdit` for admin. |
-| `PUT /git-home/repositories/{name}`       | admin  | Add or change one: `url`, `branch`, `credential`, `default`.     |
-| `DELETE /git-home/repositories/{name}`    | admin  | Stop using one. Refused while it holds unpushed commits.         |
-| `POST /git-home/repositories/{name}/push` | author | Push; answers with the state. The retry.                         |
-| `POST /studio/packs/{name}/changes`       | author | New op `makeIndependent`; the result carries `home`.             |
-| `POST /studio/packs`                      | author | `repository`: which home repository, or `null` for none.         |
-| `GET /studio/packs/{name}`, publish       |        | `home` on the pack; `home` or `homeProblem` on a publish.        |
+| Route                                               | Who    | What                                                             |
+| --------------------------------------------------- | ------ | ---------------------------------------------------------------- |
+| `GET /agent-catalogue?kind=&origin=`                | viewer | Now every agent; `kind` and the new origins filter.              |
+| `GET /git-home`                                     | author | The repositories, each with its push state. `canEdit` for admin. |
+| `PUT /git-home/repositories/{name}`                 | admin  | Add or change one: `url`, `branch`, `credential`, `default`.     |
+| `DELETE /git-home/repositories/{name}`              | admin  | Stop using one. Refused while it holds unpushed commits.         |
+| `POST /git-home/repositories/{name}/push`           | author | Push; answers with the state. The retry.                         |
+| `GET /git-home/repositories/{name}/contents`        | author | The agents and packs a repository holds.                         |
+| `DELETE /git-home/repositories/{name}/packs/{pack}` | author | Remove a pack; refused while it is installed.                    |
+| `GET /git-home/agents/{id}`                         | author | An agent of the home: config, instructions, uses, pins.          |
+| `PUT /git-home/agents/{id}`                         | author | Change it (commit and push); `preview` gives the diff.           |
+| `POST /git-home/agents/{id}/update`                 | author | Move the packs that pin an older commit; `preview` first.        |
+| `DELETE /git-home/agents/{id}`                      | author | Remove it; refused while anything uses it, saying what.          |
+| `POST /studio/packs/{name}/changes`                 | author | Ops `makeIndependent`, `bringIntoPack`, `pinAgent`; `home`.      |
+| `POST /studio/packs`                                | author | `repository`: which home repository, or `null` for none.         |
+| `GET /studio/packs/{name}`, publish                 |        | `home` on the pack; `home` or `homeProblem` on a publish.        |
 
-Audit kinds: `git_home.repository_set`, `git_home.repository_removed`, `git_home.committed`, `git_home.pushed`,
-`git_home.push_failed`.
+Audit kinds: `git_home.repository_set`, `git_home.repository_removed`, `git_home.committed`, `git_home.removed`,
+`git_home.pushed`, `git_home.push_failed`.
 
 ## 8. In the web app
 
@@ -183,8 +241,18 @@ administrator opens the detail.
 - **In the Studio**: an agent written in the pack has "Make independent", with a plain confirmation that says what
   happens and where it goes, and then the two steps with their outcome: committed, pushed (or not, with the reason and a
   retry). Adding a new agent offers the same as a checkbox. The agent picker never lists an agent that is part of a pack.
-- **Settings, Git home**: the repositories with their push state and a retry. An administrator adds one with an
-  address, and under "More options" a branch and a secret chosen by name.
+- **Settings, Git home**: the repositories with their push state and a retry, and when the app will try again by
+  itself (or that it stopped). An administrator adds one with an address, and under "More options" a branch and a
+  secret chosen by name. "What is kept here" lists a repository's agents (each links to its page) and packs (each with
+  Remove, confirmed in plain words).
+- **An agent of the git home** (its page in Find an agent): Edit with its description, model and instructions, and
+  under "More options" the commit message and `config.json` itself. Review the change (git's diff, the exact lines
+  behind "Show the exact change"), then Commit and push, with the push's outcome. "Packs that use it" says "Up to date"
+  or "Update available" for each; "Update N packs" previews what changed and which packs move, then moves them. Remove
+  is under "More options", disabled with the words of what still uses it.
+- **In the Studio, an agent from git**: one in the git home says so, with "Change it" to its page, and "A newer version
+  of this agent is in the git home" with Update (preview, then confirm) when the pack pins an older commit. "Bring it
+  into this pack" is under "Where it comes from". One from elsewhere (a reviewed agent) has "Make an editable copy".
 
 ## 9. The open questions
 
@@ -198,18 +266,19 @@ so.
 **What does a pack name while the push has not worked?** The same reference. It reads from the clone kept here, so the
 pack works on this instance; another instance cannot read it until the push works, and the state says so.
 
-**Are reviewed agents changed?** No. They stay pinned to `kramahq/krama-packs`; only what the catalogue shows as their
-source changed.
+**Are reviewed agents changed?** No. They stay pinned to `kramahq/krama-packs`, so a team cannot change one under a
+pack. A team that wants to change one makes an editable copy ("Make independent" on it): the copy is in the git home and
+is the organisation's own; the reviewed agent is not touched.
+
+**Remove: author or administrator?** Author, as for every other write to the home. It is refused while anything names
+the directory, and git keeps the history, so removing breaks nobody and can be undone.
 
 ## 10. Not in this version
 
-- Editing an independent agent in the app. Its files are in git; a pack that wants its own variant replaces the agent
-  with one of its own. An "edit and commit" flow for a home agent is the next step.
-- "Update available" with a one-step bump for a pack that pins an older commit of a home agent. The catalogue shows
-  each pack's pin and the agent's newest commit; moving the pin is `replaceAgent` with the git source today.
-- Bringing an independent agent back into a pack, and removing an agent or a pack from the git home.
 - Making an agent independent in a repository of its own, or creating a repository on a git host.
 - A credential for _reading_ someone else's private repository through `Sources`; only the git home uses the secret
   store.
-- A push that is retried in the background. The retry is a person's.
+- Moving an installed pack to a newer agent from the agent's page: it moves with a new version of the pack.
+- Choosing an older commit of an agent to go back to from the app (`to` on the update takes one; the page offers the
+  newest only).
 - The settings in the database (they move with the pool's registry and the catalogue's decisions).

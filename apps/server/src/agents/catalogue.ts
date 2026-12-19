@@ -214,12 +214,17 @@ const normRepo = (u: string): string =>
     .replace(/\.git$/, '')
     .replace(/\/+$/, '')
     .toLowerCase();
-const sameRepo = (a: string, b: string): boolean => normRepo(a) === normRepo(b);
-const cleanPath = (p: string | undefined): string => (p ?? '').replace(/^\/+|\/+$/g, '');
+/** Whether two addresses name the same repository, however each is written. */
+export const sameRepo = (a: string, b: string): boolean => normRepo(a) === normRepo(b);
+export const cleanPath = (p: string | undefined): string => (p ?? '').replace(/^\/+|\/+$/g, '');
 
 /** An id the catalogue makes for an agent it found: a letter for what it is, and twelve characters of what names it. */
 const madeId = (letter: 'h' | 'g' | 'x' | 'p', ...parts: string[]): string =>
   `${letter}-${createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12)}`;
+
+/** The catalogue's id for an agent of the git home: the same wherever it is asked for. */
+export const homeAgentId = (url: string, dir: string): string =>
+  madeId('h', normRepo(url), cleanPath(dir));
 
 const title = (id: string): string =>
   id.replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -255,7 +260,7 @@ export class AgentCatalogueService {
         row: rows.get(agent.definition.id),
       })),
       ...home.map((agent): Entry => {
-        const id = madeId('h', normRepo(agent.url), cleanPath(agent.dir));
+        const id = homeAgentId(agent.url, agent.dir);
         return { origin: 'home', id, agent, row: rows.get(id) };
       }),
     ];

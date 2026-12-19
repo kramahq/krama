@@ -1,9 +1,20 @@
 import { ApiError } from '@kramahq/sdk';
-import type { GitHomeRepository, OrgSecretView, SetGitHomeRepository } from '@kramahq/contract';
+import type {
+  GitHomeRepository,
+  GitHomeWrite,
+  OrgSecretView,
+  SetGitHomeRepository,
+} from '@kramahq/contract';
 import { Link } from '@tanstack/react-router';
 import { GitBranch, Plus } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { useGitHome, useRemoveGitHomeRepository, useSetGitHomeRepository } from '@/api/git-home';
+import {
+  useGitHome,
+  useGitHomeContents,
+  useRemoveGitHomePack,
+  useRemoveGitHomeRepository,
+  useSetGitHomeRepository,
+} from '@/api/git-home';
 import { useMe, useOrgSecrets } from '@/api/queries';
 import { GitHomePushLine } from '@/components/git-home-push';
 import { ConfirmDialog, Dialog } from '@/components/ui/overlay';
@@ -133,6 +144,7 @@ function RepositoryCard({
         {repo.default && <Badge>Default</Badge>}
       </div>
       <GitHomePushLine push={repo.push} repository={repo.name} retry size="full" />
+      <Contents repository={repo.name} />
       <Disclosure title="Details" quiet open={open} onOpenChange={setOpen}>
         {open && (
           <div className="flex flex-col gap-3">
@@ -174,6 +186,142 @@ function RepositoryCard({
         )}
       </Disclosure>
     </Card>
+  );
+}
+
+/** What a repository holds: its agents (each opens in the catalogue) and its packs (each can be taken out). */
+function Contents({ repository }: { repository: string }) {
+  const [open, setOpen] = useState(false);
+  const contents = useGitHomeContents(repository, open);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<{ pack: string; write: GitHomeWrite } | null>(null);
+  const agents = contents.data?.agents ?? [];
+  const packs = contents.data?.packs ?? [];
+  return (
+    <>
+      <Disclosure title="What is kept here" quiet open={open} onOpenChange={setOpen}>
+        {open && (
+          <div className="flex flex-col gap-3">
+            {contents.isPending && <Skeleton className="h-10" />}
+            {contents.isError && (
+              <LoadError error={contents.error} retry={() => void contents.refetch()} />
+            )}
+            {contents.data && agents.length === 0 && packs.length === 0 && (
+              <p className="m-0 text-[13px] text-ink2">Nothing is kept here yet.</p>
+            )}
+            {agents.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <h3 className="m-0 text-sm font-medium">Agents</h3>
+                <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-control border border-line p-0">
+                  {agents.map((a) => (
+                    <li key={a.id}>
+                      <Link
+                        to="/agent-catalogue/$id"
+                        params={{ id: a.id }}
+                        className="flex min-h-11 min-w-0 flex-col justify-center gap-0.5 px-3 py-2 text-ink no-underline transition-colors duration-150 hover:bg-hover"
+                      >
+                        <span className="min-w-0 text-sm break-words">{a.name}</span>
+                        <span className="measured text-xs break-all text-ink3">{a.backend}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {packs.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <h3 className="m-0 text-sm font-medium">Packs</h3>
+                <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-control border border-line p-0">
+                  {packs.map((p) => (
+                    <li
+                      key={p.name}
+                      className="flex min-w-0 flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <span className="min-w-0 text-sm break-words">{p.name}</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="self-start text-ink2 hover:text-bad sm:self-auto"
+                        aria-label={`Remove ${p.name}`}
+                        onClick={() => setRemoving(p.name)}
+                      >
+                        Remove
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {removed && (
+              <div className="flex flex-col gap-1.5">
+                <p className="m-0 text-[13px] text-ink2">{`${removed.pack} is taken out of the repository.`}</p>
+                <GitHomePushLine
+                  push={removed.write.push}
+                  repository={removed.write.repository}
+                  retry
+                  size="compact"
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </Disclosure>
+      {removing && (
+        <RemovePackDialog
+          repository={repository}
+          pack={removing}
+          onClose={() => setRemoving(null)}
+          onRemoved={(write) => {
+            setRemoved({ pack: removing, write });
+            setRemoving(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function RemovePackDialog({
+  repository,
+  pack,
+  onClose,
+  onRemoved,
+}: {
+  repository: string;
+  pack: string;
+  onClose: () => void;
+  onRemoved: (write: GitHomeWrite) => void;
+}) {
+  const remove = useRemoveGitHomePack();
+  const [problem, setProblem] = useState<string | undefined>();
+  const confirm = async () => {
+    setProblem(undefined);
+    try {
+      onRemoved(await remove.mutateAsync({ repository, pack }));
+    } catch (err) {
+      setProblem(said(err));
+    }
+  };
+  return (
+    <ConfirmDialog
+      open
+      title={`Remove ${pack} from the repository?`}
+      confirmLabel="Remove it"
+      busy={remove.isPending}
+      onConfirm={() => void confirm()}
+      onCancel={() => !remove.isPending && onClose()}
+    >
+      <div className="flex flex-col gap-3">
+        <p className="m-0">
+          It is taken out of the repository as a new commit. Earlier versions stay in its history.
+        </p>
+        {problem && (
+          <Notice tone="bad">
+            <span className="break-words">{problem}</span>
+          </Notice>
+        )}
+      </div>
+    </ConfirmDialog>
   );
 }
 

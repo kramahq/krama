@@ -17,6 +17,7 @@ import {
   useQueuedText,
   type StudioChanges,
 } from '@/api/studio';
+import { GitHomeUpdateDialog } from '@/components/git-home-update-dialog';
 import { AddAgentDialog } from '@/components/studio/add-agent-dialog';
 import { ConnectionDialog } from '@/components/studio/connection-dialog';
 import { MakeIndependentDialog } from '@/components/studio/make-independent-dialog';
@@ -302,15 +303,83 @@ function ReplaceButton({ agent, changes, label }: Part & { label: string }) {
   );
 }
 
+/** The way to where an agent kept in the git home is changed. */
+function ChangeInHome({ agent }: { agent: StudioOutlineAgent }) {
+  if (!agent.home) return null;
+  return (
+    <Link to="/agent-catalogue/$id" params={{ id: agent.home.agent }}>
+      Change it in the git home
+    </Link>
+  );
+}
+
+/**
+ * At the top of the page of an agent kept in the git home: where it is changed, and when a newer version of it is
+ * there, a way to move this pack to it.
+ */
+function HomeNotices({ name, agent, changes }: Part) {
+  const [updating, setUpdating] = useState(false);
+  const home = agent.home;
+  if (agent.kind !== 'git' || !home) return null;
+  return (
+    <div className="flex flex-col gap-3">
+      {home.behind && (
+        <Notice tone="warn" title="A newer version of this agent is in the git home.">
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <Button
+              size="sm"
+              variant="primary"
+              className="w-full sm:w-auto"
+              onClick={() => setUpdating(true)}
+            >
+              Update
+            </Button>
+          </div>
+        </Notice>
+      )}
+      <Notice>
+        <p className="m-0">
+          This agent is kept in your git home. Change it there; this pack keeps the version it uses
+          until you update it.
+        </p>
+        <Link
+          to="/agent-catalogue/$id"
+          params={{ id: home.agent }}
+          className={`${buttonStyle({ variant: 'secondary', size: 'sm' })} mt-2 w-full sm:w-auto`}
+        >
+          Change it
+        </Link>
+      </Notice>
+      {updating && (
+        <GitHomeUpdateDialog
+          agentId={home.agent}
+          uses={[{ pack: name, agent: agent.id }]}
+          prepare={changes.flush}
+          onClose={() => setUpdating(false)}
+        />
+      )}
+    </div>
+  );
+}
+
 function Instructions(part: Part) {
   const { agent, changes } = part;
   if (agent.kind !== 'own')
     return (
       <div className="flex flex-col gap-3">
         <Notice>
-          {agent.kind === 'git'
-            ? 'This agent comes from a git repository, so its instructions are set there.'
-            : 'Someone else runs this agent, so its instructions are theirs.'}
+          {agent.kind === 'git' ? (
+            agent.home ? (
+              <>
+                This agent is kept in your git home, so its instructions are set there.{' '}
+                <ChangeInHome agent={agent} />
+              </>
+            ) : (
+              'This agent comes from a git repository, so its instructions are set there.'
+            )
+          ) : (
+            'Someone else runs this agent, so its instructions are theirs.'
+          )}
         </Notice>
         {agent.kind === 'git' && (agent.instructions?.text || agent.playbookText) && (
           <Disclosure title="Read its instructions">
@@ -432,7 +501,8 @@ function RunsOn({ agent, options, changes }: Part) {
             , <span className="measured break-all">{agent.model}</span>
           </>
         )}
-        . Set in its git repository.
+        {agent.home ? '. Set in the git home. ' : '. Set in its git repository.'}
+        {agent.home && <ChangeInHome agent={agent} />}
       </p>
     );
 
@@ -1161,8 +1231,10 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
   const role = agent.role || agent.id;
   const remove = useRemove(changes);
   const [dialog, setDialog] = useState<
-    'pick' | 'tool' | 'skill' | 'secret' | 'rename' | 'independent'
+    'pick' | 'tool' | 'skill' | 'secret' | 'rename' | 'independent' | 'copy'
   >();
+  const [bringing, setBringing] = useState(false);
+  const [bringProblem, setBringProblem] = useState<string>();
   const home = useGitHome();
   const me = useMe();
   const admin = isAdmin(me.data?.roles);
@@ -1180,6 +1252,21 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
     ]
       .filter(Boolean)
       .join(', ') || 'No tools, skills or secrets';
+
+  async function bringIn() {
+    setBusy(true);
+    setBringProblem(undefined);
+    try {
+      await changes.flush();
+      await changes.send({ op: 'bringIntoPack', agent: agent.id });
+      toast.ok(`${role} is part of this pack now`);
+      setBringing(false);
+    } catch (e) {
+      setBringProblem(e instanceof Error ? e.message : 'It was not done.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function act(change: StudioChange, done: string, then?: () => void) {
     setBusy(true);
@@ -1337,6 +1424,39 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
                 )}
               </div>
             )}
+            {agent.kind === 'git' && (
+              <>
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                  <Button
+                    size="sm"
+                    className="w-full sm:w-auto"
+                    onClick={() => {
+                      setBringProblem(undefined);
+                      setBringing(true);
+                    }}
+                  >
+                    Bring it into this pack
+                  </Button>
+                  {!agent.home && (
+                    <Button
+                      size="sm"
+                      className="w-full sm:w-auto"
+                      disabled={!hasHome}
+                      aria-describedby={hasHome ? undefined : 'studio-no-home'}
+                      onClick={() => setDialog('copy')}
+                    >
+                      Make an editable copy
+                    </Button>
+                  )}
+                </div>
+                {!agent.home && !hasHome && (
+                  <p id="studio-no-home" className="m-0 text-[13px] text-ink3">
+                    An administrator sets up the{' '}
+                    {admin ? <Link to="/settings/git-home">git home</Link> : 'git home'} first.
+                  </p>
+                )}
+              </>
+            )}
             <ReplaceButton {...part} label="Replace this agent…" />
           </Sub>
         )}
@@ -1431,6 +1551,31 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
           onClose={() => setDialog(undefined)}
         />
       )}
+      {dialog === 'copy' && (
+        <MakeIndependentDialog
+          agent={agent}
+          changes={changes}
+          mode="copy"
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+      <ConfirmDialog
+        open={bringing}
+        tone="primary"
+        title={`Bring ${role} into this pack?`}
+        confirmLabel="Bring it in"
+        busy={busy}
+        onCancel={() => !busy && setBringing(false)}
+        onConfirm={() => void bringIn()}
+      >
+        <div className="flex flex-col gap-3">
+          <p className="m-0">
+            Its config and files are copied into this pack, and the pack stops naming the commit.
+            The agent stays where it is, for other packs.
+          </p>
+          {bringProblem && <Notice tone="bad">{bringProblem}</Notice>}
+        </div>
+      </ConfirmDialog>
       <ConfirmDialog
         open={asking === 'lead'}
         tone="primary"
@@ -1601,6 +1746,7 @@ export function StudioAgentPage() {
       ) : (
         <div className="flex flex-col gap-10">
           {issues.length > 0 && <Problems issues={issues} />}
+          <HomeNotices {...part} />
           <div id="team" className="scroll-mt-6">
             <Section title="What it does">
               <WhatItDoes {...part} />

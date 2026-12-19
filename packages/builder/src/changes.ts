@@ -56,6 +56,12 @@ export interface ChangeContext {
    */
   independent?: (agent: string) => string | undefined;
   /**
+   * What an agent this pack takes from git is made of, read by the host from the commit the pack pins, for bringing it
+   * back into the pack: its config, with its paths pointing at the files written beside the pack, and those files.
+   * Nothing for an agent that was not read. Absent: this instance cannot read it.
+   */
+  inPack?: (agent: string) => { config: Record<string, unknown>; files: FileWrite[] } | undefined;
+  /**
    * Writes a catalogue tool for a backend: the name of the entry and the entry itself. It throws, with words for a
    * person, when there is no such tool or it is not allowed. Absent: this instance has no catalogue to choose from.
    */
@@ -451,11 +457,17 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
           `${change.agent} is run by someone else, at an address of its own. It is already independent.`,
           'agent',
         );
-      if (entry['git'] !== undefined)
-        throw new ChangeError(
-          `${change.agent} is already independent: it is kept in a repository, and this pack refers to it.`,
-          'agent',
-        );
+      if (entry['git'] !== undefined) {
+        // An agent taken from git somewhere else (a reviewed agent) is copied into the git home by the host, which says
+        // where; the pack then names the copy, which can be changed. Anything else is already independent.
+        const copy = ctx.independent?.(change.agent);
+        if (!copy)
+          throw new ChangeError(
+            `${change.agent} is already independent: it is kept in a repository, and this pack refers to it.`,
+            'agent',
+          );
+        return only([{ op: 'set', path: ['agents', change.agent, 'git'], value: copy }]);
+      }
       if (!isObj(entry['config']))
         throw new ChangeError(`${change.agent} has no config to keep`, 'agent');
       const source = ctx.independent?.(change.agent);
@@ -469,6 +481,55 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
       return only([
         { op: 'remove', path: ['agents', change.agent, 'config'] },
         { op: 'set', path: ['agents', change.agent, 'git'], value: source },
+      ]);
+    }
+
+    case 'bringIntoPack': {
+      const entry = need(change.agent, 'agent');
+      if (entry['external'])
+        throw new ChangeError(
+          `${change.agent} is run by someone else, at an address of its own, so there is no config to bring into this pack.`,
+          'agent',
+        );
+      if (entry['git'] === undefined)
+        throw new ChangeError(`${change.agent} is already part of this pack.`, 'agent');
+      const made = ctx.inPack?.(change.agent);
+      if (!made)
+        throw new ChangeError(
+          `${change.agent} could not be read from its repository, so it cannot be brought into this pack now. Try again when its repository can be reached.`,
+          'agent',
+        );
+      // What is the pack's own about the agent (its role here, its secrets, who it calls) stays; what the agent is comes
+      // back from its commit, and the pack stops naming the commit.
+      return only(
+        [
+          { op: 'remove', path: ['agents', change.agent, 'git'] },
+          { op: 'set', path: ['agents', change.agent, 'config'], value: made.config as Json },
+        ],
+        made.files,
+      );
+    }
+
+    case 'pinAgent': {
+      const entry = need(change.agent, 'agent');
+      const git = entry['git'];
+      if (isObj(git) && typeof git['url'] === 'string')
+        return only([
+          { op: 'set', path: ['agents', change.agent, 'git', 'ref'], value: change.ref },
+        ]);
+      if (typeof git !== 'string' || !git.trim())
+        throw new ChangeError(
+          `${change.agent} is not taken from git, so it has no commit to move.`,
+          'agent',
+        );
+      // `repo@ref#dir`: the ref is what follows the last "@" of the address, unless that is part of an ssh address.
+      const hash = git.indexOf('#');
+      const base = (hash >= 0 ? git.slice(0, hash) : git).trim();
+      const dir = hash >= 0 ? git.slice(hash) : '';
+      const at = base.lastIndexOf('@');
+      const repo = at > 0 && !/[:/]/.test(base.slice(at + 1)) ? base.slice(0, at) : base;
+      return only([
+        { op: 'set', path: ['agents', change.agent, 'git'], value: `${repo}@${change.ref}${dir}` },
       ]);
     }
 
@@ -958,6 +1019,10 @@ export function describeChange(c: StudioChange): string {
       return `Replace ${c.id}`;
     case 'makeIndependent':
       return `Make ${c.agent} independent`;
+    case 'bringIntoPack':
+      return `Bring ${c.agent} into the pack`;
+    case 'pinAgent':
+      return `Move ${c.agent} to ${c.ref.slice(0, 12)}`;
     case 'removeAgent':
       return `Remove ${c.id}`;
     case 'renameAgent':
