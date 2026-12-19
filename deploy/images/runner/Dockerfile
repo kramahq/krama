@@ -14,7 +14,7 @@
 # the native binaries of the Claude Agent SDK and the Codex CLI for it. The final stage only copies files in and adds a
 # few Debian packages, then removes the package managers.
 
-ARG NODE_IMAGE=node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+ARG NODE_IMAGE=node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 # ---- the runner program ------------------------------------------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS runner-build

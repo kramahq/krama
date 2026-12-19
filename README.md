@@ -20,7 +20,7 @@ Licensed under [Apache-2.0](LICENSE).
 
 ## Development
 
-Requires Node 22+ and pnpm.
+Requires Node 24+ and pnpm.
 
 ```
 pnpm install

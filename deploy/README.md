@@ -27,7 +27,7 @@ Deployment assets for Krama (ADR-0037): the container images and the Helm chart 
 The same runner a person runs on their machine, as a container's main program. It dials out to the control plane with a
 one-time join token, runs the agents of one run, and stops them on `SIGTERM`.
 
-- **Base:** `node:22.24.0-bookworm-slim`, pinned by digest (`versions.json`). Debian, glibc: the Claude Agent SDK and the
+- **Base:** `node:24.24.0-bookworm-slim`, pinned by digest (`versions.json`). Debian, glibc: the Claude Agent SDK and the
   Codex CLI ship native Linux binaries for glibc on both architectures.
 - **Wrappers:** `a2a-claude@1.2.0` and `a2a-codex@2.2.0`, locked with their dependencies by
   `images/runner/wrappers/package-lock.json`. A test keeps these equal to the versions the backend descriptors in

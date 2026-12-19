@@ -1,5 +1,5 @@
 # During development (pull requests, pushes to main) CI is one job: build, lint and the fast tests on Linux with
-# Node 24. The full set (every OS on Node 22 and 24, the slow tests, hosted Postgres) runs when a tag is pushed, before
+# Node 24. The full set (every OS, the slow tests, hosted Postgres) runs when a tag is pushed, before
 # a release is published (release.yml calls this workflow), and by hand (Actions > ci > Run workflow, tick "full").
 name: ci
 on:
@@ -60,7 +60,7 @@ jobs:
     with:
       # Linux jobs use the picked runner. macOS and Windows stay on GitHub-hosted runners: a Linux self-hosted runner cannot run them.
       os: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && format('["{0}", "macos-latest", "windows-latest"]', needs.runner.outputs.label) || format('["{0}"]', needs.runner.outputs.label) }}
-      node-versions: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && '["22", "24"]' || '["24"]' }}
+      node-versions: '["24"]'
   # The same Store contract suite runs against hosted Postgres (PGlite is covered by the main job).
   store-postgres:
     needs: runner
