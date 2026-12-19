@@ -254,6 +254,18 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  updateRunner: {
+    method: 'PATCH',
+    path: '/runners/{id}',
+    tag: 'Runners',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   revokeRunner: {
     method: 'POST',
     path: '/runners/{id}/revoke',
@@ -334,6 +346,18 @@ export const OPERATIONS = {
     kind: 'json',
     status: 201,
     params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  revokeEnrolmentToken: {
+    method: 'POST',
+    path: '/runner-enrolments/{id}/revoke',
+    tag: 'Runners',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
     idempotent: false,
     ifMatch: false,
     cut1: false,
@@ -2986,6 +3010,14 @@ export interface OperationTypes {
           attempts: number;
           hint: string;
         };
+        lastSeenAt?: string;
+        link?: {
+          state: 'connected' | 'disconnected' | 'reset';
+          session?: 'active' | 'resumable' | 'ended';
+          since: string;
+          graceEndsAt?: string;
+        };
+        runs?: { runId: string; lease: 'held' | 'lapsed' | 'released' }[];
         update?: {
           state:
             | 'current'
@@ -3063,6 +3095,96 @@ export interface OperationTypes {
         attempts: number;
         hint: string;
       };
+      lastSeenAt?: string;
+      link?: {
+        state: 'connected' | 'disconnected' | 'reset';
+        session?: 'active' | 'resumable' | 'ended';
+        since: string;
+        graceEndsAt?: string;
+      };
+      runs?: { runId: string; lease: 'held' | 'lapsed' | 'released' }[];
+      update?: {
+        state:
+          | 'current'
+          | 'available'
+          | 'awaiting_approval'
+          | 'held'
+          | 'stopped'
+          | 'pinned'
+          | 'below_minimum'
+          | 'updating'
+          | 'unknown';
+        current?: string;
+        target?: string;
+        channel: 'stable' | 'beta';
+        last?: {
+          state: 'downloading' | 'draining' | 'updated' | 'rolled_back' | 'failed';
+          version?: string;
+          other?: string;
+          detail?: string;
+          at: string;
+        };
+      };
+      backends?: {
+        id: string;
+        installed: boolean;
+        version?: string;
+        signedIn: boolean | 'unknown';
+        detail?: string;
+        cli?: { name: string; version?: string; minimum?: string; tooOld: boolean };
+      }[];
+      keyThumbprint?: string;
+      keyAlg?: 'EdDSA' | 'ES256';
+      createdAt: string;
+      attachedAt?: string;
+      keyRotatedAt?: string;
+      lastTokenAt?: string;
+      revokedAt?: string;
+      revokedBy?: string;
+    };
+  };
+  /** PATCH /runners/{id}: Rename a runner */
+  updateRunner: {
+    params: { id: string };
+    query: undefined;
+    body: { name: string };
+    response: {
+      id: string;
+      orgId: string;
+      name: string;
+      kind: 'client' | 'hosted';
+      status: 'pending' | 'active' | 'revoked';
+      attachedVia: 'browser' | 'device' | 'enrolment';
+      ownerId: string;
+      shared?: boolean;
+      ownerName?: string;
+      os?: string;
+      version?: string;
+      connected: boolean;
+      acceptsUnattended?: boolean;
+      keepAwake?: {
+        mode: 'while-running' | 'always' | 'never';
+        onlyOnMains: boolean;
+        state: 'off' | 'idle' | 'holding' | 'on-battery' | 'unavailable';
+        method?: string;
+        reason?: string;
+      };
+      fallback?: {
+        since: string;
+        lastPollAt: string;
+        reason:
+          'ws_refused' | 'ws_timeout' | 'ws_closed' | 'tls_failed' | 'proxy_error' | 'unknown';
+        attempts: number;
+        hint: string;
+      };
+      lastSeenAt?: string;
+      link?: {
+        state: 'connected' | 'disconnected' | 'reset';
+        session?: 'active' | 'resumable' | 'ended';
+        since: string;
+        graceEndsAt?: string;
+      };
+      runs?: { runId: string; lease: 'held' | 'lapsed' | 'released' }[];
       update?: {
         state:
           | 'current'
@@ -3137,6 +3259,14 @@ export interface OperationTypes {
         attempts: number;
         hint: string;
       };
+      lastSeenAt?: string;
+      link?: {
+        state: 'connected' | 'disconnected' | 'reset';
+        session?: 'active' | 'resumable' | 'ended';
+        since: string;
+        graceEndsAt?: string;
+      };
+      runs?: { runId: string; lease: 'held' | 'lapsed' | 'released' }[];
       update?: {
         state:
           | 'current'
@@ -3268,7 +3398,9 @@ export interface OperationTypes {
         expiresAt: string;
         usedAt?: string;
         runnerId?: string;
-        state: 'unused' | 'used' | 'expired';
+        revokedAt?: string;
+        revokedBy?: string;
+        state: 'unused' | 'used' | 'expired' | 'revoked';
       }[];
       nextCursor?: string;
       total?: number;
@@ -3280,6 +3412,25 @@ export interface OperationTypes {
     query: undefined;
     body: { label?: string };
     response: { id: string; token: string; label?: string; createdAt: string; expiresAt: string };
+  };
+  /** POST /runner-enrolments/{id}/revoke: Revoke an enrolment token before it is used */
+  revokeEnrolmentToken: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      id: string;
+      label?: string;
+      createdBy: string;
+      createdByName?: string;
+      createdAt: string;
+      expiresAt: string;
+      usedAt?: string;
+      runnerId?: string;
+      revokedAt?: string;
+      revokedBy?: string;
+      state: 'unused' | 'used' | 'expired' | 'revoked';
+    };
   };
   /** GET /secrets: The organisation's secrets (names, never values) */
   listOrgSecrets: {
