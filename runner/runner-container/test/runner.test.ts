@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LinkServer, createMemoryPipe, type Transport } from '@kramahq/runner-link';
@@ -7,6 +9,7 @@ import { WebSocketServer } from 'ws';
 import {
   RunnerConfigError,
   defaultConnectorFactory,
+  defaultRescueFactory,
   readContainerConfig,
   startContainerRunner,
   type RunningContainerRunner,
@@ -91,6 +94,63 @@ describe('the default connector', () => {
     expect(await seen).toBe(`Bearer ${SECRET}`);
     t.close();
     wss.close();
+  });
+});
+
+describe('the rescue channel of a hosted runner', () => {
+  it('polls the rescue address with the join token when its WebSocket is refused, and says why', async () => {
+    const polls: { auth?: string; path?: string; body: string }[] = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        polls.push({ auth: req.headers.authorization, path: req.url, body });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ directive: { do: 'wait', afterMs: 60_000 }, holdMs: 50_000 }));
+      });
+    });
+    // A proxy that turns every WebSocket upgrade away.
+    server.on('upgrade', (_req, socket) =>
+      socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'),
+    );
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    const dataDir = mkdtempSync(join(tmpdir(), 'krama-runner-'));
+    const config = readContainerConfig(
+      env({
+        KRAMA_CONTROL_URL: `http://127.0.0.1:${port}/api/v1/runners/connect`,
+        KRAMA_RUNNER_DATA: dataDir,
+        KRAMA_LINK_LOST_EXIT_MS: '4000',
+      }),
+    );
+    // It never connects, so starting gives up after the time above; the polls come before that.
+    const started = startContainerRunner(config, { searchPath: '' });
+    started.catch(() => undefined);
+    try {
+      const until = Date.now() + 15_000;
+      while (polls.length === 0 && Date.now() < until) await new Promise((x) => setTimeout(x, 20));
+      expect(polls[0]).toMatchObject({ auth: `Bearer ${SECRET}`, path: '/api/v1/runners/rescue' });
+      const poll = JSON.parse(polls[0]!.body) as { reason: string; attempts: number };
+      expect(poll.attempts).toBeGreaterThanOrEqual(3);
+      expect(['ws_refused', 'proxy_error', 'unknown']).toContain(poll.reason);
+      // The token travels in the header only.
+      expect(polls[0]!.body).not.toContain(SECRET);
+    } finally {
+      await started.catch(() => undefined);
+      server.closeAllConnections();
+      await new Promise<void>((x) => server.close(() => x()));
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('makes its poller for the rescue address next to the connect address', () => {
+    const o = defaultRescueFactory({
+      url: 'wss://krama.example.com/api/v1/runners/connect',
+      token: SECRET,
+      runnerId: 'rnr_x',
+    });
+    expect(String(o.home)).toBe('wss://krama.example.com/api/v1/runners/connect');
+    expect(typeof o.poll).toBe('function');
   });
 });
 
