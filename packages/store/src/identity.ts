@@ -266,7 +266,7 @@ export class PgIdentityDirectory implements IdentityDirectory {
     );
   }
 
-  private static toUser(r: typeof identityUsers.$inferSelect): IdentityUser {
+  static toUser(r: typeof identityUsers.$inferSelect): IdentityUser {
     return {
       id: r.id,
       issuer: r.issuer,
@@ -392,29 +392,87 @@ export class PgSessionStorage implements SessionStorage {
   }
 
   async use(key: string, now: number): Promise<StoredSession | undefined> {
-    const t = identitySessions;
+    const r = await this.byKey(key, (db) => this.touch(db, key, now));
+    return r && this.toStored(r);
+  }
+
+  /**
+   * The session, and the person it is for with their memberships, in one transaction (issue #91): a request made with
+   * a session cookie needs all three, and asking for each in a transaction of its own took three. Reading the session
+   * names its person for the rest of the transaction (`app.user_id`, as `getUser` and `memberships` would), so the
+   * person's row and memberships are visible to the next statement and nothing else is.
+   */
+  async useWithPerson(
+    key: string,
+    now: number,
+  ): Promise<
+    { session: StoredSession; user?: IdentityUser; memberships: OrgMembership[] } | undefined
+  > {
     const r = await this.byKey(key, async (db) => {
-      const [row] = await db.select().from(t).where(eq(t.key, key));
+      const row = await this.touch(db, key, now, true);
       if (!row) return undefined;
-      if (sessionEnded(row, now)) {
-        await db.delete(t).where(eq(t.key, key));
-        return undefined;
-      }
-      if (now - row.lastSeenAt >= touchAfter(row.idleMs)) {
-        // Never backwards: another replica may have recorded a later use.
-        await db
-          .update(t)
-          .set({ lastSeenAt: now })
-          .where(and(eq(t.key, key), lt(t.lastSeenAt, now)));
-        row.lastSeenAt = Math.max(row.lastSeenAt, now);
-      }
-      return row;
+      const u = identityUsers;
+      const m = identityMemberships;
+      const rows = await db
+        .select({ user: u, orgId: m.orgId, roles: m.roles })
+        .from(u)
+        .leftJoin(m, eq(m.userId, u.id))
+        .where(eq(u.id, row.userId))
+        .orderBy(asc(m.seq));
+      return { row, rows };
     });
     if (!r) return undefined;
+    const first = r.rows[0];
+    return {
+      session: this.toStored(r.row),
+      ...(first ? { user: PgIdentityDirectory.toUser(first.user) } : {}),
+      memberships: r.rows.flatMap((x) =>
+        x.orgId ? [{ orgId: x.orgId as OrgId, roles: x.roles as OrgRole[] }] : [],
+      ),
+    };
+  }
+
+  /**
+   * Reads the live session under `key` and records its use; an ended one is removed. With `person`, the read also names
+   * the session's person for the rest of the transaction.
+   */
+  private async touch(
+    db: Db,
+    key: string,
+    now: number,
+    person = false,
+  ): Promise<typeof identitySessions.$inferSelect | undefined> {
+    const t = identitySessions;
+    const [found] = person
+      ? (
+          await db
+            .select({ row: t, named: sql<string>`set_config('app.user_id', ${t.userId}, true)` })
+            .from(t)
+            .where(eq(t.key, key))
+        ).map((x) => x.row)
+      : await db.select().from(t).where(eq(t.key, key));
+    const row = found;
+    if (!row) return undefined;
+    if (sessionEnded(row, now)) {
+      await db.delete(t).where(eq(t.key, key));
+      return undefined;
+    }
+    if (now - row.lastSeenAt >= touchAfter(row.idleMs)) {
+      // Never backwards: another replica may have recorded a later use.
+      await db
+        .update(t)
+        .set({ lastSeenAt: now })
+        .where(and(eq(t.key, key), lt(t.lastSeenAt, now)));
+      row.lastSeenAt = Math.max(row.lastSeenAt, now);
+    }
+    return row;
+  }
+
+  private toStored(r: typeof identitySessions.$inferSelect): StoredSession {
     let idToken: string | undefined;
     if (r.idTokenSealed)
       try {
-        idToken = this.box.open(r.idTokenSealed, `identity_sessions/${key}`);
+        idToken = this.box.open(r.idTokenSealed, `identity_sessions/${r.key}`);
       } catch {
         idToken = undefined; // the session stands; only logout at the provider loses its hint
       }

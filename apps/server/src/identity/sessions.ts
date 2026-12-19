@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { ConnectionId, OrgId } from '@kramahq/contract';
+import type { ConnectionId, OrgId, OrgMembership } from '@kramahq/contract';
 import {
   sessionEnded,
+  type IdentityUser,
   type SessionStorage,
   type SignInAttemptStorage,
   type StoredSession,
@@ -170,6 +171,31 @@ export class SessionStore {
     if (!cookie) return undefined;
     const s = await this.storage.use(keyOf(cookie), this.now());
     return s && toSession(s, cookie);
+  }
+
+  /**
+   * `get`, with the session's person and memberships when the storage can read them in the same go (the database can);
+   * `person` is absent when it cannot, and the caller asks the directory.
+   */
+  async getWithPerson(cookie: string | undefined): Promise<
+    | {
+        session: Session;
+        person?: { user: IdentityUser | undefined; memberships: OrgMembership[] };
+      }
+    | undefined
+  > {
+    if (!cookie) return undefined;
+    if (!this.storage.useWithPerson) {
+      const session = await this.get(cookie);
+      return session && { session };
+    }
+    const r = await this.storage.useWithPerson(keyOf(cookie), this.now());
+    return (
+      r && {
+        session: toSession(r.session, cookie),
+        person: { user: r.user, memberships: r.memberships },
+      }
+    );
   }
 
   /** Ends the session a cookie value names. */

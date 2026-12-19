@@ -133,6 +133,17 @@ export interface SessionStorage {
    * it moved by a small part of the idle time, to spare writes). A session that has ended is removed and not returned.
    */
   use(key: string, now: number): Promise<StoredSession | undefined>;
+  /**
+   * `use`, and the person the session is for with their memberships, in one go: what every request made with a session
+   * cookie needs. Optional: a storage without it is asked `use`, then the directory (issue #91). `user` is absent when
+   * the person no longer exists.
+   */
+  useWithPerson?(
+    key: string,
+    now: number,
+  ): Promise<
+    { session: StoredSession; user?: IdentityUser; memberships: OrgMembership[] } | undefined
+  >;
   delete(key: string): Promise<void>;
   /** Ends every session of a person. */
   deleteForUser(userId: string): Promise<void>;
