@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { ROUTES } from '@kramahq/contract';
 import { describe, expect, it } from 'vitest';
 import {
@@ -290,4 +292,13 @@ describe('generated operations', () => {
     });
     expect(readFileSync(file, 'utf8')).toBe(formatted);
   }, 30_000);
+});
+
+describe('generated operations', () => {
+  it('src/generated/operations.ts is current with the contract (generate:check)', () => {
+    const script = fileURLToPath(new URL('../scripts/generate.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [script, '--check'], { encoding: 'utf8' });
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+  });
 });

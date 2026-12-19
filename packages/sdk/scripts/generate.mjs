@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ROUTES } from '@kramahq/contract';
+import { format, resolveConfig } from 'prettier';
 import { z } from 'zod';
 
 const OUT = fileURLToPath(new URL('../src/generated/operations.ts', import.meta.url));
@@ -92,10 +93,16 @@ export function render() {
   return lines.join('\n');
 }
 
+/** Format generated text exactly as `prettier --write` would for the output file. */
+export async function formatOutput(text) {
+  const config = (await resolveConfig(OUT)) ?? {};
+  return format(text, { ...config, filepath: OUT });
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const out = render();
+  const out = await formatOutput(render());
   if (process.argv.includes('--check')) {
-    if (readFileSync(OUT, 'utf8') !== out) {
+    if (readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n') !== out) {
       console.error('src/generated/operations.ts is stale: run `pnpm -F @kramahq/sdk generate`');
       process.exit(1);
     }
