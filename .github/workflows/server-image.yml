@@ -8,8 +8,35 @@ permissions:
   contents: read
   packages: write
 jobs:
-  build:
+  # Picks where the job runs: the first online, idle self-hosted runner out of fast, then km-build, otherwise
+  # ubuntu-latest. Needs the secret RUNNER_STATUS_TOKEN (read access to the organization's self-hosted runners).
+  runner:
     runs-on: ubuntu-latest
+    outputs:
+      label: ${{ steps.pick.outputs.label }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          label=ubuntu-latest
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::RUNNER_STATUS_TOKEN is not set, using ubuntu-latest"
+          elif runners=$(gh api "orgs/$ORG/actions/runners?per_page=100"); then
+            # In order of preference: saturn-1 (fast), then gh-runner-krama (km-build).
+            for want in fast km-build; do
+              idle=$(jq --arg want "$want" '[.runners[] | select(.status == "online" and .busy == false and any(.labels[]; .name == $want))] | length' <<<"$runners")
+              if [ "$idle" -gt 0 ]; then label=$want; break; fi
+            done
+          else
+            echo "::warning::Could not list the organization's runners, using ubuntu-latest"
+          fi
+          echo "Jobs run on: $label"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+  build:
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.label }}
     env:
       IMAGE: ghcr.io/kramahq/server:standalone-sha-${{ github.sha }}
     steps:
