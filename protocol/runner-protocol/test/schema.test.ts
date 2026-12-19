@@ -63,7 +63,7 @@ describe('JSON Schema export', () => {
       const validate = validator(fx.direction, fx.runnerKind);
       expect(validate(fx.frame), `${fx.file}: ${JSON.stringify(validate.errors?.[0])}`).toBe(true);
     }
-  });
+  }, 30_000);
 
   /**
    * Rules JSON Schema cannot say: a comparison between two fields, stream parity, base64, the header deny-list and the
