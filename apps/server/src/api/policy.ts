@@ -5,6 +5,10 @@ import type { ProxyConfig } from '@kramahq/gateway';
 import { z } from 'zod';
 import { PrivateNetwork, PrivateNetworkError } from '../identity/egress.js';
 import {
+  externalAgentsSettings,
+  type ExternalAgentsSettings,
+} from '../agents/external-settings.js';
+import {
   DEFAULT_OFFICIAL_SOURCE,
   officialSourceProblem,
   type OfficialSource,
@@ -120,6 +124,11 @@ export const policyFile = z
       ])
       .optional(),
     integrations: integrationsSettings.optional(),
+    /**
+     * Agents Krama did not start (docs/external-agents.md): per origin how it authenticates and which TLS material it
+     * presents or trusts, the outbound proxy and which signed cards are trusted. Credentials are secret names only.
+     */
+    externalAgents: externalAgentsSettings.optional(),
   })
   .strict();
 export type PolicyFile = z.infer<typeof policyFile>;
@@ -135,6 +144,8 @@ export interface ServerPolicy {
   officialSource?: OfficialSource;
   /** How calls to identity providers and secret managers leave the server. */
   integrations: IntegrationsPolicy;
+  /** How agents Krama did not start are reached: the settings as written, secret names unresolved. */
+  externalAgents?: ExternalAgentsSettings;
 }
 
 /** The integrations' egress, resolved: the proxy (default `none`) and each one's private-network allow-list. */
@@ -331,6 +342,7 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
     externalHosts: m.externalHosts ?? [],
     platformAdmins: m.platformAdmins ?? [],
     ...(official ? { officialSource: official } : {}),
+    ...(m.externalAgents ? { externalAgents: m.externalAgents } : {}),
   };
 }
 
