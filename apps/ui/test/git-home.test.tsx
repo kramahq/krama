@@ -279,3 +279,108 @@ describe('Settings → Git home', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });
+
+describe('Settings → Git home: trying again by itself', () => {
+  const waiting = (retry: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    home([
+      repo({
+        push: push({
+          state: 'push_failed',
+          ahead: 1,
+          reason: 'Could not reach it.',
+          retry,
+          ...over,
+        }),
+      }),
+    ]);
+
+  it('says when Krama will try again by itself, and keeps the button', async () => {
+    const nextAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    calls().getGitHome!.mockResolvedValue(waiting({ attempts: 2, max: 6, nextAt, stopped: false }));
+    renderApp('/settings/git-home');
+    expect(
+      await screen.findByText(/^Krama will try again by itself at \d{1,2}[:.]\d{2}/),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    // The count is for the detail, not for the plain sentence.
+    expect(screen.queryByText(/of 6/)).toBeNull();
+  });
+
+  it('says it stopped, and after how many tries', async () => {
+    calls().getGitHome!.mockResolvedValue(waiting({ attempts: 5, max: 5, stopped: true }));
+    renderApp('/settings/git-home');
+    expect(await screen.findByText('Krama stopped trying by itself after 5 tries.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+});
+
+describe('Settings → Git home: what is kept here', () => {
+  beforeEach(() => {
+    Object.assign(apiMock.api as object, {
+      getGitHomeContents: vi.fn().mockResolvedValue({
+        repository: 'main',
+        agents: [
+          {
+            id: 'h-aaaaaaaaaaaa',
+            name: 'letters',
+            backend: 'a2a-claude',
+            dir: 'agents/letters',
+            sha: 'a'.repeat(40),
+          },
+        ],
+        packs: [{ name: 'tidy-notes', dir: 'packs/tidy-notes', sha: 'b'.repeat(40), studio: true }],
+      }),
+      removeGitHomePack: vi.fn().mockResolvedValue({
+        repository: 'main',
+        url: 'https://github.com/acme/krama-home.git',
+        dir: 'packs/tidy-notes',
+        sha: 'c'.repeat(40),
+        committed: true,
+        push: push({ state: 'committed_not_pushed', ahead: 1 }),
+      }),
+    });
+  });
+
+  it('lists agents (linked) and packs, asking nothing until it is opened', async () => {
+    renderApp('/settings/git-home');
+    await screen.findByRole('heading', { name: 'main' });
+    expect(calls().getGitHomeContents).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'What is kept here' }));
+    const link = await screen.findByRole('link', { name: /letters/ });
+    expect(link.getAttribute('href')).toBe('/agent-catalogue/h-aaaaaaaaaaaa');
+    expect(screen.getByText('tidy-notes')).toBeTruthy();
+    expect(calls().getGitHomeContents).toHaveBeenCalledWith({ params: { name: 'main' } });
+  });
+
+  it('removes a pack after a plain question, and shows the push line', async () => {
+    renderApp('/settings/git-home');
+    await userEvent.click(await screen.findByRole('button', { name: 'What is kept here' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove tidy-notes' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(
+      within(dialog).getByText(
+        'It is taken out of the repository as a new commit. Earlier versions stay in its history.',
+      ),
+    ).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove it' }));
+    await waitFor(() =>
+      expect(calls().removeGitHomePack).toHaveBeenCalledWith({
+        params: { name: 'main', pack: 'tidy-notes' },
+      }),
+    );
+    expect(await screen.findByText('tidy-notes is taken out of the repository.')).toBeTruthy();
+    expect(screen.getAllByText('Not pushed yet').length).toBeGreaterThan(0);
+  });
+
+  it('shows the refusal in the dialog when an installed pack uses the pack', async () => {
+    calls().removeGitHomePack!.mockRejectedValue(
+      new ApiError('The installed pack tidy-team uses it.', 409),
+    );
+    renderApp('/settings/git-home');
+    await userEvent.click(await screen.findByRole('button', { name: 'What is kept here' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove tidy-notes' }));
+    const dialog = screen.getByRole('alertdialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove it' }));
+    expect(await within(dialog).findByText('The installed pack tidy-team uses it.')).toBeTruthy();
+  });
+});

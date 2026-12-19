@@ -5,6 +5,7 @@ import { Check, CircleHelp, SearchX, X } from 'lucide-react';
 import { useState } from 'react';
 import { useCatalogueAgent, useUpdateCatalogueAgent } from '@/api/agent-catalogue';
 import { useMe } from '@/api/queries';
+import { GitHomeAgentPanel } from '@/components/git-home-agent-panel';
 import { ConfirmDialog } from '@/components/ui/overlay';
 import {
   BackLink,
@@ -270,6 +271,8 @@ function AgentView({ agent, admin }: { agent: CatalogueAgentDetail; admin: boole
             </Link>
           )}
         </div>
+
+        {agent.origin === 'home' && !part && <GitHomeAgentPanel id={agent.id} />}
 
         {part ? null : admin ? (
           <AdminPart agent={agent} />
