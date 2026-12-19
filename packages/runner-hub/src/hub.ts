@@ -18,6 +18,7 @@ import {
 import {
   RELAY_AGENT_FEATURE,
   RESCUE_FEATURE,
+  RESCUE_HOLD_MS,
   RUN_SNAPSHOT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   UPDATE_POLICY_FEATURE,
@@ -116,6 +117,17 @@ export interface RunPlacement {
 }
 
 const PLACEMENT_LIMIT = 10_000;
+
+/** Another replica's desk changed for a runner: it polls there now (`fallback`), or no longer (`null`). */
+const FALLBACK_EVENT = 'runner.fallback';
+/** A replica wants a runner that polls another replica: that replica answers its held poll "connect now". */
+const NUDGE_EVENT = 'runner.nudge';
+/** A copy of another replica's entry is kept this long without news: three holds, as the desk keeps its own. */
+const REMOTE_FALLBACK_TTL_MS = 3 * RESCUE_HOLD_MS;
+interface FallbackNote {
+  runnerId: string;
+  fallback: RunnerFallback | null;
+}
 
 /** A call an agent made to a stand-in, as the hub hands it to the endpoint's handler, with the binding it checked. */
 export interface HubEndpointRequest {
@@ -326,6 +338,11 @@ export class RunnerHub {
    * whichever replica the load balancer picks, and that replica's list is the one that knows it.
    */
   readonly rescue: RescueDesk;
+  /**
+   * What other replicas' desks said of the runners that poll them, so any replica answers "reaching Krama through the
+   * fallback". `at` is when it was last heard (this replica's clock); an entry not heard of for three holds is dropped.
+   */
+  private readonly remoteFallbacks = new Map<string, { fallback: RunnerFallback; at: number }>();
 
   constructor(private readonly o: RunnerHubOptions = {}) {
     this.broker = o.broker ?? (o.secrets ? new SecretBroker({ store: o.secrets }) : undefined);
@@ -464,6 +481,13 @@ export class RunnerHub {
       if (session.identity.kind !== 'inprocess') this.fed?.gone(session.runnerId, session.id);
     });
     if (o.replicas) this.fed = new HubFederation(o.replicas, this.federationHost(), o.onError);
+    // The desk is per replica (a poll reaches whichever one the load balancer picks): the others are told what it holds.
+    this.rescue.on('change', ({ runnerId, entry }) =>
+      this.fed?.event(FALLBACK_EVENT, {
+        runnerId,
+        fallback: entry ? fallbackOf(entry) : null,
+      } satisfies FallbackNote),
+    );
   }
 
   // ---- other replicas ----------------------------------------------------------------
@@ -538,6 +562,11 @@ export class RunnerHub {
         }),
       remoteGone: () => undefined,
       remoteEvent: (name, value) => {
+        if (name === FALLBACK_EVENT) return this.noteRemoteFallback(value as FallbackNote);
+        if (name === NUDGE_EVENT) {
+          this.rescue.nudge((value as { runnerId: string }).runnerId);
+          return;
+        }
         const runnerId = (value as { runnerId?: string }).runnerId;
         if (runnerId) this.registry.touch(runnerId);
         // What a runner held elsewhere says of its update: kept with its record, so `takesNoWork` agrees on every replica.
@@ -749,8 +778,10 @@ export class RunnerHub {
     options: { timeoutMs: number; signal?: AbortSignal },
   ): Promise<void> {
     if (this.runner(runnerId)?.connected) return Promise.resolve();
-    // A runner on the rescue channel is told to connect now rather than at the end of its backoff.
-    this.rescue.nudge(runnerId);
+    // A runner on the rescue channel is told to connect now rather than at the end of its backoff, by whichever replica
+    // holds its poll.
+    if (!this.rescue.nudge(runnerId) && this.remoteFallbacks.has(runnerId))
+      this.fed?.event(NUDGE_EVENT, { runnerId });
     return new Promise<void>((resolve, reject) => {
       const done = (fn: () => void) => {
         clearTimeout(timer);
@@ -1355,9 +1386,33 @@ export class RunnerHub {
    * "reaching Krama through the fallback"). `undefined` while it is connected, or not polling.
    */
   fallback(runnerId: string): RunnerFallback | undefined {
-    if (this.session(runnerId)?.connected) return undefined;
+    // Connected here or on another replica: not on the fallback, whatever a desk still remembers.
+    if (this.session(runnerId)?.connected || this.fed?.remoteRunner(runnerId)?.info.connected)
+      return undefined;
     const e = this.rescue.entry(runnerId);
-    return e ? fallbackOf(e) : undefined;
+    if (e) return fallbackOf(e);
+    // Polling another replica: listed as that replica said.
+    const r = this.remoteFallbacks.get(runnerId);
+    if (!r) return undefined;
+    if (this.clock() - r.at > REMOTE_FALLBACK_TTL_MS) {
+      this.remoteFallbacks.delete(runnerId);
+      return undefined;
+    }
+    return r.fallback;
+  }
+
+  private noteRemoteFallback(n: FallbackNote): void {
+    if (!n || typeof n.runnerId !== 'string') return;
+    if (n.fallback)
+      this.remoteFallbacks.set(n.runnerId, { fallback: n.fallback, at: this.clock() });
+    else this.remoteFallbacks.delete(n.runnerId);
+    if (this.remoteFallbacks.size > PLACEMENT_LIMIT)
+      this.remoteFallbacks.delete(this.remoteFallbacks.keys().next().value!);
+  }
+
+  /** Milliseconds, on the clock the link runs on (tests move it by hand). */
+  private clock(): number {
+    return this.o.link?.clock?.now() ?? Date.now();
   }
 
   /** Closes every runner connection (they may come back) and ends their sessions. */
