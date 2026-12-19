@@ -109,6 +109,8 @@ import {
   orgStorePath,
   orgStudioPath,
 } from './storage.js';
+import { existsSync } from 'node:fs';
+import { HomeAgents } from './git-home/agents.js';
 import { GitHome } from './git-home/service.js';
 import { outlineAgent, type Obj } from '@kramahq/builder';
 import { KRAMA_VARS } from '@kramahq/pack';
@@ -180,6 +182,11 @@ export interface KramaOptions {
     requireSigned?: boolean;
     /** The git runner; tests isolate it from the machine's own configuration. */
     git?: Git;
+    /**
+     * How long the git home waits before each push it tries again by itself; `false` never by itself. Default: from
+     * half a minute to an hour, eight tries.
+     */
+    gitHomeRetryMs?: readonly number[] | false;
     /**
      * Let a repository of the git home be a `file://` address. For tests only: a repository on the machine Krama runs
      * on could be another organisation's.
@@ -327,6 +334,8 @@ export interface Krama {
   studioFor(orgId: OrgId): Promise<StudioService>;
   /** The repositories one organisation keeps what its people make in: its settings, its commits and its pushes. */
   gitHomeFor(orgId: OrgId): Promise<GitHome>;
+  /** The agents and packs kept in each organisation's git home, as things to change, update and remove. */
+  homeAgents: HomeAgents;
   /** The built-in organisation's other people's repositories: mirrors, pinned work trees and the lock file. */
   sources: Sources;
   /** One organisation's mirrors, work trees and lock file. Never shared: a remote private to one organisation stays so. */
@@ -1115,6 +1124,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           secretNames: async () => (await orgSecrets.list(orgId)).map((x) => x.name),
           allowed: (url) => remoteAllowed(url, o.sources?.allow),
           ...(o.sources?.allowLocalHome ? { allowLocal: true } : {}),
+          ...(o.sources?.gitHomeRetryMs !== undefined
+            ? {
+                retry:
+                  o.sources.gitHomeRetryMs === false
+                    ? (false as const)
+                    : { delaysMs: o.sources.gitHomeRetryMs },
+              }
+            : {}),
           mask: (value) => redactor.addValue(value, 'secret:git-home'),
           audit: (kind, actor, subject, detail) => {
             forgetPackAgents(orgId);
@@ -1255,6 +1272,28 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     } while (cursor);
     return false;
   };
+  // The agents and packs of each organisation's git home, as things that are changed, updated and removed.
+  const homeAgents = new HomeAgents({
+    home: async (orgId) => (await homeOf(orgId)).gitHome,
+    uses: (orgId) => packAgents(orgId),
+    pool: async (orgId) => (await homeOf(orgId)).agentPool.installed(),
+    installed: async (orgId) => {
+      const home = await homeOf(orgId);
+      return (await home.packs.list()).filter((p) => p.source.type === 'git');
+    },
+    activeRuns: async (orgId, pack) => {
+      const found = (await (await homeOf(orgId)).packs.list()).find((p) => p.name === pack);
+      if (!found) return 0;
+      return (
+        await engines
+          .forOrg(orgId)
+          .ports.store.runs.list({ packId: found.id, status: [...ACTIVE], limit: 100 })
+      ).items.length;
+    },
+    studio: async (orgId) => (await homeOf(orgId)).studio,
+    backends: () => backends.list(),
+    changed: (orgId) => forgetPackAgents(orgId),
+  });
   const localHome = await homeOf(ORG_LOCAL);
   const packManager = localHome.packs;
   for (const dir of o.packDirs ?? [])
@@ -1610,6 +1649,15 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     : undefined;
   ticker?.start();
   poolController?.start();
+  // What was committed to a git home and not pushed before the last stop is tried again by itself: each organisation
+  // that has a git home is opened, and its git home tells from its clones what is left to send.
+  void (async () => {
+    for (const orgId of orgs.list()) {
+      if (closed) return;
+      if (!existsSync(join(orgGitHomePath(o.home, orgId), 'home.json'))) continue;
+      await homeOf(orgId).catch((e: unknown) => o.onError?.(e, 'git-home'));
+    }
+  })();
 
   return {
     tenant,
@@ -1657,6 +1705,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     agentCatalogue,
     studioFor: async (orgId) => (await homeOf(orgId)).studio,
     gitHomeFor: async (orgId) => (await homeOf(orgId)).gitHome,
+    homeAgents,
     sources,
     sourcesFor: (orgId) => orgSources.forOrg(orgId),
     backends,
@@ -1703,6 +1752,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         hibernation.stop();
         await hibernation.settled().catch(() => undefined);
       }
+      // Nothing is pushed by itself any more; what was committed stays, and the next start tries it again.
+      for (const g of gitHomes.values()) g.close();
       await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
       if (!o.store) await db.close();
       await auditDb?.close();

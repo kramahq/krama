@@ -26,6 +26,7 @@ import {
   type Applied,
   type BackendInfo,
   type CatalogueAgentWrite,
+  type FileWrite,
   type Obj,
 } from '@kramahq/builder';
 import type {
@@ -45,6 +46,7 @@ import type {
   StudioHistory,
   StudioIssue,
   StudioOptions as StudioChoices,
+  StudioOutlineAgent,
   StudioPack,
   StudioPublishPreview,
   StudioPublishResult,
@@ -66,11 +68,13 @@ import {
   PACK_FILE,
   formatGitSource,
   loadPackDir,
+  parseGitSource,
   type GitSource,
   type PackLoad,
   type PackLoadEnv,
 } from '@kramahq/pack';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { cleanPath, homeAgentId, sameRepo } from '../agents/catalogue.js';
 import type { AgentPool } from '../agents/pool.js';
 import { GitHomeError, homeAgentDir, homePackDir, type GitHome } from '../git-home/service.js';
 import type { PackManager } from '../packs/manager.js';
@@ -360,6 +364,32 @@ export class StudioService {
     return out;
   }
 
+  /**
+   * Says, of each agent taken from git that is kept in the organisation's git home, where it is changed and whether this
+   * pack pins its newest commit, so "update available" can be shown where the agent is.
+   */
+  private async homeOfAgents(agents: StudioOutlineAgent[]): Promise<void> {
+    const home = this.o.home;
+    if (!home?.configured || !agents.some((a) => a.kind === 'git' && a.source)) return;
+    const kept = await home.agents().catch(() => []);
+    for (const agent of agents) {
+      if (agent.kind !== 'git' || !agent.source) continue;
+      const s = parseGitSource(agent.source);
+      if ('error' in s) continue;
+      const found = kept.find(
+        (h) => sameRepo(h.url, s.url) && cleanPath(h.dir) === cleanPath(s.path),
+      );
+      if (!found) continue;
+      const last = await home.lastChange(found.repository, found.dir, s.ref).catch(() => undefined);
+      agent.home = {
+        agent: homeAgentId(found.url, found.dir),
+        repository: found.repository,
+        newest: found.sha,
+        behind: (last ?? s.ref) !== found.sha,
+      };
+    }
+  }
+
   private async documentOf(
     name: string,
     dir: string,
@@ -373,6 +403,7 @@ export class StudioService {
       Object.values(load.agents).map((a) => [a.id, a.kind === 'git' ? a.config : undefined]),
     );
     const outline = outlineOf(manifest, this.backendInfos(), resolved);
+    await this.homeOfAgents(outline.agents);
     for (const agent of outline.agents) {
       if (!agent.playbook || agent.kind !== 'own') continue;
       const file = resolve(dir, agent.playbook);
@@ -849,11 +880,14 @@ export class StudioService {
         // Where each agent made independent by these changes was kept. The commit is made first: the pack can only
         // name a commit that exists.
         const kept = new Map<string, string>();
+        // What each agent brought back into the pack by these changes is made of, read from the commit it pinned.
+        const brought = new Map<string, { config: Obj; files: FileWrite[] }>();
         const home = this.o.home;
         const ctx = {
           ...(tool ? { tool } : {}),
           ...(catalogueAgent ? { catalogueAgent } : {}),
           ...(home?.configured ? { independent: (agent: string) => kept.get(agent) } : {}),
+          inPack: (agent: string) => brought.get(agent),
           backends: this.usableBackends(),
           poolSource: (id: string) => {
             const s = pool.find((d) => d.id === id)?.source;
@@ -864,6 +898,14 @@ export class StudioService {
         };
         const written: Omit<GitHomeWrite, 'push'>[] = [];
         for (const [i, c] of req.changes.entries()) {
+          if (c.op === 'bringIntoPack') {
+            const made = await this.broughtBack(
+              applyChanges(text, req.changes.slice(0, i), ctx),
+              c.agent,
+            );
+            if (made) brought.set(c.agent, made);
+            continue;
+          }
           if (c.op !== 'makeIndependent') continue;
           if (req.preview)
             throw new StudioError(
@@ -1002,6 +1044,8 @@ export class StudioService {
     };
     const entry = agentsOf(safeParse(state.text))[change.agent];
     if (!entry) refuse(`There is no agent "${change.agent}" in this pack`);
+    if (entry!['git'] !== undefined && !entry!['external'])
+      return this.copiedAgent(pack, change, gitSourceText(entry!['git']));
     const config = entry!['config'];
     if (!isObj(config))
       refuse(
@@ -1090,6 +1134,135 @@ export class StudioService {
       create: true,
       taken: `The git home already holds a different agent called ${called} for ${backend!.label}. Give this one another name.`,
     };
+  }
+
+  /**
+   * An agent this pack takes from git somewhere else (a reviewed agent, pinned so nobody changes it under the pack), as a
+   * directory of the git home: its directory at the commit the pack pins, whole. The copy is the organisation's own and
+   * can be changed; the original is not touched. One already in the git home is changed there and is not copied.
+   */
+  private async copiedAgent(
+    pack: string,
+    change: { agent: string; name?: string | undefined; repository?: string | undefined },
+    source: string | undefined,
+  ): Promise<Parameters<GitHome['write']>[0]> {
+    const refuse = (message: string): never => {
+      throw new StudioError('invalid', message, [{ field: 'agent', message }]);
+    };
+    const s = source ? parseGitSource(source) : { error: 'no source' };
+    if ('error' in s) return refuse(`${change.agent} names no git directory that can be read`);
+    if (this.o.home?.repositoryOf(s.url))
+      refuse(
+        `${change.agent} is already independent, in this organisation's git home. Change it there; every pack that uses it can then take the change.`,
+      );
+    let dir: string;
+    try {
+      dir = (await this.o.sources.peek(s)).dir;
+    } catch (e) {
+      return refuse(
+        `${change.agent} could not be read from ${redactUrls(s.url)}, so no copy was made: ${(e as Error).message}`,
+      );
+    }
+    const config = JSON.parse(
+      await readFile(join(dir, 'config.json'), 'utf8').catch(() => 'null'),
+    ) as unknown;
+    if (!isObj(config)) return refuse(`${change.agent} has no config.json in its directory`);
+    const backend = backendOf(config, this.backendInfos());
+    if (!backend)
+      return refuse(
+        `${change.agent} has no backend this instance knows, so it cannot be kept on its own.`,
+      );
+    const files: { path: string; content: Buffer | string }[] = [];
+    for (const f of await this.filesOf(dir))
+      files.push({ path: f.path, content: await readFile(join(dir, f.path)) });
+    // The pack loader leaves the pack file out of what it lists; an agent directory has none, but one is kept if found.
+    if (!files.some((f) => f.path === 'config.json'))
+      files.push({ path: 'config.json', content: await readFile(join(dir, 'config.json')) });
+    const called = change.name ?? change.agent;
+    if (!NAME.test(called))
+      refuse('An independent agent is named with lowercase letters, digits and hyphens.');
+    return {
+      ...(change.repository ? { repository: change.repository } : {}),
+      dir: homeAgentDir(called, backend.id),
+      files,
+      message: `Copy ${change.agent} of ${pack} into the git home, from ${redactUrls(s.url)}@${s.ref.slice(0, 12)}`,
+      create: true,
+      taken: `The git home already holds a different agent called ${called} for ${backend.label}. Give this copy another name.`,
+    };
+  }
+
+  /**
+   * An agent this pack takes from git, as it would be written inside the pack: its config at the commit the pack pins,
+   * and the files of its directory beside the pack under `agents/<id>/`, with the config's paths pointing there.
+   */
+  private async broughtBack(
+    state: Applied,
+    agent: string,
+  ): Promise<{ config: Obj; files: FileWrite[] } | undefined> {
+    const refuse = (message: string): never => {
+      throw new StudioError('invalid', message, [{ field: 'agent', message }]);
+    };
+    const entry = agentsOf(safeParse(state.text))[agent];
+    if (!entry || entry['git'] === undefined || entry['external']) return undefined;
+    const source = gitSourceText(entry['git']);
+    const s = source ? parseGitSource(source) : undefined;
+    if (!s || 'error' in s) return undefined;
+    let dir: string;
+    try {
+      dir = (await this.o.sources.peek(s)).dir;
+    } catch (e) {
+      return refuse(
+        `${agent} could not be read from ${redactUrls(s.url)}, so it was not brought into this pack: ${(e as Error).message}`,
+      );
+    }
+    const config = JSON.parse(
+      await readFile(join(dir, 'config.json'), 'utf8').catch(() => 'null'),
+    ) as unknown;
+    if (!isObj(config)) return refuse(`${agent} has no config.json in its directory`);
+    const prefix = `agents/${agent}`;
+    const moved = (raw: unknown): unknown => {
+      if (typeof raw !== 'string') return raw;
+      const clean = raw.replace(/\\/g, '/').replace(/^\.\//, '');
+      if (/^([a-zA-Z]:)?\//.test(clean) || clean.split('/').includes('..'))
+        refuse(
+          `${agent} reads ${raw}, which is outside its directory, so it cannot be brought into the pack.`,
+        );
+      return `./${prefix}/${clean}`;
+    };
+    const next = structuredClone(config);
+    const memory = isObj(next['memory']) ? next['memory'] : undefined;
+    if (memory && typeof memory['instructions'] === 'string')
+      memory['instructions'] = moved(memory['instructions']);
+    if (memory && Array.isArray(memory['skills']))
+      memory['skills'] = (memory['skills'] as unknown[]).map(moved);
+    const files: FileWrite[] = [];
+    for (const f of await this.filesOf(dir)) {
+      if (f.path === 'config.json') continue;
+      files.push({
+        path: `${prefix}/${f.path}`,
+        content: (await readFile(join(dir, f.path))).toString('base64'),
+        encoding: 'base64',
+      });
+    }
+    return { config: next, files };
+  }
+
+  /** Stops keeping a pack in the git home, when its directory there was removed. Its draft and versions stay. */
+  async forgetHome(name: string, repository: string): Promise<void> {
+    await exclusive(`studio:${this.o.dir}:${name}`, async () => {
+      const meta = await this.meta(name);
+      if (!meta?.home || meta.home.repository !== repository) return;
+      delete meta.home;
+      await writeFile(join(this.o.dir, `${name}.json`), `${JSON.stringify(meta, null, 2)}\n`);
+    });
+  }
+
+  /** The packs made here that are kept in a repository of the git home, by name. */
+  async keptIn(repository: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const p of await this.list().catch(() => []))
+      if ((await this.meta(p.name))?.home?.repository === repository) out.push(p.name);
+    return out;
   }
 
   /** Every file of a pack directory, for keeping the pack in the git home. */
@@ -1832,4 +2005,11 @@ function withPaths(config: Obj, dir: string): Obj {
       ...(Array.isArray(memory['skills']) ? { skills: memory['skills'].map(at) } : {}),
     },
   };
+}
+
+/** A git source as a pack writes it, a string or `{ url, ref, path }`, as `repo@ref#dir`. */
+function gitSourceText(git: unknown): string | undefined {
+  if (typeof git === 'string') return git.trim() || undefined;
+  if (!isObj(git) || typeof git['url'] !== 'string') return undefined;
+  return `${git['url']}${git['ref'] ? `@${String(git['ref'])}` : ''}${git['path'] ? `#${String(git['path'])}` : ''}`;
 }

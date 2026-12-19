@@ -11,6 +11,7 @@ import { BackendRegistry } from '@kramahq/agent-runtime';
 import {
   API_BASE_PATH,
   type GitHome,
+  type GitHomeContents,
   type GitHomeRepository,
   type OrgId,
   type Principal,
@@ -167,6 +168,31 @@ describe('the git home through the API', () => {
     expect((await call('art', 'DELETE', '/git-home/repositories/other')).status).toBe(403);
     expect((await call('ann', 'DELETE', '/git-home/repositories/other')).status).toBe(204);
     expect((await call('ann', 'DELETE', '/git-home/repositories/other')).status).toBe(404);
+  });
+
+  it('answers for the agents and packs of the git home to the authors of its own organisation only', async () => {
+    const contents = await call<GitHomeContents>(
+      'art',
+      'GET',
+      '/git-home/repositories/main/contents',
+    );
+    expect(contents.status).toBe(200);
+    expect(contents.body).toEqual({ repository: 'main', agents: [], packs: [] });
+    expect((await call('vic', 'GET', '/git-home/repositories/main/contents')).status).toBe(403);
+    expect((await call('bea', 'GET', '/git-home/repositories/main/contents')).status).toBe(404);
+    const id = 'h-0123456789ab';
+    for (const [method, path, body] of [
+      ['GET', `/git-home/agents/${id}`, undefined],
+      ['PUT', `/git-home/agents/${id}`, { expectedSha: '0123456789' }],
+      ['POST', `/git-home/agents/${id}/update`, {}],
+      ['DELETE', `/git-home/agents/${id}`, undefined],
+      ['GET', '/git-home/agents/not-an-agent-id', undefined],
+      ['DELETE', '/git-home/repositories/main/packs/newsroom', undefined],
+      ['DELETE', '/git-home/repositories/main/packs/Not_A_Pack', undefined],
+    ] as const) {
+      expect((await call('art', method, path, body)).status, `${method} ${path}`).toBe(404);
+      expect((await call('vic', method, path, body)).status, `${method} ${path}`).toBe(403);
+    }
   });
 
   it('keeps each organisation`s repositories to itself', async () => {

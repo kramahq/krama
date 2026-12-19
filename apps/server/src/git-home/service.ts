@@ -4,6 +4,8 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type {
   ActorRef,
+  GitHomeAutoRetry,
+  GitHomeDiff,
   GitHomePush,
   GitHomeRepository,
   GitHomeWrite,
@@ -22,7 +24,7 @@ import {
 /** Something asked of the git home that is refused, with the problem the API answers. */
 export class GitHomeError extends Error {
   constructor(
-    readonly code: 'not_found' | 'conflict' | 'validation_failed',
+    readonly code: 'not_found' | 'conflict' | 'validation_failed' | 'precondition_failed',
     message: string,
   ) {
     super(message);
@@ -70,6 +72,35 @@ export interface GitHomeOptions {
    * a write. Both run inside an HTTP request. Default 45 s.
    */
   networkMs?: number;
+  /**
+   * Trying a push that did not reach the remote again by itself: how long to wait before each try, longest last. After
+   * the last one it stops and a person retries. `false`: never by itself. Default `RETRY_DELAYS_MS`.
+   */
+  retry?: false | { delaysMs?: readonly number[] };
+}
+
+/** How long the app waits before each push it tries again by itself: from half a minute to an hour, then it stops. */
+export const RETRY_DELAYS_MS: readonly number[] = [
+  30_000,
+  60_000,
+  2 * 60_000,
+  5 * 60_000,
+  15 * 60_000,
+  30 * 60_000,
+  60 * 60_000,
+  60 * 60_000,
+];
+
+/** Who a push tried again by itself is by: the app. A merge it has to make carries this name. */
+const RETRIER = {
+  person: { name: 'Krama', email: 'krama@krama.local' },
+  actor: { type: 'system' as const, id: 'git-home-retry' },
+};
+
+/** One file of a directory of the git home, by its path inside the directory. */
+export interface HomeFile {
+  path: string;
+  bytes: Buffer;
 }
 
 /** One thing to keep in a repository: a directory, and every file it holds afterwards. */
@@ -87,6 +118,8 @@ export interface HomeWrite {
   create?: boolean;
   /** What to say when `create` is refused. */
   taken?: string;
+  /** Say what would change and write nothing: the answer has `preview` and no new commit. */
+  preview?: boolean;
 }
 
 /** An agent directory found in a repository of the git home, with its config as it is at the newest commit. */
@@ -105,6 +138,7 @@ const FILE = 'home.json';
 const REPO_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const NETWORK_MS = 45_000;
+const MAX_PATCH = 200_000;
 
 /** What is left of a deadline for the next network step; none left is a timeout, said as one. */
 function left(deadline: number): number {
@@ -234,6 +268,14 @@ export class GitHome {
   private readonly networkMs: number;
   private repos: Stored[] = [];
   private agentsKept = new Map<string, { head: string; agents: HomeAgentFiles[] }>();
+  /** The commit that last changed a directory as of a commit: it never changes, so it is kept. */
+  private lastKept = new Map<string, string>();
+  /** The pushes being tried again by themselves, by repository. Told from the clone again at each start. */
+  private retries = new Map<
+    string,
+    { attempts: number; nextAt?: string; stopped: boolean; timer?: ReturnType<typeof setTimeout> }
+  >();
+  private closed = false;
 
   private constructor(private readonly o: GitHomeOptions) {
     this.git = o.git ?? new Git();
@@ -251,7 +293,75 @@ export class GitHome {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
+    await home.resume();
     return home;
+  }
+
+  // ---- trying the push again by itself --------------------------------------------------------------------------------
+
+  private get delays(): readonly number[] {
+    if (this.o.retry === false) return [];
+    return this.o.retry?.delaysMs ?? RETRY_DELAYS_MS;
+  }
+
+  /**
+   * What was committed and not pushed when the last process stopped is tried again: it is told from each clone (commits
+   * the remote does not have), not from anything written down, so nothing is missed and nothing is tried twice.
+   */
+  private async resume(): Promise<void> {
+    if (!this.delays.length) return;
+    for (const repo of this.repos) {
+      const state = await this.pushState(repo).catch(() => undefined);
+      if (state && state.ahead > 0) this.schedule(repo.name, 0);
+    }
+  }
+
+  /** The next push to try by itself, after `done` were tried; past the last, it stops and says so. */
+  private schedule(name: string, done: number): void {
+    const had = this.retries.get(name);
+    if (had?.timer) clearTimeout(had.timer);
+    if (this.closed || !this.delays.length) return void this.retries.delete(name);
+    const delay = this.delays[done];
+    if (delay === undefined) {
+      this.retries.set(name, { attempts: done, stopped: true });
+      return;
+    }
+    const timer = setTimeout(() => {
+      const r = this.retries.get(name);
+      if (!r || r.timer !== timer || this.closed) return;
+      r.attempts = done + 1;
+      delete r.timer;
+      delete r.nextAt;
+      void this.push(name, RETRIER, { auto: true }).catch(() => {
+        // The repository was taken away, or this instance is stopping: there is nothing more to try.
+        this.retries.delete(name);
+      });
+    }, delay);
+    timer.unref?.();
+    this.retries.set(name, {
+      attempts: done,
+      nextAt: new Date(this.now().getTime() + delay).toISOString(),
+      stopped: false,
+      timer,
+    });
+  }
+
+  private retryOf(name: string): GitHomeAutoRetry | undefined {
+    const r = this.retries.get(name);
+    if (!r) return undefined;
+    return {
+      attempts: r.attempts,
+      max: this.delays.length,
+      ...(r.nextAt ? { nextAt: r.nextAt } : {}),
+      stopped: r.stopped,
+    };
+  }
+
+  /** Stops trying anything by itself. What was committed stays, and the next start picks it up. */
+  close(): void {
+    this.closed = true;
+    for (const r of this.retries.values()) if (r.timer) clearTimeout(r.timer);
+    this.retries.clear();
   }
 
   // ---- the settings ---------------------------------------------------------------------------------------------------
@@ -316,13 +426,15 @@ export class GitHome {
   }
 
   private async view(r: Stored): Promise<GitHomeRepository> {
+    const push = await this.pushState(r);
+    const retry = push.ahead > 0 ? this.retryOf(r.name) : undefined;
     return {
       name: r.name,
       url: redactUrls(r.url),
       branch: r.branch,
       ...(r.credential ? { credential: r.credential } : {}),
       default: r.default,
-      push: await this.pushState(r),
+      push: retry ? { ...push, retry } : push,
       ...(r.updatedBy ? { updatedBy: r.updatedBy } : {}),
       ...(r.updatedAt ? { updatedAt: r.updatedAt } : {}),
     };
@@ -419,6 +531,9 @@ export class GitHome {
         `${name} holds ${state.ahead === 1 ? 'a commit' : `${state.ahead} commits`} that ${state.ahead === 1 ? 'was' : 'were'} not pushed. Push first, so nothing that was made is lost.`,
       );
     this.repos = this.repos.filter((r) => r.name !== name);
+    const retry = this.retries.get(name);
+    if (retry?.timer) clearTimeout(retry.timer);
+    this.retries.delete(name);
     if (repo.default && this.repos[0]) this.repos[0] = { ...this.repos[0], default: true };
     await this.persist();
     await this.o.audit?.(
@@ -589,15 +704,9 @@ export class GitHome {
   async write(
     w: HomeWrite,
     by: { person: Person; actor: ActorRef },
-  ): Promise<Omit<GitHomeWrite, 'push'>> {
+  ): Promise<Omit<GitHomeWrite, 'push'> & { preview?: GitHomeDiff }> {
     const repo = this.stored(w.repository);
-    const parts = w.dir.split('/');
-    if (
-      parts.length < 2 ||
-      (parts[0] !== 'agents' && parts[0] !== 'packs') ||
-      !parts.every((p) => SEGMENT.test(p) && p !== '.git')
-    )
-      throw new GitHomeError('validation_failed', `${w.dir} is not a directory of the git home`);
+    const parts = dirParts(w.dir);
     const files = w.files.map((f) => {
       const path = f.path.replace(/\\/g, '/').replace(/^\.\//, '');
       if (
@@ -623,6 +732,33 @@ export class GitHome {
       throw new GitHomeError('validation_failed', `There is nothing to keep in ${w.dir}`);
     return exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
       const dir = await this.ensureClone(repo);
+      if (w.preview) {
+        // What the write would change, said by git, and then nothing of it is left behind.
+        const from = await this.git
+          .text(['log', '-1', '--format=%H', '--', w.dir], { cwd: dir })
+          .catch(() => '');
+        const target = join(dir, ...parts);
+        await rm(target, { recursive: true, force: true, maxRetries: 3 });
+        for (const f of files) {
+          const at = join(target, ...f.path.split('/'));
+          await mkdir(dirname(at), { recursive: true });
+          await writeFile(at, f.bytes);
+        }
+        try {
+          await this.git.run(['add', '-A', '--', w.dir], { cwd: dir });
+          return {
+            repository: repo.name,
+            url: redactUrls(repo.url),
+            dir: w.dir,
+            sha: from,
+            committed: false,
+            preview: await this.diffOf(dir, ['--cached'], from, 'preview', w.dir),
+          };
+        } finally {
+          await this.git.run(['reset', '-q', '--hard'], { cwd: dir }).catch(() => undefined);
+          await this.git.run(['clean', '-fdq'], { cwd: dir }).catch(() => undefined);
+        }
+      }
       // Starting from what the remote has keeps the history in one line when it can be. When the remote cannot be reached
       // the commit is made all the same: it is kept here, and the push says what is wrong.
       try {
@@ -690,11 +826,12 @@ export class GitHome {
   async push(
     name: string | undefined,
     by: { person: Person; actor: ActorRef },
+    o: { auto?: boolean } = {},
   ): Promise<GitHomeRepository> {
     const repo = this.stored(name);
-    return exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
+    const done = await exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
       const before = await this.pushState(repo);
-      if (before.state === 'empty') return this.view(repo);
+      if (before.state === 'empty') return undefined;
       const dir = await this.ensureClone(repo);
       const at = this.now().toISOString();
       let hidden: string[] = [];
@@ -734,7 +871,7 @@ export class GitHome {
         if (outcome.ok) stored.pushedAt = at;
         await this.persist();
       }
-      const after = await this.view(stored ?? repo);
+      const after = { push: await this.pushState(stored ?? repo) };
       await this.o.audit?.(
         outcome.ok ? 'git_home.pushed' : 'git_home.push_failed',
         by.actor,
@@ -744,11 +881,20 @@ export class GitHome {
           branch: repo.branch,
           head: after.push.head,
           commits: before.ahead,
+          ...(o.auto ? { automatic: true } : {}),
           ...(outcome.ok ? {} : { reason: outcome.reason }),
         },
       );
-      return after;
+      return after.push.ahead;
     });
+    // A push that did not get everything to the remote is tried again by itself, waiting longer each time; one a person
+    // asked for starts that over.
+    if (done === undefined || done === 0) {
+      const r = this.retries.get(repo.name);
+      if (r?.timer) clearTimeout(r.timer);
+      this.retries.delete(repo.name);
+    } else this.schedule(repo.name, o.auto ? (this.retries.get(repo.name)?.attempts ?? 0) : 0);
+    return this.view(this.repos.find((r) => r.name === repo.name) ?? repo);
   }
 
   // ---- reading --------------------------------------------------------------------------------------------------------
@@ -800,6 +946,189 @@ export class GitHome {
     return out;
   }
 
+  /**
+   * Takes a directory out of a repository, as one commit by the person that touches nothing else. The history keeps
+   * every earlier commit, so a pack that pinned one still reads it. Nothing is sent anywhere: `push` does that.
+   */
+  async removeDir(
+    w: { repository?: string | undefined; dir: string; message: string },
+    by: { person: Person; actor: ActorRef },
+  ): Promise<Omit<GitHomeWrite, 'push'>> {
+    const repo = this.stored(w.repository);
+    dirParts(w.dir);
+    // Nothing was ever written here, so there is nothing to take out (and no reason to reach the remote).
+    if (!existsSync(join(this.cloneDir(repo.url), '.git')))
+      throw new GitHomeError('not_found', `${repo.name} holds nothing at ${w.dir}`);
+    return exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
+      const dir = await this.ensureClone(repo);
+      try {
+        const { env } = await this.remoteEnv(repo);
+        await this.bringIn(repo, dir, env, by.person);
+      } catch {
+        /* said by the push */
+      }
+      const held =
+        (await this.rev(dir, 'HEAD')) &&
+        (await this.git.text(['ls-tree', '--name-only', 'HEAD', '--', w.dir], { cwd: dir })) !== '';
+      if (!held) throw new GitHomeError('not_found', `${repo.name} holds nothing at ${w.dir}`);
+      await this.git.run(['rm', '-r', '-q', '--', w.dir], { cwd: dir });
+      await this.git.run(['commit', '-q', '-m', w.message, '--', w.dir], {
+        cwd: dir,
+        env: identity(by.person),
+      });
+      const sha = (await this.rev(dir, 'HEAD'))!;
+      this.agentsKept.delete(repo.name);
+      await this.o.audit?.(
+        'git_home.removed',
+        by.actor,
+        { type: 'git_home_repository', id: repo.name },
+        { url: redactUrls(repo.url), dir: w.dir, sha, message: w.message },
+      );
+      return { repository: repo.name, url: redactUrls(repo.url), dir: w.dir, sha, committed: true };
+    });
+  }
+
+  /** Every file of a directory at a commit (absent: the newest kept here), by its path inside the directory. */
+  async readDir(
+    repository: string | undefined,
+    dirPath: string,
+    ref = 'HEAD',
+  ): Promise<{ sha: string; files: HomeFile[] }> {
+    const repo = this.stored(repository);
+    dirParts(dirPath);
+    const clone = this.cloneDir(repo.url);
+    const sha = existsSync(join(clone, '.git')) ? await this.rev(clone, ref) : undefined;
+    if (!sha) throw new GitHomeError('not_found', `${repo.name} has no commit ${ref}`);
+    const listed = await this.git
+      .text(['ls-tree', '-r', '--name-only', sha, '--', dirPath], { cwd: clone })
+      .catch(() => '');
+    const files: HomeFile[] = [];
+    for (const path of listed.split('\n').filter(Boolean))
+      files.push({
+        path: path.slice(dirPath.length + 1),
+        bytes: await this.git.bytes(['show', `${sha}:${path}`], { cwd: clone }),
+      });
+    if (!files.length)
+      throw new GitHomeError('not_found', `${repo.name} holds nothing at ${dirPath}`);
+    return { sha, files };
+  }
+
+  /**
+   * The commit that last changed a directory, as a commit has it: whether a pack that pins `ref` has the newest of an
+   * agent is whether this is the newest. Nothing when the commit is not kept here.
+   */
+  async lastChange(
+    repository: string | undefined,
+    dirPath: string,
+    ref: string,
+  ): Promise<string | undefined> {
+    const repo = this.stored(repository);
+    const key = `${repo.name}\n${ref}\n${dirPath}`;
+    const kept = this.lastKept.get(key);
+    if (kept) return kept;
+    const clone = this.cloneDir(repo.url);
+    if (!existsSync(join(clone, '.git'))) return undefined;
+    const sha = await this.rev(clone, ref);
+    if (!sha) return undefined;
+    const last = await this.git
+      .text(['log', '-1', '--format=%H', sha, '--', dirPath], { cwd: clone })
+      .catch(() => '');
+    if (!last) return undefined;
+    // A full commit id names one thing forever; a branch or a tag may move.
+    if (/^[0-9a-f]{40}$/i.test(ref)) this.lastKept.set(key, last);
+    return last;
+  }
+
+  /** What changed in a directory between two commits kept here. */
+  async diff(
+    repository: string | undefined,
+    dirPath: string,
+    from: string,
+    to: string,
+  ): Promise<GitHomeDiff> {
+    const repo = this.stored(repository);
+    dirParts(dirPath);
+    const clone = this.cloneDir(repo.url);
+    for (const ref of [from, to])
+      if (!existsSync(join(clone, '.git')) || !(await this.rev(clone, ref)))
+        throw new GitHomeError('not_found', `${repo.name} has no commit ${ref}`);
+    return this.diffOf(clone, [from, to], from, to, dirPath);
+  }
+
+  private async diffOf(
+    clone: string,
+    range: readonly string[],
+    from: string,
+    to: string,
+    dirPath: string,
+  ): Promise<GitHomeDiff> {
+    const names = await this.git.run(
+      ['diff', '--name-status', '-z', '-M', ...range, '--', dirPath],
+      {
+        cwd: clone,
+      },
+    );
+    const parts = names.split('\0').filter(Boolean);
+    const files: GitHomeDiff['files'] = [];
+    for (let i = 0; i < parts.length;) {
+      const st = parts[i++]!;
+      if (st[0] === 'R') i++;
+      files.push({
+        path: parts[i++]!,
+        status:
+          st[0] === 'A'
+            ? 'added'
+            : st[0] === 'M'
+              ? 'modified'
+              : st[0] === 'D'
+                ? 'deleted'
+                : st[0] === 'R'
+                  ? 'renamed'
+                  : 'other',
+      });
+    }
+    const patch = await this.git.run(['diff', '--no-color', ...range, '--', dirPath], {
+      cwd: clone,
+    });
+    return {
+      from,
+      to,
+      files,
+      patch: patch.length > MAX_PATCH ? patch.slice(0, MAX_PATCH) : patch,
+      truncated: patch.length > MAX_PATCH,
+    };
+  }
+
+  /** The packs kept in a repository (`packs/<name>/krama-pack.yaml`), each with the newest commit that changed it. */
+  async packs(
+    repository: string | undefined,
+  ): Promise<{ name: string; dir: string; sha: string }[]> {
+    const repo = this.stored(repository);
+    const clone = this.cloneDir(repo.url);
+    const head = existsSync(join(clone, '.git')) ? await this.rev(clone, 'HEAD') : undefined;
+    if (!head) return [];
+    const listed = await this.git
+      .text(['ls-tree', '-r', '--name-only', head, '--', 'packs'], { cwd: clone })
+      .catch(() => '');
+    const out: { name: string; dir: string; sha: string }[] = [];
+    for (const file of listed.split('\n')) {
+      const m = /^packs\/([^/]+)\/krama-pack\.yaml$/.exec(file);
+      if (!m) continue;
+      const dir = homePackDir(m[1]!);
+      const sha = await this.git
+        .text(['log', '-1', '--format=%H', head, '--', dir], { cwd: clone })
+        .catch(() => '');
+      out.push({ name: m[1]!, dir, sha });
+    }
+    return out;
+  }
+
+  /** The name of the repository a remote is, when it is one of this organisation's. */
+  repositoryOf(url: string): string | undefined {
+    const n = normalizeRemote(url);
+    return this.repos.find((r) => normalizeRemote(r.url) === n)?.name;
+  }
+
   /** Whether a directory is already kept in a repository, so a second thing is not written over the first. */
   async has(repository: string | undefined, dir: string): Promise<boolean> {
     const repo = this.stored(repository);
@@ -810,6 +1139,18 @@ export class GitHome {
       () => false,
     );
   }
+}
+
+/** The segments of a directory of the git home, checked: `agents/<name>/<backend>` or `packs/<name>`, nothing else. */
+function dirParts(dir: string): string[] {
+  const parts = dir.split('/');
+  if (
+    parts.length < 2 ||
+    (parts[0] !== 'agents' && parts[0] !== 'packs') ||
+    !parts.every((p) => SEGMENT.test(p) && p !== '.git')
+  )
+    throw new GitHomeError('validation_failed', `${dir} is not a directory of the git home`);
+  return parts;
 }
 
 /** Why a push did not work, in words a person can act on. */

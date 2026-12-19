@@ -1,5 +1,11 @@
-import type { GitHome as GitHomeView, SetGitHomeRepository } from '@kramahq/contract';
+import type {
+  EditGitHomeAgent,
+  GitHome as GitHomeView,
+  SetGitHomeRepository,
+  UpdateGitHomeAgentUses,
+} from '@kramahq/contract';
 import { GitHomeError } from '../git-home/service.js';
+import { StudioError } from '../studio/service.js';
 import type { ApiRequest, Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { isOrgAdmin } from './quotas.js';
@@ -7,7 +13,28 @@ import { actorOf } from './work.js';
 
 const problem = (e: unknown): never => {
   if (e instanceof GitHomeError) throw new ApiProblem(e.code, e.message);
+  if (e instanceof StudioError)
+    throw new ApiProblem(
+      e.code === 'invalid'
+        ? 'validation_failed'
+        : e.code === 'precondition'
+          ? 'precondition_failed'
+          : e.code,
+      e.message,
+    );
   throw e;
+};
+
+/** An id the agent catalogue made for an agent of the git home; anything else is simply not found. */
+const agentParam = (id: string | undefined): string => {
+  if (!id || !/^h-[0-9a-f]{12}$/.test(id)) throw notFound('Agent', id);
+  return id;
+};
+
+/** A pack's name has the shape of one; anything else is simply not found. */
+const packParam = (name: string | undefined): string => {
+  if (!name || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) throw notFound('Pack', name);
+  return name;
 };
 
 /** A repository's name has the shape of one; anything else is simply not found. */
@@ -47,5 +74,35 @@ export function gitHomeHandlers(): Handlers {
     },
     pushGitHomeRepository: async (req) =>
       (await home(req)).push(nameParam(req.params['name']), by(req)).catch(problem),
+    getGitHomeContents: async (req) =>
+      req.ctx.krama.homeAgents.contents(req.orgId, nameParam(req.params['name'])).catch(problem),
+    removeGitHomePack: async (req) =>
+      req.ctx.krama.homeAgents
+        .removePack(
+          req.orgId,
+          nameParam(req.params['name']),
+          packParam(req.params['pack']),
+          by(req),
+        )
+        .catch(problem),
+    getGitHomeAgent: async (req) =>
+      req.ctx.krama.homeAgents.get(req.orgId, agentParam(req.params['id'])).catch(problem),
+    editGitHomeAgent: async (req) =>
+      req.ctx.krama.homeAgents
+        .edit(req.orgId, agentParam(req.params['id']), req.body as EditGitHomeAgent, by(req))
+        .catch(problem),
+    updateGitHomeAgentUses: async (req) =>
+      req.ctx.krama.homeAgents
+        .update(
+          req.orgId,
+          agentParam(req.params['id']),
+          req.body as UpdateGitHomeAgentUses,
+          by(req),
+        )
+        .catch(problem),
+    removeGitHomeAgent: async (req) =>
+      req.ctx.krama.homeAgents
+        .remove(req.orgId, agentParam(req.params['id']), by(req))
+        .catch(problem),
   };
 }
