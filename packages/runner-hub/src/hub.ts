@@ -1220,6 +1220,22 @@ export class RunnerHub {
       this.released.delete(this.released.values().next().value!);
   }
 
+  /**
+   * The runs this hub knows a runner holds agents of (or was last placed on), with its lease on each, for an
+   * administrator. Only what this replica knows: a run another replica placed is not listed.
+   */
+  runsOf(runnerId: string): { runId: string; lease: LeaseView }[] {
+    const ids = new Set<string>();
+    for (const b of this.bindings.values()) if (b.runnerId === runnerId) ids.add(b.runId);
+    for (const [runId, p] of this.placements) if (p.runnerId === runnerId) ids.add(runId);
+    const out: { runId: string; lease: LeaseView }[] = [];
+    for (const runId of [...ids].sort()) {
+      const lease = this.leaseOf(runnerId, runId);
+      if (lease) out.push({ runId, lease });
+    }
+    return out;
+  }
+
   /** What an admin sees of a runner's lease on a run. */
   leaseOf(runnerId: string, runId: string): LeaseView | undefined {
     const p = this.placementFor(runnerId, runId);

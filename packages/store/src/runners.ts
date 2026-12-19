@@ -124,6 +124,13 @@ export class PgRunnerStore implements RunnerStore {
       touchToken: async (id, at) => {
         await change(id, (r) => ({ ...r, lastTokenAt: at }));
       },
+      markSeen: async (id, at) => {
+        await change(id, (r) =>
+          r.lastSeenAt && r.lastSeenAt >= at ? undefined : { ...r, lastSeenAt: at },
+        );
+      },
+      rename: (id, name) =>
+        change(id, (r) => (r.status === 'revoked' ? undefined : { ...r, name })),
       settings: () =>
         scope.run(async (db) => {
           const [row] = await db.select().from(runnerSettings).where(eq(runnerSettings.orgId, org));
@@ -162,6 +169,23 @@ export class PgRunnerStore implements RunnerStore {
             (r) => ({ ...(r.data as unknown as EnrolmentToken), usedAt: r.usedAt ?? undefined }),
           ),
         ),
+      revokeEnrolment: (id, by, at) =>
+        scope.run(async (db) => {
+          const where = and(eq(e.orgId, org), eq(e.id, id));
+          const [row] = await db.select().from(e).where(where).for('update');
+          if (!row) return undefined;
+          const held: EnrolmentToken = {
+            ...(row.data as unknown as EnrolmentToken),
+            ...(row.usedAt ? { usedAt: row.usedAt } : {}),
+          };
+          if (held.usedAt || held.revokedAt) return held;
+          const next: EnrolmentToken = { ...held, revokedAt: at, revokedBy: by };
+          await db
+            .update(e)
+            .set({ data: next as unknown as Record<string, unknown> })
+            .where(where);
+          return next;
+        }),
     };
   }
 
@@ -197,7 +221,15 @@ export class PgRunnerStore implements RunnerStore {
           usedAt: now,
           data: sql`${e.data} || ${JSON.stringify({ usedAt: now, runnerId })}::jsonb`,
         })
-        .where(and(eq(e.digest, digest), sql`${e.usedAt} is null`, sql`${e.expiresAt} > ${now}`))
+        .where(
+          and(
+            eq(e.digest, digest),
+            sql`${e.usedAt} is null`,
+            sql`${e.expiresAt} > ${now}`,
+            // Revoked by an administrator: never spent, whoever holds the value.
+            sql`${e.data}->>'revokedAt' is null`,
+          ),
+        )
         .returning(),
     );
     return row && { ...(row.data as unknown as EnrolmentToken), usedAt: now, runnerId };

@@ -13,7 +13,12 @@ import type { IdentityService } from '../identity/service.js';
 import { RunnerAuthority } from './authority.js';
 import { registerInteraction } from './interaction.js';
 import { registerRegistration } from './registration.js';
-import { RunnerService, type RunnerAudit, type RunnerLive } from './service.js';
+import {
+  RunnerService,
+  type RunnerAudit,
+  type RunnerLinkState,
+  type RunnerLive,
+} from './service.js';
 import { SigningKeys, type SigningKeyOptions } from './signing-keys.js';
 import { RunnerVerifier, type AccessRequest, type RunnerAccess } from './verify.js';
 import { deviceCodePage, deviceConfirmPage, deviceDonePage, messagePage } from './views.js';
@@ -51,6 +56,15 @@ export interface RunnerAuthOptions {
     fallback?(runnerId: string): RunnerSummary['fallback'];
     /** An organisation's settings changed: decide again which version its runners are steered to. */
     settingsChanged?(orgId: OrgId): void | Promise<void>;
+    /** The registry's view of a runner's link (state, session, last contact). */
+    link?(runnerId: string): RunnerLinkState | undefined;
+    /** The runs a runner holds agents of here, with its lease on each. */
+    runs?(runnerId: string): RunnerSummary['runs'];
+    /**
+     * Tells `listener` each time a runner's link goes quiet, with the last time it was heard from (epoch ms), so the
+     * record keeps it after the hub forgets. Returns how to stop.
+     */
+    onQuiet?(listener: (runnerId: string, lastSeen: number) => void): () => void;
   };
   signing?: SigningKeyOptions;
   now?: () => number;
@@ -69,6 +83,7 @@ export class RunnerAuth {
   readonly verifier: RunnerVerifier;
   readonly keys: SigningKeys;
   private readonly timers: NodeJS.Timeout[] = [];
+  private stopQuiet: (() => void) | undefined;
   private bridge = new WeakMap<object, (req: IncomingMessage, res: ServerResponse) => unknown>();
 
   private constructor(private readonly o: RunnerAuthOptions) {
@@ -95,6 +110,8 @@ export class RunnerAuth {
             ...(o.hub.settingsChanged
               ? { onSettingsChanged: (orgId: OrgId) => o.hub!.settingsChanged!(orgId) }
               : {}),
+            ...(o.hub.link ? { link: (id: string) => o.hub!.link!(id) } : {}),
+            ...(o.hub.runs ? { runs: (id: string) => o.hub!.runs!(id) } : {}),
             onRevoked: (r: RunnerRecord) => o.hub!.revoke(r.id),
           }
         : {}),
@@ -130,6 +147,13 @@ export class RunnerAuth {
           .denied(runnerId, 'runner.access.denied', { reason })
           .catch((e: unknown) => o.onError?.(e, 'runner-auth')),
     });
+    // The hub forgets a runner when this server stops: its record keeps when it was last heard from.
+    this.stopQuiet = o.hub?.onQuiet?.(
+      (runnerId, lastSeen) =>
+        void this.service
+          .markSeen(runnerId, lastSeen)
+          .catch((e: unknown) => o.onError?.(e, 'runner-auth last seen')),
+    );
   }
 
   static async create(o: RunnerAuthOptions): Promise<RunnerAuth> {
@@ -158,6 +182,8 @@ export class RunnerAuth {
   }
 
   close(): void {
+    this.stopQuiet?.();
+    this.stopQuiet = undefined;
     for (const t of this.timers) clearInterval(t);
     this.timers.length = 0;
   }

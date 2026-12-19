@@ -129,6 +129,28 @@ export const runnerFallbackView = z.object({
 });
 export type RunnerFallbackView = z.infer<typeof runnerFallbackView>;
 
+/**
+ * For administrators: the runner's link as the server that answers sees it. `state`: `connected`, `disconnected` (away;
+ * its runs wait for it until `graceEndsAt`) or `reset` (back on a new session). `session`: the link session, `active`,
+ * `resumable` (dropped, kept for a resume) or `ended`. Absent when this server has not seen the runner since it started.
+ */
+export const runnerLinkView = z.object({
+  state: z.enum(['connected', 'disconnected', 'reset']),
+  session: z.enum(['active', 'resumable', 'ended']).optional(),
+  /** When it entered `state`. */
+  since: iso,
+  /** While `disconnected`: when its runs stop waiting for it. */
+  graceEndsAt: iso.optional(),
+});
+export type RunnerLinkView = z.infer<typeof runnerLinkView>;
+
+/** For administrators: a run the runner holds agents of, and its lease on the run (`lease.renew`). */
+export const runnerRunView = z.object({
+  runId: z.string(),
+  lease: z.enum(['held', 'lapsed', 'released']),
+});
+export type RunnerRunView = z.infer<typeof runnerRunView>;
+
 export const runnerSummary = z.object({
   id: runnerRecordId,
   orgId,
@@ -156,6 +178,15 @@ export const runnerSummary = z.object({
    * web app shows it instead of plain "offline".
    */
   fallback: runnerFallbackView.optional(),
+  /**
+   * The last time the service heard from it: now while it is connected, else when its link last went quiet (or, before
+   * that was recorded, the last time it got a token). The web app's "Offline since".
+   */
+  lastSeenAt: iso.optional(),
+  /** For administrators: its link and session, while the answering server knows them. */
+  link: runnerLinkView.optional(),
+  /** For administrators: the runs it holds agents of, with its lease on each. */
+  runs: z.array(runnerRunView).optional(),
 
   /** Version policy and update state; absent while the runner has not connected. */
   update: runnerUpdateState.optional(),
@@ -172,6 +203,13 @@ export const runnerSummary = z.object({
   revokedBy: z.string().optional(),
 });
 export type RunnerSummary = z.infer<typeof runnerSummary>;
+
+/** What the owner or an administrator may change about a runner. Today its name. */
+export const updateRunner = z.object({
+  /** What the machine is called in lists. Shown to people only; never used for a decision. */
+  name: z.string().trim().min(1).max(64),
+});
+export type UpdateRunner = z.infer<typeof updateRunner>;
 
 export const listRunnersQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
@@ -274,6 +312,9 @@ export const enrolmentTokenSummary = z.object({
   expiresAt: iso,
   usedAt: iso.optional(),
   runnerId: runnerRecordId.optional(),
-  /** `unused`, `used` or `expired`. */
-  state: z.enum(['unused', 'used', 'expired']),
+  /** When an administrator revoked it before it was used. */
+  revokedAt: iso.optional(),
+  revokedBy: z.string().optional(),
+  /** `unused`, `used`, `expired` or `revoked`. */
+  state: z.enum(['unused', 'used', 'expired', 'revoked']),
 });

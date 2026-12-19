@@ -2,11 +2,13 @@ import { Link, useSearch } from '@tanstack/react-router';
 import { ORG_ROLES, type OrgRole } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
 import { CheckCircle2, CircleDashed, Clock, Laptop, Plus, Server } from 'lucide-react';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import {
   useCreateEnrolmentToken,
   useEnrolmentTokens,
   useMe,
+  useRenameRunner,
+  useRevokeEnrolmentToken,
   useRevokeRunner,
   useRunners,
   useRunnerSettings,
@@ -39,8 +41,10 @@ import {
   deviceCodeUrl,
   detectOs,
   installCommand,
+  machineNameError,
   runnerAwakeText,
   runnerDetailRows,
+  runnerLinkRows,
   runnerKindText,
   runnerState,
   runnerStatusText,
@@ -164,11 +168,14 @@ function RunnerRow({
 }) {
   const [details, setDetails] = useState(focused);
   const [confirm, setConfirm] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const revoke = useRevokeRunner();
   const toast = useToast();
   const state = runnerState(r);
   const Icon = r.kind === 'hosted' ? Server : Laptop;
   const awake = runnerAwakeText(r);
+  // Its owner and an administrator may rename it; a revoked machine keeps the name it had.
+  const canRename = state !== 'revoked' && (admin || r.ownerId === meId);
 
   // A machine named in the address (from "See it under Machines") is brought into view once.
   useEffect(() => {
@@ -213,7 +220,7 @@ function RunnerRow({
           ))}
           {state !== 'revoked' && <UpdateSummary runner={r} />}
         </div>
-        <div className="col-start-2 -ml-3 flex items-start gap-1 sm:col-start-3 sm:ml-0">
+        <div className="col-start-2 -ml-3 flex flex-wrap items-start gap-1 sm:col-start-3 sm:ml-0">
           <Button
             size="sm"
             variant="ghost"
@@ -223,6 +230,16 @@ function RunnerRow({
           >
             {details ? 'Hide details' : 'Details'}
           </Button>
+          {canRename && !renaming && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Rename: ${r.name}`}
+              onClick={() => setRenaming(true)}
+            >
+              Rename
+            </Button>
+          )}
           {state !== 'revoked' && (
             <Button
               size="sm"
@@ -236,12 +253,16 @@ function RunnerRow({
           )}
         </div>
       </div>
+      {renaming && <RenameForm runner={r} onDone={() => setRenaming(false)} />}
       {details && (
         <dl
           aria-label={`Details of ${r.name}`}
           className="m-0 grid animate-fade gap-x-6 gap-y-3 border-t border-line pt-3 sm:grid-cols-2 lg:grid-cols-3"
         >
-          {[...runnerDetailRows(r), ...(admin ? updateDetailRows(r) : [])].map(([label, value]) => (
+          {[
+            ...runnerDetailRows(r),
+            ...(admin ? [...runnerLinkRows(r), ...updateDetailRows(r)] : []),
+          ].map(([label, value]) => (
             <div key={label} className="flex min-w-0 flex-col gap-0.5">
               <dt className="text-[13px] text-ink3">{label}</dt>
               {/* An id, a version or a key is set in the measured face; a sentence or a date is not. */}
@@ -270,6 +291,63 @@ function RunnerRow({
         again from the machine itself.
       </ConfirmDialog>
     </Card>
+  );
+}
+
+/** Gives a machine a name people recognise. The name the machine gives itself never replaces it. */
+function RenameForm({ runner: r, onDone }: { runner: RunnerView; onDone: () => void }) {
+  const [name, setName] = useState(r.name);
+  const [error, setError] = useState<string | undefined>();
+  const rename = useRenameRunner();
+  const toast = useToast();
+  const id = `rename-${r.id}`;
+
+  function save(e: FormEvent) {
+    e.preventDefault();
+    const wrong = machineNameError(name);
+    if (wrong) return setError(wrong);
+    if (name.trim() === r.name) return onDone();
+    rename.mutate(
+      { id: r.id, name: name.trim() },
+      {
+        onSuccess: (done) => {
+          toast.ok('Machine renamed', done.name);
+          onDone();
+        },
+        onError: (x) => setError(x.message),
+      },
+    );
+  }
+
+  return (
+    <form
+      onSubmit={save}
+      aria-label={`Rename ${r.name}`}
+      className="flex animate-fade flex-col gap-2 border-t border-line pt-3"
+    >
+      <Field label="Machine name" htmlFor={id} {...(error ? { error } : {})}>
+        <input
+          id={id}
+          value={name}
+          maxLength={64}
+          autoFocus
+          onChange={(e) => {
+            setName(e.target.value);
+            setError(undefined);
+          }}
+          className="w-full sm:w-80"
+          {...(error ? { 'aria-invalid': true, 'aria-describedby': `${id}-error` } : {})}
+        />
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="primary" busy={rename.isPending}>
+          Save name
+        </Button>
+        <Button type="button" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -540,8 +618,10 @@ function EnrolmentCard({ origin, os }: { origin: string; os: RunnerOs }) {
   const enabled = settings.data?.enrolmentEnabled === true;
   const tokens = useEnrolmentTokens(enabled);
   const create = useCreateEnrolmentToken();
+  const revoke = useRevokeEnrolmentToken();
   const toast = useToast();
   const [label, setLabel] = useState('');
+  const [ending, setEnding] = useState<{ id: string; label?: string } | undefined>();
   // The value is shown once: it is dropped as soon as the person leaves this card.
   const [made, setMade] = useState<
     { token: string; label?: string; expiresAt: string } | undefined
@@ -568,6 +648,17 @@ function EnrolmentCard({ origin, os }: { origin: string; os: RunnerOs }) {
           'Could not make a token',
           e instanceof ApiError ? e.message : 'Try again in a moment.',
         ),
+    });
+  }
+
+  function doRevoke() {
+    if (!ending) return;
+    revoke.mutate(ending.id, {
+      onSuccess: () => {
+        setEnding(undefined);
+        toast.ok('Token revoked', 'No machine can attach with it now');
+      },
+      onError: (e) => toast.error('Could not revoke the token', e.message),
     });
   }
 
@@ -619,17 +710,18 @@ function EnrolmentCard({ origin, os }: { origin: string; os: RunnerOs }) {
           {/* One structure at every width: stacked rows on a phone and a tablet, columns from lg. */}
           <div
             aria-hidden
-            className="hidden gap-4 pb-1.5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_6rem]"
+            className="hidden gap-4 pb-1.5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_6rem_6rem]"
           >
             <span className="label">Note</span>
             <span className="label">Made</span>
             <span className="label">State</span>
+            <span className="sr-only">Actions</span>
           </div>
           <ul className="m-0 flex list-none flex-col divide-y divide-line border-t border-line p-0">
             {items.map((t) => (
               <li
                 key={t.id}
-                className="flex flex-col gap-0.5 py-2.5 text-sm lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_6rem] lg:items-center lg:gap-4"
+                className="flex flex-col gap-0.5 py-2.5 text-sm lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_6rem_6rem] lg:items-center lg:gap-4"
               >
                 <span className="truncate">
                   {t.label ?? <span className="text-ink3">No note</span>}
@@ -637,14 +729,45 @@ function EnrolmentCard({ origin, os }: { origin: string; os: RunnerOs }) {
                 <span className="text-[13px] text-ink2">
                   {relativeTime(t.createdAt)} by {t.createdByName ?? t.createdBy}
                 </span>
-                <span className="text-[13px] text-ink2">
-                  {t.state === 'used' ? 'Used' : t.state === 'expired' ? 'Expired' : 'Waiting'}
+                <span className="text-[13px] text-ink2">{TOKEN_STATE[t.state]}</span>
+                <span className="-ml-3 lg:ml-0">
+                  {t.state === 'unused' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-ink2 hover:text-bad"
+                      aria-label={`Revoke token: ${t.label ?? 'no note'}`}
+                      onClick={() =>
+                        setEnding({ id: t.id, ...(t.label ? { label: t.label } : {}) })
+                      }
+                    >
+                      Revoke
+                    </Button>
+                  )}
                 </span>
               </li>
             ))}
           </ul>
         </div>
       )}
+      <ConfirmDialog
+        open={!!ending}
+        title={ending?.label ? `Revoke the token “${ending.label}”?` : 'Revoke this token?'}
+        confirmLabel="Revoke token"
+        cancelLabel="Keep it"
+        busy={revoke.isPending}
+        onConfirm={doRevoke}
+        onCancel={() => setEnding(undefined)}
+      >
+        No machine can attach with it after this. A machine it already attached is not affected.
+      </ConfirmDialog>
     </Card>
   );
 }
+
+const TOKEN_STATE = {
+  unused: 'Waiting',
+  used: 'Used',
+  expired: 'Expired',
+  revoked: 'Revoked',
+} as const;

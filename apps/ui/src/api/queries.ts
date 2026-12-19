@@ -411,6 +411,16 @@ export function useRevokeRunner() {
   });
 }
 
+/** Renames a machine: its owner or an administrator. */
+export function useRenameRunner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      api.api.updateRunner({ params: { id }, body: { name } }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: runnerKeys.all }),
+  });
+}
+
 export const useRunnerSettings = (enabled: boolean) =>
   useQuery({
     queryKey: runnerKeys.settings,
@@ -474,6 +484,15 @@ export function useCreateEnrolmentToken() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (label?: string) => api.api.createEnrolmentToken({ body: label ? { label } : {} }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: runnerKeys.enrolments }),
+  });
+}
+
+/** Ends an enrolment token nobody used yet. Administrators only. */
+export function useRevokeEnrolmentToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.api.revokeEnrolmentToken({ params: { id } }),
     onSettled: () => void qc.invalidateQueries({ queryKey: runnerKeys.enrolments }),
   });
 }

@@ -89,6 +89,16 @@ export class MemoryRunnerStore implements RunnerStore {
         const r = mine(id);
         if (r) r.lastTokenAt = at;
       },
+      markSeen: async (id, at) => {
+        const r = mine(id);
+        if (r && (!r.lastSeenAt || r.lastSeenAt < at)) r.lastSeenAt = at;
+      },
+      rename: async (id, name) => {
+        const r = mine(id);
+        if (!r || r.status === 'revoked') return undefined;
+        r.name = name;
+        return clone(r);
+      },
       settings: async () => ({
         ...DEFAULT_RUNNER_SETTINGS,
         ...clone(this.settings.get(org) ?? {}),
@@ -104,6 +114,15 @@ export class MemoryRunnerStore implements RunnerStore {
           .filter((t) => t.orgId === org)
           .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
           .map(clone),
+      revokeEnrolment: async (id, by, at) => {
+        const t = [...this.tokens.values()].find((x) => x.orgId === org && x.id === id);
+        if (!t) return undefined;
+        if (!t.usedAt && !t.revokedAt) {
+          t.revokedAt = at;
+          t.revokedBy = by;
+        }
+        return clone(t);
+      },
     };
   }
 
@@ -124,7 +143,7 @@ export class MemoryRunnerStore implements RunnerStore {
     runnerId: string,
   ): Promise<EnrolmentToken | undefined> {
     const t = this.tokens.get(digest);
-    if (!t || t.usedAt || t.expiresAt <= now) return undefined;
+    if (!t || t.usedAt || t.revokedAt || t.expiresAt <= now) return undefined;
     t.usedAt = now;
     t.runnerId = runnerId;
     return clone(t);

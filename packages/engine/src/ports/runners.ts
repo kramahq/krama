@@ -58,6 +58,8 @@ export interface RunnerRecord {
   keyRotatedAt?: string;
   /** The last time an access token was issued to it. */
   lastTokenAt?: string;
+  /** The last time the hub heard from it, written when its link goes quiet (so it outlives the hub's memory). */
+  lastSeenAt?: string;
   revokedAt?: string;
   revokedBy?: string;
 }
@@ -151,6 +153,9 @@ export interface EnrolmentToken {
   usedAt?: string;
   /** The runner it enrolled. */
   runnerId?: string;
+  /** Revoked by an administrator before it was used: it can never be spent. */
+  revokedAt?: string;
+  revokedBy?: string;
 }
 
 /** One organisation's runners, enrolment tokens and settings. Another organisation's are neither seen nor changed. */
@@ -173,10 +178,19 @@ export interface OrgRunnerStore {
   /** Ends a runner for good. `undefined` when there is no such runner; the record unchanged when already revoked. */
   revoke(id: string, by: string, at: string): Promise<RunnerRecord | undefined>;
   touchToken(id: string, at: string): Promise<void>;
+  /** Records when the hub last heard from it. An earlier time than the one held changes nothing. */
+  markSeen(id: string, at: string): Promise<void>;
+  /** Renames a runner that is not revoked. `undefined` when there is none, or it is revoked. */
+  rename(id: string, name: string): Promise<RunnerRecord | undefined>;
   settings(): Promise<RunnerSettings>;
   putSettings(settings: RunnerSettings): Promise<void>;
   putEnrolment(token: EnrolmentToken): Promise<void>;
   listEnrolments(): Promise<EnrolmentToken[]>;
+  /**
+   * Revokes an enrolment token that was not used, so it can never be spent. `undefined` when the organisation has no such
+   * token; the token unchanged when it was already used or revoked.
+   */
+  revokeEnrolment(id: string, by: string, at: string): Promise<EnrolmentToken | undefined>;
 }
 
 /**
@@ -189,7 +203,7 @@ export interface RunnerStore {
   /** The pending runner waiting under this grant. */
   pendingByGrant(grantId: string): Promise<RunnerRecord | undefined>;
   /**
-   * Spends the unused, unexpired token with this digest: the first caller gets it (marked used), anyone after gets
+   * Spends the unused, unexpired, unrevoked token with this digest: the first caller gets it (marked used), anyone after gets
    * `undefined`. Nothing else is read or changed.
    */
   spendEnrolment(

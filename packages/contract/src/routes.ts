@@ -77,6 +77,7 @@ import {
   runnerRollout,
   runnerSettings,
   runnerSummary,
+  updateRunner,
   updateRunnerRollout,
   updateRunnerSettings,
 } from './schemas/runners.js';
@@ -398,6 +399,12 @@ const asyncOp: Opts = { status: 202, response: operation };
     response: runnerSummary,
     description: 'Administrators, and the person who attached it.',
   });
+  d('PATCH', '/runners/{id}', 'updateRunner', 'Rename a runner', 'operator', {
+    body: updateRunner,
+    response: runnerSummary,
+    description:
+      'Changes what the machine is called in lists. Administrators, and the person who attached it. A revoked runner keeps its name (`409`). The name the runner gives itself when it connects never replaces it.',
+  });
   d('POST', '/runners/{id}/revoke', 'revokeRunner', 'Revoke a runner', 'operator', {
     response: runnerSummary,
     description:
@@ -451,6 +458,18 @@ const asyncOp: Opts = { status: 202, response: operation };
       status: 201,
       description:
         "For unattended machines and fleets. Single use, valid for about an hour, and usable only together with the registering runner's new public key. Refused (`409`) until enrolment is turned on in the runner settings. The value is shown once.",
+    },
+  );
+  d(
+    'POST',
+    '/runner-enrolments/{id}/revoke',
+    'revokeEnrolmentToken',
+    'Revoke an enrolment token before it is used',
+    'admin',
+    {
+      response: enrolmentTokenSummary,
+      description:
+        'The token can no longer attach a machine. A token that was already used is refused (`409`): revoke the runner it attached instead. Revoking twice, or a token that has expired, is not an error.',
     },
   );
 }

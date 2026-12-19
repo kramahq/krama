@@ -1188,6 +1188,13 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         req.query,
       ),
     getRunner: (req) => runnerWithUpdate(s, find(s.runners, req.params.id!, 'Runner')),
+    updateRunner: (req) => {
+      const r = find(s.runners, req.params.id!, 'Runner');
+      if (r.status === 'revoked')
+        throw new ProblemError('conflict', 'Revoked', 'A revoked machine cannot be renamed.');
+      r.name = String((req.body as { name: string }).name).trim();
+      return runnerWithUpdate(s, r);
+    },
     revokeRunner: (req) => {
       const r = find(s.runners, req.params.id!, 'Runner');
       if (r.status !== 'revoked') {
@@ -1238,6 +1245,22 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       return rolloutView(s);
     },
     listEnrolmentTokens: (req) => page(s.enrolments, req.query),
+    revokeEnrolmentToken: (req) => {
+      const t = find(s.enrolments, req.params.id!, 'Enrolment token');
+      if (t.state === 'used')
+        throw new ProblemError(
+          'conflict',
+          'Already used',
+          'Revoke the machine it attached instead.',
+        );
+      if (t.state !== 'revoked')
+        Object.assign(t, {
+          state: 'revoked',
+          revokedAt: new Date().toISOString(),
+          revokedBy: 'u_priya',
+        });
+      return t;
+    },
     createEnrolmentToken: (req, reply) => {
       if (!s.runnerSettings.enrolmentEnabled)
         throw new ProblemError(
