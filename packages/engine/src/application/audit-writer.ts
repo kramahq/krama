@@ -23,6 +23,11 @@ export class AuditWriter {
     private readonly inlineMax: number = INLINE_PAYLOAD_MAX_BYTES,
   ) {}
 
+  /** Where a chain stands now. */
+  head(chain: string): Promise<{ seq: number; hash: string } | undefined> {
+    return this.ledger.head(chain);
+  }
+
   async write(w: AuditWrite): Promise<{ record: AuditRecord; duplicate: boolean }> {
     const { payload, bytes, mediaType, ...draft } = w;
     let blob: AuditBlobRef | undefined;

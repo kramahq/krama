@@ -2330,6 +2330,42 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  exportTranscript: {
+    method: 'GET',
+    path: '/runs/{id}/transcript/export',
+    tag: 'Transcript',
+    perm: 'operator',
+    kind: 'raw',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  exportAudit: {
+    method: 'GET',
+    path: '/audit/export',
+    tag: 'Platform',
+    perm: 'admin',
+    kind: 'raw',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
+  verifyAuditBundle: {
+    method: 'POST',
+    path: '/audit/verify',
+    tag: 'Platform',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   listRunChanges: {
     method: 'GET',
     path: '/runs/{id}/changes',
@@ -12987,9 +13023,57 @@ export interface OperationTypes {
           | 'chain_mismatch'
           | 'head_mismatch'
           | 'blob_missing'
-          | 'blob_mismatch';
+          | 'blob_mismatch'
+          | 'seal_mismatch'
+          | 'bundle_invalid';
         detail?: string;
       };
+      seal?: { seq: number; hash: string; at: string };
+    };
+  };
+  /** GET /runs/{id}/transcript/export: The whole transcript as a bundle that verifies on its own */
+  exportTranscript: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: Response;
+  };
+  /** GET /audit/export: The control audit, as a bundle */
+  exportAudit: {
+    params: undefined;
+    query: { from?: string; to?: string };
+    body: undefined;
+    response: Response;
+  };
+  /** POST /audit/verify: Verify an exported bundle */
+  verifyAuditBundle: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      ok: boolean;
+      chain: string;
+      count: number;
+      head?: { seq: number; hash: string };
+      firstBreak?: {
+        seq: number;
+        reason:
+          | 'hash_mismatch'
+          | 'prev_mismatch'
+          | 'seq_gap'
+          | 'chain_mismatch'
+          | 'head_mismatch'
+          | 'blob_missing'
+          | 'blob_mismatch'
+          | 'seal_mismatch'
+          | 'bundle_invalid';
+        detail?: string;
+      };
+      seal?: { seq: number; hash: string; at: string };
+      kind?: 'run' | 'control';
+      runId?: string;
+      anchored: boolean;
+      anchor?: { ok: boolean; detail?: string };
     };
   };
   /** GET /runs/{id}/changes: What each agent turn changed in its workspace, oldest first */

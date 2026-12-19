@@ -1,6 +1,11 @@
-import type { AuditRecord } from '@kramahq/contract';
-import type { Ports } from '@kramahq/engine';
-import type { Handlers } from './context.js';
+import { API_VERSION, type AuditRecord } from '@kramahq/contract';
+import {
+  ExportTooLargeError,
+  exportRunBundle,
+  verifyRunTranscript,
+  type Ports,
+} from '@kramahq/engine';
+import type { ApiRequest, Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { RawBody } from './raw.js';
 import { orgOf } from './context.js';
@@ -136,7 +141,49 @@ export function transcriptHandlers(): Handlers {
       const runId = req.params['id']!;
       if (!(await ports.store.runs.get(runId))) throw notFound('Run', runId);
       const { ledger, blobs } = ledgerOf(ports);
-      return ledger.verify(transcriptChain(runId), blobs ? { blobs } : {});
+      return verifyRunTranscript(ledger, runId, blobs);
+    },
+
+    exportTranscript: async (req) => {
+      const { ports } = orgOf(req);
+      const runId = req.params['id']!;
+      if (!(await ports.store.runs.get(runId))) throw notFound('Run', runId);
+      const { ledger, blobs } = ledgerOf(ports);
+      const { bytes } = await exportBundle(() =>
+        exportRunBundle(ledger, blobs, runId, exportMeta(req, ports)),
+      );
+      return bundleBody(bytes, `krama-${runId}-transcript.tar.gz`);
     },
   };
 }
+
+/** Who made an export, when, and with which versions: written into its manifest. */
+export const exportMeta = (req: ApiRequest, ports: Ports) => ({
+  exportedAt: ports.clock.now().toISOString(),
+  exportedBy: { id: req.principal.id, ...(req.principal.name ? { name: req.principal.name } : {}) },
+  versions: { api: API_VERSION, server: req.ctx.version },
+});
+
+/** An export that would not fit in one bundle is refused, not cut short. */
+export async function exportBundle<T>(make: () => Promise<T>): Promise<T> {
+  try {
+    return await make();
+  } catch (e) {
+    if (e instanceof ExportTooLargeError)
+      throw new ApiProblem(
+        'payload_too_large',
+        `${e.message}. Export the control audit in shorter date ranges.`,
+      );
+    throw e;
+  }
+}
+
+export const bundleBody = (bytes: Uint8Array, filename: string): RawBody =>
+  new RawBody(Buffer.from(bytes), {
+    mediaType: 'application/gzip',
+    headers: {
+      'content-disposition': `attachment; filename="${filename}"`,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  });

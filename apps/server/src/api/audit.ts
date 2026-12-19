@@ -1,7 +1,16 @@
-import type { ActorRef, AuditEntry, AuditRecord } from '@kramahq/contract';
-import type { Handlers } from './context.js';
+import {
+  API_BASE_PATH,
+  type ActorRef,
+  type AuditEntry,
+  type AuditRecord,
+  type OrgId,
+} from '@kramahq/contract';
+import { exportControlBundle, verifyBundleAgainst } from '@kramahq/engine';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Principal } from './auth.js';
+import type { ApiContext, Handlers } from './context.js';
 import { ApiProblem } from './problems.js';
-import { ledgerOf } from './transcript.js';
+import { bundleBody, exportBundle, exportMeta, ledgerOf } from './transcript.js';
 import { orgOf } from './context.js';
 
 const DEFAULT_LIMIT = 50;
@@ -105,5 +114,80 @@ export function auditHandlers(): Handlers {
         ...(rows.length > limit ? { nextCursor: encodeCursor(items.at(-1)!.seq!) } : {}),
       };
     },
+
+    exportAudit: async (req) => {
+      const q = req.query as Query;
+      const { ports } = orgOf(req);
+      const { ledger, blobs } = ledgerOf(ports);
+      const from = instant(q.from, 'from');
+      const to = instant(q.to, 'to');
+      if (from && to && from > to)
+        throw new ApiProblem('validation_failed', 'The range ends before it starts', {
+          errors: [{ field: 'to', message: '`to` must not be before `from`' }],
+        });
+      const range = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+      const { bytes } = await exportBundle(() =>
+        exportControlBundle(ledger, blobs, range, exportMeta(req, ports)),
+      );
+      const day = (t?: string) => t?.slice(0, 10) ?? 'all';
+      return bundleBody(bytes, `krama-audit-${day(from)}-to-${day(to)}.tar.gz`);
+    },
   };
+}
+
+/** The largest bundle `POST /audit/verify` reads. */
+export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
+
+/**
+ * `POST /audit/verify`: the body is a bundle, read whole (up to `MAX_BUNDLE_BYTES`). Checked against itself, and against
+ * this organisation's ledger when it holds the chain: a run of this organisation, or its control chain.
+ */
+export async function registerBundleVerify(
+  app: FastifyInstance,
+  o: {
+    ctx: () => ApiContext;
+    authorize: (
+      req: FastifyRequest,
+      perm: string,
+    ) => Promise<{ principal: Principal; orgId: OrgId }>;
+    perm: string;
+  },
+): Promise<void> {
+  await app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
+    scope.route({
+      method: 'POST',
+      url: `${API_BASE_PATH}/audit/verify`,
+      bodyLimit: MAX_BUNDLE_BYTES,
+      onRequest: async (req) => {
+        const { orgId } = await o.authorize(req, o.perm);
+        (req as unknown as { orgId: OrgId }).orgId = orgId;
+        req.headers['content-type'] = 'application/octet-stream';
+      },
+      handler: async (req) => {
+        const { orgId } = req as unknown as { orgId: OrgId };
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const c of req.body as AsyncIterable<Buffer>) {
+          size += c.byteLength;
+          if (size > MAX_BUNDLE_BYTES)
+            throw new ApiProblem(
+              'payload_too_large',
+              'The bundle is larger than this server reads',
+            );
+          chunks.push(c);
+        }
+        if (size === 0)
+          throw new ApiProblem('validation_failed', 'The body is empty: send the bundle');
+        const engine = o.ctx().krama.forOrg(orgId);
+        const ledger = engine.ports.ledger;
+        return verifyBundleAgainst(new Uint8Array(Buffer.concat(chunks)), ledger, async (b) =>
+          b.manifest.kind === 'control'
+            ? true
+            : Boolean(b.manifest.runId && (await engine.ports.store.runs.get(b.manifest.runId))),
+        );
+      },
+    });
+  });
 }

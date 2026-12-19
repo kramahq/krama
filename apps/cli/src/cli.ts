@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import { PACK_FILE } from '@kramahq/pack';
 import { runnerMain, systemHost } from '@kramahq/runner-cli';
 import type { RunningServer, serve } from '@kramahq/server';
+import { auditCommand } from './commands/audit.js';
 import { findPacks, formatReports, validatePacks } from './commands/pack-validate.js';
 import { isRemoteCommand, remoteCommand, remoteSummaries } from './commands/remote.js';
 import { serveCommand } from './commands/serve.js';
@@ -21,6 +22,7 @@ const SUMMARIES: [string, string][] = [
   ...remoteSummaries(),
   ['runner', 'Run agents on this computer for a Krama server (connect, status, ...)'],
   ['pack validate', 'Check a pack before you install it'],
+  ['audit verify', 'Check an exported audit bundle, without a server'],
 ];
 
 const HELP = `krama: run teams of AI agents under one control plane
@@ -74,6 +76,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     );
   if (isRemoteCommand(cmd)) return remoteCommand(cmd, rest, io);
   if (cmd === 'pack') return packCommand(rest, io);
+  if (cmd === 'audit') return auditCommand(rest, io);
   io.err(`Unknown command "${cmd}"\n\n${HELP}`);
   return 2;
 }

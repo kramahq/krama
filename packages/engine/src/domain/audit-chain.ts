@@ -68,7 +68,16 @@ export class ChainVerifier {
   private last: { seq: number; hash: string } | undefined;
   private broken: AuditVerifyResult['firstBreak'];
 
-  constructor(private readonly chain: string) {}
+  /**
+   * `start` is where a part of a chain begins (a control export by date): the position before its first record and the
+   * hash that record must follow. Without it the chain is read from its genesis.
+   */
+  constructor(
+    private readonly chain: string,
+    start?: { seq: number; hash: string },
+  ) {
+    if (start && start.seq > 0) this.last = { ...start };
+  }
 
   private fail(seq: number, reason: AuditBreakReason, detail?: string): void {
     this.broken ??= { seq, reason, ...(detail ? { detail } : {}) };

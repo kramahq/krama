@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { API_BASE_PATH, jsonSchema, page } from './schemas/common.js';
-import { auditRecord, auditVerifyResult } from './schemas/audit.js';
+import { auditBundleVerifyResult, auditRecord, auditVerifyResult } from './schemas/audit.js';
 import { runChangeSet } from './schemas/changes.js';
 import { backendCheckResult, backendDescriptor } from './schemas/backends.js';
 import {
@@ -1649,8 +1649,41 @@ const asyncOp: Opts = { status: 202, response: operation };
     'verifyTranscript',
     'Recompute the run chain and its blob hashes and report the first break',
     'operator',
-    { response: auditVerifyResult, ...later() },
+    {
+      response: auditVerifyResult,
+      description:
+        "Also checks the run's latest seal on the control chain (written when the run ends): a transcript cut short at the end, even with its stored head moved back, fails with `seal_mismatch`.",
+      ...later(),
+    },
   );
+  d(
+    'GET',
+    '/runs/{id}/transcript/export',
+    'exportTranscript',
+    'The whole transcript as a bundle that verifies on its own',
+    'operator',
+    {
+      description:
+        'A gzipped tar (`application/gzip`): `manifest.json` (counts, first and last position and hash, the chain head and the seal when it was made, time span, versions, capture gaps), `transcript.ndjson` (every record in order, one canonical JSON record per line) and `blobs/<sha256>` for each body kept by hash. Check it with `POST /audit/verify` or `krama audit verify <file>`.',
+      ...later(),
+    },
+  );
+}
+{
+  const d = def('Platform');
+  d('GET', '/audit/export', 'exportAudit', 'The control audit, as a bundle', 'admin', {
+    query: z.object({ from: str, to: str }),
+    description:
+      'The control chain (who did what) between `from` and `to` (inclusive, ISO 8601; either may be left out), as the same gzipped bundle a transcript export is, with `control.ndjson`. A range verifies on its own from the hash its first record follows; checked with `POST /audit/verify` it is also matched against this server.',
+    ...later(),
+  });
+  d('POST', '/audit/verify', 'verifyAuditBundle', 'Verify an exported bundle', 'operator', {
+    description:
+      'The request body is a bundle from `exportTranscript` or `exportAudit`. Recomputes every record hash, the links between records, the positions, the blob hashes and the manifest, and reports the first break. A run bundle is also checked against the seal in it; when this server holds the chain, the bundle is matched against it too (`anchored`).',
+    rawBody: { description: 'The bundle, as exported (gzipped tar, or the tar itself).' },
+    response: auditBundleVerifyResult,
+    ...later(),
+  });
 }
 
 // ---- Workspace changes (M13.3f) ----------------------------------------------

@@ -2,7 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackendRegistry } from '@kramahq/agent-runtime';
-import { API_BASE_PATH, auditRecord, type AuditRecord, type Run } from '@kramahq/contract';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import {
+  API_BASE_PATH,
+  auditBundleVerifyResult,
+  auditRecord,
+  type AuditRecord,
+  type Run,
+} from '@kramahq/contract';
+import { readTar, verifyBundle, writeTar } from '@kramahq/engine';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
@@ -164,6 +172,83 @@ describe('transcript blobs and verification', () => {
     const res = await get(adminBase, `/runs/${run.id}/transcript/verify`);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, chain: `run:${run.id}`, count: 2 });
+  });
+});
+
+describe('export, seal and verify (#60)', () => {
+  const download = async (path: string) => {
+    const res = await get(adminBase, path);
+    expect(res.status, path).toBe(200);
+    expect(res.headers.get('content-type')).toContain('application/gzip');
+    expect(res.headers.get('content-disposition')).toMatch(/^attachment; filename="krama-/);
+    return new Uint8Array(await res.arrayBuffer());
+  };
+  const verify = async (bytes: Uint8Array, base = adminBase) =>
+    fetch(`${base}/audit/verify`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/gzip' },
+      body: bytes,
+    });
+
+  it('an exported run verifies on its own and against the server, and its seal is checked', async () => {
+    const run = await newRun();
+    await say(run.id, 'tool.call', { tool: 'fs.write' });
+    await say(run.id, 'tool.result', { body: 'z'.repeat(30_000) });
+    await krama.ports.transcript!.closeRun(run.id);
+
+    const verified = await (await get(adminBase, `/runs/${run.id}/transcript/verify`)).json();
+    expect(verified).toMatchObject({ ok: true, seal: { seq: verified.count } });
+
+    const bytes = await download(`/runs/${run.id}/transcript/export`);
+    const offline = verifyBundle(bytes);
+    expect(offline).toMatchObject({ ok: true, kind: 'run', runId: run.id, anchored: false });
+    expect(offline.bundle!.manifest).toMatchObject({ blobs: 1, seal: { seq: verified.count } });
+
+    const res = await verify(bytes);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(auditBundleVerifyResult.parse(body)).toMatchObject({
+      ok: true,
+      anchored: true,
+      anchor: { ok: true },
+    });
+
+    // A changed byte in a record is found at that record.
+    const entries = readTar(gunzipSync(bytes));
+    const file = entries.find((e) => e.name === 'transcript.ndjson')!;
+    const lines = new TextDecoder().decode(file.bytes).split('\n');
+    lines[1] = lines[1]!.replace('fs.write', 'fs.wipe');
+    file.bytes = new TextEncoder().encode(lines.join('\n'));
+    const broken = await (await verify(gzipSync(writeTar(entries)))).json();
+    expect(broken).toMatchObject({ ok: false, firstBreak: { seq: 2, reason: 'hash_mismatch' } });
+  });
+
+  it('exports the control audit by date range, and refuses a range that ends before it starts', async () => {
+    const from = new Date(Date.now() - 1000).toISOString();
+    const run = await newRun();
+    const bytes = await download(`/audit/export?from=${from}`);
+    const offline = verifyBundle(bytes);
+    expect(offline).toMatchObject({ ok: true, kind: 'control' });
+    expect(offline.count).toBeGreaterThan(0);
+    expect(
+      offline.bundle!.records.some((r) => r.kind === 'run.created' && r.runId === run.id),
+    ).toBe(true);
+    expect(await (await verify(bytes)).json()).toMatchObject({ ok: true, anchored: true });
+    expect((await get(adminBase, `/audit/export?from=2026-02-01&to=2026-01-01`)).status).toBe(422);
+  });
+
+  it('says plainly when the body is not a bundle', async () => {
+    const res = await verify(new TextEncoder().encode('not a bundle'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: false, firstBreak: { reason: 'bundle_invalid' } });
+    expect((await verify(new Uint8Array())).status).toBe(422);
+  });
+
+  it('keeps export and verify from a viewer, and the control export for administrators', async () => {
+    const run = await newRun();
+    expect((await get(viewerBase, `/runs/${run.id}/transcript/export`)).status).toBe(403);
+    expect((await get(viewerBase, '/audit/export')).status).toBe(403);
+    expect((await verify(new TextEncoder().encode('x'), viewerBase)).status).toBe(403);
   });
 });
 

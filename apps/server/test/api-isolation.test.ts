@@ -12,6 +12,7 @@
  * and the sweeps are a few hundred in-process requests. `KRAMA_SLOW_TESTS=1` adds the own-data calls that clone from
  * git or restart an agent process (installing a pack or an agent, restarting an agent).
  */
+import { gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -463,6 +464,12 @@ const CLASSIFIED: Record<string, Entry> = {
   listTranscript: S(),
   getTranscriptBlob: S(),
   verifyTranscript: S(),
+  exportTranscript: S(),
+  // The bundle is made from the acting organisation's own control chain; it lists like `listAudit`.
+  exportAudit: LIST,
+  verifyAuditBundle: BY(
+    'audit bundles: a bundle is matched only against the acting organisation`s own runs and chain',
+  ),
   // Workspace changes
   listRunChanges: S(),
   getRunChangeContent: S(),
@@ -1407,6 +1414,28 @@ describe.skipIf(!hasGit)('every route keeps organisations apart', () => {
       url: `${V1}/artifacts/${ids.B.artifact}/content?ticket=${link.ticket}`,
     });
     expect(via.statusCode).toBe(404);
+  });
+
+  it('audit bundles: a bundle is matched only against the acting organisation`s own runs and chain', async () => {
+    const exported = await call('b', 'GET', `/runs/${ids.B.run}/transcript/export`);
+    expect(exported.statusCode).toBe(200);
+    expect((await call('a', 'GET', `/runs/${ids.B.run}/transcript/export`)).statusCode).toBe(404);
+    const verify = (who: string, bundle: Buffer) =>
+      apps[who]!.inject({
+        method: 'POST',
+        url: `${V1}/audit/verify`,
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/gzip' },
+        payload: bundle,
+      });
+    const bundle = exported.rawPayload;
+    expect((await verify('b', bundle)).json()).toMatchObject({ ok: true, anchored: true });
+    // A holds no such run: the bundle is checked against itself only, and nothing of B is read.
+    expect((await verify('a', bundle)).json()).toMatchObject({ ok: true, anchored: false });
+    // A's control export holds none of B's records.
+    const control = await call('a', 'GET', '/audit/export');
+    expect(control.statusCode).toBe(200);
+    const text = gunzipSync(control.rawPayload).toString('utf8');
+    expect(text).not.toContain(ids.B.run);
   });
 
   it('answers a webhook the same for a schedule of any organisation as for none', async () => {
