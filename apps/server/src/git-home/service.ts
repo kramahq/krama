@@ -65,6 +65,11 @@ export interface GitHomeOptions {
     detail: Record<string, unknown>,
   ) => Promise<void>;
   now?: () => Date;
+  /**
+   * How long the network may take, in all, for one push (fetch, join, push, and the second try) or for the fetch before
+   * a write. Both run inside an HTTP request. Default 45 s.
+   */
+  networkMs?: number;
 }
 
 /** One thing to keep in a repository: a directory, and every file it holds afterwards. */
@@ -101,6 +106,13 @@ const REPO_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const NETWORK_MS = 45_000;
 
+/** What is left of a deadline for the next network step; none left is a timeout, said as one. */
+function left(deadline: number): number {
+  const ms = deadline - Date.now();
+  if (ms <= 0) throw new GitError('timeout', 'The remote took too long to answer');
+  return ms;
+}
+
 /** The directory an agent has in a repository of the git home: the layout the reviewed agents already use. */
 export const homeAgentDir = (name: string, backend: string): string => `agents/${name}/${backend}`;
 /** The directory a pack has in a repository of the git home. */
@@ -128,27 +140,50 @@ const identity = (p: Person) => ({
 
 const isSsh = (url: string): boolean => /^ssh:\/\//i.test(url) || /^[^@/\s]+@[^:/\s]+:/.test(url);
 
+const BEARER = /^bearer\s+/i;
+
+/** The secret parts of a credential's value: the whole, the password of a `user:password`, a bearer token. */
+function secretParts(value: string): string[] {
+  if (BEARER.test(value)) return [value, value.replace(BEARER, '')];
+  const colon = value.indexOf(':');
+  return colon >= 0 ? [value, value.slice(colon + 1)] : [value];
+}
+
 /**
  * What git is given to authenticate over https: a header for this repository's address only, passed in the environment
  * of the one command. It is never written to a config file, never part of the address and never an argument, so it is
- * in no file, no log line and no process listing. A value with a colon is `user:password`; any other is a token.
+ * in no file, no log line and no process listing. A value with a colon is `user:password` (GitLab `oauth2:<token>`,
+ * Bitbucket `x-token-auth:<token>`); `Bearer <token>` is sent as a bearer token (Azure DevOps with a Microsoft Entra
+ * token); any other is a token sent as `x-access-token:<token>` (GitHub). Configuration the operator already passes in
+ * the environment (`GIT_CONFIG_COUNT`) is kept: the header is added after it.
  */
-export function credentialEnv(url: string, value: string): Record<string, string> {
-  const pair = value.includes(':') ? value : `x-access-token:${value}`;
+export function credentialEnv(
+  url: string,
+  value: string,
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const header = BEARER.test(value)
+    ? `Authorization: Bearer ${value.replace(BEARER, '').trim()}`
+    : `Authorization: Basic ${Buffer.from(value.includes(':') ? value : `x-access-token:${value}`, 'utf8').toString('base64')}`;
+  const have = Number(base['GIT_CONFIG_COUNT'] ?? 0);
+  const n = Number.isInteger(have) && have > 0 ? have : 0;
   return {
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: `http.${url}.extraHeader`,
-    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(pair, 'utf8').toString('base64')}`,
+    GIT_CONFIG_COUNT: String(n + 1),
+    [`GIT_CONFIG_KEY_${n}`]: `http.${url}.extraHeader`,
+    [`GIT_CONFIG_VALUE_${n}`]: header,
   };
 }
 
-/** Text that may be shown and recorded: no credential in an address, and none of the values given. */
+/** Text that may be shown and recorded: no credential in an address, and none of the values given, in any form. */
 export function scrub(text: string, values: readonly string[]): string {
   let out = redactUrls(text);
   for (const v of values) {
-    if (v.length < 4) continue;
-    const pair = v.includes(':') ? v : `x-access-token:${v}`;
-    for (const form of [v, pair, Buffer.from(pair, 'utf8').toString('base64')])
+    const forms = secretParts(v);
+    if (!BEARER.test(v)) {
+      const pair = v.includes(':') ? v : `x-access-token:${v}`;
+      forms.push(pair, Buffer.from(pair, 'utf8').toString('base64'));
+    }
+    for (const form of forms.filter((f) => f.length >= 4).sort((a, b) => b.length - a.length))
       out = out.split(form).join('***');
   }
   return out.replace(/(Authorization:\s*)(Basic|Bearer)\s+\S+/gi, '$1$2 ***');
@@ -196,12 +231,14 @@ export function checkHomeUrl(raw: string, o: { allowLocal?: boolean } = {}): str
 export class GitHome {
   private readonly git: Git;
   private readonly now: () => Date;
+  private readonly networkMs: number;
   private repos: Stored[] = [];
   private agentsKept = new Map<string, { head: string; agents: HomeAgentFiles[] }>();
 
   private constructor(private readonly o: GitHomeOptions) {
     this.git = o.git ?? new Git();
     this.now = o.now ?? (() => new Date());
+    this.networkMs = o.networkMs ?? NETWORK_MS;
   }
 
   static async open(o: GitHomeOptions): Promise<GitHome> {
@@ -443,8 +480,13 @@ export class GitHome {
     const env: Record<string, string> = {};
     const hidden: string[] = [];
     if (isSsh(repo.url)) {
-      // Git over SSH must fail rather than ask for a passphrase on a terminal nobody is watching.
-      if (!process.env['GIT_SSH_COMMAND'] && !process.env['GIT_SSH'])
+      // Git over SSH must fail rather than ask for a passphrase on a terminal nobody is watching. An ssh command the
+      // operator configured (`core.sshCommand`, for a key of its own or a known_hosts file) is used as it is.
+      if (
+        !process.env['GIT_SSH_COMMAND'] &&
+        !process.env['GIT_SSH'] &&
+        !(await this.git.text(['config', '--get', 'core.sshCommand']).catch(() => ''))
+      )
         env['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes';
       return { env, hidden };
     }
@@ -455,7 +497,7 @@ export class GitHome {
         'conflict',
         `The secret ${repo.credential} that this repository is pushed with was not found, or could not be read. Add it under Credentials, or name another one.`,
       );
-    this.o.mask?.(value);
+    for (const part of secretParts(value)) if (part.length >= 4) this.o.mask?.(part);
     hidden.push(value);
     return { env: { ...env, ...credentialEnv(repo.url, value) }, hidden };
   }
@@ -470,12 +512,13 @@ export class GitHome {
     dir: string,
     env: Record<string, string>,
     by: Person,
+    deadline: number,
   ): Promise<void> {
     const tracking = `refs/remotes/origin/${repo.branch}`;
     try {
       await this.git.run(
         ['fetch', '-q', '--no-tags', 'origin', `+refs/heads/${repo.branch}:${tracking}`],
-        { cwd: dir, env, timeoutMs: NETWORK_MS },
+        { cwd: dir, env, timeoutMs: left(deadline) },
       );
     } catch (e) {
       // A repository with nothing in it yet, or no such branch yet: there is nothing to bring in.
@@ -584,7 +627,7 @@ export class GitHome {
       // the commit is made all the same: it is kept here, and the push says what is wrong.
       try {
         const { env } = await this.remoteEnv(repo);
-        await this.bringIn(repo, dir, env, by.person);
+        await this.bringIn(repo, dir, env, by.person, Date.now() + this.networkMs);
       } catch {
         /* said by the push */
       }
@@ -656,15 +699,17 @@ export class GitHome {
       const at = this.now().toISOString();
       let hidden: string[] = [];
       let outcome: { ok: true } | { ok: false; reason: string };
+      // One deadline for the whole push, however many network steps it takes: it answers an HTTP request.
+      const deadline = Date.now() + this.networkMs;
       try {
         const remote = await this.remoteEnv(repo);
         hidden = remote.hidden;
         const send = async () => {
-          await this.bringIn(repo, dir, remote.env, by.person);
+          await this.bringIn(repo, dir, remote.env, by.person, deadline);
           await this.git.run(['push', '-q', 'origin', `HEAD:refs/heads/${repo.branch}`], {
             cwd: dir,
             env: remote.env,
-            timeoutMs: NETWORK_MS,
+            timeoutMs: left(deadline),
           });
         };
         try {
@@ -777,6 +822,9 @@ function pushProblem(e: unknown): string {
     .filter(Boolean)
     .slice(0, 3)
     .join(' ');
+  // BatchMode refuses a host whose key is not in known_hosts, or whose key changed: say what to do about that.
+  if (/host key verification failed|remote host identification has changed/i.test(e.stderr))
+    return `The ssh host key of the remote is not known on the machine Krama runs on, or it has changed. Add the host's key to known_hosts there, checked against the fingerprints the host publishes, then push again. (${said})`;
   switch (e.code) {
     case 'auth_failed':
       return `The remote did not accept the credential, or none was given. Check the secret this repository is pushed with and that it may write there. (${said})`;
