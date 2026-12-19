@@ -429,12 +429,13 @@ export function useCreateEnrolmentToken() {
 
 const secretKeys = { list: ['org-secrets'] as const, settings: ['org-secret-settings'] as const };
 
-export const useOrgSecrets = () =>
+export const useOrgSecrets = (enabled = true) =>
   useQuery({
     queryKey: secretKeys.list,
     queryFn: () => api.api.listOrgSecrets({}),
     staleTime: 30_000,
     retry: false,
+    enabled,
   });
 
 export const useOrgSecretSettings = () =>

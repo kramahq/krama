@@ -20,6 +20,7 @@ import {
   Field,
   IconButton,
 } from '@/components/ui/primitives';
+import { AddKeyLink, SecretRefPicker, useStoredKeys } from '@/components/secret-ref-picker';
 import { TeamPanel } from '@/components/team-panel';
 import { canAuthor, isAdmin } from '@/lib/roles';
 import type { Tone } from '@/lib/status';
@@ -84,6 +85,7 @@ export function GitReview({
   const me = useMe();
   const canInstall = isAdmin(me.data?.roles);
   const canPreview = canAuthor(me.data?.roles);
+  const stored = useStoredKeys();
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (!result) return;
@@ -261,12 +263,12 @@ export function GitReview({
                 <span className="text-xs text-ink3">Optional</span>
               </legend>
               <p className="m-0 text-[13px] text-ink3">
-                Use references already configured on the server. Keep credential values out of this
-                form
+                Pick a key your organisation has stored, or type a reference configured on the
+                server. Keep credential values out of this form
               </p>
               {bindings.map((row, i) => (
                 <div
-                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"
+                  className="grid items-start gap-2 rounded-control border border-line p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:border-0 sm:p-0"
                   key={i}
                 >
                   <input
@@ -281,22 +283,30 @@ export function GitReview({
                       )
                     }
                   />
-                  <input
-                    aria-label={`Secret reference ${i + 1}`}
+                  <SecretRefPicker
+                    label={`Secret reference ${i + 1}`}
                     value={row.ref}
                     disabled={busy}
-                    placeholder="service-token"
-                    className={cn(fieldClass, 'measured')}
                     onBlur={() => setCheckBindings(true)}
-                    onChange={(e) =>
+                    onChange={(ref, picked) =>
                       setBindings(
-                        bindings.map((r, j) => (j === i ? { ...r, ref: e.target.value } : r)),
+                        bindings.map((r, j) =>
+                          j === i
+                            ? {
+                                ...r,
+                                ref,
+                                // A key added for a variable names it, so nobody has to type that too.
+                                ...(picked?.env && !r.name.trim() ? { name: picked.env } : {}),
+                              }
+                            : r,
+                        ),
                       )
                     }
                   />
                   <IconButton
                     label={`Remove binding ${i + 1}`}
                     disabled={busy}
+                    className="justify-self-end"
                     onClick={() => setBindings(bindings.filter((_, j) => i !== j))}
                   >
                     <X />
@@ -452,6 +462,12 @@ export function GitReview({
                   <li key={s.ref} className="flex flex-wrap items-center gap-2">
                     <span className="measured text-[13px]">{s.ref}</span>
                     <Badge tone={s.bound ? 'ok' : 'warn'}>{s.bound ? 'Bound' : 'Not bound'}</Badge>
+                    {!s.bound && stored && !stored.items.some((k) => k.name === s.ref) && (
+                      <span className="flex flex-col gap-1 text-[13px] text-warn">
+                        No stored key is named {s.ref}.
+                        <AddKeyLink refresh={stored.refresh} />
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
