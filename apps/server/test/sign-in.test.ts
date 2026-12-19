@@ -779,6 +779,55 @@ describe('provider connections through the API', () => {
   });
 });
 
+describe('people and roles through the API', () => {
+  it('lists the people, changes a role at once, and keeps the last administrator', async () => {
+    accounts['dave']!['groups'] = ['krama-admins'];
+    const dave = (await signIn('dave', `${V1}/auth/sign-in?email=dave@example.com`)).browser;
+    const ana = (await signIn('ana', `${V1}/auth/sign-in?email=ana@example.com`)).browser;
+    const daveCsrf = { 'x-krama-csrf': await csrfOf(dave) };
+    const anaCsrf = { 'x-krama-csrf': await csrfOf(ana) };
+
+    // Only an administrator sees the people.
+    expect((await ana.api('GET', '/members')).statusCode).toBe(403);
+    const listed = (await dave.api('GET', '/members')).json().items as Array<{
+      userId: string;
+      name: string;
+      email?: string;
+      role: string;
+      you: boolean;
+    }>;
+    const meDave = listed.find((m) => m.name === 'Dave')!;
+    const meAna = listed.find((m) => m.name === 'Ana')!;
+    expect(meDave).toMatchObject({ email: 'dave@example.com', role: 'admin', you: true });
+    expect(meAna).toMatchObject({ role: 'viewer', you: false });
+
+    // A viewer cannot change anyone; an administrator can, and the change counts on the very next request.
+    const set = (b: Browser, csrf: object, userId: string, role: string) =>
+      b.api('PATCH', `/members/${userId}`, csrf, { role });
+    expect((await set(ana, anaCsrf, meAna.userId, 'admin')).statusCode).toBe(403);
+    const promoted = await set(dave, daveCsrf, meAna.userId, 'operator');
+    expect(promoted.statusCode, promoted.body).toBe(200);
+    expect(promoted.json()).toMatchObject({ userId: meAna.userId, role: 'operator', you: false });
+    expect((await ana.api('GET', '/me')).json().roles).toEqual(['operator']);
+    expect((await set(dave, daveCsrf, 'usr_nobody', 'viewer')).statusCode).toBe(404);
+    expect((await set(dave, daveCsrf, meAna.userId, 'superuser')).statusCode).toBe(422);
+
+    // Everyone else who administers is stepped down; the last one cannot be.
+    for (const m of listed)
+      if (m.userId !== meDave.userId && m.role === 'admin')
+        await set(dave, daveCsrf, m.userId, 'viewer');
+    const last = await set(dave, daveCsrf, meDave.userId, 'viewer');
+    expect(last.statusCode).toBe(409);
+    expect((await dave.api('GET', '/members')).statusCode).toBe(200);
+
+    // With a second administrator the first may step down, and then loses the page.
+    expect((await set(dave, daveCsrf, meAna.userId, 'admin')).statusCode).toBe(200);
+    expect((await set(dave, daveCsrf, meDave.userId, 'viewer')).statusCode).toBe(200);
+    expect((await dave.api('GET', '/members')).statusCode).toBe(403);
+    expect((await set(ana, anaCsrf, meAna.userId, 'viewer')).statusCode).toBe(409);
+  });
+});
+
 /** Restarts and a second server take seconds: they run with KRAMA_SLOW_TESTS=1, as CI and releases do. */
 describe.skipIf(process.env.KRAMA_SLOW_TESTS !== '1')('sessions in the database', () => {
   it('outlive a restart of the server on the same database', async () => {

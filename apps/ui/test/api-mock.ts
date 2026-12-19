@@ -61,6 +61,8 @@ export function resetApi(): void {
     },
     api: {
       listBackends: vi.fn().mockResolvedValue(page([])),
+      listMembers: vi.fn().mockResolvedValue(page([])),
+      updateMember: vi.fn(),
       listAgentDefinitions: vi.fn().mockResolvedValue(page([])),
       getAgentDefinition: vi.fn(),
       previewPack: vi.fn(),

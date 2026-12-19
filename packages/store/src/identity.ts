@@ -12,6 +12,7 @@ import {
   type CredentialRef,
   type IdentityDirectory,
   type IdentityUser,
+  type OrgMember,
   type SessionStorage,
   type SignInAttemptStorage,
   type StoredConnection,
@@ -354,6 +355,25 @@ export class PgIdentityDirectory implements IdentityDirectory {
         .values({ orgId: org, userId, roles: [...roles] })
         .onConflictDoUpdate({ target: [m.orgId, m.userId], set: { roles: [...roles] } });
     });
+  }
+
+  async members(orgId: OrgId): Promise<OrgMember[]> {
+    const org = requireOrgId(orgId);
+    const m = identityMemberships;
+    const rows = await new OrgDb(this.db, org, this.access).run((db) =>
+      db
+        .select({ userId: m.userId, roles: m.roles })
+        .from(m)
+        .where(eq(m.orgId, org))
+        .orderBy(asc(m.seq)),
+    );
+    // A person's record is read by id, the one lookup the users table allows.
+    const found: OrgMember[] = [];
+    for (const r of rows) {
+      const user = await this.getUser(r.userId);
+      if (user) found.push({ user, roles: r.roles as OrgRole[] });
+    }
+    return found;
   }
 }
 

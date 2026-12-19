@@ -83,6 +83,28 @@ export const identityConnection = z.object({
 });
 export type IdentityConnection = z.infer<typeof identityConnection>;
 
+/** One person of an organisation, with the role they hold in it. */
+export const orgMember = z.object({
+  /** `usr_` and a ULID. */
+  userId: z.string(),
+  name: z.string(),
+  /** The address the identity provider gave, when it gave one. */
+  email: z.string().optional(),
+  /** The highest role the person holds; the roles below it come with it. */
+  role: orgRole,
+  /** Every role the person holds, as stored. */
+  roles: z.array(orgRole),
+  createdAt: iso,
+  lastSignInAt: iso.optional(),
+  /** Whether this is the caller. */
+  you: z.boolean(),
+});
+export type OrgMember = z.infer<typeof orgMember>;
+
+/** Changes the role a person holds in the caller's organisation. */
+export const updateMember = z.object({ role: orgRole });
+export type UpdateMember = z.infer<typeof updateMember>;
+
 /** A JSON Web Key holding a private key (RFC 7517), with the algorithm it signs with. */
 export const privateJwk = z
   .object({ kty: z.string(), alg: z.string(), d: z.string() })
