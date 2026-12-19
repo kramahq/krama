@@ -258,6 +258,53 @@ describe('Machines: names, last seen, tokens (#110)', () => {
   });
 });
 
+describe('a machine on the fallback (#146)', () => {
+  const blocked = (over: Record<string, unknown> = {}) =>
+    runner({
+      connected: false,
+      fallback: {
+        since: new Date(NOW - 10 * 60_000).toISOString(),
+        lastPollAt: new Date(NOW - 20_000).toISOString(),
+        reason: 'ws_refused',
+        attempts: 4,
+        hint: 'Something between this machine and Krama refuses WebSocket connections.',
+      },
+      ...over,
+    });
+
+  it('says it is reaching Krama through the fallback and what usually causes it, not plain offline', async () => {
+    calls().listRunners!.mockResolvedValue(page([blocked()]));
+    renderApp('/runners');
+    expect(await screen.findByText('Reaching Krama through the fallback')).toBeTruthy();
+    expect(screen.queryByText(/Offline since/)).toBeNull();
+    expect(screen.getByText(/its connection to Krama is blocked/)).toBeTruthy();
+    expect(screen.getByText(/refuses WebSocket connections/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /Details/ }));
+    const dl = screen.getByLabelText('Details of Priya’s MacBook');
+    expect(within(dl).getByText('WebSocket refused (ws_refused)')).toBeTruthy();
+    expect(within(dl).getByText('4')).toBeTruthy();
+  });
+
+  it('keeps the exact reason from a person who is not an administrator', async () => {
+    vi.mocked(apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...me,
+      roles: ['operator'],
+    });
+    calls().listRunners!.mockResolvedValue(page([blocked()]));
+    renderApp('/runners');
+    expect(await screen.findByText('Reaching Krama through the fallback')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /Details/ }));
+    expect(screen.queryByText(/ws_refused/)).toBeNull();
+  });
+
+  it('is offline again once the server no longer lists a fallback', async () => {
+    calls().listRunners!.mockResolvedValue(page([runner({ connected: false })]));
+    renderApp('/runners');
+    expect(await screen.findByText(/Offline since/)).toBeTruthy();
+    expect(screen.queryByText(/through the fallback/)).toBeNull();
+  });
+});
+
 describe('Run on', () => {
   it('is left out until a machine is attached, and then defaults to Automatic', async () => {
     renderApp('/runs/new');
