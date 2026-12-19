@@ -917,6 +917,20 @@ export class RunnerHub {
     return this.placements.get(runId) ?? this.remotePlacements.get(runId);
   }
 
+  /**
+   * Every runner the hub knows holds part of a run: the one it was last placed on first, then each that runs one of its
+   * agents. Placement is per agent (ADR-0035), so a run may be on several (an orchestrator hosted, a coder on a laptop).
+   */
+  placementsOf(runId: string): RunPlacement[] {
+    const out = new Map<string, RunPlacement>();
+    const first = this.placementOf(runId);
+    if (first) out.set(first.runnerId, first);
+    for (const b of this.bindings.values())
+      if (b.runId === runId && !out.has(b.runnerId))
+        out.set(b.runnerId, { runnerId: b.runnerId, orgId: b.orgId });
+    return [...out.values()];
+  }
+
   /** The agents of a run the hub has a record of. */
   bindingsOfRun(runId: string): AgentBinding[] {
     return [...this.bindings.values()].filter((b) => b.runId === runId);
