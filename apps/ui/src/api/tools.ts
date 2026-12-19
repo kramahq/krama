@@ -61,6 +61,9 @@ export function useRemoveTool() {
 
 export const useRenderTool = () =>
   useMutation({
-    mutationFn: (v: { id: string; backend: string }) =>
-      api.api.renderTool({ params: { id: v.id }, body: { backend: v.backend } }),
+    mutationFn: (v: { id: string; backend: string; windows?: boolean }) =>
+      api.api.renderTool({
+        params: { id: v.id },
+        body: { backend: v.backend, ...(v.windows ? { os: 'windows' as const } : {}) },
+      }),
   });

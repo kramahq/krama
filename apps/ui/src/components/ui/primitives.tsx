@@ -235,7 +235,7 @@ export function Page({
 /** The way back to the list a page belongs to. Wraps the link itself: `<BackLink><Link to="/runs">Runs</Link></BackLink>`. */
 export function BackLink({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-center gap-1.5 text-[13px] text-ink2 [&_a]:rounded [&_a]:no-underline [&_a]:transition-colors [&_a]:hover:text-ink">
+    <div className="flex items-center gap-1.5 text-[13px] text-ink2 [&_a]:rounded [&_a]:no-underline [&_a]:transition-colors [&_a]:hover:text-ink pointer-coarse:[&_a]:inline-flex pointer-coarse:[&_a]:min-h-11 pointer-coarse:[&_a]:items-center">
       <ArrowLeft className="size-3.5 text-ink3" aria-hidden />
       {children}
     </div>
@@ -420,7 +420,7 @@ export function Segmented<T extends string>({
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
-              'relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 pointer-coarse:h-9',
+              'relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 pointer-coarse:h-11',
               on ? 'text-ink' : 'text-ink2 hover:text-ink',
             )}
           >
