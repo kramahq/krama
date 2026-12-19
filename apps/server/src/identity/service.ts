@@ -1,10 +1,11 @@
 import type { webcrypto } from 'node:crypto';
-import { API_BASE_PATH, type OrgId, type Principal } from '@kramahq/contract';
+import { API_BASE_PATH, type OrgId, type OrgMembership, type Principal } from '@kramahq/contract';
 import {
   emailDomainOf,
   resolveSignIn,
   type IdGenerator,
   type IdentityDirectory,
+  type IdentityUser,
   type SessionStorage,
   type SignInAttemptStorage,
   type SignInRefusal,
@@ -12,7 +13,8 @@ import {
 } from '@kramahq/engine';
 import { importJWK } from 'jose';
 import * as oidc from 'openid-client';
-import { checkProviderUrl, providerFetch } from './egress.js';
+import type { ProxyConfig } from '@kramahq/gateway';
+import { checkProviderUrl, providerFetch, type PrivateNetwork } from './egress.js';
 import {
   DEFAULT_SESSION_TIMES,
   SessionStore,
@@ -94,6 +96,10 @@ export interface IdentityServiceOptions {
    * provider on the same machine). Private, link-local and metadata addresses are refused whatever this says.
    */
   allowLoopbackProviders?: boolean | undefined;
+  /** The outbound proxy for provider calls (issue #92). Default: none, straight to the provider. */
+  providerProxy?: ProxyConfig | undefined;
+  /** Private hosts and networks the operator lets provider calls reach (issue #115). Default: none. */
+  privateNetwork?: PrivateNetwork | undefined;
   /** The `fetch` provider calls go through. Default: one with the address guard of `egress.ts`. */
   fetch?: typeof fetch | undefined;
 }
@@ -132,7 +138,13 @@ export class IdentityService {
     );
     this.attempts = new SignInAttempts(10_000, now, o.attempts);
     this.publicUrl = o.publicUrl ? new URL(o.publicUrl) : undefined;
-    this.fetch = o.fetch ?? providerFetch({ allowLoopback: !!o.allowLoopbackProviders });
+    this.fetch =
+      o.fetch ??
+      providerFetch({
+        allowLoopback: !!o.allowLoopbackProviders,
+        ...(o.providerProxy ? { proxy: o.providerProxy } : {}),
+        ...(o.privateNetwork ? { privateNetwork: o.privateNetwork } : {}),
+      });
   }
 
   /**
@@ -141,7 +153,7 @@ export class IdentityService {
    */
   issuerRefusal(issuer: string): string | undefined {
     try {
-      checkProviderUrl(issuer, !!this.o.allowLoopbackProviders);
+      checkProviderUrl(issuer, !!this.o.allowLoopbackProviders, this.o.privateNetwork);
       return undefined;
     } catch (e) {
       return (e as Error).message;
@@ -433,17 +445,26 @@ export class IdentityService {
   async principalOf(session: Session): Promise<Principal | undefined> {
     const user = await this.directory.getUser(session.userId);
     if (!user) return undefined;
-    const memberships = await this.directory.memberships(user.id);
-    memberships.sort(
-      (a, b) => Number(b.orgId === session.orgId) - Number(a.orgId === session.orgId),
-    );
-    return {
-      id: user.id,
-      name: user.name,
-      ...(user.email ? { email: user.email } : {}),
-      memberships,
-      permissions: [],
-    };
+    return toPrincipal(session, user, await this.directory.memberships(user.id));
+  }
+
+  /**
+   * The live session a request's cookies name and the principal it stands for: what authenticating a request made with
+   * the cookie needs. On the database this is one transaction instead of three (issue #91); the principal is still read
+   * afresh on every request, so a changed or revoked membership counts at once. `principal` is absent when the person no
+   * longer exists.
+   */
+  async signedIn(
+    cookieHeader: string | undefined,
+  ): Promise<{ session: Session; cookie: string; principal?: Principal } | undefined> {
+    const cookie = parseCookies(cookieHeader).get(this.cookies.session);
+    const found = await this.sessions.getWithPerson(cookie);
+    if (!found || !cookie) return undefined;
+    const { session, person } = found;
+    const principal = person
+      ? person.user && toPrincipal(session, person.user, person.memberships)
+      : await this.principalOf(session);
+    return { session, cookie, ...(principal ? { principal } : {}) };
   }
 
   /**
@@ -466,4 +487,22 @@ export class IdentityService {
       return undefined;
     }
   }
+}
+
+/** A person and their memberships as a principal, the organisation signed in through first. */
+function toPrincipal(
+  session: Session,
+  user: IdentityUser,
+  memberships: OrgMembership[],
+): Principal {
+  const sorted = [...memberships].sort(
+    (a, b) => Number(b.orgId === session.orgId) - Number(a.orgId === session.orgId),
+  );
+  return {
+    id: user.id,
+    name: user.name,
+    ...(user.email ? { email: user.email } : {}),
+    memberships: sorted,
+    permissions: [],
+  };
 }

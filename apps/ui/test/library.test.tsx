@@ -249,19 +249,46 @@ describe('Packs library', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm restore' }));
     expect(await screen.findByText('1 run is still using this pack')).toBeTruthy();
   });
-  it('disables a pack and asks before removing it', async () => {
+  it('disables a pack at once, and Undo enables it again', async () => {
     calls().disablePack!.mockResolvedValue({ ...pack, status: 'disabled' });
-    calls().uninstallPack!.mockResolvedValue(undefined);
+    calls().enablePack!.mockResolvedValue(pack);
     renderApp(`/packs/${pack.id}`);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Disable pack' }));
     await waitFor(() => expect(calls().disablePack).toHaveBeenCalled());
-    await user.click(screen.getByRole('button', { name: 'Remove pack' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls().enablePack).toHaveBeenCalledWith({ params: { id: pack.id } }),
+    );
+  });
+  it('removes a pack in one click, held for Undo, and sends the removal when Undo is not used', async () => {
+    calls().uninstallPack!.mockResolvedValue(undefined);
+    const { router } = renderApp(`/packs/${pack.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Remove pack' }));
+    // No question, back at the list, and nothing sent yet.
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/packs'));
+    expect(await screen.findByText('Pack removed')).toBeTruthy();
     expect(calls().uninstallPack).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Confirm removal' }));
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     await waitFor(() =>
       expect(calls().uninstallPack).toHaveBeenCalledWith({ params: { id: pack.id } }),
     );
+  });
+  it('keeps a removed pack when Undo is pressed, and says why a removal was refused', async () => {
+    calls().uninstallPack!.mockRejectedValue(new ApiError('1 run is still using this pack', 409));
+    renderApp('/packs');
+    const user = userEvent.setup();
+    await user.click(await screen.findByText(pack.name));
+    await user.click(await screen.findByRole('button', { name: 'Remove pack' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(calls().uninstallPack).not.toHaveBeenCalled();
+    await user.click(await screen.findByText(pack.name));
+    await user.click(await screen.findByRole('button', { name: 'Remove pack' }));
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByText('1 run is still using this pack')).toBeTruthy();
   });
   it('keeps viewer actions read-only and hides management for server-provided packs', async () => {
     (apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({ ...me, roles: ['viewer'] });

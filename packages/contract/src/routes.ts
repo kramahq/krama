@@ -109,6 +109,8 @@ import {
   authSession,
   createIdentityConnection,
   identityConnection,
+  orgMember,
+  updateMember,
   signInCallbackQuery,
   signInQuery,
   signOutResult,
@@ -363,6 +365,19 @@ const asyncOp: Opts = { status: 202, response: operation };
       status: 204,
     },
   );
+  d('GET', '/members', 'listMembers', 'The people of the organisation and their roles', 'admin', {
+    response: page(orgMember),
+    cut1: true,
+    description:
+      'Everyone who has signed in to the organisation, with the highest role each holds. A caller on the static token is not a person and is not listed.',
+  });
+  d('PATCH', '/members/{userId}', 'updateMember', "Change a person's role", 'admin', {
+    body: updateMember,
+    response: orgMember,
+    cut1: true,
+    description:
+      "Sets the person's role in the organisation (the roles below it come with it). Takes effect on their next request. The last administrator cannot be changed to a lower role: 409.",
+  });
 }
 
 // ---- Runners (ADR-0038, ADR-0035) -------------------------------------------

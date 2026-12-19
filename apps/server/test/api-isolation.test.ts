@@ -212,6 +212,12 @@ const CLASSIFIED: Record<string, Entry> = {
   getIdentityConnection: S(),
   updateIdentityConnection: S({ body: () => ({ name: 'renamed' }) }),
   deleteIdentityConnection: S(),
+  listMembers: BY(
+    'identity-contract.ts: the directory lists only the people of the organisation asked for; sign-in.test.ts: the route answers for the caller`s own organisation',
+  ),
+  updateMember: BY(
+    'sign-in.test.ts: only a person among the caller`s own organisation`s members can be changed; any other is 404',
+  ),
   // Runners (ADR-0038): the list and the one runner are the organisation's; an administrator sees all of its runners.
   listRunners: LIST,
   getRunner: S(),

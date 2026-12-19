@@ -230,6 +230,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  listMembers: {
+    method: 'GET',
+    path: '/members',
+    tag: 'Identity',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
+  updateMember: {
+    method: 'PATCH',
+    path: '/members/{userId}',
+    tag: 'Identity',
+    perm: 'admin',
+    kind: 'json',
+    status: 200,
+    params: ['userId'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
   listRunners: {
     method: 'GET',
     path: '/runners',
@@ -2974,6 +2998,42 @@ export interface OperationTypes {
     query: undefined;
     body: undefined;
     response: void;
+  };
+  /** GET /members: The people of the organisation and their roles */
+  listMembers: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      items: {
+        userId: string;
+        name: string;
+        email?: string;
+        role: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+        roles: ('viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin')[];
+        createdAt: string;
+        lastSignInAt?: string;
+        you: boolean;
+      }[];
+      nextCursor?: string;
+      total?: number;
+    };
+  };
+  /** PATCH /members/{userId}: Change a person's role */
+  updateMember: {
+    params: { userId: string };
+    query: undefined;
+    body: { role: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin' };
+    response: {
+      userId: string;
+      name: string;
+      email?: string;
+      role: 'viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin';
+      roles: ('viewer' | 'requester' | 'approver' | 'author' | 'operator' | 'admin')[];
+      createdAt: string;
+      lastSignInAt?: string;
+      you: boolean;
+    };
   };
   /** GET /runners: The runners of the organisation */
   listRunners: {

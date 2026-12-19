@@ -35,6 +35,7 @@ import {
   buttonStyle,
 } from '@/components/ui/primitives';
 import { formatMoney, pluralise, relativeTime } from '@/lib/format';
+import { useHidden } from '@/lib/pending-removals';
 import { canOperate, isAdmin } from '@/lib/roles';
 import {
   cronInWords,
@@ -174,7 +175,8 @@ export function SchedulesPage() {
     [projects.data],
   );
 
-  const all = (schedules.data?.items ?? []) as Schedule[];
+  const gone = useHidden('schedule');
+  const all = ((schedules.data?.items ?? []) as Schedule[]).filter((s) => !gone(s.id));
   const visible = all.filter((s) => inView(s, view));
   const count = (v: View) => all.filter((s) => inView(s, v)).length;
   const waiting = count('proposed');

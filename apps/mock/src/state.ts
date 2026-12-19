@@ -11,6 +11,7 @@ import type {
   MemoryRecord,
   MemoryScope,
   Operation,
+  OrgMember,
   OrgSecretView,
   QuotaOverrides,
   RunnerRolloutView,
@@ -29,6 +30,7 @@ import {
   audit,
   memory,
   memoryScopes,
+  orgMembers,
   orgSecrets,
   projects,
   schedules,
@@ -77,6 +79,8 @@ export interface MockState {
   /** The deployment's rollout of runner versions (without `canEdit` and `versions`, which are worked out). */
   rollout: Omit<RunnerRolloutView, 'canEdit' | 'versions'>;
   enrolments: EnrolmentRecord[];
+  /** The people of the organisation and their roles. */
+  members: OrgMember[];
   /** The organisation's secrets, by name. Only what may be shown: a value is never kept here. */
   secrets: OrgSecretView[];
   /** Where new secret values go. */
@@ -175,6 +179,7 @@ export function createState(): MockState {
       stopped: false,
     },
     enrolments: [],
+    members: clone(orgMembers),
     secrets: clone(orgSecrets),
     secretSettings: { backend: 'internal' },
   };

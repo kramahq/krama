@@ -116,6 +116,9 @@ export async function identityFromConfig(
     session: { ...(maxAgeMs ? { maxAgeMs } : {}), ...(idleMs ? { idleMs } : {}) },
     // A provider on loopback is reachable only when the server itself is a loopback (local) install.
     allowLoopbackProviders: isLoopback(config.host),
+    // The operator's proxy and private-network allow-list for providers (docs/integrations-egress.md).
+    providerProxy: config.policy.integrations.proxy,
+    privateNetwork: config.policy.integrations.privateNetwork.identity,
   });
 }
 
@@ -326,7 +329,8 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
       if (!principal) throw unauthenticated();
       return principal;
     }
-    const found = await identity.sessionFor(req.headers.cookie);
+    // The session and the person it is for, read together (issue #91).
+    const found = await identity.signedIn(req.headers.cookie);
     if (!found) throw unauthenticated();
     if (!SAFE_METHODS.has(req.method)) {
       const origin = req.headers.origin;
@@ -338,9 +342,8 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
           `A request made with the session needs the ${CSRF_HEADER} header`,
         );
     }
-    const principal = await identity.principalOf(found.session);
-    if (!principal) throw unauthenticated();
-    return principal;
+    if (!found.principal) throw unauthenticated();
+    return found.principal;
   };
 
   /** Origins that may make requests with the session cookie: this server's own and the configured app origins. */

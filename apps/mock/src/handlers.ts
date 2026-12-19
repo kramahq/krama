@@ -11,6 +11,7 @@ import {
   type PackSandbox,
   type PackSandboxSetting,
   type QuotaLimits,
+  type OrgMember,
   type OrgSecretView,
   type Run,
   type RunCost,
@@ -1177,6 +1178,24 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         r.revokedBy = 'u_priya';
       }
       return r;
+    },
+    listMembers: (req) => page(s.members, req.query),
+    updateMember: (req) => {
+      const m = s.members.find((x) => x.userId === req.params.userId);
+      if (!m) throw notFound('Person', req.params.userId!);
+      const { role } = req.body as { role: OrgMember['role'] };
+      if (
+        m.role === 'admin' &&
+        role !== 'admin' &&
+        !s.members.some((x) => x !== m && x.role === 'admin')
+      )
+        throw new ProblemError(
+          'conflict',
+          'This is the last administrator. Make someone else an administrator first',
+        );
+      m.role = role;
+      m.roles = [role];
+      return m;
     },
     getRunnerSettings: () => s.runnerSettings,
     updateRunnerSettings: (req) => {

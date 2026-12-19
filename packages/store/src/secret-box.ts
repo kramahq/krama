@@ -12,11 +12,34 @@ export class SecretBox {
   /** The key's fingerprint: the first 8 bytes of its SHA-256, in hex. Not secret. */
   readonly keyId: string;
   private readonly key: Buffer;
+  /** Keys this box still opens with but never seals with: the ones a rotation replaced (issue #90). */
+  private readonly older = new Map<string, Buffer>();
 
-  constructor(key: Uint8Array) {
+  constructor(key: Uint8Array, previous: readonly Uint8Array[] = []) {
     if (key.byteLength !== 32) throw new Error('The encryption key must be 32 bytes');
     this.key = Buffer.from(key);
-    this.keyId = createHash('sha256').update(this.key).digest('hex').slice(0, 16);
+    this.keyId = SecretBox.fingerprint(this.key);
+    for (const p of previous) {
+      if (p.byteLength !== 32) throw new Error('The encryption key must be 32 bytes');
+      const id = SecretBox.fingerprint(p);
+      if (id !== this.keyId) this.older.set(id, Buffer.from(p));
+    }
+  }
+
+  /** A key's fingerprint, as sealed values name it. */
+  static fingerprint(key: Uint8Array): string {
+    return createHash('sha256').update(key).digest('hex').slice(0, 16);
+  }
+
+  /** The fingerprints of the keys this box opens with but no longer seals with. */
+  get previousKeyIds(): string[] {
+    return [...this.older.keys()];
+  }
+
+  /** The fingerprint a sealed value names, or `undefined` for anything that is not one. */
+  static keyIdOf(sealed: string): string | undefined {
+    const parts = sealed.split('.');
+    return parts.length === 5 && parts[0] === VERSION ? parts[1] : undefined;
   }
 
   /** A new random 32-byte key. */
@@ -44,9 +67,10 @@ export class SecretBox {
   open(sealed: string, context: string): string {
     const parts = sealed.split('.');
     if (parts.length !== 5 || parts[0] !== VERSION) throw new Error('Not a sealed value');
-    if (parts[1] !== this.keyId) throw new Error('Sealed with another key');
+    const key = parts[1] === this.keyId ? this.key : this.older.get(parts[1]!);
+    if (!key) throw new Error('Sealed with another key');
     const [iv, body, tag] = parts.slice(2).map((p) => Buffer.from(p, 'base64url'));
-    const d = createDecipheriv('aes-256-gcm', this.key, iv!);
+    const d = createDecipheriv('aes-256-gcm', key, iv!);
     d.setAAD(Buffer.from(context, 'utf8'));
     d.setAuthTag(tag!);
     return Buffer.concat([d.update(body!), d.final()]).toString('utf8');

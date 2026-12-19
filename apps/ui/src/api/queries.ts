@@ -11,6 +11,7 @@ import type { OrgSandboxes, OrgUsage } from '@/lib/quotas';
 import type { DecisionQuery, RunQuery } from '@kramahq/sdk';
 import { api } from './client';
 import { fetchChangeContent } from '@/lib/attachments';
+import { useHidden } from '@/lib/pending-removals';
 
 /** One place for query keys, so the live layer can invalidate exactly what an event touches. */
 export const keys = {
@@ -69,8 +70,16 @@ export const useMe = () =>
   useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
 export const useProjects = () =>
   useQuery({ queryKey: keys.projects, queryFn: () => api.projects.list(), staleTime: 60_000 });
-export const usePacks = () =>
-  useQuery({ queryKey: keys.packs, queryFn: () => api.packs.list(), staleTime: 60_000 });
+export const usePacks = () => {
+  // A pack being removed (held for "Undo") is already gone from every list.
+  const hidden = useHidden('pack');
+  return useQuery({
+    queryKey: keys.packs,
+    queryFn: () => api.packs.list(),
+    staleTime: 60_000,
+    select: (d) => ({ ...d, items: d.items.filter((p) => !hidden(p.id)) }),
+  });
+};
 export const usePack = (id: string | undefined) =>
   useQuery({
     queryKey: keys.pack(id ?? ''),
@@ -283,9 +292,11 @@ export function useScheduleAction(action: ScheduleAction) {
           return api.api.deleteSchedule({ params });
       }
     },
-    onSettled: (_data, _error, id) => {
+    onSettled: async (_data, _error, id) => {
       if (action === 'delete') qc.removeQueries({ queryKey: keys.schedule(id) });
-      void qc.invalidateQueries({ queryKey: keys.schedules });
+      // A delete waits for the list, so a schedule held for "Undo" is not shown again before it has gone.
+      const list = qc.invalidateQueries({ queryKey: keys.schedules });
+      if (action === 'delete') await list;
       // A fired schedule has a new run, and a run it started changes its "last run".
       if (action === 'fire') void qc.invalidateQueries({ queryKey: ['runs'] });
     },
@@ -509,3 +520,31 @@ export function useUpdateSecretSettings() {
     onSettled: () => qc.invalidateQueries({ queryKey: secretKeys.list }),
   });
 }
+
+// ---- People and their roles -------------------------------------------------------------------------------------
+
+const memberKeys = { list: ['members'] as const };
+
+/** The people of the organisation. Only an administrator may ask, so it is off for everyone else. */
+export const useMembers = (enabled = true) =>
+  useQuery({
+    queryKey: memberKeys.list,
+    queryFn: () => api.api.listMembers({}),
+    staleTime: 15_000,
+    retry: false,
+    enabled,
+  });
+
+export function useUpdateMember() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { userId: string; role: UpdateMemberBody['role'] }) =>
+      api.api.updateMember({ params: { userId: v.userId }, body: { role: v.role } }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: memberKeys.list });
+      // Changing one's own role changes what the menu offers.
+      void qc.invalidateQueries({ queryKey: keys.me });
+    },
+  });
+}
+type UpdateMemberBody = Parameters<typeof api.api.updateMember>[0]['body'];

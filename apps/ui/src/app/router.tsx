@@ -18,6 +18,7 @@ import { ConnectRunnerPage, RunnersPage } from '@/pages/runners';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { CredentialsPage } from '@/pages/credentials';
+import { PeoplePage } from '@/pages/people';
 import { GitHomePage } from '@/pages/git-home';
 import { AgentCataloguePage } from '@/pages/agent-catalogue';
 import { AgentCatalogueDetailPage } from '@/pages/agent-catalogue-detail';
@@ -229,6 +230,11 @@ const credentialsRoute = createRoute({
   path: '/settings/credentials',
   component: CredentialsPage,
 });
+const peopleRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/settings/people',
+  component: PeoplePage,
+});
 // Where what is made here is kept in git: the repositories, and whether each was pushed.
 const gitHomeRoute = createRoute({
   getParentRoute: () => root,
@@ -318,6 +324,7 @@ const tree = root.addChildren([
   runnersRoute,
   connectRunnerRoute,
   credentialsRoute,
+  peopleRoute,
   gitHomeRoute,
   later(
     '/memory',

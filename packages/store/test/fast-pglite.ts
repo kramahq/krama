@@ -85,3 +85,55 @@ export async function openFresh(log: PgEventLogOptions = {}): Promise<OpenedStor
   await db.execute(sql`alter table audit_heads enable trigger user`);
   return openOn(db, async () => undefined, log);
 }
+
+/**
+ * A migrated in-memory database that counts what a Postgres server would see as round trips (issue #91): every
+ * statement, and the `begin` and `commit` of every transaction. PGlite runs in this process, so its own cost says
+ * nothing about a hosted database; the count is what does.
+ */
+export async function openCounted(): Promise<{
+  store: OpenedStore;
+  /** Round trips since the last `reset`. */
+  count(): number;
+  /** The statements since the last `reset`, `begin` and `commit` included. */
+  statements(): string[];
+  reset(): void;
+}> {
+  const client = new PGlite({ loadDataDir: await migrated() });
+  await client.waitReady;
+  let seen: string[] = [];
+  const counted = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(t, prop) {
+        const v = Reflect.get(t, prop, t) as unknown;
+        if (typeof v !== 'function') return v;
+        if (prop === 'query' || prop === 'exec')
+          return (text: string, ...rest: unknown[]) => {
+            seen.push(text);
+            return (v as (...a: unknown[]) => unknown).call(t, text, ...rest);
+          };
+        if (prop === 'transaction')
+          return async (fn: (tx: object) => Promise<unknown>) => {
+            seen.push('begin');
+            try {
+              return await (v as (f: typeof fn) => Promise<unknown>).call(t, (tx) =>
+                fn(counted(tx)),
+              );
+            } finally {
+              seen.push('commit');
+            }
+          };
+        return (v as (...a: unknown[]) => unknown).bind(t);
+      },
+    });
+  const store = await openOn(drizzle(counted(client)) as unknown as Db, () => client.close());
+  seen = [];
+  return {
+    store,
+    count: () => seen.length,
+    statements: () => [...seen],
+    reset: () => {
+      seen = [];
+    },
+  };
+}
