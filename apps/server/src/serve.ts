@@ -72,6 +72,7 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
     ...(config.devRunnerConnect ? { preferClientRunner: true } : {}),
     ...(config.identityKey ? { identityKey: config.identityKey } : {}),
+    ...(config.identityKeyPrevious ? { identityKeyPrevious: config.identityKeyPrevious } : {}),
     ...(config.hosted ? { hosted: config.hosted } : {}),
     ...(config.replicas
       ? {

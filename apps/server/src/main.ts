@@ -2,6 +2,7 @@
 import { ConfigError } from './api/config.js';
 import { PolicyError } from './api/policy.js';
 import { accessLines } from './api/ui.js';
+import { IdentityKeyError } from './identity/storage.js';
 import { serve } from './serve.js';
 
 try {
@@ -41,13 +42,23 @@ try {
       ? `Official source: ${official.url}@${official.sha.slice(0, 12)}`
       : 'Official source: off (no official packs are listed)',
   );
+  const key = s.krama.identityKey;
+  if (key.state === 'rotated') {
+    const n = Object.values(key.resealed).reduce((a, b) => a + b, 0);
+    console.log(
+      `Identity key: rotated from ${key.from} to ${key.keyId} (${n} value(s) sealed again)`,
+    );
+  } else if (s.config.identityKeyPrevious?.length)
+    console.log(
+      `Identity key: ${key.keyId}; KRAMA_IDENTITY_KEY_PREVIOUS can be removed once every replica runs this key`,
+    );
   if (s.config.tokenGenerated)
     console.log(`A new access token was written to ${s.config.home}/token`);
   const stop = () => void s.close().finally(() => process.exit(0));
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
 } catch (e) {
-  if (e instanceof ConfigError || e instanceof PolicyError) {
+  if (e instanceof ConfigError || e instanceof PolicyError || e instanceof IdentityKeyError) {
     console.error(e.message);
     process.exit(2);
   }

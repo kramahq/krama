@@ -17,6 +17,12 @@ export {
   type RlsAccess,
 } from './scope.js';
 export { SecretBox } from './secret-box.js';
+export {
+  IdentityKeyMismatch,
+  checkIdentityKey,
+  type IdentityKeyCheck,
+  type IdentityKeyRing,
+} from './identity-key.js';
 export { PgOrgSecretStore, secretContext } from './org-secrets.js';
 export { PgToolCatalogueStore } from './tool-catalogue.js';
 export {
