@@ -189,6 +189,8 @@ describe('ledger entries', () => {
     const l = ledgerIn();
     await l.add({ id: 'a', pid: 1, port: 2, startedAt: 't', configPath: CFG });
     expect(l.entries()).toEqual([{ id: 'a', pid: 1, port: 2, startedAt: 't', configPath: CFG }]);
+    await l.add({ id: 'b', pid: 1, port: 2, startedAt: 't', listenerPid: 7 });
+    expect(l.entries()[1]?.listenerPid).toBe(7);
 
     const file = join(tmp(), 'old.json');
     writeFileSync(
@@ -237,6 +239,59 @@ describe('reaping orphans', () => {
     const { ops, killed } = fakeOps({ listeners: async () => [listener({ commandLine: cmd })] });
     expect(await l.reapOrphans(ops)).toEqual(['a']);
     expect(killed).toEqual([500]);
+  });
+
+  it('kills the wrapper recorded at ready time without asking for command lines', async () => {
+    const l = ledgerIn();
+    await l.add({
+      id: 'a',
+      pid: 10,
+      port: 4100,
+      startedAt: 't',
+      configPath: CFG,
+      listenerPid: 500,
+    });
+    const { ops, killed } = fakeOps({
+      answers: async () => true,
+      owners: async () => [{ pid: 500, address: '127.0.0.1' }],
+      listeners: async () => {
+        throw new Error('must not run the slow command-line lookup');
+      },
+    });
+    expect(await l.reapOrphans(ops)).toEqual(['a']);
+    expect(killed).toEqual([500]);
+  });
+
+  it('refuses a recorded wrapper pid that no longer owns the port, is not loopback, or does not answer', async () => {
+    const l = ledgerIn();
+    await l.add({
+      id: 'a',
+      pid: 10,
+      port: 4100,
+      startedAt: 't',
+      configPath: CFG,
+      listenerPid: 500,
+    });
+    for (const [owners, answers] of [
+      [[{ pid: 777, address: '127.0.0.1' }], true], // pid reused, someone else holds the port
+      [[{ pid: 500, address: '0.0.0.0' }], true],
+      [[{ pid: 500, address: '127.0.0.1' }], false],
+    ] as const) {
+      const { ops, killed } = fakeOps({
+        answers: async () => answers,
+        owners: async () => [...owners],
+      });
+      expect(await l.reapOrphans(ops)).toEqual([]);
+      expect(killed).toEqual([]);
+      await l.add({
+        id: 'a',
+        pid: 10,
+        port: 4100,
+        startedAt: 't',
+        configPath: CFG,
+        listenerPid: 500,
+      });
+    }
   });
 
   it('refuses a process that only matches the port', async () => {
@@ -351,41 +406,93 @@ const answersOn = (port: number) =>
     () => false,
   );
 
+/** Starts a fake wrapper through a real .cmd shim (cmd.exe, then node). Returns the shim pid and what it listens on. */
+async function startShimmedWrapper() {
+  const dir = tmp();
+  mkdirSync(join(dir, 'bin'));
+  const server = join(dir, 'bin', 'server.js');
+  writeFileSync(
+    server,
+    [
+      "const http = require('node:http');",
+      'const a = process.argv;',
+      "const port = Number(a[a.indexOf('--port') + 1]);",
+      "http.createServer((q, r) => r.end('ok')).listen(port, '127.0.0.1');",
+    ].join('\n'),
+  );
+  // The shape npm writes: cmd.exe runs the shim, the shim runs node.
+  const shim = join(dir, 'bin', 'fake-wrapper.cmd');
+  writeFileSync(shim, '@ECHO off\r\nnode "%~dp0\\server.js" %*\r\n');
+  const configPath = join(dir, 'config.json');
+  writeFileSync(configPath, '{}');
+  const port = await freePort();
+  const child = spawn(shim, ['--config', configPath, '--port', String(port)], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  const shimPid = child.pid!;
+  pids.push(shimPid);
+  await until(() => answersOn(port));
+  return { dir, configPath, port, shimPid };
+}
+
+const realOps = {
+  isAlive: (p: number) => defaultKillOps.isAlive(p),
+  answers: answersOn,
+  kill: (p: number) => killTree(p, { graceMs: 1000 }),
+};
+
 describe('a crash that leaves only the real process behind', () => {
-  // Slow (a real process, found through a real shim): it runs with KRAMA_SLOW_TESTS=1.
-  // Not on CI: the process query takes over a minute on hosted Windows runners (kramahq/krama#77).
+  // A real process, found through a real shim: it runs with KRAMA_SLOW_TESTS=1, also on a hosted Windows runner
+  // (ci.yml, job slow-windows). No command-line lookup is made, which is what was too slow there (#77).
+  it.skipIf(process.platform !== 'win32' || process.env['KRAMA_SLOW_TESTS'] !== '1')(
+    'is found by the pid recorded at ready time and killed, through a real .cmd shim',
+    async () => {
+      const { dir, configPath, port, shimPid } = await startShimmedWrapper();
+
+      // What the runtime records once the agent answers.
+      const owner = (await defaultListenerOps.owners(port)).find((o) => isLoopback(o.address));
+      expect(owner, 'netstat should show the node process listening').toBeDefined();
+      expect(owner!.pid).not.toBe(shimPid);
+      pids.push(owner!.pid);
+      const ledger = new Ledger(join(dir, 'ledger.json'));
+      await ledger.add({
+        id: 'agt_1',
+        pid: shimPid,
+        port,
+        startedAt: 't',
+        configPath,
+        listenerPid: owner!.pid,
+      });
+
+      // The crash: only the intermediate process dies, with no tree kill.
+      process.kill(shimPid);
+      await until(() => !defaultKillOps.isAlive(shimPid));
+      expect(defaultKillOps.isAlive(owner!.pid)).toBe(true);
+      expect(await answersOn(port)).toBe(true);
+
+      const reaped = await ledger.reapOrphans({
+        ...realOps,
+        owners: (p) => defaultListenerOps.owners(p),
+        listeners: async () => {
+          throw new Error('the slow command-line lookup must not be needed');
+        },
+      });
+      expect(reaped).toEqual(['agt_1']);
+      await until(() => !defaultKillOps.isAlive(owner!.pid));
+      expect(await answersOn(port)).toBe(false);
+    },
+    180_000,
+  );
+
+  // The fallback for ledgers without a recorded wrapper pid asks Windows for command lines, which takes over a
+  // minute on hosted Windows runners (kramahq/krama#77), so it is not run on CI.
   it.skipIf(
     process.platform !== 'win32' || !!process.env['CI'] || process.env['KRAMA_SLOW_TESTS'] !== '1',
   )(
-    'is found by port and config path and killed, through a real .cmd shim',
+    'is found by port and config path when no wrapper pid was recorded',
     async () => {
-      const dir = tmp();
-      mkdirSync(join(dir, 'bin'));
-      const server = join(dir, 'bin', 'server.js');
-      writeFileSync(
-        server,
-        [
-          "const http = require('node:http');",
-          'const a = process.argv;',
-          "const port = Number(a[a.indexOf('--port') + 1]);",
-          "http.createServer((q, r) => r.end('ok')).listen(port, '127.0.0.1');",
-        ].join('\n'),
-      );
-      // The shape npm writes: cmd.exe runs the shim, the shim runs node.
-      const shim = join(dir, 'bin', 'fake-wrapper.cmd');
-      writeFileSync(shim, '@ECHO off\r\nnode "%~dp0\\server.js" %*\r\n');
-      const configPath = join(dir, 'config.json');
-      writeFileSync(configPath, '{}');
-      const port = await freePort();
-
-      const child = spawn(shim, ['--config', configPath, '--port', String(port)], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      const shimPid = child.pid!;
-      pids.push(shimPid);
-      await until(() => answersOn(port));
-
+      const { dir, configPath, port, shimPid } = await startShimmedWrapper();
       const ledger = new Ledger(join(dir, 'ledger.json'));
       await ledger.add({ id: 'agt_1', pid: shimPid, port, startedAt: 't', configPath });
 
@@ -396,16 +503,12 @@ describe('a crash that leaves only the real process behind', () => {
       expect(real!.pid).not.toBe(shimPid);
       pids.push(real!.pid);
 
-      // The crash: only the intermediate process dies, with no tree kill.
       process.kill(shimPid);
       await until(() => !defaultKillOps.isAlive(shimPid));
       expect(defaultKillOps.isAlive(real!.pid)).toBe(true);
-      expect(await answersOn(port)).toBe(true);
 
       const reaped = await ledger.reapOrphans({
-        isAlive: (p) => defaultKillOps.isAlive(p),
-        answers: answersOn,
-        kill: (p) => killTree(p, { graceMs: 1000 }),
+        ...realOps,
         listeners: (p) => defaultListenerOps.listeners(p),
       });
       expect(reaped).toEqual(['agt_1']);

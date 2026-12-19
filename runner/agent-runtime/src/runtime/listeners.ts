@@ -8,7 +8,15 @@ export interface Listener {
   commandLine: string;
 }
 
+/** A process id found listening on a port, with the address it is bound to. No command line: that is the slow part. */
+export interface PortOwner {
+  pid: number;
+  address: string;
+}
+
 export interface ListenerOps {
+  /** Who listens on `port`, from netstat or lsof alone (fast, no process-detail query). Never throws. */
+  owners(port: number): Promise<PortOwner[]>;
   /** Processes listening on `port`. Never throws: an OS lookup that fails reports nothing. */
   listeners(port: number): Promise<Listener[]>;
 }
@@ -79,12 +87,16 @@ export function parseNetstat(out: string, port: number): { pid: number; address:
   return found;
 }
 
+async function windowsOwners(port: number): Promise<PortOwner[]> {
+  const ipv4 = parseNetstat(await run('netstat.exe', ['-ano', '-p', 'TCP'], 30_000), port);
+  const ipv6 = parseNetstat(await run('netstat.exe', ['-ano', '-p', 'TCPv6'], 30_000), port);
+  return [...ipv4, ...ipv6];
+}
+
 async function windowsListeners(port: number): Promise<Listener[]> {
   // netstat is quick and always there. PowerShell is asked only for the command lines of the pids found,
   // which keeps the slow part small; a loaded machine still gets a minute before the lookup gives up.
-  const ipv4 = parseNetstat(await run('netstat.exe', ['-ano', '-p', 'TCP'], 30_000), port);
-  const ipv6 = parseNetstat(await run('netstat.exe', ['-ano', '-p', 'TCPv6'], 30_000), port);
-  const found = [...ipv4, ...ipv6];
+  const found = await windowsOwners(port);
   if (found.length === 0) return [];
   const filter = [...new Set(found.map((f) => f.pid))]
     .map((pid) => `ProcessId=${pid}`)
@@ -120,11 +132,15 @@ async function windowsListeners(port: number): Promise<Listener[]> {
     .filter((f) => byPid.has(f.pid))
     .map((f) => ({ pid: f.pid, address: f.address, commandLine: byPid.get(f.pid)! }));
 }
-async function posixListeners(port: number): Promise<Listener[]> {
+async function posixOwners(port: number): Promise<PortOwner[]> {
   // lsof is on macOS and most Linux installs; without it nothing is found and the pid path stays in charge.
   const out = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpn'], 10_000);
+  return parseLsof(out);
+}
+
+async function posixListeners(port: number): Promise<Listener[]> {
   const result: Listener[] = [];
-  for (const f of parseLsof(out)) {
+  for (const f of await posixOwners(port)) {
     const args = (await run('ps', ['-o', 'args=', '-p', String(f.pid)], 5000)).trim();
     if (args) result.push({ pid: f.pid, address: f.address, commandLine: args });
   }
@@ -132,6 +148,10 @@ async function posixListeners(port: number): Promise<Listener[]> {
 }
 
 export const defaultListenerOps: ListenerOps = {
+  owners: async (port) => {
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return [];
+    return process.platform === 'win32' ? windowsOwners(port) : posixOwners(port);
+  },
   listeners: async (port) => {
     if (!Number.isInteger(port) || port <= 0 || port > 65535) return [];
     return process.platform === 'win32' ? windowsListeners(port) : posixListeners(port);
