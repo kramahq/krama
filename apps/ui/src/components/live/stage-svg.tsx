@@ -1,5 +1,13 @@
 import { cn } from '@/lib/cn';
-import { VIEW, bubbleAt, labelBox, layoutStage, linkShape, type Spot } from '@/lib/stage-layout';
+import {
+  bubbleAt,
+  labelBox,
+  layoutStage,
+  linkShape,
+  viewFor,
+  type Spot,
+  type View,
+} from '@/lib/stage-layout';
 import {
   STATE_LABEL,
   YOU,
@@ -12,9 +20,7 @@ import {
   type Beat,
   type StageModel,
 } from '@/lib/stage';
-import { useReducedMotion } from './use-now';
-
-const { W, H } = VIEW;
+import { useNarrow, useReducedMotion } from './use-now';
 
 /** "Writer" is "W", "Code Reviewer" is "CR". */
 export function initials(label: string): string {
@@ -50,11 +56,21 @@ function wrap(text: string, per = 30): string[] {
   return lines.slice(0, 2);
 }
 
-function Bubble({ spot, text, tone }: { spot: Spot; text: string; tone: 'info' | 'warn' }) {
+function Bubble({
+  spot,
+  text,
+  tone,
+  view,
+}: {
+  spot: Spot;
+  text: string;
+  tone: 'info' | 'warn';
+  view: View;
+}) {
   const lines = wrap(text);
   const w = Math.max(...lines.map((l) => l.length)) * 6.6 + 22;
   const h = lines.length * 16 + 12;
-  const at = bubbleAt(spot, w, h);
+  const at = bubbleAt(spot, w, h, view);
   const tx = Math.min(at.x + w - 14, Math.max(at.x + 14, spot.x));
   const edge = at.below ? at.y : at.y + h;
   const tip = at.below ? at.y - 8 : at.y + h + 8;
@@ -91,15 +107,15 @@ export interface StageProps {
  */
 export function Stage({ model, index, selected, onSelect }: StageProps) {
   const reduced = useReducedMotion();
+  const narrow = useNarrow();
   const states = statesAt(model, index);
   const beat = index >= 0 ? model.beats[index] : undefined;
   const talk = talking(beat);
   const lead = model.agents.find((a) => a.lead)!;
-  const spots = layoutStage(
-    lead.id,
-    YOU,
-    model.agents.filter((a) => !a.lead).map((a) => a.id),
-  );
+  const workerIds = model.agents.filter((a) => !a.lead).map((a) => a.id);
+  const spots = layoutStage(lead.id, YOU, workerIds, narrow);
+  const view = viewFor(workerIds.length, narrow);
+  const { W, H } = view;
   const at = (id: string) => spots.find((s) => s.id === id);
   const leadSpot = at(lead.id)!;
   const title = `Your team. ${describeStage(model, index)}${beat ? ` Now: ${beat.caption}` : ''}`;
@@ -112,7 +128,7 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
       <div
         className="stage relative mx-auto"
         style={{
-          width: 'min(100%, calc(clamp(240px, 38vh, 380px) * 3))',
+          width: narrow ? 'min(100%, 420px)' : 'min(100%, calc(clamp(240px, 38vh, 380px) * 3))',
           aspectRatio: `${W} / ${H}`,
         }}
         data-testid="stage"
@@ -289,6 +305,7 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
             <Bubble
               key={beat.id}
               spot={speaker}
+              view={view}
               text={say}
               tone={beat.kind === 'need_you' ? 'warn' : 'info'}
             />
