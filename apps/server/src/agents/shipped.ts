@@ -1,4 +1,5 @@
 import type { CatalogueAgent } from '@kramahq/contract';
+import { DEFAULT_OFFICIAL_SOURCE, type OfficialSource } from '../official-source.js';
 
 /**
  * An agent that ships with Krama, the same for every organisation. It is described once, for no backend in particular:
@@ -31,10 +32,6 @@ export interface ReviewedAgent {
    */
   pin?: { url: string; sha: string; dir: string };
 }
-
-/** The repository the reviewed agents are kept in, and the commit they are pinned to. */
-export const REVIEWED_AGENTS_REPO = 'https://github.com/kramahq/krama-packs.git';
-export const REVIEWED_AGENTS_SHA = 'e046be698391425e7d3d7b48f92fa3ffcca9ee61';
 
 const OWN_FOLDER =
   'Like every agent it can read and write files in the working folder of its own run, and nowhere else.';
@@ -275,9 +272,12 @@ const definitions = (): ReviewedAgent[] => [
   },
 ];
 
-/** The reviewed set, each pinned to the commit its files are at. */
-export const reviewedAgents = (): ReviewedAgent[] =>
+/**
+ * The reviewed set, each pinned to the commit of the official source its files are at (`agents/<id>/<backend>`). The
+ * official source is the one setting both the reviewed agents and the built-in packs come from.
+ */
+export const reviewedAgents = (source: OfficialSource = DEFAULT_OFFICIAL_SOURCE): ReviewedAgent[] =>
   definitions().map((a) => ({
     ...a,
-    pin: { url: REVIEWED_AGENTS_REPO, sha: REVIEWED_AGENTS_SHA, dir: `agents/${a.id}` },
+    pin: { url: source.url, sha: source.sha, dir: `agents/${a.id}` },
   }));

@@ -21,6 +21,7 @@ import {
   sortBy,
   type Principal,
 } from '../src/index.js';
+import { DEFAULT_OFFICIAL_SOURCE } from '../src/official-source.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'krama-cfg-'));
 const TOKEN = 'unit-test-token-0123456789';
@@ -165,6 +166,7 @@ describe('loadConfig', () => {
       delegation: { mode: 'native', proxy: 'off' },
       externalHosts: [],
       platformAdmins: [],
+      officialSource: DEFAULT_OFFICIAL_SOURCE,
     });
   });
 

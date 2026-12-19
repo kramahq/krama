@@ -70,6 +70,8 @@ interface LibraryRow {
   description: string;
   status: string;
   tags: string[];
+  /** The pack comes from this server's official source. */
+  official?: boolean;
   /** The facts at the foot of the card, each its own element. */
   foot: { text: string; measured?: boolean }[];
 }
@@ -86,7 +88,10 @@ function ItemCard({ kind, row, index }: { kind: CatalogKind; row: LibraryRow; in
             <Bot className="size-4" aria-hidden />
           )}
         </span>
-        <Badge tone={s.tone}>{s.label}</Badge>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          <Badge tone={s.tone}>{s.label}</Badge>
+          {row.official && <Badge tone="info">Official</Badge>}
+        </div>
       </div>
       <div className="flex flex-col gap-1">
         <h2 className="m-0 text-base font-medium">{row.name}</h2>
@@ -134,6 +139,7 @@ function LibraryList({
   refreshing,
   error,
   retry,
+  officialSource,
 }: {
   kind: CatalogKind;
   rows: LibraryRow[];
@@ -141,10 +147,12 @@ function LibraryList({
   refreshing: boolean;
   error: Error | null;
   retry: () => void;
+  officialSource?: { url: string; sha: string };
 }) {
   const [adding, setAdding] = useState(false);
   const me = useMe();
   const author = canAuthor(me.data?.roles);
+  const admin = isAdmin(me.data?.roles);
   const search = useSearch({ strict: false });
   const navigate = useNavigate();
   const toast = useToast();
@@ -288,6 +296,25 @@ function LibraryList({
               ))}
             </div>
           )}
+          {kind === 'pack' && admin && officialSource && rows.some((r) => r.official) && (
+            <Disclosure title="More options">
+              <div className="flex flex-col gap-2">
+                <p className="m-0 text-[13px] text-ink2">
+                  Official packs are reviewed and kept in one repository. This server reads them
+                  from <span className="measured break-all">{officialSource.url}</span> at commit{' '}
+                  <span className="measured">{short(officialSource.sha)}</span>. They change only
+                  when whoever runs this server moves that pin; installed packs then show an update
+                  to review.
+                </p>
+                <p className="m-0 text-[13px] text-ink3">
+                  To use a fork, start the server with{' '}
+                  <span className="measured">KRAMA_OFFICIAL_SOURCE</span> and{' '}
+                  <span className="measured">KRAMA_OFFICIAL_SOURCE_SHA</span>, or turn official
+                  packs off with <span className="measured">KRAMA_OFFICIAL_SOURCE=off</span>.
+                </p>
+              </div>
+            </Disclosure>
+          )}
         </div>
       )}
     </Page>
@@ -296,9 +323,11 @@ function LibraryList({
 
 export function PacksPage() {
   const packs = useLibraryPacks();
+  const officialSource = (packs.data?.items ?? []).find((p) => p.official)?.official;
   return (
     <LibraryList
       kind="pack"
+      {...(officialSource ? { officialSource } : {})}
       rows={(packs.data?.items ?? []).map((p) => {
         const agents = Object.keys(p.agents ?? {}).length || p.roster?.length || 0;
         return {
@@ -307,6 +336,7 @@ export function PacksPage() {
           description: p.description,
           status: p.status,
           tags: p.tags,
+          official: !!p.official,
           foot: [{ text: `v${p.version}`, measured: true }, { text: pluralise(agents, 'agent') }],
         };
       })}
@@ -342,7 +372,13 @@ export function AgentsPage() {
   );
 }
 
-function SourceFacts({ source }: { source: Pack['source'] | AgentDefinition['source'] }) {
+function SourceFacts({
+  source,
+  official,
+}: {
+  source: Pack['source'] | AgentDefinition['source'];
+  official?: { url: string; sha: string };
+}) {
   const value = 'measured text-[13px] break-all whitespace-normal';
   return (
     <Card className="flex flex-col gap-3 p-4">
@@ -372,6 +408,13 @@ function SourceFacts({ source }: { source: Pack['source'] | AgentDefinition['sou
             {short(source.sha)}
           </span>
         </Fact>
+        {official && (
+          <Fact label="Official pin">
+            <span className={value} title={official.sha}>
+              {short(official.sha)}
+            </span>
+          </Fact>
+        )}
       </dl>
       {'digest' in source && source.digest && (
         <Disclosure title="Configuration digest">
@@ -546,6 +589,7 @@ export function PackDetailPage() {
   const author = canAuthor(me.data?.roles);
   const status = statusOf(pack.status);
   const trust = trustWords(pack.trust);
+  const officialUpdate = pack.status === 'update_available' && !!pack.official;
   return (
     <Page key={pack.id}>
       <PageHeader
@@ -556,6 +600,7 @@ export function PackDetailPage() {
             {pack.description && <span>{pack.description}</span>}
             <div className="flex flex-wrap gap-2">
               <Badge tone={status.tone}>{status.label}</Badge>
+              {pack.official && <Badge tone="info">Official</Badge>}
               <Badge tone={trust.tone}>{trust.label}</Badge>
             </div>
           </div>
@@ -591,6 +636,13 @@ export function PackDetailPage() {
                 <Badge tone="bad">Requires {pack.engine.requires}</Badge>
               )}
             </div>
+            {pack.status === 'update_available' && pack.official && (
+              <Notice tone="info" title="A newer official version is available">
+                This server’s official source now points at commit{' '}
+                <span className="measured">{short(pack.official.sha)}</span>. Review what changes
+                before applying it; until then runs keep the installed version.
+              </Notice>
+            )}
             {!notInstalled && (
               <Actions
                 kind="pack"
@@ -608,9 +660,14 @@ export function PackDetailPage() {
               key={`${pack.id}-${review}`}
               kind="pack"
               {...(review === 'update'
-                ? { updateId: pack.id }
+                ? { updateId: pack.id, ...(officialUpdate ? { autoPreview: true } : {}) }
                 : { autoPreview: true, title: `Install ${pack.name}` })}
-              initial={{ url: pack.source.url, ref: pack.source.ref, path: pack.source.path ?? '' }}
+              {...(pack.official ? { oneConfirm: true } : {})}
+              initial={{
+                url: pack.source.url,
+                ref: review === 'update' && officialUpdate ? pack.official!.sha : pack.source.ref,
+                path: pack.source.path ?? '',
+              }}
               onCancel={() => setReview(undefined)}
               onDone={() => {
                 setReview(undefined);
@@ -630,7 +687,10 @@ export function PackDetailPage() {
           )}
         </div>
         <aside className="flex min-w-0 flex-col gap-6">
-          <SourceFacts source={pack.source} />
+          <SourceFacts
+            source={pack.source}
+            {...(pack.official ? { official: pack.official } : {})}
+          />
           {managed && !notInstalled && (
             <VersionHistory kind="pack" id={pack.id} canManage={isAdmin(me.data?.roles)} />
           )}

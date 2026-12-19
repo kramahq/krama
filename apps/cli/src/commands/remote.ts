@@ -224,14 +224,24 @@ const COMMANDS: Record<string, Command> = {
     summary: 'List installed packs',
     async exec({ client, io, json }) {
       const page = await client.packs.list();
-      if (json) io.out(`${JSON.stringify(page, null, 2)}\n`);
-      else if (page.items.length === 0) io.out('No packs installed.\n');
+      if (json) {
+        io.out(`${JSON.stringify(page, null, 2)}\n`);
+        return 0;
+      }
+      // The catalogue also lists the official packs nobody installed yet; this command is about what is installed.
+      const installed = page.items.filter((p) => p.status !== 'available');
+      const available = page.items.length - installed.length;
+      if (installed.length === 0) io.out('No packs installed.\n');
       else
         io.out(
           `${table(
             ['ID', 'NAME', 'VERSION'],
-            page.items.map((p) => [p.id, p.name, p.version]),
+            installed.map((p) => [p.id, p.name, p.version]),
           )}\n`,
+        );
+      if (available > 0)
+        io.out(
+          `${available === 1 ? '1 official pack is' : `${available} official packs are`} available to install from the Packs page.\n`,
         );
       return 0;
     },

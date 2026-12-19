@@ -36,11 +36,11 @@ import {
   type HomeAgent,
   type PackAgentEntry,
 } from '../src/agents/catalogue.js';
-import {
-  REVIEWED_AGENTS_REPO,
-  REVIEWED_AGENTS_SHA,
-  reviewedAgents,
-} from '../src/agents/shipped.js';
+import { reviewedAgents } from '../src/agents/shipped.js';
+import { DEFAULT_OFFICIAL_SOURCE, discoverPacks } from '../src/official-source.js';
+
+const REVIEWED_AGENTS_REPO = DEFAULT_OFFICIAL_SOURCE.url;
+const REVIEWED_AGENTS_SHA = DEFAULT_OFFICIAL_SOURCE.sha;
 import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
 
 const hasGit = (() => {
@@ -865,6 +865,35 @@ describe('the reviewed agents kept in git', () => {
     }
     return out;
   };
+
+  it('are pinned to the official source, and follow it when a fork is the official source', () => {
+    const fork = { url: 'https://git.acme.example/acme/krama-packs.git', sha: 'a'.repeat(40) };
+    for (const a of reviewedAgents()) expect(a.pin?.url).toBe(DEFAULT_OFFICIAL_SOURCE.url);
+    for (const a of reviewedAgents(fork))
+      expect(a.pin).toEqual({ url: fork.url, sha: fork.sha, dir: `agents/${a.id}` });
+  });
+
+  // The drift check for CI: with KRAMA_AGENTS_DIR naming a checkout of the official source, the pinned commit is in it
+  // and the packs found there are the ones the catalogue will list.
+  it.skipIf(!process.env['KRAMA_AGENTS_DIR'] || !hasGit)(
+    'names a commit the checkout has, holding the packs it lists',
+    async () => {
+      const dir = process.env['KRAMA_AGENTS_DIR']!;
+      expect(
+        () =>
+          execFileSync('git', ['cat-file', '-e', `${REVIEWED_AGENTS_SHA}^{commit}`], {
+            cwd: dir,
+            stdio: 'ignore',
+          }),
+        `${REVIEWED_AGENTS_SHA} is not in ${dir}: fetch it, or move the pin to a commit that is`,
+      ).not.toThrow();
+      const packs = await discoverPacks(dir);
+      expect(packs.length, `no krama-pack.yaml in a top-level directory of ${dir}`).toBeGreaterThan(
+        0,
+      );
+      expect(packs).not.toContain('agents');
+    },
+  );
 
   it('renders every agent for every backend', async () => {
     const files = await render();
