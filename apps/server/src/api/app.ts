@@ -116,6 +116,9 @@ export async function identityFromConfig(
     session: { ...(maxAgeMs ? { maxAgeMs } : {}), ...(idleMs ? { idleMs } : {}) },
     // A provider on loopback is reachable only when the server itself is a loopback (local) install.
     allowLoopbackProviders: isLoopback(config.host),
+    // The operator's proxy and private-network allow-list for providers (docs/integrations-egress.md).
+    providerProxy: config.policy.integrations.proxy,
+    privateNetwork: config.policy.integrations.privateNetwork.identity,
   });
 }
 

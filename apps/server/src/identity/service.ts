@@ -13,7 +13,8 @@ import {
 } from '@kramahq/engine';
 import { importJWK } from 'jose';
 import * as oidc from 'openid-client';
-import { checkProviderUrl, providerFetch } from './egress.js';
+import type { ProxyConfig } from '@kramahq/gateway';
+import { checkProviderUrl, providerFetch, type PrivateNetwork } from './egress.js';
 import {
   DEFAULT_SESSION_TIMES,
   SessionStore,
@@ -95,6 +96,10 @@ export interface IdentityServiceOptions {
    * provider on the same machine). Private, link-local and metadata addresses are refused whatever this says.
    */
   allowLoopbackProviders?: boolean | undefined;
+  /** The outbound proxy for provider calls (issue #92). Default: none, straight to the provider. */
+  providerProxy?: ProxyConfig | undefined;
+  /** Private hosts and networks the operator lets provider calls reach (issue #115). Default: none. */
+  privateNetwork?: PrivateNetwork | undefined;
   /** The `fetch` provider calls go through. Default: one with the address guard of `egress.ts`. */
   fetch?: typeof fetch | undefined;
 }
@@ -133,7 +138,13 @@ export class IdentityService {
     );
     this.attempts = new SignInAttempts(10_000, now, o.attempts);
     this.publicUrl = o.publicUrl ? new URL(o.publicUrl) : undefined;
-    this.fetch = o.fetch ?? providerFetch({ allowLoopback: !!o.allowLoopbackProviders });
+    this.fetch =
+      o.fetch ??
+      providerFetch({
+        allowLoopback: !!o.allowLoopbackProviders,
+        ...(o.providerProxy ? { proxy: o.providerProxy } : {}),
+        ...(o.privateNetwork ? { privateNetwork: o.privateNetwork } : {}),
+      });
   }
 
   /**
@@ -142,7 +153,7 @@ export class IdentityService {
    */
   issuerRefusal(issuer: string): string | undefined {
     try {
-      checkProviderUrl(issuer, !!this.o.allowLoopbackProviders);
+      checkProviderUrl(issuer, !!this.o.allowLoopbackProviders, this.o.privateNetwork);
       return undefined;
     } catch (e) {
       return (e as Error).message;

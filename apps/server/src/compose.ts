@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
-import { A2AGateway } from '@kramahq/gateway';
+import { A2AGateway, type ProxyConfig } from '@kramahq/gateway';
 import {
   Git,
   OrgSources,
@@ -123,7 +123,7 @@ import { GitHome } from './git-home/service.js';
 import { outlineAgent, type Obj } from '@kramahq/builder';
 import { KRAMA_VARS } from '@kramahq/pack';
 import { checkKey, openIdentity, type IdentityStorage } from './identity/storage.js';
-import { providerFetch } from './identity/egress.js';
+import { onPrivateNetwork, providerFetch, type PrivateNetwork } from './identity/egress.js';
 import { OrgSecretService } from './secrets/service.js';
 import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
 import { shippedTools } from './tools/shipped.js';
@@ -262,7 +262,14 @@ export interface KramaOptions {
    * providers (no private or metadata addresses, no redirects); loopback is let through only when the server itself runs
    * on loopback. `fetch` replaces it (tests).
    */
-  externalSecrets?: { allowLoopback?: boolean; fetch?: typeof fetch };
+  externalSecrets?: {
+    allowLoopback?: boolean;
+    /** The outbound proxy (default none). */
+    proxy?: ProxyConfig;
+    /** Private hosts and networks a secret manager may be on (default none): docs/integrations-egress.md. */
+    privateNetwork?: PrivateNetwork;
+    fetch?: typeof fetch;
+  };
   /**
    * Hosted placement (M13.4a): a sandbox container per run that has a hosted agent. Which agents are hosted is placement's
    * decision; `hostedPacks` is a deprecated alias for a server-wide `hosted` default on the packs it names. Absent:
@@ -939,11 +946,21 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const secretBox = (orgId: OrgId): SecretBox => identity.orgSecretBox(orgId);
   const externalFetch =
     o.externalSecrets?.fetch ??
-    providerFetch({ allowLoopback: !!o.externalSecrets?.allowLoopback });
+    providerFetch({
+      allowLoopback: !!o.externalSecrets?.allowLoopback,
+      ...(o.externalSecrets?.proxy ? { proxy: o.externalSecrets.proxy } : {}),
+      ...(o.externalSecrets?.privateNetwork
+        ? { privateNetwork: o.externalSecrets.privateNetwork }
+        : {}),
+    });
+  const secretsNetwork = o.externalSecrets?.privateNetwork;
   const orgSecrets = new OrgSecretService({
     store: new PgOrgSecretStore(db.db, db.rls, secretBox),
     audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
     external: (s) => new VaultKv2({ ...s, fetch: externalFetch }),
+    ...(secretsNetwork && !secretsNetwork.empty
+      ? { privateNetwork: (address: string) => onPrivateNetwork(secretsNetwork, address) }
+      : {}),
     mask: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
