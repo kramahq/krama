@@ -6,6 +6,7 @@ import {
   labelBox,
   layoutStage,
   linkShape,
+  viewFor,
   type Spot,
 } from '@/lib/stage-layout';
 import { buildStage, bubbleText } from '@/lib/stage';
@@ -64,7 +65,7 @@ describe('the stage layout', () => {
     }
   });
 
-  it('shrinks workers as they crowd, and uses a second arc past a few', () => {
+  it('shrinks workers as they crowd, and stands them in columns of two past three', () => {
     expect(get(layout(2), 'w0').r).toBe(32);
     expect(get(layout(10), 'w0').r).toBeLessThan(get(layout(2), 'w0').r);
     const xs = new Set(
@@ -72,7 +73,7 @@ describe('the stage layout', () => {
         .filter((x) => x.kind === 'worker')
         .map((x) => Math.round(x.x)),
     );
-    expect(xs.size).toBeGreaterThan(4);
+    expect(xs.size).toBe(4);
   });
 
   it('ends every line on the edge of a circle, and runs none through another node or label', () => {
@@ -111,6 +112,59 @@ describe('the stage layout', () => {
           expect(dist(l.to, b)).toBeCloseTo(b.r + GAP);
           expect(l.d).toContain('Q');
         }
+      }
+    }
+  });
+
+  it('leaves no two labels overlapping, and no label under another node, for 2 to 10 agents (#136)', () => {
+    const hits = (a: ReturnType<typeof labelBox>, b: ReturnType<typeof labelBox>) =>
+      a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    for (let n = 1; n <= 10; n++) {
+      const s = layout(n);
+      for (let i = 0; i < s.length; i++)
+        for (let j = i + 1; j < s.length; j++) {
+          expect(hits(labelBox(s[i]!), labelBox(s[j]!)), `${n} agents: ${i} and ${j}`).toBe(false);
+        }
+      // A label also stays clear of every other node's circle.
+      for (const a of s)
+        for (const o of s.filter((x) => x !== a)) {
+          const b = labelBox(a);
+          const cx = Math.max(b.x0, Math.min(o.x, b.x1));
+          const cy = Math.max(b.y0, Math.min(o.y, b.y1));
+          expect(
+            Math.hypot(o.x - cx, o.y - cy),
+            `${n} agents: label of ${a.id} on ${o.id}`,
+          ).toBeGreaterThan(o.r);
+        }
+    }
+  });
+
+  it('on a phone: tall stage, no overlapping labels, everything inside, for 1 to 10 agents (#136)', () => {
+    const hits = (a: ReturnType<typeof labelBox>, b: ReturnType<typeof labelBox>) =>
+      a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    for (let n = 1; n <= 10; n++) {
+      const view = viewFor(n, true);
+      expect(view.H).toBeGreaterThan(view.W * 0.6);
+      const s = layoutStage('lead', 'you', workers(n), true);
+      for (const a of s) {
+        expect(a.x - a.r).toBeGreaterThanOrEqual(0);
+        expect(a.x + a.r).toBeLessThanOrEqual(view.W);
+        expect(a.y - a.r).toBeGreaterThanOrEqual(0);
+        expect(labelBox(a).y1).toBeLessThanOrEqual(view.H);
+        expect(labelBox(a).x0).toBeGreaterThanOrEqual(0);
+        expect(labelBox(a).x1).toBeLessThanOrEqual(view.W);
+      }
+      for (let i = 0; i < s.length; i++)
+        for (let j = i + 1; j < s.length; j++) {
+          expect(hits(labelBox(s[i]!), labelBox(s[j]!)), `${n} agents: ${i} and ${j}`).toBe(false);
+          expect(dist(s[i]!, s[j]!)).toBeGreaterThan(s[i]!.r + s[j]!.r + 4);
+        }
+      // A bubble stays inside the tall view too.
+      for (const sp of s) {
+        const at = bubbleAt(sp, 200, 44, view);
+        expect(at.x).toBeGreaterThanOrEqual(0);
+        expect(at.x + 200).toBeLessThanOrEqual(view.W);
+        expect(at.y + 44).toBeLessThanOrEqual(view.H);
       }
     }
   });

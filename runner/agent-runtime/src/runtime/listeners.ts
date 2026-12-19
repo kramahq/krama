@@ -13,13 +13,23 @@ export interface ListenerOps {
   listeners(port: number): Promise<Listener[]>;
 }
 
+/** `KRAMA_DEBUG_LISTENERS=1` writes how long each OS lookup took and what it returned, to find a slow machine (#77). */
+const debug = () => process.env['KRAMA_DEBUG_LISTENERS'] === '1';
+
 const run = (file: string, args: string[], timeout: number) =>
   new Promise<string>((resolve) => {
+    const started = Date.now();
     const child = execFile(
       file,
       args,
       { timeout, windowsHide: true, maxBuffer: 1 << 20 },
-      (err, out) => resolve(err ? '' : String(out)),
+      (err, out) => {
+        if (debug())
+          process.stderr.write(
+            `[listeners] ${file} ${Date.now() - started} ms${err ? ` failed: ${err.message}` : ''}: ${String(out).slice(0, 300).replace(/\s+/g, ' ')}\n`,
+          );
+        resolve(err ? '' : String(out));
+      },
     );
     // PowerShell waits on an open input stream before it runs its command; give it an end.
     child.stdin?.end();

@@ -29,3 +29,18 @@ export function useReducedMotion(): boolean {
   }, []);
   return reduced;
 }
+
+/** True on a phone-width screen, where the stage is drawn tall instead of wide. */
+export function useNarrow(): boolean {
+  const query = '(max-width: 639px)';
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(query).matches ?? false);
+  useEffect(() => {
+    const m = window.matchMedia?.(query);
+    if (!m) return;
+    const on = () => setNarrow(m.matches);
+    on();
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}

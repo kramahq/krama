@@ -549,6 +549,23 @@ describe('New run', () => {
     expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('proj_oss');
   });
 
+  it('re-suggests the pack from the project chosen in the form, and keeps an explicit pick (#39)', async () => {
+    const user = userEvent.setup();
+    renderApp('/runs/new');
+    const select = (await screen.findByLabelText('Project')) as HTMLSelectElement;
+    expect((screen.getByLabelText(/AI-DLC/) as HTMLInputElement).checked).toBe(true);
+    // oss defaults to the explainer pack, so choosing it here moves the suggestion.
+    await user.selectOptions(select, 'proj_oss');
+    expect((screen.getByLabelText(/Explainer/) as HTMLInputElement).checked).toBe(true);
+    // Back to No project: the suggestion follows again.
+    await user.selectOptions(select, '');
+    expect((screen.getByLabelText(/AI-DLC/) as HTMLInputElement).checked).toBe(true);
+    // Once you pick a pack yourself, a project change leaves it alone.
+    await user.click(screen.getByLabelText(/Explainer/));
+    await user.selectOptions(select, 'proj_pay');
+    expect((screen.getByLabelText(/Explainer/) as HTMLInputElement).checked).toBe(true);
+  });
+
   it('shows "typical" only from history, and nothing when there is none', async () => {
     const user = userEvent.setup();
     renderApp('/runs/new');
