@@ -15,6 +15,11 @@ export interface RunnerState {
   leases: { runId: string; state: 'renewed' | 'lapsed' | 'released'; at: string }[];
   /** The last thing that went wrong, in words for a person. */
   lastProblem?: { text: string; at: string };
+  /**
+   * While the WebSocket is blocked and the runner reaches Krama through the fallback (feature `rescue`): since when,
+   * why the WebSocket fails, and how many attempts in a row failed.
+   */
+  fallback?: { since: string; reason: string; attempts: number };
   proxy?: string;
   caFile?: string;
   /** The version policy the server announced: channel, mode, minimum and recommended. */

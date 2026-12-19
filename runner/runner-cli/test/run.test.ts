@@ -93,6 +93,49 @@ describe('krama runner run', () => {
     expect(t.text()).toContain('Connected to krama.example');
   });
 
+  it('records that it reaches Krama through the fallback, and status says so in plain words and in detail', async () => {
+    let seen: unknown;
+    let plain = '';
+    let verbose = '';
+    const t = await attached(() =>
+      fakeRunner((emit) => {
+        emit('disconnected', { message: 'refused' });
+        emit('rescue', { active: true, reason: 'ws_refused', attempts: 3 });
+        void (async () => {
+          const until = Date.now() + 10_000;
+          do {
+            await new Promise((r) => setTimeout(r, 10));
+            seen = await readState(files(t.host.dirs).state);
+          } while (!(seen as { fallback?: unknown } | undefined)?.fallback && Date.now() < until);
+          // What another terminal sees while it runs.
+          const out = t.out.length;
+          (t.host as { isProcessAlive: () => boolean }).isProcessAlive = () => true;
+          await runnerMain(['status'], t.host);
+          plain = t.out.slice(out).join('\n');
+          const more = t.out.length;
+          await runnerMain(['status', '--verbose'], t.host);
+          verbose = t.out.slice(more).join('\n');
+          // Back on its WebSocket: the fallback is over.
+          emit('rescue', { active: false });
+          emit('session', { status: 'resumed', id: 's2', protocol: 1 });
+          do {
+            await new Promise((r) => setTimeout(r, 10));
+            seen = await readState(files(t.host.dirs).state);
+          } while (
+            (seen as { connection?: string } | undefined)?.connection !== 'connected' &&
+            Date.now() < until
+          );
+          emit('stopped', { code: 'going_away', message: 'bye' });
+        })();
+      }),
+    );
+    expect(await runnerMain(['run'], t.host)).toBe(0);
+    expect(plain).toContain('reaching Krama through the fallback');
+    expect(plain).toContain('refuses WebSocket connections');
+    expect(verbose).toMatch(/Fallback\s+in use since .*: ws_refused, 3 failed attempts in a row/);
+    expect((seen as { fallback?: unknown }).fallback).toBeUndefined();
+  });
+
   it('is not attached: says how to attach and exits 10', async () => {
     const t = testHost();
     expect(await runnerMain(['run'], t.host)).toBe(10);

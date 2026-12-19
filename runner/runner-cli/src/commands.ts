@@ -95,6 +95,19 @@ Says whether this computer is attached to Krama and whether the runner is runnin
 --verbose adds the details an administrator needs: server, session, leases, key, proxy and policy.
 `;
 
+/** Why the WebSocket fails, in a sentence for the person at the machine, by the reason the runner classified. */
+const FALLBACK_WHY: Record<string, string> = {
+  ws_refused:
+    'something on this network refuses WebSocket connections (usually a proxy or firewall).',
+  ws_timeout: 'the WebSocket connection does not complete in time (usually a firewall).',
+  ws_closed:
+    'the WebSocket opens and is cut soon after (usually a proxy with a short idle timeout).',
+  tls_failed:
+    'the connection is intercepted and its certificate is not trusted (a TLS-inspecting proxy; see --ca-file).',
+  proxy_error: 'the proxy this machine uses refuses or fails the connection.',
+  unknown: 'the WebSocket connection fails for a reason the runner could not tell.',
+};
+
 export async function statusCommand(argv: readonly string[], host: Host): Promise<number> {
   const a = parse(argv, {}, host, STATUS_USAGE);
   if (!a) return EXIT_USAGE;
@@ -125,6 +138,10 @@ export async function statusCommand(argv: readonly string[], host: Host): Promis
   p.say(`Attached as "${identity.name}" to ${new URL(identity.issuer).host}.`);
   if (!alive) p.say('The runner is not running. Start it with: krama runner start');
   else if (state.connection === 'connected') p.say('The runner is running and connected.');
+  else if (state.fallback)
+    p.say(
+      `The runner is running and reaching Krama through the fallback: ${FALLBACK_WHY[state.fallback.reason] ?? FALLBACK_WHY['unknown']} It keeps trying the WebSocket.`,
+    );
   else
     p.say(
       `The runner is running but ${state.connection === 'offline' ? 'cannot reach the server right now; it keeps trying' : 'is still connecting'}.`,
@@ -154,6 +171,12 @@ export async function statusCommand(argv: readonly string[], host: Host): Promis
       ],
       ['Process', alive ? `pid ${state.pid}, since ${state.startedAt}` : 'not running'],
       ['Connection', alive ? state.connection : '-'],
+      [
+        'Fallback',
+        alive && state.fallback && state.connection !== 'connected'
+          ? `in use since ${state.fallback.since}: ${state.fallback.reason}, ${state.fallback.attempts} failed attempts in a row`
+          : 'not in use',
+      ],
       ['Session', state?.sessionId ? `${state.sessionId} (protocol ${state.protocol})` : '-'],
       [
         'Leases',
