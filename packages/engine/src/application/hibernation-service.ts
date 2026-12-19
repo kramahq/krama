@@ -12,6 +12,7 @@ import {
   type HibernationVerdict,
 } from '../domain/hibernation.js';
 import { isTerminalRun } from '../domain/run-machine.js';
+import { COUNTER, effectiveLimits } from '../domain/quotas.js';
 import {
   SnapshotError,
   VersionConflictError,
@@ -354,15 +355,24 @@ export class HibernationService {
         rec.hibernation = { ...(rec.hibernation ?? {}), phase: 'quiesced', carried };
       });
 
-      // 4. Saved, checked and in the organisation's storage; then on record.
+      // 4. Saved, checked and in the organisation's storage; then on record, and counted against its storage. A snapshot
+      //    that would not fit in what is left of the organisation's storage is not taken: the run stays as it is.
+      const room = await this.storageRoom();
+      if (room !== undefined && room <= 0) throw new GiveUp('storage_full');
       const snapshot = await sandboxes.snapshot(runId, {
         snapshotId,
         sessions: carried.filter((a) => a.session === 'resume').map((a) => a.id),
-        maxBytes: this.policy.maxSnapshotBytes,
+        maxBytes: Math.min(this.policy.maxSnapshotBytes, room ?? Number.POSITIVE_INFINITY),
       });
       await this.mine(runId, snapshotId, (rec) => {
-        rec.run.hibernation!.snapshot = describe(snapshot);
-        rec.hibernation = { ...(rec.hibernation ?? {}), phase: 'captured' };
+        const view = describe(snapshot);
+        rec.run.hibernation!.snapshot = view;
+        rec.hibernation = {
+          ...(rec.hibernation ?? {}),
+          phase: 'captured',
+          storedBytes: view.bytes,
+        };
+        return { storage: view.bytes };
       });
     } catch (e) {
       if (!(e instanceof Superseded)) {
@@ -394,7 +404,7 @@ export class HibernationService {
   private async mine(
     runId: string,
     snapshotId: string,
-    change: (rec: RunRecord) => void,
+    change: (rec: RunRecord) => void | { storage?: number },
   ): Promise<void> {
     const wrote = await this.write(runId, undefined, (rec) => {
       if (
@@ -402,10 +412,25 @@ export class HibernationService {
         rec.hibernation?.snapshotId !== snapshotId
       )
         return false;
-      change(rec);
-      return {};
+      return { ...(change(rec) ?? {}) };
     });
     if (!wrote) throw new Superseded();
+  }
+
+  /**
+   * What is left of the organisation's storage, in bytes, for a snapshot: `undefined` when it has no limit. Snapshots
+   * are counted with everything else the organisation stores while they are kept.
+   */
+  private async storageRoom(): Promise<number | undefined> {
+    const store = this.c.p.store;
+    const overrides = (await store.quotas.get())?.overrides ?? {};
+    const { storageBytes } = effectiveLimits(
+      this.c.p.orgId,
+      this.c.policy.quotas?.defaults,
+      overrides,
+    );
+    if (storageBytes === null) return undefined;
+    return Math.max(0, storageBytes - (await store.counters.get(COUNTER.storage)));
   }
 
   /** The contexts each agent of the run was spoken to in, oldest first, from its steps. */
@@ -468,8 +493,10 @@ export class HibernationService {
       transitionHibernation(h.state, 'abort');
       delete rec.run.hibernation;
       const book: Bookkeeping = { ...(rec.hibernation ?? {}) };
+      const stored = book.storedBytes ?? 0;
       delete book.phase;
       delete book.snapshotId;
+      delete book.storedBytes;
       // Attempts are counted within one wait: what was given up before the run last carried on is forgotten.
       const before =
         book.lastAttempt && Date.parse(book.lastAttempt.at) >= Date.parse(rec.run.updatedAt)
@@ -477,7 +504,12 @@ export class HibernationService {
           : 0;
       book.lastAttempt = { at, reason, failures: before + (failed ? 1 : 0) };
       rec.hibernation = book;
-      return { audit: 'run.hibernate_abandoned', detail: { reason }, data: { hibernation: null } };
+      return {
+        audit: 'run.hibernate_abandoned',
+        detail: { reason },
+        data: { hibernation: null },
+        ...(stored ? { storage: -stored } : {}),
+      };
     });
     // What it wrote to storage goes with it; what another attempt wrote is that attempt's.
     if (gone)
@@ -586,8 +618,10 @@ export class HibernationService {
       const at = nowIso(this.c);
       const awayMs = Math.max(0, Date.parse(at) - Date.parse(h.since));
       const book: Bookkeeping = { ...(rec.hibernation ?? {}) };
+      const stored = book.storedBytes ?? 0;
       delete book.lastAttempt;
       delete book.snapshotId;
+      delete book.storedBytes;
       book.resumed = {
         at,
         awayMs,
@@ -601,6 +635,7 @@ export class HibernationService {
         audit: 'run.restored',
         detail: { snapshotId: h.snapshot?.id, mode: h.mode, attempts: h.attempts },
         data: { hibernation: null, mode: h.mode },
+        ...(stored ? { storage: -stored } : {}),
       };
     });
     // The files are in the sandbox and the record says so: the copy in storage has done its work.
@@ -616,9 +651,10 @@ export class HibernationService {
     await this.write(runId, undefined, (rec) => {
       if (!rec.run.hibernation && !rec.hibernation) return false;
       if (rec.run.hibernation) transitionHibernation(rec.run.hibernation.state, 'discard');
+      const stored = rec.hibernation?.storedBytes ?? 0;
       delete rec.run.hibernation;
       delete rec.hibernation;
-      return {};
+      return stored ? { storage: -stored } : {};
     });
     await this.sandboxes?.discard(runId);
   }
@@ -789,7 +825,14 @@ export class HibernationService {
       rec: RunRecord,
       tx: Store,
     ) =>
-      false | { audit?: string; detail?: Record<string, unknown>; data?: Record<string, unknown> },
+      | false
+      | {
+          audit?: string;
+          detail?: Record<string, unknown>;
+          data?: Record<string, unknown>;
+          /** Bytes to add to (or take from) the organisation's storage, in the same transaction. */
+          storage?: number;
+        },
   ): Promise<boolean> {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -800,6 +843,7 @@ export class HibernationService {
           const done = change(rec, tx);
           if (done === false) return undefined;
           await tx.runs.put(rec, cur.version);
+          if (done.storage) await tx.counters.add(COUNTER.storage, done.storage);
           if (done.audit)
             await audit(this.c, tx, SYSTEM, done.audit, { type: 'run', id: runId }, done.detail);
           return { run: rec.run, data: done.data };

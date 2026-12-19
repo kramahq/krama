@@ -103,6 +103,11 @@ export interface HibernationBookkeeping {
    * is in storage and on record). Present only while `run.hibernation.state` is `hibernating`.
    */
   phase?: 'begun' | 'quiesced' | 'captured';
+  /**
+   * The bytes of the run's snapshot counted against the organisation's storage, from when it was stored until it is
+   * thrown away (put back, given up, or the run ended). Counted and uncounted in the same write as the record.
+   */
+  storedBytes?: number;
   /** The id the snapshot is asked for by, fixed before it is asked, so asking again is the same snapshot. */
   snapshotId?: string;
   /**
