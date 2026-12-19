@@ -9,6 +9,7 @@ import { HomePage } from '@/pages/home';
 import { InboxPage } from '@/pages/inbox';
 import { NewRunPage } from '@/pages/new-run';
 import { NotFound, RouteError } from '@/pages/errors';
+import { EditSchedulePage } from '@/pages/edit-schedule';
 import { NewSchedulePage } from '@/pages/new-schedule';
 import { Placeholder } from '@/pages/placeholder';
 import { RunDetailPage, type RunTab } from '@/pages/run-detail';
@@ -193,6 +194,11 @@ const newScheduleRoute = createRoute({
   path: '/schedules/new',
   component: NewSchedulePage,
 });
+const editScheduleRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/schedules/$scheduleId/edit',
+  component: EditSchedulePage,
+});
 const scheduleRoute = createRoute({
   getParentRoute: () => root,
   path: '/schedules/$scheduleId',
@@ -307,6 +313,7 @@ const tree = root.addChildren([
   schedulesRoute,
   newScheduleRoute,
   scheduleRoute,
+  editScheduleRoute,
   usageRoute,
   runnersRoute,
   connectRunnerRoute,

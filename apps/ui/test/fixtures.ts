@@ -178,6 +178,7 @@ export const schedule = (over: Partial<Schedule> = {}): Schedule =>
     lastRun: { runId: 'run_1', status: 'completed', at: at(60) },
     owner: { type: 'user', id: 'u_priya', name: 'Priya' },
     createdAt: at(1000),
+    version: 7,
     links: {},
     ...over,
   }) as unknown as Schedule;

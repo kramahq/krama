@@ -4,13 +4,18 @@ import { PROBLEM_CODES, type Problem, type ProblemCode } from '@kramahq/contract
 export class ProblemError extends Error {
   readonly problem: Problem;
   constructor(
-    code: ProblemCode | 'not_implemented',
+    code: ProblemCode | 'not_implemented' | 'precondition_required',
     title: string,
     detail?: string,
     errors?: Problem['errors'],
   ) {
     super(title);
-    const status = code === 'not_implemented' ? 501 : PROBLEM_CODES[code];
+    const status =
+      code === 'not_implemented'
+        ? 501
+        : code === 'precondition_required'
+          ? 428
+          : PROBLEM_CODES[code];
     this.problem = {
       type: `https://kramahq.dev/problems/${code}`,
       title,

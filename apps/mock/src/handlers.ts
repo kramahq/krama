@@ -181,6 +181,13 @@ const find = <T extends { id: string }>(list: T[], id: string, what: string): T 
   return x;
 };
 
+/** A schedule with its version in the body and the `ETag`, as the server answers. */
+const versioned = (reply: { header(k: string, v: string): unknown }, x: Schedule): Schedule => {
+  const version = x.version ?? 1;
+  reply.header('etag', `"v${version}"`);
+  return { ...x, version };
+};
+
 const spendSum = (items: Spend[]): Spend => {
   if (items.length === 0 || items.every((i) => i === null)) return null;
   return {
@@ -835,8 +842,38 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
 
     // Schedules
     listSchedules: (req) => page(s.schedules, req.query),
-    getSchedule: (req) => find(s.schedules, req.params.id!, 'Schedule'),
-    patchSchedule: (req) => Object.assign(find(s.schedules, req.params.id!, 'Schedule'), req.body),
+    getSchedule: (req, reply) => versioned(reply, find(s.schedules, req.params.id!, 'Schedule')),
+    // The same rule as the server: a change needs the current `If-Match`, and one made on an older copy is refused.
+    patchSchedule: (req, reply) => {
+      const x = find(s.schedules, req.params.id!, 'Schedule');
+      const header = String(req.headers['if-match'] ?? '').trim();
+      if (!header)
+        throw new ProblemError(
+          'precondition_required',
+          'This change needs an If-Match header with the current ETag',
+        );
+      if (header.replace(/^W\//, '') !== `"v${x.version ?? 1}"`)
+        throw new ProblemError(
+          'precondition_failed',
+          'The If-Match value does not match the current version',
+          'The schedule changed since you read it. Load it again and redo the change.',
+        );
+      const b = (req.body ?? {}) as Partial<Schedule>;
+      if (b.name !== undefined && !String(b.name).trim())
+        throw new ProblemError('validation_failed', 'A schedule needs a name', 'Give it a name.');
+      const trigger =
+        b.trigger?.type === 'webhook'
+          ? { ...b.trigger, url: `/api/v1/triggers/webhooks/${x.id}` }
+          : b.trigger;
+      Object.assign(x, b, trigger ? { trigger } : {});
+      if (trigger) {
+        const next = fireTimes(trigger, 1)[0];
+        if (next) x.nextFireAt = next;
+        else delete x.nextFireAt;
+      }
+      x.version = (x.version ?? 1) + 1;
+      return versioned(reply, x);
+    },
     deleteSchedule: (req, reply) => {
       s.schedules.splice(s.schedules.indexOf(find(s.schedules, req.params.id!, 'Schedule')), 1);
       reply.code(204);
@@ -845,12 +882,14 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     pauseSchedule: (req) => {
       const x = find(s.schedules, req.params.id!, 'Schedule');
       x.status = 'paused';
+      x.version = (x.version ?? 1) + 1;
       bus.emit('schedule.paused', { type: 'schedule', id: x.id }, { scheduleId: x.id });
       return x;
     },
     resumeSchedule: (req) => {
       const x = find(s.schedules, req.params.id!, 'Schedule');
       x.status = 'active';
+      x.version = (x.version ?? 1) + 1;
       return x;
     },
     createSchedule: (req, reply) => {
@@ -884,6 +923,7 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
         policies: { overlap: 'skip', missedFire: 'catch_up', maxConcurrent: 1, ...b.policies },
         budget: b.budget ?? { perRun: { amount: 5, currency: 'USD' } },
         status: 'active',
+        version: 1,
         ...(next ? { nextFireAt: next } : {}),
         owner: { type: 'user', id: 'u_priya', name: 'Priya' },
         createdAt: new Date().toISOString(),

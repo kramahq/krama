@@ -292,6 +292,24 @@ export function useCreateSchedule() {
   });
 }
 
+/**
+ * Changes a schedule with the version it was read at (`If-Match`), so a change made by someone else since is refused
+ * with 412 and not written over.
+ */
+export function useUpdateSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; version: number | undefined; body: Record<string, unknown> }) =>
+      api.api.patchSchedule({
+        params: { id: v.id },
+        body: v.body,
+        // A server too old to say the version gets a version no schedule has, so the change is refused, not forced.
+        ifMatch: `v${v.version ?? 0}`,
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.schedules }),
+  });
+}
+
 // ---- Runners (machines) ------------------------------------------------------------
 
 export const runnerKeys = {

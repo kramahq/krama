@@ -53,8 +53,9 @@ const parse = <T>(s: z.ZodType<T>, body: unknown): T => {
 /** Where a webhook schedule receives its calls. Worked out from the id, so a client cannot store a misleading address. */
 export const webhookPath = (id: string): string => `${V1}/triggers/webhooks/${id}`;
 
-export const presentSchedule = (s: Schedule): Schedule => ({
+export const presentSchedule = (s: Schedule, version?: number): Schedule => ({
   ...s,
+  ...(version !== undefined ? { version } : {}),
   trigger: s.trigger.type === 'webhook' ? { ...s.trigger, url: webhookPath(s.id) } : s.trigger,
   links: {
     self: { href: `${V1}/schedules/${s.id}` },
@@ -72,7 +73,7 @@ export const presentSchedule = (s: Schedule): Schedule => ({
 });
 
 const versioned = (v: { value: Schedule; version: number }) =>
-  new Versioned(presentSchedule(v.value), v.version);
+  new Versioned(presentSchedule(v.value, v.version), v.version);
 
 const isTime = (t: Schedule['trigger']): t is TimeTrigger =>
   t.type === 'cron' || t.type === 'interval' || t.type === 'once';
@@ -165,7 +166,7 @@ export function scheduleHandlers(): Handlers {
           ...(status ? { status: status as Schedule['status'][] } : {}),
         });
         for (const [i, v] of page.items.entries()) {
-          const s = presentSchedule(v.value);
+          const s = presentSchedule(v.value, v.version);
           if (text && !s.name.toLowerCase().includes(text)) continue;
           items.push(pickFields(s, q.fields));
           if (items.length === limit) {

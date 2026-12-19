@@ -459,3 +459,115 @@ describe('Schedules that run on your own computer', () => {
     expect(screen.getByText('Your computer')).toBeTruthy();
   });
 });
+
+describe('Edit schedule', () => {
+  const stale = () =>
+    new ApiError('The If-Match value does not match the current version', 412, {
+      type: 'x',
+      title: 'Precondition failed',
+      status: 412,
+      code: 'precondition_failed',
+    });
+
+  it('opens from the schedule, filled with its values, and offers no way to change the project or computer', async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp('/schedules/sch_1');
+    await user.click(await screen.findByRole('link', { name: 'Edit: Nightly check' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/schedules/sch_1/edit'));
+    expect(await screen.findByRole('heading', { name: 'Edit schedule' })).toBeTruthy();
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Nightly check');
+    expect(screen.getByLabelText('What should the team do?')).toHaveProperty(
+      'value',
+      'Check the dependencies',
+    );
+    expect(screen.getByLabelText('Cron expression')).toHaveProperty('value', '0 9 * * 1-5');
+    expect(screen.getByLabelText('Time zone')).toHaveProperty('value', 'Europe/London');
+    expect(screen.getByLabelText('Budget per run (USD)')).toHaveProperty('value', '5');
+    await user.click(screen.getByRole('button', { name: /More options/ }));
+    expect(screen.queryByLabelText('Project')).toBeNull();
+    expect(screen.queryByLabelText('Run on')).toBeNull();
+    // Nothing is changed yet, so there is nothing to save.
+    expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true);
+    expect(screen.getByText('Change something to save.')).toBeTruthy();
+  });
+
+  it('sends only what changed, with the version it was opened on, and returns to the schedule', async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp('/schedules/sch_1/edit');
+    const name = await screen.findByLabelText('Name');
+    await user.clear(name);
+    await user.type(name, 'Weekday check');
+    const zone = screen.getByLabelText('Time zone');
+    await user.clear(zone);
+    await user.type(zone, 'Asia/Kolkata');
+    const budget = screen.getByLabelText('Budget per run (USD)');
+    await user.clear(budget);
+    await user.type(budget, '12');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls().patchSchedule).toHaveBeenCalledTimes(1));
+    expect(calls().patchSchedule).toHaveBeenCalledWith({
+      params: { id: 'sch_1' },
+      ifMatch: 'v7',
+      body: {
+        name: 'Weekday check',
+        trigger: { type: 'cron', expression: '0 9 * * 1-5', timezone: 'Asia/Kolkata' },
+        budget: { perRun: { amount: 12, currency: 'USD' } },
+      },
+    });
+    expect(await screen.findByText('Schedule saved')).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/schedules/sch_1'));
+  });
+
+  it('keeps what the form has no field for: other input, the period budget and a policy it cannot offer', async () => {
+    const user = userEvent.setup();
+    calls().getSchedule!.mockResolvedValue(
+      schedule({
+        input: { text: 'Check', repo: 'acme/api' },
+        budget: {
+          perRun: { amount: 5, currency: 'USD' },
+          perPeriod: { amount: { amount: 50, currency: 'USD' }, period: 'week' },
+        },
+        trigger: { type: 'interval', everySeconds: 7200 },
+      }),
+    );
+    renderApp('/schedules/sch_1/edit');
+    expect(await screen.findByLabelText('Every')).toHaveProperty('value', '2');
+    expect(screen.getByLabelText('Unit')).toHaveProperty('value', 'hr');
+    await user.type(screen.getByLabelText('What should the team do?'), ' well');
+    await user.clear(screen.getByLabelText('Budget per run (USD)'));
+    await user.type(screen.getByLabelText('Budget per run (USD)'), '9');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls().patchSchedule).toHaveBeenCalled());
+    const { body } = calls().patchSchedule!.mock.calls[0]![0];
+    expect(body.input).toEqual({ text: 'Check well', repo: 'acme/api' });
+    expect(body.budget).toEqual({
+      perRun: { amount: 9, currency: 'USD' },
+      perPeriod: { amount: { amount: 50, currency: 'USD' }, period: 'week' },
+    });
+    expect(body.trigger).toBeUndefined(); // the timer is not reset when the time did not change
+  });
+
+  it('says a stale edit was refused, what to do, and loads the latest on request', async () => {
+    const user = userEvent.setup();
+    calls().patchSchedule!.mockRejectedValueOnce(stale());
+    renderApp('/schedules/sch_1/edit');
+    const name = await screen.findByLabelText('Name');
+    await user.clear(name);
+    await user.type(name, 'Mine');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Someone changed this schedule')).toBeTruthy();
+    expect(screen.getByText(/Load the latest to see what changed/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true);
+
+    // Someone else's version is now the current one.
+    calls().getSchedule!.mockResolvedValue(schedule({ name: 'Theirs', version: 9 }));
+    await user.click(screen.getByRole('button', { name: 'Load the latest' }));
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Theirs'));
+    expect(screen.queryByText('Someone changed this schedule')).toBeNull();
+
+    await user.type(screen.getByLabelText('Name'), '!');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls().patchSchedule).toHaveBeenCalledTimes(2));
+    expect(calls().patchSchedule!.mock.calls[1]![0].ifMatch).toBe('v9');
+  });
+});

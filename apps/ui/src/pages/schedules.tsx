@@ -439,7 +439,7 @@ export function ScheduleDetailPage() {
     <Page>
       <PageHeader title={s.name} sub={s.description} back={back}>
         <ScheduleStatusBadge status={s.status} />
-        <ScheduleActions schedule={s} onDeleted={() => void navigate({ to: '/schedules' })} />
+        <ScheduleActions schedule={s} edit onDeleted={() => void navigate({ to: '/schedules' })} />
       </PageHeader>
 
       {(s.status === 'proposed' || s.waiting) && (

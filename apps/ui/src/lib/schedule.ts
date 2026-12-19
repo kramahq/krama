@@ -250,3 +250,56 @@ export function durationInWords(iso: string): string {
     .filter(Boolean);
   return parts.length ? parts.join(' ') : iso;
 }
+
+// ---- Editing a schedule ------------------------------------------------------------------------------------------
+
+/** Seconds in each unit the form offers for "every". */
+export const INTERVAL_UNITS = { min: 60, hr: 3600, day: 86_400 } as const;
+export type IntervalUnit = keyof typeof INTERVAL_UNITS;
+
+/** An interval as the form shows it: the largest unit that divides it evenly, so 7200 is "2 hours", not "120 minutes". */
+export function intervalParts(seconds: number): { every: string; unit: IntervalUnit } {
+  for (const unit of ['day', 'hr'] as const)
+    if (seconds % INTERVAL_UNITS[unit] === 0)
+      return { every: String(seconds / INTERVAL_UNITS[unit]), unit };
+  return { every: String(seconds / 60), unit: 'min' };
+}
+
+/** An instant as the value of a `datetime-local` box: the local wall-clock time, with no zone. */
+export function localInputValue(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** JSON with the keys in order, so two objects that say the same thing compare equal whatever order they were built in. */
+export function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.entries(v as Record<string, unknown>)
+      .filter(([, x]) => x !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, x]) => `${JSON.stringify(k)}:${stableJson(x)}`)
+      .join(',')}}`;
+  return JSON.stringify(v);
+}
+
+/** The fields of a patch that differ from what the schedule has now. A webhook's address is the server's, so it is not compared. */
+export function changedFields(
+  current: Schedule,
+  next: Record<string, unknown>,
+): Record<string, unknown> {
+  const same = (key: string, a: unknown, b: unknown) =>
+    key === 'trigger' &&
+    (a as Trigger | undefined)?.type === 'webhook' &&
+    (b as Trigger | undefined)?.type === 'webhook'
+      ? (a as { secretRef: string }).secretRef === (b as { secretRef: string }).secretRef &&
+        (a as { filter?: string }).filter === (b as { filter?: string }).filter
+      : stableJson(a) === stableJson(b);
+  return Object.fromEntries(
+    Object.entries(next).filter(
+      ([k, v]) => !same(k, (current as unknown as Record<string, unknown>)[k], v),
+    ),
+  );
+}

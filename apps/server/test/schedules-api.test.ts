@@ -239,6 +239,8 @@ describe('the schedule routes', () => {
     const res = await call('POST', '/schedules', { body: draft() });
     const s = res.json() as Schedule;
     const tag = res.headers['etag'] as string;
+    // The body carries the version too, so a client that only keeps the body can still make a conditional change.
+    expect(`"v${s.version}"`).toBe(tag);
     const none = await call('PATCH', `/schedules/${s.id}`, { body: { name: 'Renamed' } });
     expect(none.statusCode).toBe(428);
     const stale = await call('PATCH', `/schedules/${s.id}`, {
@@ -252,6 +254,10 @@ describe('the schedule routes', () => {
     });
     expect(ok.statusCode).toBe(200);
     expect((ok.json() as Schedule).name).toBe('Renamed');
+    expect(`"v${(ok.json() as Schedule).version}"`).toBe(ok.headers['etag']);
+    // the list says the version too, so it matches what a read of the one schedule says
+    const listed = (await call('GET', '/schedules')).json() as { items: Schedule[] };
+    expect(listed.items.find((i) => i.id === s.id)?.version).toBe((ok.json() as Schedule).version);
     // a new trigger replaces the timer: the next time is worked out from the schedule's own start
     expect(Date.parse((ok.json() as Schedule).nextFireAt!)).toBeGreaterThan(clock.now().getTime());
     expect(ok.headers['etag']).not.toBe(tag);
