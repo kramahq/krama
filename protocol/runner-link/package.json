@@ -1,6 +1,6 @@
 {
   "name": "@kramahq/runner-link",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The runner link (ADR-0035): sessions, ordering, resume, multiplexing and flow control for the runner protocol, both ends.",
   "publishConfig": {
     "access": "public"

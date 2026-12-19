@@ -2,6 +2,46 @@
 
 This package was split out of `@kramahq/agents`, whose history follows. The A2A gateway of that package is now `@kramahq/gateway`.
 
+## 0.4.0
+
+### Minor Changes
+
+- c4f0b0e: Agents can ask a person. A permission prompt or question raised by a wrapper (`interactions.mode: ask`) becomes a Decision in the inbox when Krama calls the agent itself; the answer is sent back as a structured reply and the step continues. A request that nobody answers is declined shortly before the wrapper's own time limit. In native delegation the calling agent receives the request and may answer it or pass it to a person.
+
+  Wrapper baselines move to a2a-claude 1.2, a2a-codex 2.2, a2a-copilot 3.1, a2a-opencode 2.2 and a2a-antigravity 1.2. Usage is read from the wrapper usage extension; money cost is recorded only when the backend reports it, and a2a-copilot's premium requests are recorded as credits. A failed task carries the wrapper's failure code and whether a retry may help.
+
+- cdc22b8: Agents write only inside their run workspace by default, on every backend, whatever their pack's config asks for: Claude
+  runs in `acceptEdits` without pre-approved shell or edit tools, Codex in its `workspace-write` sandbox with a temp directory
+  inside the run, and Copilot with its command sandbox switched on. OpenCode no longer has its permission requests approved
+  by the wrapper, and Antigravity keeps the SDK's default tool policy. The operator of a machine can switch this off with
+  `KRAMA_AGENT_CONFINEMENT=off`; a pack cannot. Codex agents also start in a run workspace that is not a Git repository.
+- c4f0b0e: Recover after a crash. On start the server stops agent processes left by the previous server, marks the runs that were in flight as interrupted and, by default, resumes them with a brief of what happened; sleeping runs and runs waiting for a decision carry on. A run that is recovered three times without progress is held for a person.
+
+  On Windows a wrapper is now started as node on its own script instead of through its `.cmd` shim, so the recorded process is the wrapper itself. A leftover wrapper whose recorded process is gone is found by its port together with its config path, never by the port alone. Set `KRAMA_AGENT_SHIM_LAUNCH=1` to start wrappers through the shim as before.
+
+- 7c4940c: Backend descriptors declare how a backend authenticates (`auth`: `apiKey`, `cloudCredential`, `subscriptionLogin`, the variables each needs, and which one a local login provides by default). Built-in descriptors for claude, codex, copilot, opencode and antigravity carry them; modes not yet confirmed against the wrapper are marked so. An agent definition and a pack agent may state `authMode`; when absent, the backend's own local login is meant.
+- 71e53d2: Hibernate hosted runs that wait. A run that has waited for a person (a decision, a sleep, a pause or a block) longer than its organisation's threshold, with nothing of it in flight, has its workspaces and its agents' session files saved to the organisation's snapshot storage and its sandbox released. It keeps its status and its place among the organisation's open runs. When it carries on, a new sandbox is filled from the snapshot before anything of the run is started, and its agents come back under their instance ids. Nothing is sent to an agent twice: a run is never hibernated under a turn, an open step, or a message whose delivery is unknown while its agent runs.
+
+  - `Run.hibernation` says where the sandbox is (`hibernating`, `hibernated`, `restoring`) with the snapshot's size, place and time and what each agent does afterwards; the events `run.hibernating`, `run.hibernated`, `run.restoring` and `run.restored` follow it.
+  - The runner protocol gains the feature `run.snapshot` (`run.snapshot`, `snapshot.read`, `run.restore`, `snapshot.fetch`). Only a hosted runner offers it. Version 1 is unchanged for runners that do not.
+  - A backend descriptor may list its session folders and say whether a new process continues from them (`sessionState`). A backend that does not counts as one that cannot resume: by policy its run keeps its sandbox (`keep`, the default) or is hibernated and that agent starts afresh and is told so (`restart`).
+  - The policy file takes `hibernation` (`enabled`, `afterMinutes`, `nonResumable`, `maxSnapshotMb`), for the deployment and per organisation under `orgs`.
+  - The run page says "Paused to save resources while it waits for you"; the run's details show the snapshot and the backends.
+
+- 8387cff: Each pack has a sandbox setting: `auto` (default), `on` or `off`, kept by Krama per organisation and changed by an
+  administrator on the pack page, with `krama sandbox <pack> off` or with `PUT /api/v1/packs/{id}/sandbox`. `auto` confines
+  agents to their run workspace on a person's machine, on the server itself and in a shared hosted sandbox, and not in a
+  hosted sandbox made for the run alone. With the sandbox off, agents can run git, gh and npm with the logins of the
+  machine they run on. A run keeps the setting it was created with and shows how its agents were started. A runner on a
+  person's machine runs agents unsandboxed only if its own `runner.yaml` says `allowUnsandboxed: true`.
+- ed88cf6: Add `@kramahq/runner-core` (ADR-0035), the core every runner shares. It starts agents for runs through the agent runtime and gives each agent that may call the control plane a loopback stand-in for the MCP endpoint, the event sink and artifacts. A stand-in serves only the endpoints the spawn granted, takes loopback host names only, and passes on only the headers that cross the runner link, never credentials; the runner, not the agent, says who is calling. Requests go to an `Upstream`: the runner link later, or the server in the same process through `InProcessUpstream`. Events wait in a bounded spool while the control plane is unreachable and are sent in order when it is back; MCP and artifact calls wait for it up to a limit. Every outgoing frame passes through one `publish` function, which sends frames as they are for now. `krama-standin://` references in a spawn are checked against what it grants and replaced with loopback addresses, and a local policy limits backends and workspace folders. The agent runtime now reports the folder its workspaces live in (`workspaceRoot`).
+- 84aec31: The runner updates itself, driven by the server and verified by the runner. A small launcher (the installed `krama`) starts the current version from `runner/versions/<v>/`, switches to a newer one the runner unpacked, and goes back to the previous version when the new one does not connect and pass its health check within two minutes. The runner builds the release address itself from a fixed host, checks the minisign signature of the release manifest against a key built into the program and the SHA-256 of the file, never goes to an older version, stops taking new runs, lets active runs finish within ten minutes and restarts. `scripts/release-sign.mjs` signs and publishes a release in the pipeline (the key comes from the environment). The install scripts check the signature of `SHA256SUMS`. Wrappers pinned by a backend descriptor are installed by the runner into its own folder on first use with the user's npm, and the provider CLI versions are reported.
+- 091d128: Split `@kramahq/agents` in two (ADR-0037). `@kramahq/gateway` holds the A2A gateway the server uses to talk to agents: codec, egress policy, card trust, auth and interactions. `@kramahq/agent-runtime` holds what starts and supervises wrapper agents on one machine: the process manager, port allocator, process ledger and orphan reaping, process-tree stop, workspaces, direct launch on Windows, the config builder, backend descriptors and their registry, `krama doctor` checks and the backend scaffold. The agent runtime imports nothing of the control plane, so every runner can use it; it has its own types for agents, spawn requests and backend descriptors, and the server adapts it to the engine's `AgentRuntime` port. Behaviour does not change. `@kramahq/agents` is no longer published; import from the two new packages instead.
+
+### Patch Changes
+
+- bad7964: Set `KRAMA_DEBUG_LISTENERS=1` to write how long each lookup of the process listening on a port takes, and what it returned. This finds out why the lookup is slow on some Windows machines.
+
 ## 0.3.1
 
 ### Patch Changes

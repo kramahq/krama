@@ -1,6 +1,6 @@
 {
   "name": "@kramahq/runner-protocol",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The runner protocol (ADR-0035): what travels between a runner and the control plane.",
   "publishConfig": {
     "access": "public"

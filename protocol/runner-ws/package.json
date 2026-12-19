@@ -1,6 +1,6 @@
 {
   "name": "@kramahq/runner-ws",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The runner link over a WebSocket (ADR-0035): an outbound connector with proxy and custom CA support for runners, and the adapter the control plane uses for each accepted socket.",
   "publishConfig": {
     "access": "public"

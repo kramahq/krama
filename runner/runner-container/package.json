@@ -1,6 +1,6 @@
 {
   "name": "@kramahq/runner-container",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The runner as a container's main program: a hosted runner that dials the control plane with a join token and stops on SIGTERM (ADR-0035).",
   "publishConfig": {
     "access": "public"
