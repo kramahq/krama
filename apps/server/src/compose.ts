@@ -124,6 +124,7 @@ import { outlineAgent, type Obj } from '@kramahq/builder';
 import { KRAMA_VARS } from '@kramahq/pack';
 import { checkKey, openIdentity, type IdentityStorage } from './identity/storage.js';
 import { onPrivateNetwork, providerFetch, type PrivateNetwork } from './identity/egress.js';
+import { externalAgentOptions, type ExternalAgentsSettings } from './agents/external-settings.js';
 import { OrgSecretService } from './secrets/service.js';
 import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
 import { shippedTools } from './tools/shipped.js';
@@ -257,6 +258,12 @@ export interface KramaOptions {
   identityKey?: Uint8Array;
   /** Keys the identity key replaced: values sealed with one are sealed again with the identity key at start (issue #90). */
   identityKeyPrevious?: readonly Uint8Array[];
+  /**
+   * How agents Krama did not start are reached (issue #29): per origin auth and TLS material, the proxy and which signed
+   * cards are trusted. Each credential is a secret name, resolved through the server's secret resolver at start; a name
+   * that is not set stops the start (`ExternalAgentsError`).
+   */
+  externalAgents?: ExternalAgentsSettings;
   /**
    * How an organisation's external secret manager is reached (ADR-0036). By default through the same guard as identity
    * providers (no private or metadata addresses, no redirects); loopback is let through only when the server itself runs
@@ -1388,6 +1395,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // security, and hand out any organisation's view. The adapters outside the database keep each organisation's data in a
   // place of its own (artifact and audit-blob directories, the pack registry, the transcript's chains) and make it the
   // first time that organisation is asked for, only for an organisation this server knows.
+  // The operator's settings for agents Krama did not start, their secrets resolved now (and so masked from here on).
+  let externalAgents: Awaited<ReturnType<typeof externalAgentOptions>>;
+  try {
+    externalAgents = await externalAgentOptions(o.externalAgents, (name) => secrets.resolve(name));
+  } catch (e) {
+    await runners.close().catch(() => undefined);
+    await replicas?.close().catch(() => undefined);
+    if (!o.store) await db.close().catch(() => undefined);
+    await auditDb?.close().catch(() => undefined);
+    throw e;
+  }
   const tenant: TenantPorts = {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
     store: auditDb ? db.store.withoutLedger() : db.store,
@@ -1412,6 +1430,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     transcript: transcripts,
     // What the gateway sees of a run is recorded in the transcript of the organisation the call was made for.
     gateway: new A2AGateway({
+      ...externalAgents,
       tap: createGatewayTap((_runId, orgId) =>
         orgId && known(orgId as OrgId) ? transcripts.forOrg(orgId as OrgId) : undefined,
       ),

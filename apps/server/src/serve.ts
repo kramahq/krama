@@ -73,6 +73,8 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     // Where the reviewed agents and the built-in packs come from: the release's pin unless the operator set another.
     ...(config.policy.officialSource ? { officialSource: config.policy.officialSource } : {}),
     recovery: config.recovery,
+    // How agents Krama did not start are reached; the secrets they name are resolved when Krama is composed.
+    ...(config.policy.externalAgents ? { externalAgents: config.policy.externalAgents } : {}),
     attachments: config.attachments,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
     ...(config.devRunnerConnect ? { preferClientRunner: true } : {}),
