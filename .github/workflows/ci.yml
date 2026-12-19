@@ -88,7 +88,7 @@ jobs:
       - run: pnpm build
       - run: pnpm -F @kramahq/store test
   # Slow tests (restarts, several servers, real sockets, migrations from old schemas) are kept out of the default run
-  # so development stays fast.
+  # so development stays fast. They run on Linux here; slow-windows below runs the Windows-only one.
   slow:
     needs: runner
     if: ${{ inputs.full || startsWith(github.ref, 'refs/tags/') }}
@@ -115,3 +115,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
+  # The one slow test that needs a real Windows process (a .cmd shim, then node): a crashed wrapper is found by the
+  # pid recorded at ready time and killed. Only this file runs here, with KRAMA_SLOW_TESTS=1; the slow job above is
+  # Linux-only. Windows runners are hosted, so this job does not use the picked runner.
+  slow-windows:
+    if: ${{ inputs.full || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: windows-latest
+    env:
+      KRAMA_SLOW_TESTS: '1'
+      KRAMA_DEBUG_LISTENERS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm -F @kramahq/agent-runtime exec vitest run test/orphan-reaping.test.ts

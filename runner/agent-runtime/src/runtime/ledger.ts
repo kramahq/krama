@@ -9,6 +9,11 @@ export interface LedgerEntry {
   startedAt: string;
   /** Config file the wrapper was started with. Ledgers written before this field lack it. */
   configPath?: string;
+  /**
+   * The process that was listening on `port` once the agent was ready. When the recorded `pid` is a shell or shim
+   * in front of the real wrapper, this is the wrapper itself. Found from netstat or lsof, so no slow process query.
+   */
+  listenerPid?: number;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -37,6 +42,8 @@ export interface OrphanOps {
   kill(pid: number): Promise<void>;
   /** Who listens on `port`. Optional: without it only the recorded pid is tried. */
   listeners?(port: number): Promise<Listener[]>;
+  /** Pids listening on `port`, without command lines (fast). Used to confirm a recorded `listenerPid`. */
+  owners?(port: number): Promise<{ pid: number; address: string }[]>;
   /** Platform whose path rules apply when comparing command lines. */
   platform?: NodeJS.Platform;
 }
@@ -86,6 +93,19 @@ export class Ledger {
         await ops.kill(e.pid);
         reaped.push(e.id);
         continue;
+      }
+      // The wrapper pid recorded at ready time: still listening on our port, on loopback, and still answering.
+      // That identifies it without asking for its command line (slow on some Windows machines, #77).
+      if (e.listenerPid && ops.owners && e.listenerPid !== process.pid) {
+        const owners = await ops.owners(e.port).catch(() => []);
+        if (
+          owners.some((o) => o.pid === e.listenerPid && isLoopback(o.address)) &&
+          (await ops.answers(e.port))
+        ) {
+          await ops.kill(e.listenerPid);
+          reaped.push(e.id);
+          continue;
+        }
       }
       // The recorded pid can be an intermediate process that is gone while the real wrapper lives on.
       // Ports get reused by unrelated programs, so a match needs the port AND our config path.
