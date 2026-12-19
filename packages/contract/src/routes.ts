@@ -1658,7 +1658,7 @@ const asyncOp: Opts = { status: 202, response: operation };
 {
   // Anyone in the organisation looks; an `author` asks what to put on an agent; adding, allowing, blocking, changing and
   // removing are an `admin`'s, and never an agent's. Like the Studio it serves, it is not part of the first cut of the web
-  // app, so the mock server answers 501 for these.
+  // app; the mock server answers them with sample tools so the Tools pages work under `pnpm dev:ui`.
   const tools = def('Tools');
   const d: typeof tools = (method, path, operationId, summary, perm, o = {}) =>
     tools(method, path, operationId, summary, perm, later(o));
