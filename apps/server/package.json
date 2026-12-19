@@ -63,5 +63,8 @@
     "@kramahq/sdk": "workspace:*",
     "@types/oidc-provider": "^9.16.1",
     "@types/ws": "^8.18.2"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

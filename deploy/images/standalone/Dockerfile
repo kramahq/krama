@@ -2,7 +2,7 @@
 #
 # Krama in one container: the server, the web app and every agent backend, ready to run. Nothing is downloaded when it
 # runs. For a test instance or `docker run` and try it; a production deployment runs agents in sandboxes instead.
-ARG NODE_IMAGE=node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+ARG NODE_IMAGE=node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 ARG PNPM_VERSION=10.32.1

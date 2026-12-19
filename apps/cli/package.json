@@ -30,5 +30,8 @@
     "@kramahq/runner-cli": "workspace:*",
     "@kramahq/sdk": "workspace:*",
     "@kramahq/server": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
