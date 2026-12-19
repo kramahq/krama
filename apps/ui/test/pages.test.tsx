@@ -406,6 +406,17 @@ describe('Run detail', () => {
     );
   });
 
+  it('still asks before stopping a run: it cannot be taken back, so there is no Undo', async () => {
+    const user = userEvent.setup();
+    renderApp('/runs/run_1');
+    await user.click(await screen.findByRole('button', { name: /Stop/ }));
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+    expect(runs().stop).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Stop run' }));
+    await waitFor(() => expect(runs().stop).toHaveBeenCalledWith('run_1'));
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
   it('opens Activity from the tab and keeps it in the address', async () => {
     const user = userEvent.setup();
     const { router } = renderApp('/runs/run_1');

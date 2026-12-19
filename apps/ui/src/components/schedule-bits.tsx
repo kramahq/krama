@@ -1,11 +1,10 @@
 import { Link } from '@tanstack/react-router';
 import type { Schedule } from '@kramahq/contract';
 import { Pencil, Pause, Play, Rocket, Trash2 } from 'lucide-react';
-import { useState } from 'react';
 import { useMe, useScheduleAction } from '@/api/queries';
-import { ConfirmDialog } from '@/components/ui/overlay';
 import { Badge, Button, Notice, buttonStyle } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
+import { hideForUndo, releaseHidden } from '@/lib/pending-removals';
 import { canOperate } from '@/lib/roles';
 import { formatWhen, waitingText } from '@/lib/schedule';
 import { SCHEDULE_STATUS } from '@/lib/status';
@@ -76,7 +75,6 @@ export function ScheduleActions({
   const resume = useScheduleAction('resume');
   const fire = useScheduleAction('fire');
   const remove = useScheduleAction('delete');
-  const [confirm, setConfirm] = useState(false);
   const proposed = s.status === 'proposed';
 
   if (!canOperate(me.data?.roles)) return null;
@@ -91,6 +89,29 @@ export function ScheduleActions({
     } catch (e) {
       toast.error(failed, e instanceof Error ? e.message : undefined);
     }
+  }
+
+  /**
+   * Deleting is one click. The schedule leaves the lists at once and the delete is sent when the time for "Undo" is up,
+   * so closing the tab inside that time keeps the schedule. Runs it already started carry on either way.
+   */
+  function deleteWithUndo() {
+    hideForUndo('schedule', s.id);
+    onDeleted?.();
+    toast.undoable({
+      title: 'Schedule deleted',
+      detail: s.name,
+      undo: () => releaseHidden('schedule', s.id),
+      commit: async () => {
+        try {
+          await remove.mutateAsync(s.id);
+        } catch (e) {
+          toast.error('Could not delete the schedule', e instanceof Error ? e.message : undefined);
+        } finally {
+          releaseHidden('schedule', s.id);
+        }
+      },
+    });
   }
 
   return (
@@ -113,7 +134,11 @@ export function ScheduleActions({
           busy={pause.isPending}
           onClick={() =>
             void go(pause, 'Could not pause the schedule', () =>
-              toast.ok('Schedule paused', s.name),
+              toast.undoable({
+                title: 'Schedule paused',
+                detail: s.name,
+                undo: () => resume.mutateAsync(s.id),
+              }),
             )
           }
         >
@@ -157,27 +182,10 @@ export function ScheduleActions({
         variant="ghost"
         className="text-ink2 hover:text-bad"
         aria-label={`Delete: ${s.name}`}
-        onClick={() => setConfirm(true)}
+        onClick={deleteWithUndo}
       >
         <Trash2 className="size-3.5" aria-hidden /> Delete
       </Button>
-      <ConfirmDialog
-        open={confirm}
-        title={`Delete ${s.name}?`}
-        confirmLabel="Delete schedule"
-        cancelLabel="Keep it"
-        busy={remove.isPending}
-        onCancel={() => setConfirm(false)}
-        onConfirm={() =>
-          void go(remove, 'Could not delete the schedule', () => {
-            setConfirm(false);
-            toast.ok('Schedule deleted', s.name);
-            onDeleted?.();
-          })
-        }
-      >
-        Runs it already started carry on. It will not start any new ones.
-      </ConfirmDialog>
     </div>
   );
 }
