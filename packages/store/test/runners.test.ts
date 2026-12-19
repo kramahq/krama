@@ -137,6 +137,44 @@ function contract(make: () => Promise<Stores>) {
     expect((await a.listEnrolments()).find((t) => t.id === 'ret_2')!.usedAt).toBeUndefined();
   });
 
+  it('revokes an unused enrolment token so it is never spent, and leaves a used one or another organisation’s alone', async () => {
+    const { runners } = await make();
+    const a = runners.forOrg(ORG_A);
+    await a.putEnrolment(token('ret_r1', ORG_A, 'digest-r1'));
+    await a.putEnrolment(token('ret_r2', ORG_A, 'digest-r2'));
+    expect(await runners.forOrg(ORG_B).revokeEnrolment('ret_r1', 'usr_b', AT)).toBeUndefined();
+    expect(await a.revokeEnrolment('ret_nobody', 'usr_admin', AT)).toBeUndefined();
+    const gone = (await a.revokeEnrolment('ret_r1', 'usr_admin', AT))!;
+    expect(gone).toMatchObject({ id: 'ret_r1', revokedAt: AT, revokedBy: 'usr_admin' });
+    expect(gone.usedAt).toBeUndefined();
+    expect(await runners.spendEnrolment('digest-r1', AT, 'rnr_after')).toBeUndefined();
+    // Revoking again keeps the first record of it.
+    expect((await a.revokeEnrolment('ret_r1', 'someone_else', LATER))!.revokedBy).toBe('usr_admin');
+    // A used token is not revoked: the runner it attached is what to revoke.
+    await runners.spendEnrolment('digest-r2', AT, 'rnr_used');
+    const used = (await a.revokeEnrolment('ret_r2', 'usr_admin', AT))!;
+    expect(used.usedAt).toBe(AT);
+    expect(used.revokedAt).toBeUndefined();
+    const listed = await a.listEnrolments();
+    expect(listed.find((t) => t.id === 'ret_r1')).toMatchObject({ revokedAt: AT });
+    expect(listed.find((t) => t.id === 'ret_r2')!.revokedAt).toBeUndefined();
+  });
+
+  it('renames a runner that is not revoked, and keeps the latest time it was seen', async () => {
+    const { runners } = await make();
+    const a = runners.forOrg(ORG_A);
+    await a.put(runner('rnr_n', ORG_A, { status: 'active' }));
+    expect(await runners.forOrg(ORG_B).rename('rnr_n', 'theirs')).toBeUndefined();
+    expect((await a.rename('rnr_n', 'Build box'))!.name).toBe('Build box');
+    expect((await a.get('rnr_n'))!.name).toBe('Build box');
+    await a.markSeen('rnr_n', LATER);
+    await a.markSeen('rnr_n', AT); // older: changes nothing
+    expect((await a.get('rnr_n'))!.lastSeenAt).toBe(LATER);
+    await a.revoke('rnr_n', 'usr_admin', LATER);
+    expect(await a.rename('rnr_n', 'Too late')).toBeUndefined();
+    expect((await a.get('rnr_n'))!.name).toBe('Build box');
+  });
+
   it('has enrolment off and the operator role for attaching until an administrator says otherwise', async () => {
     const { runners } = await make();
     const a = runners.forOrg(ORG_A);
