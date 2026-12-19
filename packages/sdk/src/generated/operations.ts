@@ -13049,7 +13049,7 @@ export interface OperationTypes {
   renderTool: {
     params: { id: string };
     query: undefined;
-    body: { backend: string };
+    body: { backend: string; os?: 'linux' | 'macos' | 'windows' };
     response: {
       name: string;
       backend: string;

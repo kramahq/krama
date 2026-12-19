@@ -1696,7 +1696,7 @@ const asyncOp: Opts = { status: 202, response: operation };
     body: renderTool,
     response: renderedTool,
     description:
-      "The entry for the `mcp` block of an agent on the named backend, written from the tool's one description. Only for a tool that is allowed. Nothing here is a secret's value.",
+      "The entry for the `mcp` block of an agent on the named backend, written from the tool's one description. Only for a tool that is allowed. Nothing here is a secret's value. With `os: windows` a tool started through `npx` (or another command shim) is written as `cmd /c npx ...`.",
   });
 }
 
