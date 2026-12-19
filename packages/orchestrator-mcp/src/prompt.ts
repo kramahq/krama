@@ -149,6 +149,15 @@ export function followUpMessage(f: { text: string; phaseId: string }): string {
   ].join('\n\n');
 }
 
+/** What a person said when they resumed the run: given to the orchestrator as it picks the run up. */
+export function resumeNote(context: string): string {
+  return [
+    'The person who resumed the run left you this note:',
+    context,
+    'Take it into account as you continue. If it asks for something the plan does not cover, say so rather than guess.',
+  ].join('\n\n');
+}
+
 /** The first message of a drive: start fresh, or pick up after an interruption. */
 export const firstMessage = (kind: 'start' | 'resume'): string =>
   kind === 'start'

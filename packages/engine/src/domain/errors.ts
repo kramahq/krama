@@ -4,6 +4,7 @@ export type DomainErrorCode =
   | 'invalid_transition'
   | 'decision_resolved'
   | 'invalid_option'
+  | 'invalid_input'
   | 'input_required'
   | 'already_approved'
   | 'gate_required'
@@ -29,6 +30,7 @@ const PROBLEM: Record<DomainErrorCode, ProblemCode> = {
   invalid_transition: 'conflict',
   decision_resolved: 'decision_resolved',
   invalid_option: 'validation_failed',
+  invalid_input: 'validation_failed',
   input_required: 'validation_failed',
   already_approved: 'conflict',
   gate_required: 'conflict',

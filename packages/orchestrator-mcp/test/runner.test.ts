@@ -315,6 +315,74 @@ describe('an orchestrator that stops early, fails or is interrupted', () => {
     expect(await statusOf(s, runId)).toBe('awaiting_decision');
   });
 
+  it('a note given on resume reaches the orchestrator (#23)', async () => {
+    const s = await make();
+    const runId = await newRun(s);
+    s.p.gateway.queue('orchestrator', [
+      { kind: 'state', state: 'working', taskId: 'o1' },
+      { kind: 'state', state: 'failed', taskId: 'o1', text: 'rate limited' },
+    ]);
+    await s.runner.start(runId);
+    await until(async () => (await statusOf(s, runId)) === 'blocked');
+    await s.runner.idle(runId);
+
+    let told = '';
+    s.p.gateway.queue(
+      'orchestrator',
+      playOrchestrator(
+        s,
+        async (_c, m) => {
+          told = m.text;
+        },
+        { state: 'input_required', text: 'Waiting for you' },
+      ),
+    );
+    await s.runner.resume(
+      runId,
+      user,
+      undefined,
+      '  The quota is raised; use the smaller model.  ',
+    );
+    await until(() => told !== '');
+    expect(told).toContain('resumed');
+    expect(told).toContain('The person who resumed the run left you this note');
+    expect(told).toContain('The quota is raised; use the smaller model.');
+  });
+
+  it('a note given while the drive is still there is handed to the same conversation', async () => {
+    const s = await make();
+    const runId = await newRun(s);
+    let started = false;
+    let told = '';
+    s.p.gateway.queue(
+      'orchestrator',
+      async function* (message) {
+        yield { kind: 'state', state: 'working', taskId: 'o1', contextId: 'orch_ctx' } as const;
+        started = true;
+        await new Promise<void>((resolve) =>
+          message.signal?.addEventListener('abort', () => resolve()),
+        );
+      },
+      playOrchestrator(
+        s,
+        async (_c, m) => {
+          told = m.text;
+        },
+        { state: 'input_required', text: 'done for now' },
+      ),
+    );
+    await s.runner.start(runId);
+    await until(() => started);
+    await s.engine.runs.pause(runId, user);
+    await until(
+      () => orchestratorSends(s).length === 1 && s.runner['drives'].get(runId)?.turn === undefined,
+    );
+    await s.runner.resume(runId, user, undefined, 'Skip the appendix.');
+    await until(() => told !== '');
+    expect(told).toContain('Skip the appendix.');
+    expect(orchestratorSends(s)[1]).toMatchObject({ contextId: 'orch_ctx' });
+  });
+
   it('pausing ends the orchestrator turn; resuming continues it on the same agent and conversation', async () => {
     const s = await make();
     const runId = await newRun(s);

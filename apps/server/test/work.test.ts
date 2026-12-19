@@ -229,6 +229,46 @@ describe('runs', () => {
     expect(negative.statusCode).toBe(422);
   });
 
+  it('resumes with a note: the runner gets it and the transcript and audit log record it (#23)', async () => {
+    const run = await newRun();
+    await krama.engine.runs.plan(run.id);
+    await call('POST', `/runs/${run.id}/pause`);
+    const resume = vi
+      .spyOn(krama.runner, 'resume')
+      .mockImplementation(
+        async (id, actor, _org, context) =>
+          void (await krama.engine.runs.resume(id, actor!, context ? { context } : {})),
+      );
+    try {
+      const tooLong = await call('POST', `/runs/${run.id}/resume`, {
+        body: { context: 'x'.repeat(20_001) },
+      });
+      expect(tooLong.statusCode).toBe(422);
+      const res = await call('POST', `/runs/${run.id}/resume`, {
+        body: { context: '  Use the 2025 figures.  ' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect((res.json() as Run).status).toBe('running');
+      expect(resume).toHaveBeenCalledWith(
+        run.id,
+        expect.objectContaining({ id: 'u_local' }),
+        'org_local',
+        'Use the 2025 figures.',
+      );
+    } finally {
+      resume.mockRestore();
+    }
+    const said = await krama.ports.ledger!.read(`run:${run.id}`, { kind: 'message.user' });
+    expect(said.at(-1)?.payload).toEqual({ resume: true, context: 'Use the 2025 figures.' });
+    const control = await krama.ports.ledger!.read('control', {
+      order: 'desc',
+      kind: 'run.resume',
+    });
+    expect(control.find((r) => JSON.stringify(r.payload).includes(run.id))?.payload).toMatchObject({
+      detail: { withContext: true },
+    });
+  });
+
   it('pauses, resumes through the runner, and stops', async () => {
     const run = await newRun();
     await krama.engine.runs.plan(run.id);
@@ -246,6 +286,7 @@ describe('runs', () => {
       run.id,
       expect.objectContaining({ id: 'u_local' }),
       'org_local',
+      undefined,
     );
     const notPaused = await call('POST', `/runs/${run.id}/resume`);
     expect(notPaused.statusCode).toBe(409);
@@ -501,6 +542,187 @@ describe('decisions', () => {
       items: unknown[];
     };
     expect(none.items).toEqual([]);
+  });
+});
+
+describe('snoozing and handing on a decision (#23)', () => {
+  const open = async (runId: string, extra: object = {}) =>
+    krama.engine.decisions.request({
+      decision: {
+        id: krama.ports.ids.next('dec'),
+        kind: 'approval',
+        runId: runId as `run_${string}`,
+        title: 'Approve the outline',
+        question: 'Go ahead?',
+        options: [
+          { id: 'approve', label: 'Approve', style: 'primary' },
+          { id: 'reject', label: 'Reject', style: 'danger' },
+        ],
+        createdAt: new Date().toISOString(),
+        links: {},
+        ...extra,
+      },
+    });
+  const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+
+  it('snoozes a decision out of the default inbox view; it stays answerable', async () => {
+    const run = await newRun();
+    await krama.engine.runs.plan(run.id);
+    const d = await open(run.id);
+    const listed = (await call('GET', `/decisions/${d.id}`)).json() as {
+      links: Record<string, { href: string }>;
+    };
+    expect(listed.links['defer']?.href).toBe(`${V1}/decisions/${d.id}/defer`);
+    expect(listed.links['reassign']?.href).toBe(`${V1}/decisions/${d.id}/reassign`);
+
+    const past = await call('POST', `/decisions/${d.id}/defer`, {
+      body: { until: inHours(-1) },
+    });
+    expect(past.statusCode).toBe(422);
+    expect(past.json()).toMatchObject({ errors: [{ field: 'until' }] });
+    expect(
+      (await call('POST', `/decisions/${d.id}/defer`, { body: { until: 'tomorrow' } })).statusCode,
+    ).toBe(422);
+
+    const until = inHours(4);
+    const res = await call('POST', `/decisions/${d.id}/defer`, { body: { until } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      status: 'pending',
+      deferredUntil: until,
+      deferredBy: { id: 'u_local' },
+    });
+    const ids = async (query: string) =>
+      (
+        (await call('GET', `/decisions?runId=${run.id}${query}`)).json() as {
+          items: { id: string }[];
+        }
+      ).items.map((x) => x.id);
+    expect(await ids('&deferred=false')).toEqual([]);
+    expect(await ids('&deferred=true')).toEqual([d.id]);
+    expect(await ids('')).toEqual([d.id]);
+    expect((await call('GET', `/decisions?deferred=maybe`)).statusCode).toBe(422);
+    // The run keeps waiting for it.
+    expect(((await call('GET', `/runs/${run.id}`)).json() as Run).status).toBe('awaiting_decision');
+
+    const transcript = await krama.ports.ledger!.read(`run:${run.id}`, {
+      kind: 'decision.deferred',
+    });
+    expect(transcript).toHaveLength(1);
+    expect(transcript[0]).toMatchObject({ decisionId: d.id, payload: { until } });
+    const control = await krama.ports.ledger!.read('control', {
+      order: 'desc',
+      kind: 'decision.deferred',
+    });
+    expect(control.some((r) => JSON.stringify(r.payload).includes(d.id))).toBe(true);
+
+    const ok = await call('POST', `/decisions/${d.id}/resolve`, { body: { optionId: 'approve' } });
+    expect(ok.statusCode).toBe(200);
+    const again = await call('POST', `/decisions/${d.id}/defer`, { body: { until } });
+    expect(again.statusCode).toBe(409);
+  });
+
+  it('refuses a snooze that would outlast the deadline', async () => {
+    const run = await newRun();
+    await krama.engine.runs.plan(run.id);
+    const d = await open(run.id, { deadline: inHours(2) });
+    const res = await call('POST', `/decisions/${d.id}/defer`, { body: { until: inHours(3) } });
+    expect(res.statusCode).toBe(422);
+    expect(
+      (await call('POST', `/decisions/${d.id}/defer`, { body: { until: inHours(1) } })).statusCode,
+    ).toBe(200);
+  });
+
+  it('hands a decision to other people, with a note, and records it', async () => {
+    const run = await newRun();
+    await krama.engine.runs.plan(run.id);
+    const d = await open(run.id, { assignees: { roles: ['approver'] } });
+    const empty = await call('POST', `/decisions/${d.id}/reassign`, { body: { users: [] } });
+    expect(empty.statusCode).toBe(422);
+    const res = await call('POST', `/decisions/${d.id}/reassign`, {
+      body: { users: ['u_bo', 'u_bo'], note: 'Bo owns the outline' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ status: 'pending', assignees: { users: ['u_bo'] } });
+    expect(
+      ((await call('GET', `/decisions?assignee=u_bo&runId=${run.id}`)).json() as { items: [] })
+        .items,
+    ).toHaveLength(1);
+    const transcript = await krama.ports.ledger!.read(`run:${run.id}`, {
+      kind: 'decision.reassigned',
+    });
+    expect(transcript[0]?.payload).toMatchObject({
+      from: { roles: ['approver'] },
+      to: { users: ['u_bo'] },
+      note: 'Bo owns the outline',
+    });
+    const events = await krama.ports.events.read({ topics: [`run:${run.id}`], limit: 500 });
+    expect(events.find((e) => e.type === 'decision.reassigned')?.data).toMatchObject({
+      assignees: { users: ['u_bo'] },
+    });
+    expect(
+      (await call('POST', '/decisions/dec_nope/reassign', { body: { users: ['x'] } })).statusCode,
+    ).toBe(404);
+  });
+});
+
+describe('who may hand a decision on', () => {
+  it('an approver only when it is theirs; an operator always', async () => {
+    const config = loadConfig({ argv: ['--home', home, '--token', TOKEN, '--port', '0'], env: {} });
+    const as = async (roles: string[]) => {
+      const a = await buildApi({
+        krama,
+        config,
+        validateResponses: true,
+        autoStartRuns: false,
+        principal: {
+          id: 'u_appr',
+          name: 'Ann Approver',
+          memberships: [{ orgId: 'org_local', roles }],
+          permissions: [],
+        },
+      });
+      await a.ready();
+      return a;
+    };
+    const run = await newRun();
+    await krama.engine.runs.plan(run.id);
+    const mk = (assignees: object) =>
+      krama.engine.decisions.request({
+        decision: {
+          id: krama.ports.ids.next('dec'),
+          kind: 'approval',
+          runId: run.id,
+          title: 'Check',
+          question: '?',
+          options: [{ id: 'approve', label: 'Approve', style: 'primary' }],
+          assignees,
+          createdAt: new Date().toISOString(),
+          links: {},
+        },
+      });
+    const approver = await as(['approver']);
+    const operator = await as(['operator']);
+    try {
+      const reassign = (a: FastifyInstance, id: string) =>
+        a.inject({
+          method: 'POST',
+          url: `${V1}/decisions/${id}/reassign`,
+          headers: auth,
+          payload: { users: ['u_other'] },
+        });
+      const someoneElses = await mk({ users: ['u_someone'] });
+      expect((await reassign(approver, someoneElses.id)).statusCode).toBe(403);
+      const r = await reassign(operator, someoneElses.id);
+      expect(r.statusCode, r.body).toBe(200);
+      const mine = await mk({ users: ['u_appr'] });
+      expect((await reassign(approver, mine.id)).statusCode).toBe(200);
+      const byRole = await mk({ roles: ['approver'] });
+      expect((await reassign(approver, byRole.id)).statusCode).toBe(200);
+    } finally {
+      await approver.close();
+      await operator.close();
+    }
   });
 });
 

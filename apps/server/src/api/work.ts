@@ -15,6 +15,7 @@ import {
 import {
   CursorGoneError,
   aggregateSpend,
+  isDeferred,
   aggregateUsage,
   type Page as StorePage,
   type RunPatch,
@@ -97,7 +98,11 @@ const presentDecision = (d: Decision): Decision => ({
   links: {
     self: { href: `${V1}/decisions/${d.id}` },
     ...(d.status === 'pending'
-      ? { resolve: { href: `${V1}/decisions/${d.id}/resolve`, method: 'POST' as const } }
+      ? {
+          resolve: { href: `${V1}/decisions/${d.id}/resolve`, method: 'POST' as const },
+          defer: { href: `${V1}/decisions/${d.id}/defer`, method: 'POST' as const },
+          reassign: { href: `${V1}/decisions/${d.id}/reassign`, method: 'POST' as const },
+        }
       : {}),
     ...(d.runId ? { run: { href: `${V1}/runs/${d.runId}` } } : {}),
     ...d.links,
@@ -131,6 +136,21 @@ function assertMayControl(run: Run, p: Principal, orgId: OrgId): void {
   throw new ApiProblem(
     'forbidden',
     'Only the person who started this run, or an operator, can change it',
+  );
+}
+
+/**
+ * An operator may hand any decision on; an approver only one that is theirs to answer: named on it, holding a role it
+ * names, or one with nobody named (anyone who may approve may answer it).
+ */
+function assertMayReassign(d: Decision, p: Principal, orgId: OrgId): void {
+  if (satisfies(p, 'operator', orgId)) return;
+  const a = d.assignees;
+  const named = (a?.users?.length ?? 0) + (a?.roles?.length ?? 0) > 0;
+  if (!named || a?.users?.includes(p.id) || a?.roles?.some((r) => satisfies(p, r, orgId))) return;
+  throw new ApiProblem(
+    'forbidden',
+    'Only someone this decision is assigned to, or an operator, can hand it on',
   );
 }
 
@@ -421,7 +441,8 @@ export function workHandlers(o: WorkOptions): Handlers {
       assertMayControl(run, req.principal, req.orgId);
       if (!['paused', 'interrupted', 'blocked', 'waiting'].includes(run.status))
         throw new ApiProblem('conflict', `A run that is ${run.status} cannot be resumed`);
-      // The runner moves the run back to `running` and picks the orchestrator's work up again.
+      const context = (req.body as { context?: string } | undefined)?.context?.trim();
+      // The runner moves the run back to `running` and picks the orchestrator's work up again, with the person's note.
       await krama.runner.resume(
         id,
         {
@@ -430,6 +451,7 @@ export function workHandlers(o: WorkOptions): Handlers {
           name: req.principal.name,
         },
         req.orgId,
+        context || undefined,
       );
       return presentRun((await loadRun(orgOf(req), id)).value.run, true);
     },
@@ -560,6 +582,26 @@ export function workHandlers(o: WorkOptions): Handlers {
         actorOf(req.principal, req.orgId),
       );
       return presentDecision(d);
+    },
+    deferDecision: async (req) => {
+      const { until } = req.body as { until: string };
+      return presentDecision(
+        await orgOf(req).decisions.defer(
+          req.params['id']!,
+          until,
+          actorOf(req.principal, req.orgId),
+        ),
+      );
+    },
+    reassignDecision: async (req) => {
+      const body = req.body as { roles?: string[]; users?: string[]; note?: string };
+      const id = req.params['id']!;
+      const cur = await orgOf(req).ports.store.decisions.get(id);
+      if (!cur) throw notFound('Decision', id);
+      assertMayReassign(cur.value.decision, req.principal, req.orgId);
+      return presentDecision(
+        await orgOf(req).decisions.reassign(id, body, actorOf(req.principal, req.orgId)),
+      );
     },
   };
 
@@ -701,6 +743,7 @@ async function listDecisions(req: ApiRequest, runId: string | undefined) {
     runId?: string;
     assignee?: string;
     overdue?: boolean;
+    deferred?: 'true' | 'false';
   };
   onlyDefaultOrder(q.sort, ['createdAt']);
   const status = csvParam(q.status) as Decision['status'][] | undefined;
@@ -725,7 +768,8 @@ async function listDecisions(req: ApiRequest, runId: string | undefined) {
       d.assignees?.roles?.includes(q.assignee)) &&
     (q.overdue === undefined ||
       Boolean(d.status === 'pending' && d.deadline && d.deadline < now) === q.overdue) &&
-    (!text || d.title.toLowerCase().includes(text) || d.question.toLowerCase().includes(text));
+    (!text || d.title.toLowerCase().includes(text) || d.question.toLowerCase().includes(text)) &&
+    (q.deferred === undefined || isDeferred(d, now) === (q.deferred === 'true'));
   const out = fromStore(page, (v) => v.value.decision);
   return pickFieldsPage({ ...out, items: out.items.filter(keep).map(presentDecision) }, q.fields);
 }

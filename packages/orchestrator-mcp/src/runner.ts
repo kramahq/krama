@@ -28,6 +28,7 @@ import {
   renderOrchestratorPrompt,
   renderRunPrompt,
   followUpMessage,
+  resumeNote,
   wakeMessage,
 } from './prompt.js';
 import type { OrchestratorMcp } from './server.js';
@@ -38,7 +39,12 @@ export type RunnerOptions = OrgAccess & RunnerSettings;
 
 /** A command for a run's orchestrator, as it is handed to the replica that drives the run. */
 export type RunCommand =
-  | { type: 'resume'; actor: { type: 'user' | 'system'; id: string; name?: string } }
+  | {
+      type: 'resume';
+      actor: { type: 'user' | 'system'; id: string; name?: string };
+      /** What the person who resumed the run wants the orchestrator to know. */
+      context?: string;
+    }
   | { type: 'follow_up'; actor: { type: 'user'; id: string; name?: string }; text: string }
   | { type: 'stop' }
   | {
@@ -218,7 +224,7 @@ export class OrchestratorRunner implements RunExecutor {
   async carryOut(orgId: OrgId, runId: string, command: RunCommand): Promise<void> {
     switch (command.type) {
       case 'resume':
-        return this.resume(runId, command.actor, orgId);
+        return this.resume(runId, command.actor, orgId, command.context);
       case 'follow_up':
         return this.followUp(runId, command.text, command.actor, orgId);
       case 'stop':
@@ -268,7 +274,10 @@ export class OrchestratorRunner implements RunExecutor {
     }
   }
 
-  /** Continues a run after a pause, a block or a restart: orphaned steps are failed (so they can be retried), then driving resumes. */
+  /**
+   * Continues a run after a pause, a block or a restart: orphaned steps are failed (so they can be retried), then driving
+   * resumes. `context` is a note from the person who resumed it, which the orchestrator is given as it picks the run up.
+   */
   async resume(
     runId: string,
     actor: { type: 'user' | 'system'; id: string; name?: string } = {
@@ -276,11 +285,20 @@ export class OrchestratorRunner implements RunExecutor {
       id: 'engine',
     },
     orgId: OrgId = this.home,
+    context?: string,
   ): Promise<void> {
     await this.o.prepare?.(orgId);
-    if ((await this.gate(orgId, runId, { type: 'resume', actor })) === 'forwarded') return;
+    const note = context?.trim() || undefined;
+    if (
+      (await this.gate(orgId, runId, {
+        type: 'resume',
+        actor,
+        ...(note ? { context: note } : {}),
+      })) === 'forwarded'
+    )
+      return;
     try {
-      await this.resumeHere(runId, actor, orgId);
+      await this.resumeHere(runId, actor, orgId, note);
     } finally {
       await this.settle(runId);
     }
@@ -290,6 +308,7 @@ export class OrchestratorRunner implements RunExecutor {
     runId: string,
     actor: { type: 'user' | 'system'; id: string; name?: string },
     orgId: OrgId,
+    context?: string,
   ): Promise<void> {
     const org = this.forOrg(orgId);
     await org.engine.steps.failOrphaned(runId);
@@ -303,11 +322,15 @@ export class OrchestratorRunner implements RunExecutor {
     }
     // Paused while asleep, the wake-up is cancelled; the note is the only thing left of the plan.
     const pausedNote = run.status === 'paused' && run.wake?.note ? run.wake.note : undefined;
-    const aside = pausedNote
-      ? `You had put the run to sleep, then it was paused, so the wake-up is cancelled. Your note from then:\n\n${pausedNote}`
-      : undefined;
+    const asides = [
+      pausedNote
+        ? `You had put the run to sleep, then it was paused, so the wake-up is cancelled. Your note from then:\n\n${pausedNote}`
+        : undefined,
+      context ? resumeNote(context) : undefined,
+    ].filter((x): x is string => x !== undefined);
+    const aside = asides.length ? asides.join('\n\n') : undefined;
     if (['paused', 'interrupted', 'blocked', 'waiting'].includes(run.status))
-      await org.engine.runs.resume(runId, actor);
+      await org.engine.runs.resume(runId, actor, context ? { context } : {});
     if (existing) {
       if (aside) existing.inbox.push(aside);
       existing.needsResume = true;

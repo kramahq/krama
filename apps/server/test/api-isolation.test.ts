@@ -308,8 +308,12 @@ const CLASSIFIED: Record<string, Entry> = {
   getDecision: S(),
   // `stopRun` of the same sweep has ended the run and withdrawn its decision by then.
   resolveDecision: S({ body: () => ONE_OP, own: [200, 409] }),
-  deferDecision: NI,
-  reassignDecision: NI,
+  // Like `resolveDecision`: the decision may have been withdrawn by an earlier route of the sweep.
+  deferDecision: S({
+    body: () => ({ until: new Date(Date.now() + 3_600_000).toISOString() }),
+    own: [200, 409],
+  }),
+  reassignDecision: S({ body: () => ({ users: ['u_someone'] }), own: [200, 409] }),
   listRunDecisions: S(),
   // Packs
   listPacks: LIST,

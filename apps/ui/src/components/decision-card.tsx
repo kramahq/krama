@@ -10,6 +10,7 @@ import { Button, Card, buttonStyle } from './ui/primitives';
 import { useToast } from './ui/toast';
 import { RunDeliverables } from './run-deliverables';
 import { RichText } from './text';
+import { HandOver, SnoozeButton, SnoozedLine } from './decision-snooze';
 
 /**
  * A question from a run, answered where you are looking at the run. It makes the same call with the same note field as the
@@ -65,6 +66,7 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
       {/* The whole question: it is what the person is about to approve, so none of it is clipped. */}
       <RichText text={d.question} className="text-sm break-words" />
       {d.runId && <RunDeliverables runId={d.runId} artifactIds={d.context?.artifacts} />}
+      <SnoozedLine decision={d} />
       {mine ? (
         <p className="m-0 text-sm text-ink2">
           You already answered this. It waits for the other approvers.
@@ -94,6 +96,7 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
                 {o.effect && <span className="text-xs text-ink2">{o.effect}</span>}
               </div>
             ))}
+            <SnoozeButton decision={d} />
             <Link to="/inbox" search={{ id: d.id }} className={buttonStyle({ variant: 'ghost' })}>
               Open in Inbox
             </Link>
@@ -146,6 +149,7 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
           )}
         </>
       )}
+      <HandOver decision={d} />
     </Card>
   );
 }

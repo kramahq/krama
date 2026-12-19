@@ -3,10 +3,11 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { Decision, DecisionKind, Run } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
 import { CheckCheck, Clock, FolderLock, Users } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/api/client';
 import { keys, useDecisions, useMe, useResolveDecision, useRuns } from '@/api/queries';
 import { ALL_PROJECTS, useProject } from '@/app/project';
+import { HandOver, SnoozeButton, SnoozedLine } from '@/components/decision-snooze';
 import { KindIcon } from '@/components/decision-kind';
 import { EmptyFigure } from '@/components/figures';
 import { RunDeliverables } from '@/components/run-deliverables';
@@ -17,6 +18,7 @@ import {
   Button,
   Card,
   Chip,
+  Disclosure,
   EmptyState,
   Fact,
   Notice,
@@ -238,6 +240,8 @@ function Detail({
         )}
       </div>
 
+      <SnoozedLine decision={d} className="-mt-3" />
+
       <RichText text={d.question} className="text-[15px] leading-relaxed text-ink" />
 
       {d.access && (
@@ -389,6 +393,7 @@ function Detail({
               >
                 {option ? `Confirm: ${option.label}` : 'Choose an answer'}
               </Button>
+              <SnoozeButton decision={d} size="lg" side="top" />
               {why && <span className="min-w-0 flex-1 text-[13px] text-ink2">{why}</span>}
             </div>
           </fieldset>
@@ -410,6 +415,7 @@ function Detail({
           </Card>
         )
       )}
+      <HandOver decision={d} />
     </div>
   );
 }
@@ -427,21 +433,26 @@ export function InboxPage() {
   const search = useSearch({ from: '/inbox' });
   const navigate = useNavigate({ from: '/inbox' });
   const { selected: projectId } = useProject();
-  const pending = useDecisions({ status: ['pending'] });
+  // What is snoozed is not asked for in the default view; it is one step away, under "Snoozed".
+  const pending = useDecisions({ status: ['pending'], deferred: false });
+  const snoozedList = useDecisions({ status: ['pending'], deferred: true });
+  const [showSnoozed, setShowSnoozed] = useState(false);
   const runs = useRuns();
 
   const byId = useMemo(() => new Map((runs.data?.items ?? []).map((r) => [r.id, r])), [runs.data]);
-  const all: Item[] = useMemo(
-    () =>
-      (pending.data?.items ?? [])
+  const toItems = useCallback(
+    (list: readonly Decision[] | undefined): Item[] =>
+      (list ?? [])
         .map((decision) => {
           const run = decision.runId ? byId.get(decision.runId) : undefined;
           return { decision, run, blocking: !!run && BLOCKING.includes(run.status) };
         })
         // A project narrows what you see. Decisions that belong to no run (a pack to install) always show.
         .filter((i) => projectId === ALL_PROJECTS || !i.run || i.run.projectId === projectId),
-    [pending.data, byId, projectId],
+    [byId, projectId],
   );
+  const all = useMemo(() => toItems(pending.data?.items), [pending.data, toItems]);
+  const snoozedAll = useMemo(() => toItems(snoozedList.data?.items), [snoozedList.data, toItems]);
 
   const counts = useMemo(() => {
     const c = new Map<DecisionKind, number>();
@@ -454,9 +465,13 @@ export function InboxPage() {
     () => sortInbox(all.filter((i) => !kind || i.decision.kind === kind)),
     [all, kind],
   );
+  const snoozed = useMemo(
+    () => sortInbox(snoozedAll.filter((i) => !kind || i.decision.kind === kind)),
+    [snoozedAll, kind],
+  );
   const blockingCount = all.filter((i) => i.blocking).length;
 
-  const selectedItem = items.find((i) => i.decision.id === search.id);
+  const selectedItem = [...items, ...snoozed].find((i) => i.decision.id === search.id);
   // A link can point at something already resolved; it is not in the pending list, so fetch it.
   const lone = useQuery({
     queryKey: keys.decisions({ status: ['one'], q: search.id }),
@@ -494,11 +509,18 @@ export function InboxPage() {
     : pending.isLoading
       ? 'Loading…'
       : all.length === 0
-        ? 'Nothing is waiting for you'
+        ? snoozedAll.length > 0
+          ? 'Nothing is waiting for you right now'
+          : 'Nothing is waiting for you'
         : `${all.length} waiting${blockingCount ? ` · ${blockingCount} ${blockingCount === 1 ? 'is' : 'are'} holding a run up` : ''}`;
 
   // With nothing waiting there is nothing to choose from, unless the address names a decision (an old link).
-  const nothing = !pending.isLoading && !pending.isError && all.length === 0 && !search.id;
+  const nothing =
+    !pending.isLoading &&
+    !pending.isError &&
+    all.length === 0 &&
+    snoozedAll.length === 0 &&
+    !search.id;
   const showChips = !pending.isError && (pending.isLoading || all.length > 0);
 
   let body;
@@ -567,6 +589,25 @@ export function InboxPage() {
                 </li>
               ))}
             </ul>
+          )}
+          {snoozedAll.length > 0 && (
+            <Disclosure
+              quiet
+              title={`Snoozed (${snoozedAll.length})`}
+              open={showSnoozed}
+              onOpenChange={setShowSnoozed}
+              className="px-4 py-3"
+            >
+              {showSnoozed && (
+                <ul className="m-0 mt-2 list-none divide-y divide-line overflow-hidden rounded-card border border-line bg-raised p-0">
+                  {snoozed.map((i) => (
+                    <li key={i.decision.id}>
+                      <Row item={i} active={i.decision.id === search.id} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Disclosure>
           )}
         </div>
 

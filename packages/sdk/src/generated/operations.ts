@@ -960,7 +960,7 @@ export const OPERATIONS = {
     params: ['id'],
     idempotent: false,
     ifMatch: false,
-    cut1: false,
+    cut1: true,
   },
   reassignDecision: {
     method: 'POST',
@@ -972,7 +972,7 @@ export const OPERATIONS = {
     params: ['id'],
     idempotent: false,
     ifMatch: false,
-    cut1: false,
+    cut1: true,
   },
   listRunDecisions: {
     method: 'GET',
@@ -6270,6 +6270,7 @@ export interface OperationTypes {
       runId?: string;
       assignee?: string;
       overdue?: boolean;
+      deferred?: 'true' | 'false';
     };
     body: undefined;
     response: {
@@ -6321,6 +6322,13 @@ export interface OperationTypes {
         }[];
         deadline?: string;
         onTimeout?: 'expire' | 'escalate' | 'auto_approve' | 'auto_reject';
+        deferredUntil?: string;
+        deferredBy?: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
         createdAt: string;
         resolvedAt?: string;
         resolution?: {
@@ -6399,6 +6407,13 @@ export interface OperationTypes {
       }[];
       deadline?: string;
       onTimeout?: 'expire' | 'escalate' | 'auto_approve' | 'auto_reject';
+      deferredUntil?: string;
+      deferredBy?: {
+        type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+        id: string;
+        name?: string;
+        role?: string;
+      };
       createdAt: string;
       resolvedAt?: string;
       resolution?: {
@@ -6474,6 +6489,13 @@ export interface OperationTypes {
       }[];
       deadline?: string;
       onTimeout?: 'expire' | 'escalate' | 'auto_approve' | 'auto_reject';
+      deferredUntil?: string;
+      deferredBy?: {
+        type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+        id: string;
+        name?: string;
+        role?: string;
+      };
       createdAt: string;
       resolvedAt?: string;
       resolution?: {
@@ -6549,6 +6571,13 @@ export interface OperationTypes {
       }[];
       deadline?: string;
       onTimeout?: 'expire' | 'escalate' | 'auto_approve' | 'auto_reject';
+      deferredUntil?: string;
+      deferredBy?: {
+        type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+        id: string;
+        name?: string;
+        role?: string;
+      };
       createdAt: string;
       resolvedAt?: string;
       resolution?: {
@@ -6575,7 +6604,7 @@ export interface OperationTypes {
   reassignDecision: {
     params: { id: string };
     query: undefined;
-    body: { roles?: string[]; users?: string[] };
+    body: { roles?: string[]; users?: string[]; note?: string };
     response: {
       id: string;
       kind:
@@ -6624,6 +6653,13 @@ export interface OperationTypes {
       }[];
       deadline?: string;
       onTimeout?: 'expire' | 'escalate' | 'auto_approve' | 'auto_reject';
+      deferredUntil?: string;
+      deferredBy?: {
+        type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+        id: string;
+        name?: string;
+        role?: string;
+      };
       createdAt: string;
       resolvedAt?: string;
       resolution?: {
@@ -6707,6 +6743,13 @@ export interface OperationTypes {
         }[];
         deadline?: string;
         onTimeout?: 'expire' | 'escalate' | 'auto_approve' | 'auto_reject';
+        deferredUntil?: string;
+        deferredBy?: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
         createdAt: string;
         resolvedAt?: string;
         resolution?: {
@@ -11457,6 +11500,13 @@ export interface OperationTypes {
         }[];
         deadline?: string;
         onTimeout?: 'expire' | 'escalate' | 'auto_approve' | 'auto_reject';
+        deferredUntil?: string;
+        deferredBy?: {
+          type: 'user' | 'agent' | 'system' | 'schedule' | 'orchestrator';
+          id: string;
+          name?: string;
+          role?: string;
+        };
         createdAt: string;
         resolvedAt?: string;
         resolution?: {

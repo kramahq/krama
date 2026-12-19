@@ -578,12 +578,33 @@ export class RunService {
   pause(runId: string, actor: ActorRef): Promise<Run> {
     return this.control(runId, actor, 'pause', 'run.updated', 'Paused');
   }
-  async resume(runId: string, actor: ActorRef): Promise<Run> {
+  /**
+   * Continues a paused, interrupted, blocked or sleeping run. `context` is what the person who resumed it wants the
+   * orchestrator to know; it goes on the run's transcript once the run is going again (the runner hands it on).
+   */
+  async resume(runId: string, actor: ActorRef, opts: { context?: string } = {}): Promise<Run> {
     // A run paused because its runner stayed away: the runner must be back, and what waited for it is settled first, so
     // the orchestrator that is woken sees the steps as they are.
     const cur = (await this.c.p.store.runs.get(runId))?.value.run;
     if (cur?.runner?.pause) await this.hooks.beforeResume?.(cur);
-    return this.control(runId, actor, 'resume', 'run.updated');
+    const context = opts.context?.trim();
+    const run = await this.control(
+      runId,
+      actor,
+      'resume',
+      'run.updated',
+      undefined,
+      context ? { withContext: true } : undefined,
+    );
+    if (context)
+      await transcribe(this.c, {
+        runId,
+        actor: auditActorOf(actor),
+        kind: 'message.user',
+        source: 'api',
+        payload: { resume: true, context },
+      });
+    return run;
   }
 
   /**
@@ -979,6 +1000,7 @@ export class RunService {
     trigger: RunTrigger,
     type: 'run.updated' | 'run.stopped',
     reason?: string,
+    detail?: Record<string, unknown>,
   ): Promise<Run> {
     return this.mutate(runId, actor, async (rec, tx) => {
       const run = rec.run;
@@ -987,7 +1009,7 @@ export class RunService {
         // A person cutting a sleep short is an early wake-up.
         events.push(...(await this.wakeUp(rec, tx, 'resume', 'resumed by a person')));
         events.push(...(await holdForBudget(this.c, tx, rec)));
-        await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId });
+        await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId }, detail);
         return events;
       }
       run.status = transitionRun(run.status, trigger);
@@ -1018,7 +1040,7 @@ export class RunService {
       // Resume does not get a run past its cap: it waits for the person to raise or waive it.
       if (trigger === 'resume') events.push(...(await holdForBudget(this.c, tx, rec)));
       events.push(runEvent(run, type));
-      await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId });
+      await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId }, detail);
       return events;
     });
   }
