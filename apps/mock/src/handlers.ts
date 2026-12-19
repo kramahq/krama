@@ -32,6 +32,7 @@ import { ProblemError, notFound } from './problems.js';
 import type { MockState } from './state.js';
 import { rolloutView, rulesOf, runnerWithUpdate, validateSettingsPatch } from './runner-updates.js';
 import { mockCatalog } from './catalog.js';
+import { mockTools } from './tools.js';
 
 interface Req {
   params: Record<string, string>;
@@ -1297,6 +1298,7 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       })),
     }),
     ...mockCatalog(s, pendingOp, emitAudit),
+    ...mockTools(),
   };
   return api;
 }

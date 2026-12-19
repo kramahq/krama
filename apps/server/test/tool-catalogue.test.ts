@@ -199,6 +199,13 @@ describe('the tool catalogue', () => {
     expect(opencode.entry['type']).toBe('local');
     expect((opencode.entry['command'] as string[])[0]).toBe('npx');
     expect(opencode.entry['environment']).toEqual({ BRAVE_API_KEY: '${BRAVE_API_KEY}' });
+    // For an agent on a Windows machine, npx is started through cmd.
+    const windows = await ok<RenderedTool>('art', 'POST', '/tools/web-search/render', {
+      backend: 'a2a-claude',
+      os: 'windows',
+    });
+    expect(windows.entry).toMatchObject({ command: 'cmd' });
+    expect((windows.entry['args'] as string[]).slice(0, 2)).toEqual(['/c', 'npx']);
     // A viewer does not get entries written, and an unknown backend is refused in words.
     expect(
       (await call('vic', 'POST', '/tools/web-search/render', { backend: 'a2a-claude' })).status,

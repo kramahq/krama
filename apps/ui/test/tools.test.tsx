@@ -162,6 +162,37 @@ describe('Tools, one tool', () => {
     expect(await screen.findByText('Web search is allowed')).toBeTruthy();
   });
 
+  it('writes the entry for an agent on a Windows machine when asked', async () => {
+    calls().getTool!.mockResolvedValue(detail());
+    calls().renderTool!.mockResolvedValue({
+      name: 'web-search',
+      backend: 'a2a-claude',
+      entry: { type: 'stdio', command: 'cmd', args: ['/c', 'npx', '-y', '@acme/web-search@1.4.2'] },
+      approval: 'unattended',
+      secrets: ['SEARCH_API_KEY'],
+      filledByKrama: [],
+      notes: [],
+      from: { tool: 'web-search', version: '1.4.2' },
+    });
+    renderApp('/tools/web-search');
+    await userEvent.click(await screen.findByRole('button', { name: /Details/ }));
+    await userEvent.selectOptions(screen.getByLabelText('Backend'), 'a2a-claude');
+    await waitFor(() =>
+      expect(calls().renderTool).toHaveBeenLastCalledWith({
+        params: { id: 'web-search' },
+        body: { backend: 'a2a-claude' },
+      }),
+    );
+    await userEvent.click(screen.getByLabelText('The agent runs on a Windows machine'));
+    await waitFor(() =>
+      expect(calls().renderTool).toHaveBeenLastCalledWith({
+        params: { id: 'web-search' },
+        body: { backend: 'a2a-claude', os: 'windows' },
+      }),
+    );
+    expect(await screen.findByText(/"command": "cmd"/)).toBeTruthy();
+  });
+
   it('names the agents that have a tool before an administrator blocks it', async () => {
     calls().getTool!.mockResolvedValue(detail());
     calls().updateTool!.mockResolvedValue(tool({ status: 'blocked' }));

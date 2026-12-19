@@ -102,9 +102,11 @@ export function toolHandlers(): Handlers {
       await tools(req).remove(req.orgId, idParam(req.params['id']), actor(req)).catch(problem);
       return undefined;
     },
-    renderTool: async (req) =>
-      tools(req)
-        .render(req.orgId, idParam(req.params['id']), (req.body as { backend: string }).backend)
-        .catch(problem),
+    renderTool: async (req) => {
+      const b = req.body as { backend: string; os?: 'linux' | 'macos' | 'windows' };
+      return tools(req)
+        .render(req.orgId, idParam(req.params['id']), b.backend, undefined, b.os)
+        .catch(problem);
+    },
   };
 }

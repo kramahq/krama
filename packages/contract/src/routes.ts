@@ -1697,7 +1697,7 @@ const asyncOp: Opts = { status: 202, response: operation };
 {
   // Anyone in the organisation looks; an `author` asks what to put on an agent; adding, allowing, blocking, changing and
   // removing are an `admin`'s, and never an agent's. Like the Studio it serves, it is not part of the first cut of the web
-  // app, so the mock server answers 501 for these.
+  // app; the mock server answers them with sample tools so the Tools pages work under `pnpm dev:ui`.
   const tools = def('Tools');
   const d: typeof tools = (method, path, operationId, summary, perm, o = {}) =>
     tools(method, path, operationId, summary, perm, later(o));
@@ -1735,7 +1735,7 @@ const asyncOp: Opts = { status: 202, response: operation };
     body: renderTool,
     response: renderedTool,
     description:
-      "The entry for the `mcp` block of an agent on the named backend, written from the tool's one description. Only for a tool that is allowed. Nothing here is a secret's value.",
+      "The entry for the `mcp` block of an agent on the named backend, written from the tool's one description. Only for a tool that is allowed. Nothing here is a secret's value. With `os: windows` a tool started through `npx` (or another command shim) is written as `cmd /c npx ...`.",
   });
 }
 

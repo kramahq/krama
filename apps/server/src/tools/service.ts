@@ -22,6 +22,7 @@ import {
   ToolRenderError,
   type ToolCatalogueRow,
   type ToolCatalogueStorage,
+  type ToolOs,
   type ToolPlaceFacts,
 } from '@kramahq/engine';
 import type { ShippedTool } from './shipped.js';
@@ -362,8 +363,14 @@ export class ToolCatalogueService {
   }
 
   /** What to put on an agent for a tool, for the backend it runs on. Only an allowed tool is ever written out. */
-  async render(orgId: OrgId, id: string, backend: string, name?: string): Promise<RenderedTool> {
-    return this.renderFrom(await this.entries(orgId), id, backend, name);
+  async render(
+    orgId: OrgId,
+    id: string,
+    backend: string,
+    name?: string,
+    os?: ToolOs,
+  ): Promise<RenderedTool> {
+    return this.renderFrom(await this.entries(orgId), id, backend, name, os);
   }
 
   /** The same, without waiting: for a change to a draft that is applied in one go. */
@@ -374,7 +381,13 @@ export class ToolCatalogueService {
     return (id, backend, name) => this.renderFrom(all, id, backend, name);
   }
 
-  private renderFrom(all: Entry[], id: string, backend: string, name?: string): RenderedTool {
+  private renderFrom(
+    all: Entry[],
+    id: string,
+    backend: string,
+    name?: string,
+    os?: ToolOs,
+  ): RenderedTool {
     const e = all.find((x) => x.latest.id === id);
     if (!e)
       throw new ToolCatalogueError(
@@ -396,7 +409,7 @@ export class ToolCatalogueService {
       );
     const def = this.current(e);
     try {
-      return renderTool(def, backend, approvalOf(def.risk, e.origin, e.row?.approval), name);
+      return renderTool(def, backend, approvalOf(def.risk, e.origin, e.row?.approval), name, os);
     } catch (err) {
       if (err instanceof ToolRenderError)
         throw new ToolCatalogueError('validation_failed', err.message);

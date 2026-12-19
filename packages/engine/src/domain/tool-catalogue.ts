@@ -65,6 +65,12 @@ export function variablesOf(server: ToolServer): string[] {
   return [...out];
 }
 
+/** The operating system of the machine an agent runs on, when the caller knows it. */
+export type ToolOs = 'linux' | 'macos' | 'windows';
+
+/** Commands that are `.cmd` shims on Windows: started through `cmd /c` there. */
+const WINDOWS_SHIMS = new Set(['npx', 'npm', 'pnpm', 'yarn', 'pnpx', 'bunx']);
+
 const nonEmpty = <T extends Record<string, string>>(r: T | undefined): r is T =>
   !!r && Object.keys(r).length > 0;
 
@@ -77,26 +83,33 @@ const nonEmpty = <T extends Record<string, string>>(r: T | undefined): r is T =>
  * - OpenCode: `local` (`command` as one list, `environment`) and `remote`.
  * - Only Codex has an approval setting per server (`defaultToolsApprovalMode`). Headless Codex fails a call that is not
  *   pre-approved, so `approve` is written only for a tool that may run unattended and `prompt` for one that asks.
+ * - On Windows a command shim (`npx`, `npm`, `pnpm`, `yarn`) is a `.cmd` file a program cannot start directly, so with
+ *   `os: 'windows'` it is written as `cmd /c npx ...`. Without an `os` the entry is the same everywhere.
  */
 export function renderServer(
   server: ToolServer,
   backend: string | undefined,
   approval: ToolApproval,
+  os?: ToolOs,
 ): { entry: Record<string, unknown>; notes: string[] } {
   const notes: string[] = [];
   let entry: Record<string, unknown>;
   if (server.kind === 'stdio') {
+    const [command, ...args] =
+      os === 'windows' && WINDOWS_SHIMS.has(server.command.toLowerCase())
+        ? ['cmd', '/c', server.command, ...server.args]
+        : [server.command, ...server.args];
     entry =
       backend === 'a2a-opencode'
         ? {
             type: 'local',
-            command: [server.command, ...server.args],
+            command: [command!, ...args],
             ...(nonEmpty(server.env) ? { environment: { ...server.env } } : {}),
           }
         : {
             type: 'stdio',
-            command: server.command,
-            ...(server.args.length ? { args: [...server.args] } : {}),
+            command: command!,
+            ...(args.length ? { args } : {}),
             ...(nonEmpty(server.env) ? { env: { ...server.env } } : {}),
           };
   } else {
@@ -127,12 +140,13 @@ export function renderTool(
   backend: string,
   approval: ToolApproval,
   name: string = def.id,
+  os?: ToolOs,
 ): RenderedTool {
   if (!(TOOL_BACKENDS as readonly string[]).includes(backend))
     throw new ToolRenderError(
       `Krama does not know how ${backend} wants a tool written. It writes them for: ${TOOL_BACKENDS.join(', ')}.`,
     );
-  const { entry, notes } = renderServer(def.server, backend, approval);
+  const { entry, notes } = renderServer(def.server, backend, approval, os);
   const vars = variablesOf(def.server);
   return {
     name,

@@ -147,4 +147,6 @@ and not an entry rendered per backend. The agent pool (ADR-0019) already has ins
 - Adding from a public registry entry by name. A package or an address is typed in.
 - The `krama-studio` entry: listed when that server exists (ADR-0039 is proposed).
 - Provenance metadata in the pack, and "update available" shown on an agent in the Studio.
-- On Windows a `npx` tool may need `cmd /c`; the rendered entry does not adapt to the operating system.
+- The entry adapts to Windows only when the caller says the agent's machine runs it (`os: windows` on
+  `POST /tools/{id}/render`, the "Windows machine" choice on the tool page): a command shim (`npx`, `npm`, `pnpm`,
+  `yarn`) is then written as `cmd /c npx ...`. The Studio's own writes do not know the machine and use the plain form.

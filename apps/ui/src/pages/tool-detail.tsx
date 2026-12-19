@@ -548,7 +548,11 @@ function RenderFor({ toolId }: { toolId: string }) {
   const id = useId();
   const render = useRenderTool();
   const [backend, setBackend] = useState('');
+  const [windows, setWindows] = useState(false);
   const out: RenderedTool | undefined = render.data;
+  const ask = (b: string, w: boolean) => {
+    if (b) render.mutate({ id: toolId, backend: b, windows: w });
+  };
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
@@ -560,7 +564,7 @@ function RenderFor({ toolId }: { toolId: string }) {
           value={backend}
           onChange={(e) => {
             setBackend(e.target.value);
-            if (e.target.value) render.mutate({ id: toolId, backend: e.target.value });
+            ask(e.target.value, windows);
           }}
           className="w-full sm:max-w-xs"
         >
@@ -572,12 +576,23 @@ function RenderFor({ toolId }: { toolId: string }) {
           ))}
         </select>
       </div>
+      <label className="flex min-h-11 items-center gap-2.5 text-sm sm:min-h-0">
+        <input
+          type="checkbox"
+          checked={windows}
+          onChange={(e) => {
+            setWindows(e.target.checked);
+            ask(backend, e.target.checked);
+          }}
+        />
+        The agent runs on a Windows machine
+      </label>
       {render.isPending && <Skeleton className="h-24" />}
       {render.isError && (
         <Notice
           tone="bad"
           action={
-            <Button size="sm" onClick={() => render.mutate({ id: toolId, backend })}>
+            <Button size="sm" onClick={() => ask(backend, windows)}>
               Try again
             </Button>
           }

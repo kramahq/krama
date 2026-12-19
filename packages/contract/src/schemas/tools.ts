@@ -236,6 +236,11 @@ export type UpdateTool = z.infer<typeof updateTool>;
 export const renderTool = z.object({
   /** The backend the agent runs on (`a2a-claude`, `a2a-opencode`, ...). */
   backend: z.string().min(1),
+  /**
+   * The operating system of the machine the agent runs on, when it is known. On `windows` a tool started through a
+   * command shim (`npx`, `npm`, `pnpm`, `yarn`) is written as `cmd /c npx ...`, which is how Windows starts one.
+   */
+  os: z.enum(['linux', 'macos', 'windows']).optional(),
 });
 
 /** What to put on an agent for a tool: the entry for that backend's `mcp` block, and what still has to be bound. */
