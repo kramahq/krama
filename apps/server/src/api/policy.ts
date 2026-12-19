@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { delegationMode, quotaOverrides, type DelegationMode } from '@kramahq/contract';
 import type { HibernationPolicy, Policy } from '@kramahq/engine';
+import type { ProxyConfig } from '@kramahq/gateway';
 import { z } from 'zod';
+import { PrivateNetwork, PrivateNetworkError } from '../identity/egress.js';
 import {
   DEFAULT_OFFICIAL_SOURCE,
   officialSourceProblem,
@@ -9,6 +11,37 @@ import {
 } from '../official-source.js';
 
 const backendId = z.string().regex(/^[a-z][a-z0-9-]*$/);
+
+/**
+ * How Krama's own calls to the integrations an organisation names (identity providers, a secret manager) leave the
+ * server (docs/integrations-egress.md): an outbound proxy, and the private hosts or networks each may reach. Both are the
+ * operator's, off by default, and neither ever applies to agents.
+ */
+const integrationsSettings = z
+  .object({
+    /** `none` (default): straight out. `env`: `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`. Or the proxy itself. */
+    proxy: z
+      .union([
+        z.enum(['none', 'env']),
+        z
+          .object({
+            url: z.string().regex(/^https?:\/\//, 'starts with http:// or https://'),
+            noProxy: z.string().optional(),
+          })
+          .strict(),
+      ])
+      .optional(),
+    /** Per integration: host names, `*.domain` wildcards, addresses or networks it may reach although private. */
+    privateNetwork: z
+      .object({
+        identity: z.array(z.string().min(1)).optional(),
+        secrets: z.array(z.string().min(1)).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+type IntegrationsSettings = z.infer<typeof integrationsSettings>;
 
 /**
  * Hibernating runs that wait (ADR-0035), as an operator writes it: minutes and mebibytes. `nonResumable` says what
@@ -86,6 +119,7 @@ export const policyFile = z
         z.object({ url: z.string().min(1).optional(), sha: z.string().min(1).optional() }).strict(),
       ])
       .optional(),
+    integrations: integrationsSettings.optional(),
   })
   .strict();
 export type PolicyFile = z.infer<typeof policyFile>;
@@ -99,6 +133,14 @@ export interface ServerPolicy {
   platformAdmins: readonly string[];
   /** Where the reviewed agents and the built-in packs come from. Absent: turned off (`off`). */
   officialSource?: OfficialSource;
+  /** How calls to identity providers and secret managers leave the server. */
+  integrations: IntegrationsPolicy;
+}
+
+/** The integrations' egress, resolved: the proxy (default `none`) and each one's private-network allow-list. */
+export interface IntegrationsPolicy {
+  proxy: ProxyConfig;
+  privateNetwork: { identity: PrivateNetwork; secrets: PrivateNetwork };
 }
 
 export class PolicyError extends Error {
@@ -173,6 +215,25 @@ export function policyFromEnv(env: NodeJS.ProcessEnv): PolicyFile {
       ...(officialUrl ? { url: officialUrl } : {}),
       ...(officialSha ? { sha: officialSha } : {}),
     };
+  const integrations: Record<string, unknown> = {};
+  const proxy = env['KRAMA_INTEGRATIONS_PROXY']?.trim();
+  if (proxy)
+    integrations['proxy'] =
+      proxy === 'none' || proxy === 'env'
+        ? proxy
+        : {
+            url: proxy,
+            ...(env['KRAMA_INTEGRATIONS_NO_PROXY'] !== undefined
+              ? { noProxy: env['KRAMA_INTEGRATIONS_NO_PROXY'].trim() }
+              : {}),
+          };
+  const privateNetwork: Record<string, string[]> = {};
+  const identityHosts = csv(env['KRAMA_IDENTITY_PRIVATE_HOSTS']);
+  if (identityHosts) privateNetwork['identity'] = identityHosts;
+  const secretHosts = csv(env['KRAMA_SECRETS_PRIVATE_HOSTS']);
+  if (secretHosts) privateNetwork['secrets'] = secretHosts;
+  if (Object.keys(privateNetwork).length) integrations['privateNetwork'] = privateNetwork;
+  if (Object.keys(integrations).length) out['integrations'] = integrations;
   const quotas: Record<string, number> = {};
   for (const [name, key] of QUOTA_ENV) {
     const v = env[name]?.trim();
@@ -197,9 +258,17 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
   const delegation: NonNullable<PolicyFile['delegation']> = {};
   // Field by field, like the delegation: a layer that names only the commit keeps the address an earlier layer named.
   let official: { url: string; sha: string } | false = { ...DEFAULT_OFFICIAL_SOURCE };
+  // Field by field too: the proxy from one layer, an integration's allow-list (replaced whole) from another.
+  const integrations: IntegrationsSettings & {
+    privateNetwork: NonNullable<IntegrationsSettings['privateNetwork']>;
+  } = { privateNetwork: {} };
   for (const l of layers) {
     if (!l) continue;
-    const { delegation: d, officialSource: os, ...rest } = l;
+    const { delegation: d, officialSource: os, integrations: i, ...rest } = l;
+    if (i?.proxy) integrations.proxy = i.proxy;
+    if (i?.privateNetwork?.identity)
+      integrations.privateNetwork.identity = i.privateNetwork.identity;
+    if (i?.privateNetwork?.secrets) integrations.privateNetwork.secrets = i.privateNetwork.secrets;
     if (os === false) official = false;
     else if (os)
       official = {
@@ -240,11 +309,48 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
     const problem = officialSourceProblem(official);
     if (problem) throw new PolicyError(problem);
   }
+  const network = (what: string, entries: string[] | undefined): PrivateNetwork => {
+    try {
+      return new PrivateNetwork(entries ?? []);
+    } catch (e) {
+      if (e instanceof PrivateNetworkError)
+        throw new PolicyError(`integrations.privateNetwork.${what}: ${e.message}`);
+      throw e;
+    }
+  };
   return {
     engine,
+    integrations: {
+      proxy: integrations.proxy ?? 'none',
+      privateNetwork: {
+        identity: network('identity', integrations.privateNetwork.identity),
+        secrets: network('secrets', integrations.privateNetwork.secrets),
+      },
+    },
     delegation: { mode: engine.defaultDelegation!, proxy: delegation.proxy ?? 'off' },
     externalHosts: m.externalHosts ?? [],
     platformAdmins: m.platformAdmins ?? [],
     ...(official ? { officialSource: official } : {}),
   };
+}
+
+/**
+ * What the start-up output says about the integrations' egress when the operator changed it: the proxy (its host only,
+ * never a password) and each allow-list, so a widened guard is never silent.
+ */
+export function integrationLines(i: IntegrationsPolicy): string[] {
+  const out: string[] = [];
+  if (i.proxy !== 'none') {
+    let where = 'from HTTPS_PROXY / HTTP_PROXY';
+    if (typeof i.proxy === 'object')
+      try {
+        where = i.proxy.url ? new URL(i.proxy.url).host : where;
+      } catch {
+        where = 'the configured proxy';
+      }
+    out.push(`Integrations proxy: ${where} (identity providers and secret managers)`);
+  }
+  for (const [what, n] of Object.entries(i.privateNetwork))
+    if (!n.empty) out.push(`Private network open to ${what}: ${n.entries.join(', ')}`);
+  return out;
 }

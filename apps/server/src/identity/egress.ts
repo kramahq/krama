@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
-import { isPublicAddress } from '@kramahq/gateway';
-import { Agent, fetch as undiciFetch } from 'undici';
+import { BlockList, isIP } from 'node:net';
+import { isPublicAddress, redact, type ProxyConfig } from '@kramahq/gateway';
+import { Agent, EnvHttpProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici';
 
 /**
  * The guard on every call Krama makes to an identity provider (Discovery, JWKS, token, UserInfo): an issuer is whatever
@@ -10,6 +10,10 @@ import { Agent, fetch as undiciFetch } from 'undici';
  * and IPv6 (including IPv4 carried inside IPv6), for literal addresses and for every address a name resolves to, checked
  * at connect time so a name that changes its answer is caught too. Redirects are never followed. Loopback is let
  * through only when the server itself runs on loopback (a local install, a provider on the same machine, tests).
+ *
+ * Two operator settings widen it, each off by default (docs/integrations-egress.md): an outbound proxy, which then is
+ * the control point, and a private-network allow-list per integration, which opens named private hosts or networks but
+ * never a metadata address. Neither applies to agents.
  *
  * The address rules build on the gateway's egress checks (`isPublicAddress`, used for agents Krama did not start) and
  * add what a provider call needs on top: a reason per class, IPv4 inside NAT64, 6to4, Teredo and IPv4-compatible IPv6,
@@ -129,10 +133,101 @@ export function classifyAddress(ip: string): RefusedAddress | undefined {
   return found ?? (isPublicAddress(bare) ? undefined : 'reserved');
 }
 
-/** Whether an address may be called, given whether loopback is allowed. */
-const refusal = (ip: string, allowLoopback: boolean): RefusedAddress | undefined => {
+/** The classes the private-network allow-list can open. Metadata, multicast and reserved addresses stay refused. */
+const OPENABLE: ReadonlySet<RefusedAddress> = new Set(['private', 'loopback', 'link_local']);
+
+/**
+ * The private hosts and networks a named integration (identity providers, a secret manager) may reach, as the operator
+ * listed them (issue #115). An entry is a host name (`vault.corp.example`), a wildcard for the names under a domain
+ * (`*.corp.example`), an address (`10.20.0.5`) or a network (`10.20.0.0/16`, `fd00:1::/64`). Empty by default; never
+ * applied to agents (the gateway has its own guard).
+ */
+export class PrivateNetwork {
+  private readonly names = new Set<string>();
+  private readonly suffixes: string[] = [];
+  private readonly nets = new BlockList();
+  /** The entries as given, normalised, for the start-up line and the audit record. */
+  readonly entries: readonly string[];
+
+  constructor(entries: readonly string[] = []) {
+    const seen: string[] = [];
+    for (const raw of entries) {
+      const e = raw.trim().toLowerCase().replace(/\.$/, '');
+      if (!e) continue;
+      const [addr, prefix, extra] = e.split('/');
+      if (extra !== undefined) throw new PrivateNetworkError(raw);
+      const bare = addr!.replace(/^\[|\]$/g, '');
+      const family = isIP(bare);
+      if (family) {
+        const bits = prefix === undefined ? (family === 4 ? 32 : 128) : Number(prefix);
+        if (
+          !Number.isInteger(bits) ||
+          bits < (family === 4 ? 8 : 16) ||
+          bits > (family === 4 ? 32 : 128)
+        )
+          throw new PrivateNetworkError(raw);
+        this.nets.addSubnet(bare, bits, family === 4 ? 'ipv4' : 'ipv6');
+      } else if (prefix !== undefined) throw new PrivateNetworkError(raw);
+      else if (/^\*\.[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(e)) this.suffixes.push(e.slice(1));
+      else if (/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(e)) this.names.add(e);
+      else throw new PrivateNetworkError(raw);
+      seen.push(e);
+    }
+    this.entries = seen;
+  }
+
+  get empty(): boolean {
+    return this.entries.length === 0;
+  }
+
+  /** Whether a host name is on the list by name (exact, or under a wildcard). */
+  hasName(hostname: string): boolean {
+    const h = hostname.toLowerCase().replace(/\.$/, '');
+    return this.names.has(h) || this.suffixes.some((s) => h.endsWith(s));
+  }
+
+  /** Whether an address is inside a listed network. */
+  hasAddress(ip: string): boolean {
+    const bare = ip.replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+    const family = isIP(bare);
+    if (!family) return false;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(bare);
+    if (mapped) return this.nets.check(mapped[1]!, 'ipv4');
+    return this.nets.check(bare, family === 4 ? 'ipv4' : 'ipv6');
+  }
+
+  /**
+   * Whether a call to `hostname` may connect to `ip`, which the address rules refused for `why`: only a private,
+   * loopback or link-local address, and only when the name or the address is listed. A metadata address never is.
+   */
+  opens(hostname: string, ip: string, why: RefusedAddress): boolean {
+    return OPENABLE.has(why) && (this.hasName(hostname) || this.hasAddress(ip));
+  }
+}
+
+export class PrivateNetworkError extends Error {
+  constructor(entry: string) {
+    super(
+      `"${entry}" is not a host name, a *.domain wildcard, an address or a network (10.0.0.0/8 style)`,
+    );
+    this.name = 'PrivateNetworkError';
+  }
+}
+
+/**
+ * Whether an address may be called, given whether loopback is allowed and the private-network allow-list (for the host
+ * name the call was made to).
+ */
+const refusal = (
+  ip: string,
+  allowLoopback: boolean,
+  hostname?: string,
+  network?: PrivateNetwork,
+): RefusedAddress | undefined => {
   const c = classifyAddress(ip);
-  return c === 'loopback' && allowLoopback ? undefined : c;
+  if (c === 'loopback' && allowLoopback) return undefined;
+  if (c && network && network.opens(hostname ?? ip, ip, c)) return undefined;
+  return c;
 };
 
 export type LookupAll = (hostname: string) => Promise<{ address: string; family: number }[]>;
@@ -144,10 +239,40 @@ export interface ProviderFetchOptions {
   maxResponseBytes?: number;
   /** Resolves a name to all its addresses (tests replace it). */
   lookup?: LookupAll;
+  /**
+   * The outbound proxy (issue #92). Default `none`: straight to the provider, every address checked when the socket
+   * connects. `env` reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`; an object names the proxy. Through a proxy the
+   * connect-time check cannot run (the proxy resolves the name), so the proxy is the control point: literal addresses
+   * are still judged here, and a destination the proxy's `noProxy` excludes is reached directly, with the full check.
+   */
+  proxy?: ProxyConfig;
+  /** Private hosts and networks the operator lets this integration reach (issue #115). Default: none. */
+  privateNetwork?: PrivateNetwork;
+}
+
+/** The passwords in the proxy addresses a setting uses (named, or from the environment), to keep out of messages. */
+export function proxyPasswords(proxy: ProxyConfig, env: NodeJS.ProcessEnv = process.env): string[] {
+  const urls =
+    typeof proxy === 'object'
+      ? [proxy.url]
+      : proxy === 'env'
+        ? [env['HTTPS_PROXY'], env['https_proxy'], env['HTTP_PROXY'], env['http_proxy']]
+        : [];
+  return urls.flatMap((u) => {
+    try {
+      return u ? [decodeURIComponent(new URL(u).password)].filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 /** Checks a URL without touching the network: scheme, no credentials, and a literal address. */
-export function checkProviderUrl(raw: string | URL, allowLoopback: boolean): URL {
+export function checkProviderUrl(
+  raw: string | URL,
+  allowLoopback: boolean,
+  privateNetwork?: PrivateNetwork,
+): URL {
   let url: URL;
   try {
     url = new URL(raw);
@@ -160,56 +285,72 @@ export function checkProviderUrl(raw: string | URL, allowLoopback: boolean): URL
     throw new ProviderEgressError('bad_url', 'Credentials in a URL are not allowed');
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (isIP(host)) {
-    const why = refusal(host, allowLoopback);
+    const why = refusal(host, allowLoopback, host, privateNetwork);
     if (why) throw new ProviderEgressError(why, `${host} is not a public address (${why})`);
   }
   return url;
 }
 
 /**
- * A `fetch` for identity providers: every URL checked, every resolved address checked when the socket connects, no
- * redirects, a response size cap, and no proxy (a provider call goes straight to the provider).
+ * A `fetch` for identity providers and secret managers: every URL checked, every resolved address checked when the socket
+ * connects, no redirects, a response size cap, and a proxy only when one is set.
  */
 export function providerFetch(o: ProviderFetchOptions): typeof fetch {
   const max = o.maxResponseBytes ?? 1024 * 1024;
   const lookupAll: LookupAll =
     o.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }));
-  const agent = new Agent({
-    connect: {
-      lookup(hostname, options, callback) {
-        lookupAll(hostname)
-          .then((addresses) => {
-            if (!addresses.length)
-              throw new ProviderEgressError('bad_url', `${hostname} has no address`);
-            for (const a of addresses) {
-              const why = refusal(a.address, o.allowLoopback);
-              if (why)
-                throw new ProviderEgressError(
-                  why,
-                  `${hostname} resolves to an address that is not public (${why})`,
-                );
-            }
-            const usable = options.family
-              ? addresses.filter((a) => a.family === options.family)
-              : addresses;
-            if (!usable.length) throw new ProviderEgressError('bad_url', 'No usable address');
-            if (options.all) callback(null, usable);
-            else callback(null, usable[0]!.address, usable[0]!.family);
-          })
-          .catch((e: unknown) => callback(e as Error, '', 0));
-      },
+  const proxy = o.proxy ?? 'none';
+  const proxySecrets = proxy === 'none' ? [] : proxyPasswords(proxy);
+  const connect: Agent.Options['connect'] = {
+    lookup(hostname, options, callback) {
+      lookupAll(hostname)
+        .then((addresses) => {
+          if (!addresses.length)
+            throw new ProviderEgressError('bad_url', `${hostname} has no address`);
+          for (const a of addresses) {
+            const why = refusal(a.address, o.allowLoopback, hostname, o.privateNetwork);
+            if (why)
+              throw new ProviderEgressError(
+                why,
+                `${hostname} resolves to an address that is not public (${why})`,
+              );
+          }
+          const usable = options.family
+            ? addresses.filter((a) => a.family === options.family)
+            : addresses;
+          if (!usable.length) throw new ProviderEgressError('bad_url', 'No usable address');
+          if (options.all) callback(null, usable);
+          else callback(null, usable[0]!.address, usable[0]!.family);
+        })
+        .catch((e: unknown) => callback(e as Error, '', 0));
     },
-  });
+  };
+  // Through a proxy the socket goes to the proxy, which resolves the name: the proxy is then the control point. A
+  // destination its `noProxy` excludes is reached directly, through the same guard as without a proxy.
+  const agent: Dispatcher =
+    proxy === 'none'
+      ? new Agent({ connect })
+      : new EnvHttpProxyAgent({
+          connect,
+          ...(typeof proxy === 'object' && proxy.url
+            ? { httpProxy: proxy.url, httpsProxy: proxy.url }
+            : {}),
+          ...(typeof proxy === 'object' && proxy.noProxy !== undefined
+            ? { noProxy: proxy.noProxy }
+            : {}),
+        });
 
   return async (input, init) => {
     const source = input instanceof Request ? input : undefined;
     const url = checkProviderUrl(
       typeof input === 'string' || input instanceof URL ? input.toString() : input.url,
       o.allowLoopback,
+      o.privateNetwork,
     );
     const headers: Record<string, string> = {};
     source?.headers.forEach((v, k) => (headers[k] = v));
     new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
+    delete headers['proxy-authorization'];
     let body: unknown = init?.body;
     if (body === undefined && source && source.method !== 'GET' && source.method !== 'HEAD')
       body = await source.text();
@@ -227,6 +368,11 @@ export function providerFetch(o: ProviderFetchOptions): typeof fetch {
       // undici wraps a refused connect in a TypeError; surface the guard's own error.
       const cause = (e as { cause?: unknown }).cause;
       if (cause instanceof ProviderEgressError) throw cause;
+      // A proxy's address may carry a password; it never reaches an error message.
+      if (proxySecrets.length)
+        // The original error is left out on purpose: its message or cause may carry the proxy's password.
+        // eslint-disable-next-line preserve-caught-error
+        throw new Error(redact((e as Error).message, proxySecrets));
       throw e;
     }
     if (res.status >= 300 && res.status < 400) {
@@ -266,4 +412,15 @@ export function providerFetch(o: ProviderFetchOptions): typeof fetch {
     });
     return new Response(capped, { status: res.status, statusText: res.statusText, headers: out });
   };
+}
+
+/** Whether a URL's host is on an allow-list by name or literal address (what the audit record can say before a call). */
+export function onPrivateNetwork(network: PrivateNetwork, raw: string): boolean {
+  let host: string;
+  try {
+    host = new URL(raw).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  return isIP(host) ? network.hasAddress(host) : network.hasName(host);
 }

@@ -161,13 +161,18 @@ describe('loadConfig', () => {
   });
 
   it('has native delegation, no proxy and no external hosts by default', () => {
-    expect(resolvePolicy()).toEqual({
+    const { integrations, ...rest } = resolvePolicy();
+    expect(rest).toEqual({
       engine: { defaultDelegation: 'native' },
       delegation: { mode: 'native', proxy: 'off' },
       externalHosts: [],
       platformAdmins: [],
       officialSource: DEFAULT_OFFICIAL_SOURCE,
     });
+    // Integrations go straight out, and reach no private address.
+    expect(integrations.proxy).toBe('none');
+    expect(integrations.privateNetwork.identity.empty).toBe(true);
+    expect(integrations.privateNetwork.secrets.empty).toBe(true);
   });
 
   it('fails loudly on a missing, malformed or unknown-key policy file', () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { ConfigError } from './api/config.js';
-import { PolicyError } from './api/policy.js';
+import { PolicyError, integrationLines } from './api/policy.js';
 import { accessLines } from './api/ui.js';
 import { IdentityKeyError } from './identity/storage.js';
 import { serve } from './serve.js';
@@ -52,6 +52,7 @@ try {
     console.log(
       `Identity key: ${key.keyId}; KRAMA_IDENTITY_KEY_PREVIOUS can be removed once every replica runs this key`,
     );
+  for (const l of integrationLines(s.config.policy.integrations)) console.log(l);
   if (s.config.tokenGenerated)
     console.log(`A new access token was written to ${s.config.home}/token`);
   const stop = () => void s.close().finally(() => process.exit(0));
