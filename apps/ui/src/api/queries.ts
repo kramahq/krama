@@ -490,3 +490,31 @@ export function useUpdateSecretSettings() {
     onSettled: () => qc.invalidateQueries({ queryKey: secretKeys.list }),
   });
 }
+
+// ---- People and their roles -------------------------------------------------------------------------------------
+
+const memberKeys = { list: ['members'] as const };
+
+/** The people of the organisation. Only an administrator may ask, so it is off for everyone else. */
+export const useMembers = (enabled = true) =>
+  useQuery({
+    queryKey: memberKeys.list,
+    queryFn: () => api.api.listMembers({}),
+    staleTime: 15_000,
+    retry: false,
+    enabled,
+  });
+
+export function useUpdateMember() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { userId: string; role: UpdateMemberBody['role'] }) =>
+      api.api.updateMember({ params: { userId: v.userId }, body: { role: v.role } }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: memberKeys.list });
+      // Changing one's own role changes what the menu offers.
+      void qc.invalidateQueries({ queryKey: keys.me });
+    },
+  });
+}
+type UpdateMemberBody = Parameters<typeof api.api.updateMember>[0]['body'];

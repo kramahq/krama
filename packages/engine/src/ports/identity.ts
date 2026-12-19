@@ -92,6 +92,14 @@ export interface IdentityDirectory {
   memberships(userId: string): Promise<OrgMembership[]>;
   /** Sets a person's roles in an organisation; no roles removes the membership. */
   setMembership(userId: string, orgId: OrgId, roles: readonly OrgRole[]): Promise<void>;
+  /** The people of one organisation with their roles, in the order they joined. A person without a record is left out. */
+  members(orgId: OrgId): Promise<OrgMember[]>;
+}
+
+/** A person's place in one organisation. */
+export interface OrgMember {
+  user: IdentityUser;
+  roles: OrgRole[];
 }
 
 // ---- Sessions and sign-in attempts -------------------------------------------------
