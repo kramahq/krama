@@ -105,7 +105,9 @@ export interface EnrolmentRecord {
   expiresAt: string;
   usedAt?: string;
   runnerId?: string;
-  state: 'unused' | 'used' | 'expired';
+  revokedAt?: string;
+  revokedBy?: string;
+  state: 'unused' | 'used' | 'expired' | 'revoked';
 }
 
 const clone = <T>(v: T): T => structuredClone(v);

@@ -153,6 +153,111 @@ describe('Machines', () => {
   });
 });
 
+describe('Machines: names, last seen, tokens (#110)', () => {
+  it('lets the owner rename a machine, checks the name first, and sends only the name', async () => {
+    const user = userEvent.setup();
+    calls().listRunners!.mockResolvedValue(page([runner()]));
+    calls().updateRunner!.mockResolvedValue(runner({ name: 'Work laptop' }));
+    renderApp('/runners');
+    await user.click(await screen.findByRole('button', { name: 'Rename: Priya’s MacBook' }));
+    const input = screen.getByLabelText('Machine name');
+    await user.clear(input);
+    await user.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(await screen.findByText('Give the machine a name.')).toBeTruthy();
+    expect(calls().updateRunner).not.toHaveBeenCalled();
+    await user.type(input, '  Work laptop ');
+    await user.click(screen.getByRole('button', { name: 'Save name' }));
+    await waitFor(() =>
+      expect(calls().updateRunner).toHaveBeenCalledWith({
+        params: { id: 'rnr_laptop' },
+        body: { name: 'Work laptop' },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByLabelText('Machine name')).toBeNull());
+  });
+
+  it('offers no rename for a colleague’s machine to a non-administrator, nor for a revoked one', async () => {
+    vi.mocked(apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...me,
+      roles: ['operator'],
+    });
+    calls().listRunners!.mockResolvedValue(
+      page([
+        runner({ id: 'rnr_sam', name: 'Sam’s box', ownerId: 'u_sam', ownerName: 'Sam' }),
+        runner({ id: 'rnr_gone', name: 'Lost phone', status: 'revoked', connected: false }),
+      ]),
+    );
+    renderApp('/runners');
+    await screen.findByText('Sam’s box');
+    expect(screen.queryByRole('button', { name: /^Rename/ })).toBeNull();
+  });
+
+  it('says offline since the time it was last seen, and shows the link and leases to administrators', async () => {
+    calls().listRunners!.mockResolvedValue(
+      page([
+        runner({
+          connected: false,
+          lastSeenAt: new Date(NOW - 20 * 60_000).toISOString(),
+          link: {
+            state: 'disconnected',
+            session: 'resumable',
+            since: new Date(NOW - 20 * 60_000).toISOString(),
+            graceEndsAt: new Date(NOW + 40 * 60_000).toISOString(),
+          },
+          runs: [{ runId: 'run_42', lease: 'held' }],
+        }),
+      ]),
+    );
+    renderApp('/runners');
+    expect(await screen.findByText(/Offline since 20 min\. ago/)).toBeTruthy();
+    expect(screen.queryByText(/run_42/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Details/ }));
+    const dl = screen.getByLabelText('Details of Priya’s MacBook');
+    expect(within(dl).getByText(/away since .*session resumable/)).toBeTruthy();
+    expect(within(dl).getByText('Runs wait for it until')).toBeTruthy();
+    expect(within(dl).getByText('run_42 (lease held)')).toBeTruthy();
+  });
+
+  it('revokes an enrolment token nobody used, after asking', async () => {
+    const user = userEvent.setup();
+    calls().getRunnerSettings!.mockResolvedValue({
+      enrolmentEnabled: true,
+      attachRole: 'operator',
+    });
+    calls().listEnrolmentTokens!.mockResolvedValue(
+      page([
+        {
+          id: 'ret_1',
+          label: 'Row 3',
+          createdBy: 'u_priya',
+          createdAt: new Date(NOW - 60_000).toISOString(),
+          expiresAt: new Date(NOW + 3_000_000).toISOString(),
+          state: 'unused',
+        },
+        {
+          id: 'ret_2',
+          label: 'Row 4',
+          createdBy: 'u_priya',
+          createdAt: new Date(NOW - 60_000).toISOString(),
+          expiresAt: new Date(NOW + 3_000_000).toISOString(),
+          state: 'revoked',
+        },
+      ]),
+    );
+    renderApp('/runners/connect');
+    await user.click(await screen.findByRole('button', { name: 'Advanced' }));
+    expect(await screen.findByText('Revoked')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Revoke token: Row 4' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Revoke token: Row 3' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toMatch(/No machine can attach with it/);
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke token' }));
+    await waitFor(() =>
+      expect(calls().revokeEnrolmentToken).toHaveBeenCalledWith({ params: { id: 'ret_1' } }),
+    );
+  });
+});
+
 describe('Run on', () => {
   it('is left out until a machine is attached, and then defaults to Automatic', async () => {
     renderApp('/runs/new');

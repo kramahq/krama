@@ -69,8 +69,8 @@ export function runnerStatusText(r: RunnerView, ago: (iso: string | undefined) =
     case 'pending':
       return 'Waiting for approval';
     case 'offline': {
-      // The API gives the last time it signed in, which is the nearest thing to "last seen" there is.
-      const since = r.lastTokenAt ?? r.attachedAt;
+      // The server's own "last seen"; an older server only gives the last time it signed in.
+      const since = r.lastSeenAt ?? r.lastTokenAt ?? r.attachedAt;
       return since ? `Offline since ${ago(since)}` : 'Offline';
     }
   }
@@ -122,6 +122,7 @@ export function runnerDetailRows(r: RunnerView): [label: string, value: string][
     ...runnerAwakeRows(r),
     ['Key', r.keyThumbprint ? `${r.keyAlg ?? ''} ${r.keyThumbprint}`.trim() : undefined],
     ['Key last changed', r.keyRotatedAt ? at(r.keyRotatedAt) : undefined],
+    ['Last seen', r.lastSeenAt && !r.connected ? at(r.lastSeenAt) : undefined],
     ['Last signed in', r.lastTokenAt ? at(r.lastTokenAt) : undefined],
     [
       'Revoked',
@@ -173,6 +174,41 @@ export function runnerAwakeRows(r: RunnerView): [string, string][] {
       `${AWAKE_MODE[k.mode]}${k.onlyOnMains ? ', only on mains power' : ''}: ${k.state}${k.method ? ` via ${k.method}` : ''}${k.reason ? ` (${k.reason})` : ''}`,
     ]);
   return rows;
+}
+
+const LINK_STATE = {
+  connected: 'connected',
+  disconnected: 'away',
+  reset: 'back on a new session',
+} as const;
+
+const LEASE = { held: 'held', lapsed: 'lapsed', released: 'released' } as const;
+
+/** For administrators: the link and session as the server sees them, and the runs the machine holds. */
+export function runnerLinkRows(r: RunnerView): [label: string, value: string][] {
+  const rows: [string, string][] = [];
+  const l = r.link;
+  if (l) {
+    rows.push([
+      'Link',
+      `${LINK_STATE[l.state]} since ${at(l.since)}${l.session ? `, session ${l.session}` : ''}`,
+    ]);
+    if (l.graceEndsAt) rows.push(['Runs wait for it until', at(l.graceEndsAt)]);
+  }
+  if (r.runs?.length)
+    rows.push([
+      r.runs.length === 1 ? 'Run it holds' : 'Runs it holds',
+      r.runs.map((x) => `${x.runId} (lease ${LEASE[x.lease]})`).join(', '),
+    ]);
+  return rows;
+}
+
+/** A name a person may give a machine: what the server accepts. */
+export function machineNameError(name: string): string | undefined {
+  const n = name.trim();
+  if (!n) return 'Give the machine a name.';
+  if (n.length > 64) return 'Keep the name to 64 characters.';
+  return undefined;
 }
 
 // ---- Updates (M13.3i) --------------------------------------------------------------

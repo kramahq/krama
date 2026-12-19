@@ -91,6 +91,7 @@ export function resetApi(): void {
       listSteps: vi.fn().mockResolvedValue(page([])),
       listRunners: vi.fn().mockResolvedValue(page([])),
       revokeRunner: vi.fn().mockResolvedValue({}),
+      updateRunner: vi.fn().mockResolvedValue({}),
       getRunnerSettings: vi.fn().mockResolvedValue({
         enrolmentEnabled: false,
         attachRole: 'operator',
@@ -108,6 +109,7 @@ export function resetApi(): void {
       updateRunnerRollout: vi.fn(),
       listEnrolmentTokens: vi.fn().mockResolvedValue(page([])),
       createEnrolmentToken: vi.fn(),
+      revokeEnrolmentToken: vi.fn().mockResolvedValue({}),
       getOrgUsage: vi.fn(),
       getOrgSandboxes: vi.fn().mockRejectedValue(new Error('not offered')),
       setOrgSandboxes: vi.fn(),

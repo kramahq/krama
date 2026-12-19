@@ -129,44 +129,46 @@ export function registerMockControl(app: FastifyInstance, ctx: ControlCtx): void
     return { paused: ctx.handle.state.streamPaused };
   });
   // Stands in for a machine attaching through the browser: it shows up in the list as the person approves it.
-  app.post<{ Body: { name?: string; os?: string; connected?: boolean } | undefined }>(
-    '/__mock/runners',
-    (req) => {
-      const now = new Date().toISOString();
-      const n = ctx.handle.state.runners.length + 1;
-      const thumb = randomBytes(32).toString('base64url');
-      const runner = {
-        id: `rnr_${randomBytes(13).toString('hex').slice(0, 26).toUpperCase()}`,
-        orgId: 'org_local',
-        name: req.body?.name ?? `Machine ${n}`,
-        kind: 'client' as const,
-        status: 'active' as const,
-        attachedVia: 'browser' as const,
-        ownerId: 'u_priya',
-        ownerName: 'Priya',
-        os: req.body?.os ?? 'macOS 15',
-        version: '0.9.0',
-        connected: req.body?.connected ?? true,
-        keyThumbprint: thumb,
-        keyAlg: 'EdDSA' as const,
-        createdAt: now,
-        attachedAt: now,
-        lastTokenAt: now,
-        backends: [
-          { id: 'a2a-claude', installed: true, version: '1.2.0', signedIn: true },
-          {
-            id: 'a2a-codex',
-            installed: true,
-            version: '2.2.0',
-            signedIn: 'unknown' as const,
-            cli: { name: 'Codex CLI', version: '0.30.0', minimum: '0.40.0', tooOld: true },
-          },
-        ],
-      };
-      ctx.handle.state.runners.push(runner as never);
-      return runner;
-    },
-  );
+  // Any other field of a runner (`lastSeenAt`, `link`, `runs`, `fallback`...) is taken as given, to show a state.
+  app.post<{
+    Body:
+      ({ name?: string; os?: string; connected?: boolean } & Record<string, unknown>) | undefined;
+  }>('/__mock/runners', (req) => {
+    const now = new Date().toISOString();
+    const n = ctx.handle.state.runners.length + 1;
+    const thumb = randomBytes(32).toString('base64url');
+    const runner = {
+      id: `rnr_${randomBytes(13).toString('hex').slice(0, 26).toUpperCase()}`,
+      orgId: 'org_local',
+      name: req.body?.name ?? `Machine ${n}`,
+      kind: 'client' as const,
+      status: 'active' as const,
+      attachedVia: 'browser' as const,
+      ownerId: 'u_priya',
+      ownerName: 'Priya',
+      os: req.body?.os ?? 'macOS 15',
+      version: '0.9.0',
+      connected: req.body?.connected ?? true,
+      keyThumbprint: thumb,
+      keyAlg: 'EdDSA' as const,
+      createdAt: now,
+      attachedAt: now,
+      lastTokenAt: now,
+      backends: [
+        { id: 'a2a-claude', installed: true, version: '1.2.0', signedIn: true },
+        {
+          id: 'a2a-codex',
+          installed: true,
+          version: '2.2.0',
+          signedIn: 'unknown' as const,
+          cli: { name: 'Codex CLI', version: '0.30.0', minimum: '0.40.0', tooOld: true },
+        },
+      ],
+      ...(req.body ?? {}),
+    };
+    ctx.handle.state.runners.push(runner as never);
+    return runner;
+  });
   app.post('/__mock/reset', () => {
     stop();
     ctx.reset();
