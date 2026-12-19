@@ -143,8 +143,13 @@ A repository names a secret of the organisation's secret store; it never holds o
 - The address is https or ssh and is refused if it holds a user name, a password or a query. It ends up in pack files.
 - For https the secret's value is given to git as an `Authorization` header scoped to that repository's address, in
   the environment of the one command (`GIT_CONFIG_COUNT`). It is in no config file, no address, no argument and no
-  process listing. A value with a colon is `user:password`; any other is used as a token.
-- For ssh the key of the machine Krama runs on is used, and naming a secret is refused.
+  process listing. A value with a colon is `user:password`; `Bearer <token>` is sent as a bearer token; any other is
+  used as a token, with the user name `x-access-token`. What to store for each git host is in
+  [git-home-hosts.md](git-home-hosts.md).
+- For ssh the key of the machine Krama runs on is used, and naming a secret is refused. An ssh command the operator
+  configured (`core.sshCommand`, `GIT_SSH_COMMAND`) is used as it is; otherwise git runs `ssh -o BatchMode=yes`, so
+  a host whose key is not in `known_hosts` is refused rather than asked about.
+- A push has one deadline for all its network steps (45 s by default), because it answers an HTTP request.
 - Anything git says that is shown or recorded is scrubbed of the value in every form it takes, and the value is
   registered with the server's redactor.
 - A file about to be committed that holds something shaped like a credential is refused, with the file's name.
