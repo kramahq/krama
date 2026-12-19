@@ -85,6 +85,7 @@ import { localPrincipal, type Principal } from './api/auth.js';
 import { PackManager } from './packs/index.js';
 import { StudioService } from './studio/service.js';
 import { AgentPool } from './agents/pool.js';
+import { liveAgentInOrg } from './agents/in-use.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import { ServerPlacementPlanner, agentPlacer } from './agents/placement.js';
 import { FileRolloutStore, RunnerUpdateService } from './runner-auth/updates.js';
@@ -1220,7 +1221,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   };
   const definitionInUse = async (orgId: OrgId, definition: AgentDefinition): Promise<boolean> => {
     const { ports } = engines.forOrg(orgId);
-    if (runtime.list().some((a) => a.definitionId === definition.id && a.status !== 'stopped'))
+    if (
+      await liveAgentInOrg(runtime.list(), definition.id, async (runId) =>
+        Boolean(await ports.store.runs.get(runId as Run['id'])),
+      )
+    )
       return true;
     let cursor: string | undefined;
     do {
