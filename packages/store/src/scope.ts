@@ -100,6 +100,18 @@ export async function prepareRls(db: Db): Promise<RlsAccess> {
   return { role: APP_ROLE };
 }
 
+/**
+ * Starts a transaction's scope: the plain role (when needed) and these `app.*` settings, all for this transaction only.
+ * Called again in the same transaction, it changes them (the identity-key rotation goes organisation by organisation).
+ */
+export async function setScope(
+  tx: Db,
+  access: RlsAccess,
+  settings: Record<string, string>,
+): Promise<void> {
+  return enter(tx, access, settings);
+}
+
 /** Starts a transaction's tenant scope: the plain role (when needed) and the organisation, both for this transaction only. */
 async function enter(tx: Db, access: RlsAccess, settings: Record<string, string>): Promise<void> {
   const parts = Object.entries(settings).map(([k, v]) => sql`set_config(${k}, ${v}, true)`);

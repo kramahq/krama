@@ -83,6 +83,7 @@ import {
   SecretBox,
   openPglite,
   openPostgres,
+  type IdentityKeyCheck,
   type OpenedStore,
 } from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
@@ -121,7 +122,7 @@ import { HomeAgents } from './git-home/agents.js';
 import { GitHome } from './git-home/service.js';
 import { outlineAgent, type Obj } from '@kramahq/builder';
 import { KRAMA_VARS } from '@kramahq/pack';
-import { openIdentity, type IdentityStorage } from './identity/storage.js';
+import { checkKey, openIdentity, type IdentityStorage } from './identity/storage.js';
 import { providerFetch } from './identity/egress.js';
 import { OrgSecretService } from './secrets/service.js';
 import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
@@ -254,6 +255,8 @@ export interface KramaOptions {
    * first start. Replicas sharing a database must share it.
    */
   identityKey?: Uint8Array;
+  /** Keys the identity key replaced: values sealed with one are sealed again with the identity key at start (issue #90). */
+  identityKeyPrevious?: readonly Uint8Array[];
   /**
    * How an organisation's external secret manager is reached (ADR-0036). By default through the same guard as identity
    * providers (no private or metadata addresses, no redirects); loopback is let through only when the server itself runs
@@ -308,6 +311,8 @@ export interface Krama {
   ports: Ports;
   /** People, provider connections, sessions and sign-in attempts, in the database (ADR-0038). */
   identity: IdentityStorage;
+  /** What the identity key check found at start: the key recorded, the same, or rotated from a previous one (issue #90). */
+  identityKey: IdentityKeyCheck;
   /** The built-in organisation's recorder (`transcripts.forOrg(orgId)` is any other's), which writes everything said and done in a run to the audit ledger, with secrets masked first. */
   transcript: TranscriptRecorder;
   /** The recorder of every organisation (`transcripts.forOrg(orgId)`), each writing to its own organisation's ledger and blobs. */
@@ -407,7 +412,27 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     (o.databaseUrl ? await openPostgres(o.databaseUrl) : await openPglite(join(o.home, 'db')));
   const auditDb: OpenedStore | undefined =
     o.auditStorage === 'separate' ? await openPglite(join(o.home, 'audit-db')) : undefined;
-  const identity = openIdentity(db, { home: o.home, key: o.identityKey });
+  const identity = openIdentity(db, {
+    home: o.home,
+    key: o.identityKey,
+    previous: o.identityKeyPrevious,
+  });
+  // A key that is not the one the database is sealed with stops the start here, before anything reads a secret.
+  let identityKey: IdentityKeyCheck;
+  try {
+    identityKey = await checkKey(db, identity, o.home);
+  } catch (e) {
+    if (!o.store) await db.close().catch(() => undefined);
+    await auditDb?.close().catch(() => undefined);
+    throw e;
+  }
+  for (const [table, n] of Object.entries(identityKey.unreadable))
+    o.onError?.(
+      new Error(
+        `${n} value(s) in ${table} are sealed with a key this server was not given; they cannot be read`,
+      ),
+      'identity-key',
+    );
   const clock = o.clock ?? new SystemClock();
   let closed = false;
   const remoteReads = new Set<Promise<void>>();
@@ -911,12 +936,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
   // Each organisation's secrets are sealed under a key derived for it from the deployment's identity key (ADR-0036).
-  const secretBoxes = new Map<OrgId, SecretBox>();
-  const secretBox = (orgId: OrgId): SecretBox => {
-    let b = secretBoxes.get(orgId);
-    if (!b) secretBoxes.set(orgId, (b = new SecretBox(identity.deriveKey(`org-secrets:${orgId}`))));
-    return b;
-  };
+  const secretBox = (orgId: OrgId): SecretBox => identity.orgSecretBox(orgId);
   const externalFetch =
     o.externalSecrets?.fetch ??
     providerFetch({ allowLoopback: !!o.externalSecrets?.allowLoopback });
@@ -1705,6 +1725,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     engine,
     ports,
     identity,
+    identityKey,
     transcript,
     transcripts,
     mcp,

@@ -85,6 +85,13 @@
       "when": 1797589609998,
       "tag": "0011_tool_catalogue",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797688984102,
+      "tag": "0012_key_rotation",
+      "breakpoints": true
     }
   ]
 }

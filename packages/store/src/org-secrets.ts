@@ -22,7 +22,7 @@ import type { SecretBox } from './secret-box.js';
  * another organisation, fails to open (its key also differs: see `orgSecretBox`).
  */
 export const secretContext = (orgId: string, key: string) => `org_secrets:${orgId}:${key}`;
-const tokenContext = (orgId: string) => `org_secret_settings:${orgId}:vault-token`;
+export const tokenContext = (orgId: string) => `org_secret_settings:${orgId}:vault-token`;
 
 const recordOf = (r: typeof orgSecrets.$inferSelect): OrgSecretRecord => ({
   orgId: r.orgId as OrgId,
