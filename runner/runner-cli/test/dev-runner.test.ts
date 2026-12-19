@@ -126,6 +126,46 @@ describe('a runner that is turned away', () => {
     );
   });
 
+  it('reaches the server through the fallback when the WebSocket is refused, with the same credential', async () => {
+    const polls: { auth?: string; id?: string; path?: string; body: string }[] = [];
+    server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        polls.push({
+          auth: req.headers.authorization,
+          id: req.headers['x-krama-runner-id'] as string | undefined,
+          path: req.url,
+          body,
+        });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ directive: { do: 'wait', afterMs: 60_000 }, holdMs: 50_000 }));
+      });
+    });
+    server.on('upgrade', (_req, socket) =>
+      socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'),
+    );
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    const runner = createDevRunner({
+      server: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      token: 'secret-token-value',
+      runnerId: 'rnr_dev1',
+      env: {},
+      backoff: { initialMs: 5, maxMs: 10 },
+      log: () => undefined,
+    });
+    void runner.start().catch(() => undefined);
+    for (let i = 0; i < 400 && polls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await runner.stop();
+    expect(polls[0]).toMatchObject({
+      auth: 'Bearer secret-token-value',
+      id: 'rnr_dev1',
+      path: '/api/v1/runners/rescue',
+    });
+    expect(JSON.parse(polls[0]!.body)).toMatchObject({ attempts: 3 });
+    expect(polls[0]!.body).not.toContain('secret-token-value');
+  });
+
   it('rejects an id that is not a runner id', () => {
     expect(() =>
       createDevRunner({ server: 'http://127.0.0.1:1', token: 't', runnerId: 'laptop' }),

@@ -1,7 +1,7 @@
 import { Link, useSearch } from '@tanstack/react-router';
 import { ORG_ROLES, type OrgRole } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
-import { CheckCircle2, CircleDashed, Clock, Laptop, Plus, Server } from 'lucide-react';
+import { CheckCircle2, CircleAlert, CircleDashed, Clock, Laptop, Plus, Server } from 'lucide-react';
 import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import {
   useCreateEnrolmentToken,
@@ -44,6 +44,8 @@ import {
   machineNameError,
   runnerAwakeText,
   runnerDetailRows,
+  runnerFallbackRows,
+  runnerFallbackText,
   runnerLinkRows,
   runnerKindText,
   runnerState,
@@ -174,6 +176,7 @@ function RunnerRow({
   const state = runnerState(r);
   const Icon = r.kind === 'hosted' ? Server : Laptop;
   const awake = runnerAwakeText(r);
+  const fallback = runnerFallbackText(r);
   // Its owner and an administrator may rename it; a revoked machine keeps the name it had.
   const canRename = state !== 'revoked' && (admin || r.ownerId === meId);
 
@@ -213,6 +216,7 @@ function RunnerRow({
             <span>{runnerKindText(r, meId)}</span>
             {r.os && <span>{r.os}</span>}
           </div>
+          {fallback && <p className="m-0 text-[13px] text-ink2">{fallback}</p>}
           {awake.map((t) => (
             <p key={t} className="m-0 text-[13px] text-ink2">
               {t}
@@ -261,7 +265,9 @@ function RunnerRow({
         >
           {[
             ...runnerDetailRows(r),
-            ...(admin ? [...runnerLinkRows(r), ...updateDetailRows(r)] : []),
+            ...(admin
+              ? [...runnerFallbackRows(r), ...runnerLinkRows(r), ...updateDetailRows(r)]
+              : []),
           ].map(([label, value]) => (
             <div key={label} className="flex min-w-0 flex-col gap-0.5">
               <dt className="text-[13px] text-ink3">{label}</dt>
@@ -383,11 +389,17 @@ function FreshMachine({ runner: r }: { runner: RunnerView }) {
             ' is waiting for approval. Approve it in the browser window that opened on that machine',
             'border-warn/35 bg-warn/8',
           ]
-        : [
-            <CircleDashed key="i" className="size-5 shrink-0 text-ink3" aria-hidden />,
-            ' was added but is offline now',
-            'border-line2 bg-panel',
-          ];
+        : state === 'fallback'
+          ? [
+              <CircleAlert key="i" className="size-5 shrink-0 text-warn" aria-hidden />,
+              ` is on, but its connection to Krama is blocked. ${r.fallback?.hint ?? ''}`.trimEnd(),
+              'border-warn/35 bg-warn/8',
+            ]
+          : [
+              <CircleDashed key="i" className="size-5 shrink-0 text-ink3" aria-hidden />,
+              ' was added but is offline now',
+              'border-line2 bg-panel',
+            ];
   return (
     <li className={cn('flex items-start gap-2.5 rounded-control border p-3 text-sm', box)}>
       {icon}

@@ -5,13 +5,24 @@ import { delimiter, join } from 'node:path';
 import { BackendRegistry } from '@kramahq/agent-runtime';
 import { LinkedRunner } from '@kramahq/runner-core';
 import type { Connector } from '@kramahq/runner-link';
-import { defaultConnectorFactory, type ConnectorFactory } from './connector.js';
+import {
+  defaultConnectorFactory,
+  defaultRescueFactory,
+  type ConnectorFactory,
+  type DialOptions,
+  type RescueFactory,
+} from './connector.js';
 import type { ContainerRunnerConfig } from './config.js';
 
 export interface ContainerRunnerDeps {
   connector?: ConnectorFactory;
   /** Replaces the connector the factory would make (tests). */
   connect?: Connector;
+  /**
+   * Builds the rescue channel (feature `rescue`). Default: an HTTPS long poll with the join token, unless `connect` was
+   * given (a test's own transport); `false`: none.
+   */
+  rescue?: RescueFactory | false;
   onError?: (e: unknown, where: string) => void;
   /** Where to look for the wrapper programs. Default `PATH`. */
   searchPath?: string;
@@ -61,15 +72,19 @@ export async function startContainerRunner(
       // A hosted agent signs in with an API key or cloud credential the control plane's broker hands over.
       signedIn: 'unknown' as const,
     }));
-  const connect =
-    deps.connect ??
-    (deps.connector ?? defaultConnectorFactory)({
-      url: config.controlUrl,
-      token: config.token(),
-      runnerId: config.runnerId,
-      allowInsecure: config.allowInsecureLink,
-      ...(deps.onError ? { onError: (m) => deps.onError!(new Error(m), 'connect') } : {}),
-    });
+  const dial: DialOptions = {
+    url: config.controlUrl,
+    token: config.token(),
+    runnerId: config.runnerId,
+    allowInsecure: config.allowInsecureLink,
+    ...(deps.onError ? { onError: (m) => deps.onError!(new Error(m), 'connect') } : {}),
+  };
+  const connect = deps.connect ?? (deps.connector ?? defaultConnectorFactory)(dial);
+  const rescueFactory =
+    deps.rescue === false
+      ? undefined
+      : (deps.rescue ?? (deps.connect ? undefined : defaultRescueFactory));
+  const rescue = rescueFactory?.(dial);
   let code = 0;
   let resolveExit!: (n: number) => void;
   const exited = new Promise<number>((r) => (resolveExit = r));
@@ -98,6 +113,7 @@ export async function startContainerRunner(
       capacity: { maxAgents: config.maxAgents, runningAgents: 0 },
       acceptsUnattended: true,
     },
+    ...(rescue ? { rescue } : {}),
     ...(deps.onError ? { onError: deps.onError } : {}),
   });
 

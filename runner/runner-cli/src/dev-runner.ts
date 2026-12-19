@@ -5,9 +5,12 @@ import { join } from 'node:path';
 import { BackendRegistry } from '@kramahq/agent-runtime';
 import { LinkedRunner } from '@kramahq/runner-core';
 import type { RunnerLinkOptions } from '@kramahq/runner-link';
+import { rescueUrlFor } from '@kramahq/runner-protocol';
 import {
   WebSocketConnectError,
   proxyFor,
+  rescuePoller,
+  rescueReason,
   stripCredentials,
   webSocketConnector,
 } from '@kramahq/runner-ws';
@@ -117,14 +120,15 @@ export function createDevRunner(o: DevRunnerOptions): DevRunner {
   }
 
   let lastRefusal: string | undefined;
+  const credential = {
+    authorization: `Bearer ${o.token}`,
+    [RUNNER_ID_HEADER]: runnerId,
+    ...(o.org ? { 'x-krama-org': o.org } : {}),
+  };
   const connect = webSocketConnector({
     url,
     env,
-    headers: {
-      authorization: `Bearer ${o.token}`,
-      [RUNNER_ID_HEADER]: runnerId,
-      ...(o.org ? { 'x-krama-org': o.org } : {}),
-    },
+    headers: credential,
     ...(o.ca !== undefined ? { ca: o.ca } : {}),
     ...(o.caFile ? { caFile: o.caFile } : {}),
     ...(o.proxy !== undefined ? { proxy: o.proxy } : {}),
@@ -172,6 +176,21 @@ export function createDevRunner(o: DevRunnerOptions): DevRunner {
       acceptsUnattended: false,
     },
     ...(o.backoff ? { backoff: o.backoff } : {}),
+    // When the WebSocket is blocked, it says so over HTTPS (feature `rescue`), with the same credential, proxy and
+    // certificate authorities, so the server lists it as reaching Krama through the fallback.
+    rescue: {
+      poll: rescuePoller({
+        url: rescueUrlFor(url),
+        env,
+        headers: () => credential,
+        ...(o.ca !== undefined ? { ca: o.ca } : {}),
+        ...(o.caFile ? { caFile: o.caFile } : {}),
+        ...(o.proxy !== undefined ? { proxy: o.proxy } : {}),
+        userAgent: 'krama-runner-dev',
+      }),
+      classify: rescueReason,
+      home: url,
+    },
     onError: (e, where) =>
       log(`Problem in ${where}: ${e instanceof Error ? e.message : String(e)}`),
   });

@@ -1,3 +1,5 @@
+import { MemoryReplicaNetwork, Membership, Relay } from '@kramahq/engine';
+import { MemoryReplicaDirectory } from '@kramahq/engine/testing';
 import { RunnerLink, memoryConnector, type RescueResponse } from '@kramahq/runner-link';
 import { RESCUE_FEATURE } from '@kramahq/runner-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -124,5 +126,82 @@ describe('the rescue channel on the hub', () => {
       runnerVersion: '1.0.0',
     });
     expect(r.body).toMatchObject({ directive: { do: 'update', version: '1.4.0' } });
+  });
+});
+
+describe('the rescue channel with several replicas', () => {
+  /** Two hubs on one replica network, as two servers behind one load balancer. */
+  async function pair() {
+    const net = new MemoryReplicaNetwork();
+    const directory = new MemoryReplicaDirectory();
+    const out: RunnerHub[] = [];
+    const relays: Relay[] = [];
+    const members: Membership[] = [];
+    for (const id of ['r1', 'r2']) {
+      const bus = net.join(id);
+      const membership = new Membership({ bus, directory, heartbeatMs: 0, ttlMs: 60_000 });
+      const relay = new Relay(bus, { deadlineMs: 2_000 });
+      const hub = new RunnerHub({
+        replicas: { bus, relay, membership, announceEveryMs: 0, ownerOf: async () => undefined },
+      });
+      await membership.start();
+      out.push(hub);
+      hubs.push(hub);
+      relays.push(relay);
+      members.push(membership);
+    }
+    for (const m of members) await m.tick();
+    return { hubs: out, close: () => relays.forEach((r) => r.close()) };
+  }
+
+  it('lists a runner polling one replica on every replica, nudges it from any, and forgets it once it connects', async () => {
+    const {
+      hubs: [one, two],
+      close,
+    } = await pair();
+    try {
+      // The runner's polls reach replica one; replica two answers the Runners list.
+      const { link, state } = blockedRunner(one!);
+      void link.start().catch(() => undefined);
+      await until(() => one!.rescue.entry('rnr_a')?.held === true);
+      await until(() => two!.fallback('rnr_a') !== undefined);
+      expect(two!.fallback('rnr_a')).toMatchObject({
+        reason: 'ws_refused',
+        hint: rescueHint('ws_refused'),
+      });
+      expect(two!.rescue.list()).toEqual([]); // its own desk holds nothing
+
+      // Replica two wants the runner: replica one, which holds its poll, tells it to connect now.
+      state.blocked = false;
+      const t0 = Date.now();
+      await one!.whenConnected('rnr_a', { timeoutMs: 100 }).catch(() => undefined);
+      await until(() => link.state === 'connected');
+      expect(Date.now() - t0).toBeLessThan(2000);
+      await until(() => two!.fallback('rnr_a') === undefined);
+      expect(one!.fallback('rnr_a')).toBeUndefined();
+    } finally {
+      close();
+    }
+  });
+
+  it('nudges a runner whose poll another replica holds', async () => {
+    const {
+      hubs: [one, two],
+      close,
+    } = await pair();
+    try {
+      const { link, state } = blockedRunner(one!);
+      void link.start().catch(() => undefined);
+      await until(() => one!.rescue.entry('rnr_a')?.held === true);
+      await until(() => two!.fallback('rnr_a') !== undefined);
+      state.blocked = false;
+      const t0 = Date.now();
+      // Replica two does not hold the poll: it asks the others to answer it.
+      await two!.whenConnected('rnr_a', { timeoutMs: 100 }).catch(() => undefined);
+      await until(() => link.state === 'connected');
+      expect(Date.now() - t0).toBeLessThan(2000);
+    } finally {
+      close();
+    }
   });
 });

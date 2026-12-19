@@ -51,12 +51,19 @@ export const deviceCodeUrl = (origin: string): string => `${origin}/oauth/device
 /** Kept for the screens that pass the whole `Me`; the rule itself lives in roles.ts. */
 export const isAdmin = (me: Pick<Me, 'roles'> | undefined): boolean => hasAdmin(me?.roles);
 
-export type RunnerState = 'online' | 'offline' | 'revoked' | 'pending';
+export type RunnerState = 'online' | 'fallback' | 'offline' | 'revoked' | 'pending';
 
-export function runnerState(r: Pick<RunnerView, 'status' | 'connected'>): RunnerState {
+/**
+ * `fallback`: alive, but its WebSocket is blocked, so it reaches Krama only through the fallback (an HTTPS long poll).
+ * It is not given work until its WebSocket is back, so pickers treat it as offline.
+ */
+export function runnerState(
+  r: Pick<RunnerView, 'status' | 'connected'> & Partial<Pick<RunnerView, 'fallback'>>,
+): RunnerState {
   if (r.status === 'revoked') return 'revoked';
   if (r.status === 'pending') return 'pending';
-  return r.connected ? 'online' : 'offline';
+  if (r.connected) return 'online';
+  return r.fallback ? 'fallback' : 'offline';
 }
 
 /** "Online", "Offline since 3 hours ago", "Revoked 2 days ago", "Waiting for approval". */
@@ -68,6 +75,8 @@ export function runnerStatusText(r: RunnerView, ago: (iso: string | undefined) =
       return r.revokedAt ? `Revoked ${ago(r.revokedAt)}` : 'Revoked';
     case 'pending':
       return 'Waiting for approval';
+    case 'fallback':
+      return 'Reaching Krama through the fallback';
     case 'offline': {
       // The server's own "last seen"; an older server only gives the last time it signed in.
       const since = r.lastSeenAt ?? r.lastTokenAt ?? r.attachedAt;
@@ -78,6 +87,7 @@ export function runnerStatusText(r: RunnerView, ago: (iso: string | undefined) =
 
 export const STATE_TONE: Record<RunnerState, 'ok' | 'neutral' | 'bad' | 'warn'> = {
   online: 'ok',
+  fallback: 'warn',
   offline: 'neutral',
   revoked: 'bad',
   pending: 'warn',
@@ -130,6 +140,36 @@ export function runnerDetailRows(r: RunnerView): [label: string, value: string][
     ],
   ];
   return rows.filter((x): x is [string, string] => x[1] !== undefined);
+}
+
+/**
+ * For anyone: what the fallback means and what usually causes it, in two sentences. Nothing while the machine is not on
+ * the fallback.
+ */
+export function runnerFallbackText(r: RunnerView): string | undefined {
+  if (runnerState(r) !== 'fallback' || !r.fallback) return undefined;
+  return `It is on, but its connection to Krama is blocked, so it takes no work until that is fixed. ${r.fallback.hint}`;
+}
+
+const RESCUE_REASON: Record<NonNullable<RunnerView['fallback']>['reason'], string> = {
+  ws_refused: 'WebSocket refused',
+  ws_timeout: 'WebSocket timed out',
+  ws_closed: 'WebSocket cut soon after opening',
+  tls_failed: 'certificate not trusted (TLS interception)',
+  proxy_error: 'proxy error',
+  unknown: 'unknown',
+};
+
+/** For administrators: exactly how it reaches Krama now. */
+export function runnerFallbackRows(r: RunnerView): [label: string, value: string][] {
+  const f = r.fallback;
+  if (!f || runnerState(r) !== 'fallback') return [];
+  return [
+    ['Fallback since', at(f.since)],
+    ['Last fallback poll', at(f.lastPollAt)],
+    ['Why the WebSocket fails', `${RESCUE_REASON[f.reason]} (${f.reason})`],
+    ['Failed attempts in a row', String(f.attempts)],
+  ];
 }
 
 /** What a machine says about scheduled runs and sleep, in plain words. Nothing for a machine that is offline or silent. */

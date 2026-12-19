@@ -23,6 +23,11 @@ export interface RunnerEvents {
   rejected: { code: string; message: string };
   stopped: { code?: string; message: string };
   lease: { runId: string; state: 'renewed' | 'lapsed' | 'released' };
+  /**
+   * The WebSocket is blocked and the runner reaches Krama through the fallback (`active`), with why and after how many
+   * failed attempts; or it no longer does.
+   */
+  rescue: { active: boolean; reason?: string; attempts?: number };
 }
 
 export interface RunnerHandle {
@@ -194,6 +199,11 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
       );
     if (s.refused) o.log?.(`Ignored an answer from the fallback: ${s.refused}.`);
     rescuing = s.active;
+    emit('rescue', {
+      active: s.active,
+      ...(s.reason ? { reason: s.reason } : {}),
+      ...(s.attempts !== undefined ? { attempts: s.attempts } : {}),
+    });
   });
   return {
     on: (event, fn) => void (handlers[event] ??= []).push(fn as never),

@@ -200,6 +200,7 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
     state.sessionId = s.id;
     state.protocol = s.protocol;
     delete state.lastProblem;
+    delete state.fallback;
     void save();
     p.say(
       s.status === 'resumed'
@@ -223,6 +224,16 @@ export async function runRunner(host: Host, p: Printer, flags: RunFlags = {}): P
         }),
       );
     p.say(`Connection lost${d.message ? `: ${d.message}` : ''}. Trying again.`);
+  });
+  runner.on('rescue', (r) => {
+    if (r.active)
+      state.fallback = {
+        since: state.fallback?.since ?? host.now().toISOString(),
+        reason: r.reason ?? state.fallback?.reason ?? 'unknown',
+        attempts: r.attempts ?? state.fallback?.attempts ?? 0,
+      };
+    else delete state.fallback;
+    void save();
   });
   runner.on('rejected', (r) => {
     if (r.code === 'revoked') return needAttach();
