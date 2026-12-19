@@ -321,7 +321,8 @@ child.on('exit', (c) => process.exit(c ?? 1));
       'StrictModes no',
       `PidFile ${fwd(join(dir, 'sshd.pid'))}`,
       ...(isWindows ? [] : ['UsePAM no']),
-      `ForceCommand node ${fwd(shell)} ${fwd(root)}`,
+      // sshd runs this in the user's shell, which on a CI host may not have node on its PATH: name the one running us.
+      `ForceCommand ${isWindows ? 'node' : `'${process.execPath}'`} ${fwd(shell)} ${fwd(root)}`,
       '',
     ].join('\n'),
   );
