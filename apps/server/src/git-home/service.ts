@@ -963,7 +963,7 @@ export class GitHome {
       const dir = await this.ensureClone(repo);
       try {
         const { env } = await this.remoteEnv(repo);
-        await this.bringIn(repo, dir, env, by.person);
+        await this.bringIn(repo, dir, env, by.person, Date.now() + this.networkMs);
       } catch {
         /* said by the push */
       }
