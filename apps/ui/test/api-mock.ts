@@ -126,6 +126,11 @@ export function resetApi(): void {
           schedule({ id: params.id as never }),
         ),
       createSchedule: vi.fn().mockResolvedValue(schedule({ id: 'sch_new', name: 'Created' })),
+      patchSchedule: vi
+        .fn()
+        .mockImplementation(async ({ body }: { body: object }) =>
+          schedule({ ...body, version: 8 }),
+        ),
       pauseSchedule: vi.fn().mockResolvedValue(schedule({ status: 'paused' })),
       resumeSchedule: vi.fn().mockResolvedValue(schedule()),
       fireSchedule: vi.fn().mockResolvedValue(run({ id: 'run_fired' })),

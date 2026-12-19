@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import type { Schedule } from '@kramahq/contract';
-import { Pause, Play, Rocket, Trash2 } from 'lucide-react';
+import { Pencil, Pause, Play, Rocket, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useMe, useScheduleAction } from '@/api/queries';
 import { ConfirmDialog } from '@/components/ui/overlay';
@@ -61,8 +61,11 @@ export function ScheduleActions({
   schedule: s,
   onDeleted,
   onStarted,
+  edit,
 }: {
   schedule: Schedule;
+  /** Show "Edit", the way to the form that changes the schedule. */
+  edit?: boolean;
   onDeleted?: () => void;
   /** Called with the id of the run "Run now" started, when the server says which. */
   onStarted?: (runId: string) => void;
@@ -92,6 +95,16 @@ export function ScheduleActions({
 
   return (
     <div className="flex flex-wrap items-center gap-1">
+      {edit && (
+        <Link
+          to="/schedules/$scheduleId/edit"
+          params={{ scheduleId: s.id }}
+          aria-label={`Edit: ${s.name}`}
+          className={buttonStyle({ size: 'sm', variant: 'ghost' })}
+        >
+          <Pencil className="size-3.5" aria-hidden /> Edit
+        </Link>
+      )}
       {s.status === 'active' && (
         <Button
           size="sm"

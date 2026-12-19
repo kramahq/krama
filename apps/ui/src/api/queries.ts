@@ -51,6 +51,14 @@ export const useBackends = () =>
     queryFn: () => api.api.listBackends({ query: { limit: 100 } }),
     staleTime: 60_000,
   });
+/** A pack's sandbox setting and what it comes to where agents run. Shares its cache with the pack page's card. */
+export const usePackSandbox = (packId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: ['pack-sandbox', packId],
+    queryFn: () => api.api.getPackSandbox({ params: { id: packId as `pack_${string}` } }),
+    enabled: enabled && !!packId,
+    retry: false,
+  });
 export const useAgentDefinitions = () =>
   useQuery({
     queryKey: ['agent-definitions'],
@@ -292,6 +300,24 @@ export function useCreateSchedule() {
   });
 }
 
+/**
+ * Changes a schedule with the version it was read at (`If-Match`), so a change made by someone else since is refused
+ * with 412 and not written over.
+ */
+export function useUpdateSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; version: number | undefined; body: Record<string, unknown> }) =>
+      api.api.patchSchedule({
+        params: { id: v.id },
+        body: v.body,
+        // A server too old to say the version gets a version no schedule has, so the change is refused, not forced.
+        ifMatch: `v${v.version ?? 0}`,
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.schedules }),
+  });
+}
+
 // ---- Runners (machines) ------------------------------------------------------------
 
 export const runnerKeys = {
@@ -411,12 +437,13 @@ export function useCreateEnrolmentToken() {
 
 const secretKeys = { list: ['org-secrets'] as const, settings: ['org-secret-settings'] as const };
 
-export const useOrgSecrets = () =>
+export const useOrgSecrets = (enabled = true) =>
   useQuery({
     queryKey: secretKeys.list,
     queryFn: () => api.api.listOrgSecrets({}),
     staleTime: 30_000,
     retry: false,
+    enabled,
   });
 
 export const useOrgSecretSettings = () =>

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { cronInWords, describeTarget, durationInWords } from '@/lib/schedule';
+import {
+  changedFields,
+  cronInWords,
+  describeTarget,
+  durationInWords,
+  intervalParts,
+  stableJson,
+} from '@/lib/schedule';
+import { schedule } from './fixtures';
 
 describe('cronInWords', () => {
   it('says every day', () => {
@@ -89,5 +97,32 @@ describe('durationInWords', () => {
     expect(durationInWords('P1DT2H30M')).toBe('1 day 2 hours 30 minutes');
     expect(durationInWords('PT1M')).toBe('1 minute');
     expect(durationInWords('8h')).toBe('8h');
+  });
+});
+
+describe('editing helpers', () => {
+  it('shows an interval in the largest unit that divides it', () => {
+    expect(intervalParts(900)).toEqual({ every: '15', unit: 'min' });
+    expect(intervalParts(7200)).toEqual({ every: '2', unit: 'hr' });
+    expect(intervalParts(172_800)).toEqual({ every: '2', unit: 'day' });
+  });
+
+  it('compares objects whatever order their keys were built in', () => {
+    expect(stableJson({ b: 1, a: { d: 2, c: undefined } })).toBe(stableJson({ a: { d: 2 }, b: 1 }));
+  });
+
+  it('lists only the fields that differ, and ignores a webhook address the server owns', () => {
+    const hook = schedule({
+      trigger: { type: 'webhook', url: '/api/v1/triggers/webhooks/sch_1', secretRef: 'gh' },
+    });
+    expect(
+      changedFields(hook, {
+        name: 'Nightly check',
+        trigger: { type: 'webhook', url: '', secretRef: 'gh' },
+      }),
+    ).toEqual({});
+    expect(
+      changedFields(hook, { trigger: { type: 'webhook', url: '', secretRef: 'other' } }),
+    ).toEqual({ trigger: { type: 'webhook', url: '', secretRef: 'other' } });
   });
 });

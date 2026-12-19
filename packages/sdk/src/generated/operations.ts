@@ -11579,6 +11579,7 @@ export interface OperationTypes {
           role?: string;
         };
         createdAt?: string;
+        version?: number;
         links: {
           [key: string]: {
             href: string;
@@ -11656,6 +11657,7 @@ export interface OperationTypes {
         role?: string;
       };
       createdAt?: string;
+      version?: number;
       links: {
         [key: string]: {
           href: string;
@@ -11730,6 +11732,7 @@ export interface OperationTypes {
         role?: string;
       };
       createdAt?: string;
+      version?: number;
       links: {
         [key: string]: {
           href: string;
@@ -11804,6 +11807,7 @@ export interface OperationTypes {
         role?: string;
       };
       createdAt?: string;
+      version?: number;
       links: {
         [key: string]: {
           href: string;
@@ -11880,6 +11884,7 @@ export interface OperationTypes {
         role?: string;
       };
       createdAt?: string;
+      version?: number;
       links: {
         [key: string]: {
           href: string;
@@ -11954,6 +11959,7 @@ export interface OperationTypes {
         role?: string;
       };
       createdAt?: string;
+      version?: number;
       links: {
         [key: string]: {
           href: string;

@@ -170,6 +170,11 @@ export const schedule = z.object({
   lastRun: z.object({ runId: id('run'), status: runStatus, at: iso }).optional(),
   owner: actorRef.optional(),
   createdAt: iso.optional(),
+  /**
+   * The version of this schedule, the same number the `ETag` carries (`"v3"` is version 3). A change goes with
+   * `If-Match: "v3"`, so one made on an older copy is refused (412) and not written over a newer one.
+   */
+  version: z.int().min(0).optional(),
   links,
 });
 export type Schedule = z.infer<typeof schedule>;

@@ -323,3 +323,109 @@ describe('Agent pool library', () => {
     );
   });
 });
+
+describe('Adding an agent: picking stored keys', () => {
+  const stored = (name: string, over: object = {}) => ({
+    name,
+    kind: 'apiKey',
+    description: '',
+    location: 'internal',
+    createdBy: 'u_priya',
+    createdAt: '2026-12-01T09:00:00.000Z',
+    updatedBy: 'u_priya',
+    updatedAt: '2026-12-01T09:00:00.000Z',
+    ...over,
+  });
+  async function openBinding(user: ReturnType<typeof userEvent.setup>) {
+    renderApp('/agents');
+    await user.click(await screen.findByRole('button', { name: 'Add agent' }));
+    await user.click(screen.getByRole('button', { name: 'Add binding' }));
+  }
+
+  it('offers the stored keys by name with their provider, none first, and fills in the variable it is for', async () => {
+    calls().listOrgSecrets!.mockResolvedValue({
+      items: [
+        stored('ANTHROPIC_API_KEY', { provider: 'a2a-claude', env: 'ANTHROPIC_API_KEY' }),
+        stored('github-token', { kind: 'other' }),
+      ],
+    });
+    calls().previewAgentDefinition!.mockResolvedValue(operation(apreview()));
+    const user = userEvent.setup();
+    await openBinding(user);
+    const picker = (await screen.findByRole('combobox', {
+      name: 'Secret reference 1',
+    })) as HTMLSelectElement;
+    expect([...picker.options].map((o) => o.text)).toEqual([
+      'None',
+      'ANTHROPIC_API_KEY (a2a-claude)',
+      'github-token',
+      'Type a reference by hand…',
+    ]);
+    expect(picker.value).toBe('');
+    await user.selectOptions(picker, 'ANTHROPIC_API_KEY');
+    expect(screen.getByLabelText('Variable 1')).toHaveProperty('value', 'ANTHROPIC_API_KEY');
+    await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/agents.git');
+    await user.type(screen.getByLabelText('Agent ID'), 'reviewer/default');
+    await user.click(screen.getByRole('button', { name: 'Preview agent' }));
+    await waitFor(() =>
+      expect(calls().previewAgentDefinition).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({ secrets: { ANTHROPIC_API_KEY: 'ANTHROPIC_API_KEY' } }),
+        }),
+      ),
+    );
+  });
+
+  it('still lets an administrator type a reference, and says so when no stored key has that name', async () => {
+    calls().listOrgSecrets!.mockResolvedValue({ items: [stored('github-token')] });
+    const user = userEvent.setup();
+    await openBinding(user);
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: 'Secret reference 1' }),
+      'Type a reference by hand…',
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Secret reference 1' }), 'vault/ci-token');
+    expect(screen.getByText(/No stored key is named vault\/ci-token/)).toBeTruthy();
+    const add = screen.getByRole('link', { name: /Add a key/ });
+    expect(add.getAttribute('href')).toBe('/settings/credentials');
+    expect(add.getAttribute('target')).toBe('_blank');
+    // Back to the list: the reference typed is dropped, so nothing unknown is sent by accident.
+    await user.click(screen.getByRole('button', { name: 'Pick from stored keys' }));
+    expect(screen.getByRole('combobox', { name: 'Secret reference 1' })).toHaveProperty(
+      'value',
+      '',
+    );
+    expect(screen.queryByText(/No stored key is named/)).toBeNull();
+  });
+
+  it('keeps the text field when there are no stored keys yet, with a way to add one', async () => {
+    const user = userEvent.setup();
+    await openBinding(user);
+    expect(await screen.findByRole('textbox', { name: 'Secret reference 1' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Add a key/ })).toBeTruthy();
+  });
+
+  it('keeps today’s text field, and never asks for the list, when the person is not an administrator', async () => {
+    (apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({ ...me, roles: ['author'] });
+    calls().listOrgSecrets!.mockClear();
+    const user = userEvent.setup();
+    await openBinding(user);
+    expect(await screen.findByRole('textbox', { name: 'Secret reference 1' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Add a key/ })).toBeNull();
+    expect(calls().listOrgSecrets).not.toHaveBeenCalled();
+  });
+
+  it('flags a reference after the preview that no stored key matches', async () => {
+    calls().listOrgSecrets!.mockResolvedValue({ items: [stored('github-token')] });
+    calls().previewAgentDefinition!.mockResolvedValue(
+      operation({ ...apreview(), secretsToBind: [{ ref: 'service-ref', bound: false }] }),
+    );
+    const user = userEvent.setup();
+    renderApp('/agents');
+    await user.click(await screen.findByRole('button', { name: 'Add agent' }));
+    await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/agents.git');
+    await user.type(screen.getByLabelText('Agent ID'), 'reviewer/default');
+    await user.click(screen.getByRole('button', { name: 'Preview agent' }));
+    expect(await screen.findByText(/No stored key is named service-ref/)).toBeTruthy();
+  });
+});
