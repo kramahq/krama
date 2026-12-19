@@ -467,6 +467,8 @@ export interface AuditReadOptions {
   order?: 'asc' | 'desc';
   /** Only records by this actor id. */
   actor?: string;
+  /** Only records about this run (on the control chain, a run's seal and the commands about it). */
+  runId?: string;
   /** Only this kind, or a kind under it (`run` matches `run` and `run.created`, not `runner`). */
   kind?: string;
   /** Time range on `at`, inclusive. */

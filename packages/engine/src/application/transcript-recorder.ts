@@ -9,6 +9,7 @@ import type {
   TranscriptWrite,
 } from '../ports/index.js';
 import { AuditWriter } from './audit-writer.js';
+import { SEAL_KIND } from './audit-export.js';
 import { perOrg } from './tenancy.js';
 
 export interface TranscriptStats {
@@ -163,7 +164,7 @@ export class TranscriptRecorder implements Transcript {
     await this.tails.get(runId); // everything asked for so far is on record first
     this.tails.delete(runId);
     const run = this.runs.get(runId);
-    if (!run) return;
+    if (!run) return this.seal(runId);
     this.runs.delete(runId);
     const gaps: {
       reason: string;
@@ -213,6 +214,32 @@ export class TranscriptRecorder implements Transcript {
       },
       undefined,
     );
+    await this.seal(runId);
+  }
+
+  /**
+   * Writes where the run's transcript ends to the control chain (`transcript.sealed`), so a transcript later cut short at
+   * the end, even with its stored head moved back, no longer matches its seal. A run that is reopened and ends again is
+   * sealed again; the same position is sealed once.
+   */
+  private async seal(runId: string): Promise<void> {
+    try {
+      const head = await this.o.writer.head(`run:${runId}`);
+      if (!head) return;
+      await this.o.writer.write({
+        chain: 'control',
+        actor: SYSTEM,
+        kind: SEAL_KIND,
+        source: 'system',
+        runId,
+        sourceEventId: `${SEAL_KIND}:${runId}:${head.seq}`,
+        payload: { runId, seq: head.seq, hash: head.hash },
+      });
+    } catch (e) {
+      this.stats.failed++;
+      this.o.onError?.(e, 'transcript.seal');
+      if (this.o.strict) throw e;
+    }
   }
 
   /** Closes every run still open (server shutdown). */

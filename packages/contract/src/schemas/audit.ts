@@ -73,7 +73,20 @@ export type AuditBreakReason =
   | 'chain_mismatch'
   | 'head_mismatch'
   | 'blob_missing'
-  | 'blob_mismatch';
+  | 'blob_mismatch'
+  /** The chain does not hold the record its seal (on the control chain) names: the tail was cut or replaced. */
+  | 'seal_mismatch'
+  /** A bundle's manifest does not describe the records in it, or a file of the bundle cannot be read. */
+  | 'bundle_invalid';
+
+/** Where a run's transcript stood when the run ended, written to the control chain (`transcript.sealed`). */
+export const auditSeal = z.object({
+  seq: z.number().int(),
+  hash: z.string(),
+  /** When the seal was written. */
+  at: iso,
+});
+export type AuditSeal = z.infer<typeof auditSeal>;
 
 export const auditVerifyResult = z.object({
   ok: z.boolean(),
@@ -94,9 +107,65 @@ export const auditVerifyResult = z.object({
         'head_mismatch',
         'blob_missing',
         'blob_mismatch',
+        'seal_mismatch',
+        'bundle_invalid',
       ]),
       detail: z.string().optional(),
     })
     .optional(),
+  /** A run's latest seal, when it has one: the chain must still hold the record it names. */
+  seal: auditSeal.optional(),
 });
 export type AuditVerifyResult = z.infer<typeof auditVerifyResult>;
+
+export const AUDIT_BUNDLE_FORMAT = 'krama.audit-bundle';
+
+/**
+ * `manifest.json` of an audit bundle: a gzipped tar holding the records in order (one canonical JSON record per line),
+ * the bodies they point to under `blobs/<sha256>`, and this description of them.
+ */
+export const auditBundleManifest = z.object({
+  format: z.literal(AUDIT_BUNDLE_FORMAT),
+  version: z.literal(1),
+  /** `run`: one run's whole transcript. `control`: the control chain, in a time range. */
+  kind: z.enum(['run', 'control']),
+  chain: auditChainName,
+  runId: z.string().optional(),
+  /** The records file: `transcript.ndjson` or `control.ndjson`. */
+  file: z.string(),
+  count: z.number().int().nonnegative(),
+  /** The first record's position and the hash it follows (genesis for a whole chain). */
+  first: z.object({ seq: z.number().int().min(1), prev: z.string() }).optional(),
+  /** The last record's position and hash. */
+  last: z.object({ seq: z.number().int().min(1), hash: z.string() }).optional(),
+  /** The time of the first and the last record. */
+  span: z.object({ from: iso, to: iso }).optional(),
+  /** The range asked for (a control export). */
+  requested: z.object({ from: iso.optional(), to: iso.optional() }).optional(),
+  /** The chain's head when the bundle was made. */
+  chainHead: z.object({ seq: z.number().int(), hash: z.string() }).optional(),
+  /** A run's latest seal when the bundle was made. */
+  seal: auditSeal.optional(),
+  /** Bodies in `blobs/`. */
+  blobs: z.number().int().nonnegative(),
+  /** What the capture says it missed (`capture.gap` records of the run), so a reader sees the holes without searching. */
+  gaps: z.array(z.object({ seq: z.number().int(), reason: z.string() })),
+  exportedAt: iso,
+  exportedBy: z.object({ id: z.string(), name: z.string().optional() }).optional(),
+  versions: z.object({ api: z.string(), server: z.string().optional() }),
+});
+export type AuditBundleManifest = z.infer<typeof auditBundleManifest>;
+
+export const auditBundleVerifyResult = auditVerifyResult.extend({
+  kind: z.enum(['run', 'control']).optional(),
+  runId: z.string().optional(),
+  /**
+   * Whether the bundle was also checked against what this server holds (the same records at its first and last position,
+   * and the run's latest seal). A bundle checked only against itself proves it is whole, not that it is the one the
+   * server wrote.
+   */
+  anchored: z.boolean(),
+  /** What the check against the server found, when it was made. */
+  anchor: z.object({ ok: z.boolean(), detail: z.string().optional() }).optional(),
+});
+export type AuditBundleVerifyResult = z.infer<typeof auditBundleVerifyResult>;

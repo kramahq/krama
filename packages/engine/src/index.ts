@@ -13,6 +13,7 @@ export * from './domain/roster.js';
 export * from './domain/agent-graph.js';
 export * from './domain/signals.js';
 export * from './domain/audit-chain.js';
+export * from './domain/audit-bundle.js';
 export * from './domain/redactor.js';
 export * from './domain/organization.js';
 export * from './domain/quotas.js';

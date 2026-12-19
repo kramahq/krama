@@ -173,6 +173,7 @@ export class PgAuditLedger implements AuditLedger {
             o.afterSeq !== undefined ? gt(auditRecords.seq, o.afterSeq) : undefined,
             o.beforeSeq !== undefined ? lt(auditRecords.seq, o.beforeSeq) : undefined,
             o.actor !== undefined ? eq(auditRecords.actorId, o.actor) : undefined,
+            o.runId !== undefined ? eq(auditRecords.runId, o.runId) : undefined,
             o.kind !== undefined
               ? or(
                   eq(auditRecords.kind, o.kind),

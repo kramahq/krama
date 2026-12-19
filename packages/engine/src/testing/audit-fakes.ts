@@ -102,6 +102,7 @@ export class InMemoryAuditLedger implements AuditLedger {
         r.seq > (o.afterSeq ?? 0) &&
         (o.beforeSeq === undefined || r.seq < o.beforeSeq) &&
         (o.actor === undefined || r.actor.id === o.actor) &&
+        (o.runId === undefined || r.runId === o.runId) &&
         (o.kind === undefined || kindMatches(r.kind, o.kind)) &&
         (o.from === undefined || r.at >= o.from) &&
         (o.to === undefined || r.at <= o.to),

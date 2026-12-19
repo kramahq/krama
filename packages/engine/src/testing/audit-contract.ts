@@ -161,6 +161,23 @@ export function auditLedgerContract(h: Harness, make: () => Promise<AuditLedgerU
       expect(await seqs({ kind: 'run%' })).toEqual([]);
     });
 
+    it('reads only the records about one run', async () => {
+      const { ledger } = await make();
+      const ctl = (runId?: string) =>
+        draft('control', 'transcript.sealed', {
+          actor: { type: 'system', id: 'krama' },
+          source: 'system',
+          ...(runId ? { runId } : {}),
+        });
+      await ledger.append(ctl('run_a'));
+      await ledger.append(ctl('run_b'));
+      await ledger.append(ctl());
+      await ledger.append(ctl('run_a'));
+      const a = await ledger.read('control', { runId: 'run_a', order: 'desc', limit: 1 });
+      expect(a.map((r) => r.seq)).toEqual([4]);
+      expect((await ledger.read('control', { runId: 'run_b' })).map((r) => r.seq)).toEqual([2]);
+    });
+
     it('tells a subscriber about a record only after it is stored', async () => {
       const { ledger } = await make();
       const seen: number[] = [];

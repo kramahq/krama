@@ -32,7 +32,7 @@ import { sandboxHandlers } from './sandboxes.js';
 import { workHandlers } from './work.js';
 import { workspaceHandlers } from './workspaces.js';
 import { artifactHandlers, registerUpload } from './artifacts.js';
-import { auditHandlers } from './audit.js';
+import { auditHandlers, registerBundleVerify } from './audit.js';
 import { packHandlers } from './packs.js';
 import { studioHandlers } from './studio.js';
 import { agentPoolHandlers } from './agent-pool.js';
@@ -378,6 +378,8 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   await registerWebhook(app, () => ctx);
   const upload = ROUTES.find((r) => r.operationId === 'uploadArtifact')!;
   await registerUpload(app, { ctx: () => ctx, authorize, perm: upload.perm });
+  const verifyBundle = ROUTES.find((r) => r.operationId === 'verifyAuditBundle')!;
+  await registerBundleVerify(app, { ctx: () => ctx, authorize, perm: verifyBundle.perm });
   registerSignIn(app, identity);
   registerInstallScripts(app, config);
   // For a load balancer or Kubernetes: no credential, and nothing about any organisation. `healthz`: the process is up.

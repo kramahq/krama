@@ -172,6 +172,7 @@ export function createEngine(
 }
 export * from './audit-writer.js';
 export * from './transcript-recorder.js';
+export * from './audit-export.js';
 export * from './gateway-tap.js';
 
 /** Every organisation's use cases. A command reaches them only by naming its organisation. */
