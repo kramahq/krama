@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type {
   createEnrolmentToken,
+  updateRunner,
   updateRunnerRollout,
   updateRunnerSettings,
 } from '@kramahq/contract';
@@ -36,6 +37,21 @@ const runnerIdParam = (id: string | undefined): string => {
   return id;
 };
 
+/** What the API shows of an enrolment token: never its digest. */
+const enrolmentSummary = (t: Awaited<ReturnType<RunnerService['listEnrolments']>>[number]) => ({
+  id: t.id,
+  ...(t.label ? { label: t.label } : {}),
+  createdBy: t.createdBy,
+  ...(t.createdByName ? { createdByName: t.createdByName } : {}),
+  createdAt: t.createdAt,
+  expiresAt: t.expiresAt,
+  ...(t.usedAt ? { usedAt: t.usedAt } : {}),
+  ...(t.runnerId ? { runnerId: t.runnerId } : {}),
+  ...(t.revokedAt ? { revokedAt: t.revokedAt } : {}),
+  ...(t.revokedBy ? { revokedBy: t.revokedBy } : {}),
+  state: t.state,
+});
+
 export function runnerHandlers(): Handlers {
   const svc = (req: {
     ctx: { runnerAuth?: { service: RunnerService } | undefined };
@@ -59,6 +75,12 @@ export function runnerHandlers(): Handlers {
       const id = runnerIdParam(req.params['id']);
       const s = svc(req);
       return s.get(req.orgId, id, req.principal).then((r) => s.summary(r), problem);
+    },
+    updateRunner: async (req) => {
+      const id = runnerIdParam(req.params['id']);
+      const s = svc(req);
+      const b = req.body as z.output<typeof updateRunner>;
+      return s.rename(req.orgId, id, b.name, req.principal).then((r) => s.summary(r), problem);
     },
     revokeRunner: async (req) => {
       const id = runnerIdParam(req.params['id']);
@@ -92,18 +114,13 @@ export function runnerHandlers(): Handlers {
         .updateSettings(req.orgId, req.body as z.output<typeof updateRunnerSettings>, req.principal)
         .catch(problem),
     listEnrolmentTokens: async (req) => ({
-      items: (await svc(req).listEnrolments(req.orgId)).map((t) => ({
-        id: t.id,
-        ...(t.label ? { label: t.label } : {}),
-        createdBy: t.createdBy,
-        ...(t.createdByName ? { createdByName: t.createdByName } : {}),
-        createdAt: t.createdAt,
-        expiresAt: t.expiresAt,
-        ...(t.usedAt ? { usedAt: t.usedAt } : {}),
-        ...(t.runnerId ? { runnerId: t.runnerId } : {}),
-        state: t.state,
-      })),
+      items: (await svc(req).listEnrolments(req.orgId)).map(enrolmentSummary),
     }),
+    revokeEnrolmentToken: async (req) => {
+      const id = req.params['id'];
+      if (!id || !/^ret_[A-Za-z0-9_-]{1,100}$/.test(id)) throw notFound('Enrolment token', id);
+      return svc(req).revokeEnrolment(req.orgId, id, req.principal).then(enrolmentSummary, problem);
+    },
     createEnrolmentToken: async (req) => {
       const b = req.body as z.output<typeof createEnrolmentToken>;
       const { record, token } = await svc(req)

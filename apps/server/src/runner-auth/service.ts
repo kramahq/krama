@@ -62,6 +62,10 @@ export class RunnerError extends Error {
   }
 }
 
+/** The latest of some ISO times, skipping the ones not known. */
+const latest = (...times: (string | undefined)[]): string | undefined =>
+  times.reduce<string | undefined>((a, t) => (t && (!a || t > a) ? t : a), undefined);
+
 const digestOf = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
 
 /** The prefix every enrolment token carries, so a leaked one is recognisable (and scanners can find it). */
@@ -86,6 +90,19 @@ export interface RunnerServiceOptions {
   fallback?: (runnerId: string) => RunnerSummary['fallback'];
   /** Told after an organisation's settings changed (the update policy may have): decide again for its runners. */
   onSettingsChanged?: (orgId: OrgId) => void | Promise<void>;
+  /** What the hub's registry knows of a runner's link: its state, session and last contact. Structural, as `live`. */
+  link?: (runnerId: string) => RunnerLinkState | undefined;
+  /** The runs a runner holds agents of on this server, with its lease on each (the hub). */
+  runs?: (runnerId: string) => RunnerSummary['runs'];
+}
+
+/** A runner's link as the registry holds it, in epoch milliseconds. */
+export interface RunnerLinkState {
+  state: 'connected' | 'disconnected' | 'reset';
+  session?: 'active' | 'resumable' | 'ended';
+  since: number;
+  lastSeen: number;
+  graceEndsAt?: number;
 }
 
 /** What the service shows of a connected runner beyond its record. Structural, so the hub is not imported here. */
@@ -342,15 +359,20 @@ export class RunnerService {
   }
 
   async listEnrolments(orgId: OrgId) {
-    const now = this.iso();
-    return (await this.o.runners.forOrg(orgId).listEnrolments()).map((t) => ({
+    return (await this.o.runners.forOrg(orgId).listEnrolments()).map((t) => this.enrolmentView(t));
+  }
+
+  private enrolmentView(t: EnrolmentToken) {
+    return {
       ...t,
       state: t.usedAt
         ? ('used' as const)
-        : t.expiresAt <= now
-          ? ('expired' as const)
-          : ('unused' as const),
-    }));
+        : t.revokedAt
+          ? ('revoked' as const)
+          : t.expiresAt <= this.iso()
+            ? ('expired' as const)
+            : ('unused' as const),
+    };
   }
 
   /**
@@ -425,6 +447,11 @@ export class RunnerService {
     const said = connected ? this.o.said?.(r.id) : undefined;
     const fallback = !connected && r.status === 'active' ? this.o.fallback?.(r.id) : undefined;
     const live = connected ? this.o.live?.(r.id) : undefined;
+    const link = r.status === 'active' ? this.o.link?.(r.id) : undefined;
+    const runs = r.status === 'active' ? (this.o.runs?.(r.id) ?? []) : [];
+    const lastSeenAt = connected
+      ? this.iso()
+      : latest(link ? this.iso(link.lastSeen) : undefined, r.lastSeenAt, r.lastTokenAt);
     const version = live?.version ?? r.version;
     const update: RunnerUpdateState | undefined = live?.update
       ? {
@@ -459,6 +486,20 @@ export class RunnerService {
         : {}),
       ...(said?.keepAwake ? { keepAwake: said.keepAwake } : {}),
       ...(fallback ? { fallback } : {}),
+      ...(lastSeenAt ? { lastSeenAt } : {}),
+      ...(link
+        ? {
+            link: {
+              state: link.state,
+              ...(link.session ? { session: link.session } : {}),
+              since: this.iso(link.since),
+              ...(link.graceEndsAt !== undefined && link.state === 'disconnected'
+                ? { graceEndsAt: this.iso(link.graceEndsAt) }
+                : {}),
+            },
+          }
+        : {}),
+      ...(runs.length ? { runs } : {}),
       ...(update ? { update } : {}),
       ...(live
         ? {
@@ -540,6 +581,64 @@ export class RunnerService {
     await Promise.resolve(this.o.forget?.(held)).catch(() => undefined);
     await Promise.resolve(this.o.onRevoked?.(done)).catch(() => undefined);
     return done;
+  }
+
+  /**
+   * Renames a runner: what people see in lists, never what a decision is made on. By its owner or an administrator; a
+   * revoked runner keeps the name it had.
+   */
+  async rename(orgId: OrgId, id: string, name: string, by: Principal): Promise<RunnerRecord> {
+    const held = await this.get(orgId, id, by);
+    if (held.status === 'revoked')
+      throw new RunnerError('conflict', 'A revoked machine cannot be renamed');
+    const next = name.trim();
+    if (!next || next.length > 64)
+      throw new RunnerError('validation_failed', 'A name is 1 to 64 characters');
+    if (next === held.name) return held;
+    const done = await this.o.runners.forOrg(orgId).rename(held.id, next);
+    if (!done) throw new RunnerError('conflict', 'A revoked machine cannot be renamed');
+    await this.o.audit(
+      orgId,
+      'runner.renamed',
+      this.actor(by, orgId),
+      { type: 'runner', id },
+      { from: held.name, to: next },
+    );
+    return done;
+  }
+
+  /**
+   * Revokes an enrolment token before anyone uses it. Administrators only (the route says so). A token already used is
+   * refused: the runner it attached is what to revoke. Revoking again, or an expired token, changes nothing.
+   */
+  async revokeEnrolment(orgId: OrgId, id: string, by: Principal) {
+    if (!this.isAdmin(by, orgId))
+      throw new RunnerError('forbidden', 'Only an administrator can revoke an enrolment token');
+    const store = this.o.runners.forOrg(orgId);
+    const held = (await store.listEnrolments()).find((t) => t.id === id);
+    if (!held) throw new RunnerError('not_found', `No enrolment token ${id}`);
+    if (held.usedAt)
+      throw new RunnerError(
+        'conflict',
+        'This token was already used. Revoke the machine it attached instead.',
+      );
+    const done = await store.revokeEnrolment(id, by.id, this.iso());
+    if (!done) throw new RunnerError('not_found', `No enrolment token ${id}`);
+    if (!held.revokedAt)
+      await this.o.audit(
+        orgId,
+        'runner.enrolment.revoked',
+        this.actor(by, orgId),
+        { type: 'enrolment', id },
+        { ...(held.label ? { label: held.label } : {}) },
+      );
+    return this.enrolmentView(done);
+  }
+
+  /** Records that the hub last heard from a runner at `at` (its link went quiet). Never throws into the caller. */
+  async markSeen(runnerId: string, at: number): Promise<void> {
+    const r = await this.o.runners.byId(runnerId);
+    if (r) await this.o.runners.forOrg(r.orgId).markSeen(runnerId, this.iso(at));
   }
 
   /** Writes a token or access failure of a known runner to its organisation's audit chain. Never carries a credential. */

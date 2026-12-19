@@ -161,6 +161,13 @@ export async function runnerAuthFromConfig(
       },
       settingsChanged: (orgId) => hub.refreshUpdates(orgId),
       fallback: (id) => hub.fallback(id),
+      link: (id) => hub.registry.get(id),
+      runs: (id) => hub.runsOf(id),
+      onQuiet: (listener) =>
+        hub.registry.subscribe((status, previous) => {
+          if (status.state === 'disconnected' && previous !== 'disconnected')
+            listener(status.runnerId, status.lastSeen);
+        }),
     },
   });
 }

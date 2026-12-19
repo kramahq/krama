@@ -215,6 +215,7 @@ const CLASSIFIED: Record<string, Entry> = {
   // Runners (ADR-0038): the list and the one runner are the organisation's; an administrator sees all of its runners.
   listRunners: LIST,
   getRunner: S(),
+  updateRunner: S({ body: () => ({ name: 'Renamed machine' }) }),
   revokeRunner: S({ own: [200] }),
   getRunnerSettings: LIST,
   getRunnerRollout: ORGLESS(
@@ -227,6 +228,9 @@ const CLASSIFIED: Record<string, Entry> = {
   listEnrolmentTokens: LIST,
   // Off until the organisation turns enrolment on, which is the answer for its own data: 409, and nothing is made.
   createEnrolmentToken: S({ list: true, body: () => ({}), own: [409] }),
+  revokeEnrolmentToken: BY(
+    'runners-api.test.ts: an administrator of another organisation is told the token does not exist, and it stays usable',
+  ),
   // Secrets (ADR-0036): names and notes of the organisation's own; a value is never in an answer.
   listOrgSecrets: LIST,
   createOrgSecret: S({
