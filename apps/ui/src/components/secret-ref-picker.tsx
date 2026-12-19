@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
 import { isAdmin } from '@/lib/roles';
 
-const TYPE = '\u0000type';
+// Not a valid key name, so no stored key can collide with it.
+const TYPE = '::type-by-hand::';
 
 /** What a person sees for a stored key: its name and, when it was added for a backend, whose key it is. */
 export function secretLabel(s: OrgSecretView, providers: ReadonlyMap<string, string>): string {
@@ -35,7 +36,12 @@ export function useStoredKeys():
 export function AddKeyLink({ refresh }: { refresh?: () => void }) {
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink3">
-      <Link to="/settings/credentials" target="_blank" rel="noreferrer">
+      <Link
+        to="/settings/credentials"
+        target="_blank"
+        rel="noreferrer"
+        className="text-ink underline"
+      >
         Add a key (opens in a new tab)
       </Link>
       {refresh && (

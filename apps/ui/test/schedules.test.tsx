@@ -571,3 +571,38 @@ describe('Edit schedule', () => {
     expect(calls().patchSchedule!.mock.calls[1]![0].ifMatch).toBe('v9');
   });
 });
+
+describe('Webhook schedules and the pack sandbox', () => {
+  const view = (setting: string, sandboxed = true) => ({
+    packId: 'pack_a',
+    setting,
+    canChange: true,
+    resolves: [{ where: 'this_server', sandboxed, reason: 'x' }],
+  });
+  const open = async (v: object) => {
+    calls().getPackSandbox!.mockResolvedValue(v);
+    const user = userEvent.setup();
+    renderApp('/schedules/new');
+    await user.click(await screen.findByRole('radio', { name: 'Webhook' }));
+    return user;
+  };
+
+  it('advises turning the sandbox on, calmly and with a way to the pack, when the pack is not sandboxed', async () => {
+    await open(view('off', false));
+    const note = await screen.findByText(/A webhook run starts from text sent by another system/);
+    expect(note.closest('[role]')?.getAttribute('role')).toBe('status');
+    expect(screen.getByRole('link', { name: 'Open the pack' }).getAttribute('href')).toBe(
+      '/packs/pack_a',
+    );
+  });
+
+  it('says nothing when the pack is sandboxed, or for a timer', async () => {
+    const user = await open(view('on'));
+    await screen.findByLabelText('Secret name');
+    await waitFor(() => expect(calls().getPackSandbox).toHaveBeenCalled());
+    expect(screen.queryByText(/A webhook run starts from text/)).toBeNull();
+    calls().getPackSandbox!.mockResolvedValue(view('off', false));
+    await user.click(screen.getByRole('radio', { name: 'Cron' }));
+    expect(screen.queryByText(/A webhook run starts from text/)).toBeNull();
+  });
+});

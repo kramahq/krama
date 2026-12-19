@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   useCapabilities,
   useCreateSchedule,
+  usePackSandbox,
   usePacks,
   useSchedulePreview,
   useUpdateSchedule,
@@ -250,6 +251,13 @@ export function ScheduleForm({
   const pack: { id: string } | undefined =
     installed.find((p) => p.id === (packId ?? installed[0]?.id)) ??
     (editing && packId === editing.pack.id ? { id: editing.pack.id } : undefined);
+  // A webhook starts a run from text another system sent, so say so when the pack's agents are not sandboxed.
+  const sandbox = usePackSandbox(pack?.id, kind === 'webhook');
+  const unsandboxed =
+    kind === 'webhook' &&
+    !!sandbox.data &&
+    (sandbox.data.setting === 'off' ||
+      sandbox.data.resolves.some((r) => r.where === 'this_server' && !r.sandboxed));
 
   const trigger = useMemo((): Record<string, unknown> | undefined => {
     switch (kind) {
@@ -357,7 +365,6 @@ export function ScheduleForm({
     const failed = (e: Error) => {
       if (e instanceof ApiError && e.status === 412) {
         setStale(true);
-        toast.error('The schedule changed', 'Load the latest, then make your change again.');
         return;
       }
       const fields = problemMap(e);
@@ -633,6 +640,24 @@ export function ScheduleForm({
                 {...described('sch-secret', errors.secret, true)}
               />
             </Field>
+          )}
+          {unsandboxed && pack && (
+            <Notice
+              title="Consider turning the sandbox on"
+              action={
+                <Link
+                  to="/packs/$packId"
+                  params={{ packId: pack.id }}
+                  className={buttonStyle({ size: 'sm' })}
+                >
+                  Open the pack
+                </Link>
+              }
+            >
+              A webhook run starts from text sent by another system, which someone you do not
+              control may have written. Turn the pack&apos;s sandbox On so the agents cannot reach
+              this machine.
+            </Notice>
           )}
           {errors.trigger && <p className="m-0 text-[13px] text-bad">{errors.trigger}</p>}
           <Card className="bg-panel p-4">

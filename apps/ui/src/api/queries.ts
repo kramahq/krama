@@ -51,6 +51,14 @@ export const useBackends = () =>
     queryFn: () => api.api.listBackends({ query: { limit: 100 } }),
     staleTime: 60_000,
   });
+/** A pack's sandbox setting and what it comes to where agents run. Shares its cache with the pack page's card. */
+export const usePackSandbox = (packId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: ['pack-sandbox', packId],
+    queryFn: () => api.api.getPackSandbox({ params: { id: packId as `pack_${string}` } }),
+    enabled: enabled && !!packId,
+    retry: false,
+  });
 export const useAgentDefinitions = () =>
   useQuery({
     queryKey: ['agent-definitions'],
