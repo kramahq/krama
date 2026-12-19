@@ -1,6 +1,6 @@
 {
   "name": "@kramahq/runner-install",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The one-command installers of the Krama runner (install.sh, install.ps1) and the code that fills in the server address.",
   "publishConfig": {
     "access": "public"

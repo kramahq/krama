@@ -1,6 +1,6 @@
 {
   "name": "@kramahq/provisioner-docker",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Creates one sandbox container per run through the Docker Engine API (Docker or Podman) behind the engine's RunnerProvisioner port (ADR-0035).",
   "publishConfig": {
     "access": "public"
