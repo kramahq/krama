@@ -2,6 +2,11 @@ import { readFileSync } from 'node:fs';
 import { delegationMode, quotaOverrides, type DelegationMode } from '@kramahq/contract';
 import type { HibernationPolicy, Policy } from '@kramahq/engine';
 import { z } from 'zod';
+import {
+  DEFAULT_OFFICIAL_SOURCE,
+  officialSourceProblem,
+  type OfficialSource,
+} from '../official-source.js';
 
 const backendId = z.string().regex(/^[a-z][a-z0-9-]*$/);
 
@@ -70,6 +75,17 @@ export const policyFile = z
       .optional(),
     /** People (their id or email) who may set organisations' limits. The local token always may. */
     platformAdmins: z.array(z.string().min(1)).optional(),
+    /**
+     * The official source (docs/official-source-design.md): the repository the reviewed agents and the built-in packs
+     * come from, and the full commit it is pinned to. Either may be given; what is not given is the release's. `false`:
+     * no official packs, and nothing is fetched for them.
+     */
+    officialSource: z
+      .union([
+        z.literal(false),
+        z.object({ url: z.string().min(1).optional(), sha: z.string().min(1).optional() }).strict(),
+      ])
+      .optional(),
   })
   .strict();
 export type PolicyFile = z.infer<typeof policyFile>;
@@ -81,6 +97,8 @@ export interface ServerPolicy {
   externalHosts: readonly string[];
   /** Who may set organisations' limits, besides the local token: ids or email addresses. */
   platformAdmins: readonly string[];
+  /** Where the reviewed agents and the built-in packs come from. Absent: turned off (`off`). */
+  officialSource?: OfficialSource;
 }
 
 export class PolicyError extends Error {
@@ -147,6 +165,14 @@ export function policyFromEnv(env: NodeJS.ProcessEnv): PolicyFile {
     out['defaultMaxLoops'] = Number(env['KRAMA_DEFAULT_MAX_LOOPS']);
   const admins = csv(env['KRAMA_PLATFORM_ADMINS']);
   if (admins) out['platformAdmins'] = admins;
+  const officialUrl = env['KRAMA_OFFICIAL_SOURCE']?.trim();
+  const officialSha = env['KRAMA_OFFICIAL_SOURCE_SHA']?.trim();
+  if (officialUrl && /^(off|false|0|none)$/i.test(officialUrl)) out['officialSource'] = false;
+  else if (officialUrl || officialSha)
+    out['officialSource'] = {
+      ...(officialUrl ? { url: officialUrl } : {}),
+      ...(officialSha ? { sha: officialSha } : {}),
+    };
   const quotas: Record<string, number> = {};
   for (const [name, key] of QUOTA_ENV) {
     const v = env[name]?.trim();
@@ -169,9 +195,17 @@ export function policyFromEnv(env: NodeJS.ProcessEnv): PolicyFile {
 export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPolicy {
   const m: PolicyFile = {};
   const delegation: NonNullable<PolicyFile['delegation']> = {};
+  // Field by field, like the delegation: a layer that names only the commit keeps the address an earlier layer named.
+  let official: { url: string; sha: string } | false = { ...DEFAULT_OFFICIAL_SOURCE };
   for (const l of layers) {
     if (!l) continue;
-    const { delegation: d, ...rest } = l;
+    const { delegation: d, officialSource: os, ...rest } = l;
+    if (os === false) official = false;
+    else if (os)
+      official = {
+        url: os.url?.trim() ?? (official || DEFAULT_OFFICIAL_SOURCE).url,
+        sha: os.sha?.trim().toLowerCase() ?? (official || DEFAULT_OFFICIAL_SOURCE).sha,
+      };
     for (const [k, v] of Object.entries(rest))
       if (v !== undefined)
         // Limits are set quota by quota, so a layer that sets one leaves the others as an earlier layer had them.
@@ -202,10 +236,15 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
       : {}),
     defaultDelegation: delegation.mode ?? 'native',
   };
+  if (official) {
+    const problem = officialSourceProblem(official);
+    if (problem) throw new PolicyError(problem);
+  }
   return {
     engine,
     delegation: { mode: engine.defaultDelegation!, proxy: delegation.proxy ?? 'off' },
     externalHosts: m.externalHosts ?? [],
     platformAdmins: m.platformAdmins ?? [],
+    ...(official ? { officialSource: official } : {}),
   };
 }

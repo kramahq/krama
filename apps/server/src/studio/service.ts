@@ -78,6 +78,7 @@ import { cleanPath, homeAgentId, sameRepo } from '../agents/catalogue.js';
 import type { AgentPool } from '../agents/pool.js';
 import { GitHomeError, homeAgentDir, homePackDir, type GitHome } from '../git-home/service.js';
 import type { PackManager } from '../packs/manager.js';
+import { isReadOnlySource, readOnlyReason } from '../official-source.js';
 
 /** Why something in the Studio did not happen, in terms a route can map to a status. */
 export class StudioError extends Error {
@@ -128,6 +129,11 @@ export interface StudioServiceOptions {
    * keeps nothing outside each pack's own repository.
    */
   home?: GitHome;
+  /**
+   * Addresses a pack is never pushed to: the official source (docs/official-source-design.md). Absent: none beyond the
+   * release's upstream.
+   */
+  readOnly?: (url: string) => boolean;
   /** Starts one agent from its config, waits until it answers, and stops it. Absent: starting is not offered. */
   start?: (agent: { id: string; backend: string; config: Obj }) => Promise<void>;
   /** The organisation's tool catalogue, for giving an agent a tool by choosing it and for saying which are blocked. */
@@ -1868,12 +1874,21 @@ export class StudioService {
 
   // ---- sharing ------------------------------------------------------------------------------------------------------
 
+  /** The official source, or the release's upstream: read here, never written. */
+  private writesNever(url: string): boolean {
+    return isReadOnlySource(url, undefined) || (this.o.readOnly?.(url) ?? false);
+  }
+
   async setRemote(name: string, url: string, who: Who): Promise<StudioPack> {
     const repo = await this.repo(name);
     // Network addresses only: a path on this machine could be another organisation's repository.
     if (!/^(https:\/\/|http:\/\/|ssh:\/\/|git@)[^\s-]/.test(url.trim()))
       throw new StudioError('invalid', 'That is not the address of a git repository', [
         { field: 'url', message: 'Use an https or ssh address of a repository you can write to' },
+      ]);
+    if (this.writesNever(url.trim()))
+      throw new StudioError('invalid', readOnlyReason(url.trim()), [
+        { field: 'url', message: 'The official source is read-only here' },
       ]);
     await repo.setRemote(url.trim());
     await this.record('studio.remote.set', who, name, { remote: redactUrls(url.trim()) });
@@ -1894,6 +1909,9 @@ export class StudioService {
     const remote = (await repo.remotes()).find((r) => r.name === 'origin');
     if (!remote)
       throw new StudioError('conflict', 'This pack has no remote yet. Say where to push it first.');
+    // A remote saved before the official source was what it is now is still never pushed to.
+    if (this.writesNever(remote.url))
+      throw new StudioError('forbidden', readOnlyReason(remote.url));
     if (!(await repo.production()).revision)
       throw new StudioError(
         'conflict',

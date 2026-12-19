@@ -19,6 +19,7 @@ import type { ActorRef, Pack, PackPreview, PermissionRequest } from '@kramahq/co
 import type { BackendCatalog, PackRepository, SecretResolver } from '@kramahq/engine';
 
 import { InstallError as PackError, consentFor, sourcePermission } from '../catalog-install.js';
+import { discoverPacks, isOfficialUrl, type OfficialSource } from '../official-source.js';
 export { InstallError as PackError } from '../catalog-install.js';
 
 export interface PackSource {
@@ -92,6 +93,13 @@ export interface PackManagerOptions {
   engineVersion: string;
   /** Packs that ship with this build and are not installed from anywhere. */
   builtin?: readonly Pack[];
+  /**
+   * The official source (docs/official-source-design.md): its packs at the pinned commit are in the catalogue as
+   * `available`, to be installed through the ordinary preview and consent. Absent: none are listed and nothing is fetched.
+   */
+  official?: OfficialSource;
+  /** Told when the official source could not be read (offline, say). The catalogue then shows what is installed. */
+  onOfficialError?: (e: unknown) => void;
   /** Told what happened, by whom, for the audit record. */
   audit?: (
     kind: string,
@@ -109,6 +117,10 @@ export interface PackManagerOptions {
 }
 
 const REGISTRY = 'registry.json';
+/** How long a list waits for the official source to be read the first time before answering without it. */
+const OFFICIAL_WAIT_MS = 20_000;
+/** How long after the official source could not be read it is tried again. */
+const OFFICIAL_RETRY_MS = 60_000;
 
 /** Each agent's wrapper config with its file paths made absolute, by agent id. */
 const agentConfigs = (load: PackLoad): Record<string, Record<string, unknown>> =>
@@ -143,6 +155,8 @@ export class PackManager implements PackRepository {
   private readonly files = new Map<string, Record<string, Record<string, unknown>>>();
   /** Packs read from a directory the operator named at start-up (`--pack`), by id; they ship with no commit. */
   private readonly local = new Map<string, { pack: Pack; dir: string }>();
+  /** The official source's packs at its pin, read once for that commit; or when the last try failed. */
+  private official?: { at: number; packs?: Pack[]; loading?: Promise<Pack[]> };
   private readonly now: () => Date;
 
   private constructor(private readonly o: PackManagerOptions) {
@@ -239,6 +253,122 @@ export class PackManager implements PackRepository {
       }
     }
     return out;
+  }
+
+  // ---- the official source -------------------------------------------------------------------------------------------
+
+  /**
+   * The packs of the official source at its pinned commit, as the catalogue shows them before anyone installs one. Read
+   * from the organisation's own mirror once for that commit (it never changes) and kept. Only each pack's own file and
+   * inline configs are read: agents it takes from another repository are fetched by the preview, which is what consent
+   * is given on.
+   */
+  private async officialPacks(): Promise<Pack[]> {
+    const source = this.o.official;
+    if (!source) return [];
+    const now = this.now().getTime();
+    const had = this.official;
+    if (had?.packs) return had.packs;
+    if (!had?.loading && had && now - had.at < OFFICIAL_RETRY_MS) return [];
+    let loading = had?.loading;
+    if (!loading) {
+      loading = this.readOfficial(source).then(
+        (packs) => {
+          this.official = { at: this.now().getTime(), packs };
+          return packs;
+        },
+        (e: unknown) => {
+          this.official = { at: this.now().getTime() };
+          this.o.onOfficialError?.(e);
+          return [];
+        },
+      );
+      this.official = { at: now, loading };
+    }
+    // A slow first fetch does not hold the catalogue up: it answers with what is installed and the packs appear next time.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<Pack[]>((r) => {
+      timer = setTimeout(() => r([]), OFFICIAL_WAIT_MS);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([loading, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async readOfficial(source: OfficialSource): Promise<Pack[]> {
+    const root = await this.o.sources.at({ url: source.url, path: '' }, source.sha);
+    const out: Pack[] = [];
+    for (const dir of await discoverPacks(root)) {
+      const src = { url: source.url, ref: source.sha, path: dir };
+      const load = await loadPackDir(join(root, dir), {
+        backends: this.o.backends,
+        allowedBackends: this.o.allowedBackends,
+        checkProviderConfig: this.o.checkProviderConfig,
+      });
+      const pack =
+        load.ok && load.file
+          ? toPack(load, {
+              source: { ...src, sha: source.sha },
+              trust: this.trustOf(source.url),
+              status: 'available',
+              permissions: await permissionSurface(load, this.o.backends),
+              engineVersion: this.o.engineVersion,
+            })
+          : load.file
+            ? // It does not load here (a backend this server does not allow, say): listed so the preview can say why.
+              {
+                ...placeholder(src, source.sha, this.trustOf(source.url), load.file.name),
+                version: load.file.version,
+                description: load.file.description,
+                tags: load.file.tags ?? [],
+              }
+            : undefined;
+      if (!pack) continue;
+      const path = `/api/v1/packs/${encodeURIComponent(pack.id)}`;
+      out.push({
+        ...pack,
+        official: { url: source.url, sha: source.sha },
+        links: { ...pack.links, self: { href: path } },
+      });
+    }
+    return out;
+  }
+
+  /** A pack with what the official source says about it: that it is official, and whether the pin has moved on. */
+  private withOfficial(p: Pack, listed: ReadonlySet<string>): Pack {
+    const source = this.o.official;
+    if (!source || !isOfficialUrl(p.source.url, source)) return p;
+    const behind = p.status === 'installed' && p.source.sha !== source.sha && listed.has(p.id);
+    return {
+      ...p,
+      official: { url: source.url, sha: source.sha },
+      ...(behind ? { status: 'update_available' as const } : {}),
+    };
+  }
+
+  /**
+   * The catalogue as people see it: what is here (`list`) and the official packs nobody installed yet, as `available`.
+   * Not the engine's port: a run starts only on a pack that is installed.
+   */
+  async catalogue(): Promise<Pack[]> {
+    const [mine, official] = await Promise.all([this.list(), this.officialPacks()]);
+    const listed = new Set(official.map((p) => p.id));
+    const have = new Set(mine.map((p) => p.id));
+    return [
+      ...mine.map((p) => this.withOfficial(p, listed)),
+      ...official.filter((p) => !have.has(p.id)),
+    ];
+  }
+
+  /** One pack of the catalogue: one that is here, or an official one nobody installed yet. */
+  async catalogueGet(id: string): Promise<Pack | undefined> {
+    const mine = await this.get(id);
+    const official = this.o.official ? await this.officialPacks() : [];
+    if (mine) return this.withOfficial(mine, new Set(official.map((p) => p.id)));
+    return official.find((p) => p.id === id);
   }
 
   // ---- reading ------------------------------------------------------------------------------------------------------

@@ -202,6 +202,12 @@ export const pack = z.object({
     path: z.string().optional(),
   }),
   trust,
+  /**
+   * Set when the pack comes from this server's official source (the reviewed repository the operator configured): that
+   * repository and the commit it is pinned at. An installed pack at another commit shows `update_available`; moving to
+   * the pin is the ordinary update, previewed and consented to.
+   */
+  official: z.object({ url: z.string(), sha: z.string() }).optional(),
   engine: z.object({ requires: z.string(), compatible: z.boolean() }),
   /** Deprecated (D16): phases, gates and loop caps are now the orchestrator's plan and platform policy. Read until the SDLC pack is ported. */
   methodology: methodology.optional(),

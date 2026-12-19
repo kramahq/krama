@@ -181,6 +181,8 @@ const OPTIONS = {
   'k8s-mode': { type: 'string' },
   'hosted-auto': { type: 'boolean' },
   metrics: { type: 'boolean' },
+  'official-source': { type: 'string' },
+  'official-source-sha': { type: 'string' },
 } as const;
 
 /** A positive number of megabytes from a flag or variable, as bytes. */
@@ -266,6 +268,14 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
   if (args['delegation-mode']) delegation['mode'] = args['delegation-mode'];
   if (args['delegation-proxy']) delegation['proxy'] = args['delegation-proxy'];
   if (Object.keys(delegation).length) flags['delegation'] = delegation;
+  const officialUrl = args['official-source']?.trim();
+  const officialSha = args['official-source-sha']?.trim();
+  if (officialUrl && /^(off|false|0|none)$/i.test(officialUrl)) flags['officialSource'] = false;
+  else if (officialUrl || officialSha)
+    flags['officialSource'] = {
+      ...(officialUrl ? { url: officialUrl } : {}),
+      ...(officialSha ? { sha: officialSha } : {}),
+    };
   if (Object.keys(flags).length) {
     const r = policyFile.safeParse(flags);
     if (!r.success)

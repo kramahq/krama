@@ -28,7 +28,7 @@ beforeAll(async () => {
   // A run starts its orchestrator at once; every backend here exits immediately, so nothing real is ever called.
   server = await serve({
     argv: ['--home', home, '--port', '0'],
-    env: {},
+    env: { KRAMA_OFFICIAL_SOURCE: 'off' },
     krama: {
       packs: [DEMO_PACK],
       definitions: DEMO_DEFINITIONS,

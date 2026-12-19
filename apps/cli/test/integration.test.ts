@@ -11,7 +11,11 @@ let conn: string[];
 
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), 'krama-cli-'));
-  server = await serve({ argv: ['--home', home, '--port', '0'], env: {} });
+  // The official packs come from the network; a fresh server here is offline.
+  server = await serve({
+    argv: ['--home', home, '--port', '0'],
+    env: { KRAMA_OFFICIAL_SOURCE: 'off' },
+  });
   // No --token: the CLI has to find <home>/token the way a person would.
   conn = ['--url', server.url, '--home', home];
 }, 60_000);

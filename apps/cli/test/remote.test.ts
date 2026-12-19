@@ -181,6 +181,21 @@ describe('commands', () => {
     expect(JSON.parse((await cli(['packs', '--json'], { env, fetch })).out)).toEqual(page);
   });
 
+  it('lists only installed packs, and says how many official ones could be installed', async () => {
+    const page = {
+      items: [
+        { id: 'pack_a', name: 'Alpha', version: '1.0.0', status: 'installed' },
+        { id: 'pack_deck', name: 'deck', version: '0.1.0', status: 'available' },
+        { id: 'pack_sdlc', name: 'sdlc', version: '0.1.0', status: 'available' },
+      ],
+    };
+    const { fetch } = fakeFetch(() => ({ body: page }));
+    const text = await cli(['packs'], { env, fetch });
+    expect(text.out).toContain('pack_a');
+    expect(text.out).not.toContain('pack_deck');
+    expect(text.out).toContain('2 official packs are available to install from the Packs page.');
+  });
+
   it('creates a run with the body the contract expects', async () => {
     const { fetch, calls } = fakeFetch(() => ({ body: run({ status: 'planning' }) }));
     const r = await cli(

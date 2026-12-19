@@ -3,7 +3,14 @@ import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
 import { A2AGateway } from '@kramahq/gateway';
-import { Git, OrgSources, remoteAllowed, type Sources, type SourceEvent } from '@kramahq/git';
+import {
+  Git,
+  OrgSources,
+  normalizeRemote,
+  remoteAllowed,
+  type Sources,
+  type SourceEvent,
+} from '@kramahq/git';
 import {
   ORG_LOCAL,
   type ActorRef,
@@ -126,6 +133,11 @@ import {
   type PackAgentEntry,
 } from './agents/catalogue.js';
 import { reviewedAgents } from './agents/shipped.js';
+import {
+  DEFAULT_OFFICIAL_SOURCE,
+  isReadOnlySource,
+  type OfficialSource,
+} from './official-source.js';
 import { brokerSecretStore } from './secrets/broker-store.js';
 import { VaultKv2 } from './secrets/vault.js';
 
@@ -193,6 +205,13 @@ export interface KramaOptions {
      */
     allowLocalHome?: boolean;
   };
+  /**
+   * The official source (docs/official-source-design.md): where the reviewed agents and the built-in packs come from.
+   * Given: its packs are listed in every organisation's catalogue as `available`, it is trusted and allowed, and it is
+   * never a place to write to. Absent (tests, and `off`): no official packs are listed and nothing is fetched for them;
+   * the reviewed agents keep the release's pin, and the release's upstream is still never written to.
+   */
+  officialSource?: OfficialSource;
   /** This Krama's version, for each pack's `engine` range. */
   engineVersion?: string;
   /** Where the runner rollout is kept. Default: `runner-rollout.json` in the home folder. */
@@ -996,7 +1015,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // The agent catalogue is the agent pool found by purpose: the reviewed agents that ship with this build and the ones an
   // organisation installed from git. Choosing one writes it into a pack; a run reads the pack and never this.
   const agentCatalogue: AgentCatalogueService = new AgentCatalogueService({
-    shipped: reviewedAgents(),
+    shipped: reviewedAgents(o.officialSource ?? DEFAULT_OFFICIAL_SOURCE),
     state: new FileAgentCatalogueState((orgId) => orgStorePath(o.home, orgId, 'agent-pool')),
     installed: async (orgId) => {
       const pool = (await homeOf(orgId)).agentPool;
@@ -1067,6 +1086,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   });
   // Each organisation has mirrors, work trees and a lock file of its own: never shared, so a private repository one
   // organisation can fetch is never fetched into, or served from, another's (ADR-0015, ADR-0036).
+  // The official source was chosen by whoever runs this server: it is read like any source, and is not one more thing to
+  // allow or to consent to. Every permission one of its packs asks for still is.
+  const officialPattern = o.officialSource ? normalizeRemote(o.officialSource.url) : undefined;
+  const allowList = o.sources?.allow
+    ? [...o.sources.allow, ...(officialPattern ? [officialPattern] : [])]
+    : undefined;
+  const trustedList =
+    o.sources?.trusted || officialPattern
+      ? [...(o.sources?.trusted ?? []), ...(officialPattern ? [officialPattern] : [])]
+      : undefined;
+  const readOnly = (url: string): boolean => isReadOnlySource(url, o.officialSource);
   const orgSources = new OrgSources({
     rootFor: (orgId) => orgStorePath(o.home, orgId, 'sources'),
     // What an organisation's people make in the Studio is a source of its own, read and pinned like any other.
@@ -1076,7 +1106,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     originFor: (orgId) => (url) => gitHomes.get(orgId)?.cloneOf(url),
     common: {
       ...(o.sources?.git ? { git: o.sources.git } : {}),
-      ...(o.sources?.allow ? { allow: o.sources.allow } : {}),
+      ...(allowList ? { allow: allowList } : {}),
       ...(o.sources?.requireSigned ? { requireSigned: true } : {}),
     },
     known,
@@ -1123,6 +1153,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           secret: async (name) => late.secretStore?.(orgId, name),
           secretNames: async () => (await orgSecrets.list(orgId)).map((x) => x.name),
           allowed: (url) => remoteAllowed(url, o.sources?.allow),
+          readOnly,
           ...(o.sources?.allowLocalHome ? { allowLocal: true } : {}),
           ...(o.sources?.gitHomeRetryMs !== undefined
             ? {
@@ -1154,9 +1185,15 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           checkProviderConfig: (d, section) =>
             validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
           allowedBackends: o.policy?.allowedBackends,
-          trusted: o.sources?.trusted,
+          trusted: trustedList,
           engineVersion: o.engineVersion ?? '0.0.0',
           builtin: o.packs,
+          ...(o.officialSource
+            ? {
+                official: o.officialSource,
+                onOfficialError: (e: unknown) => o.onError?.(e, 'official source'),
+              }
+            : {}),
           audit,
           activeRuns: async (packId) =>
             (
@@ -1176,13 +1213,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
               message: i.message,
             })),
           allowedBackends: o.policy?.allowedBackends,
-          trusted: o.sources?.trusted,
+          trusted: trustedList,
           builtin: o.definitions.map((b) => b.definition),
           audit,
           inUse: (definition) => definitionInUse(orgId, definition),
         });
         const studio = new StudioService({
           dir: orgStudioPath(o.home, orgId),
+          readOnly,
           ...(o.sources?.git ? { git: o.sources.git } : {}),
           sources,
           packs,

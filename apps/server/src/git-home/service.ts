@@ -20,6 +20,7 @@ import {
   scanText,
   type Person,
 } from '@kramahq/git';
+import { isReadOnlySource, readOnlyReason } from '../official-source.js';
 
 /** Something asked of the git home that is refused, with the problem the API answers. */
 export class GitHomeError extends Error {
@@ -58,6 +59,11 @@ export interface GitHomeOptions {
   allowed?: (url: string) => boolean;
   /** Accept a `file://` address. For tests: a repository on this machine could be another organisation's. */
   allowLocal?: boolean;
+  /**
+   * Addresses that are never a repository of the git home: the official source of reviewed agents and packs
+   * (docs/official-source-design.md). The release's upstream is refused whatever this says.
+   */
+  readOnly?: (url: string) => boolean;
   /** Told a secret's value so it is masked wherever text is recorded. */
   mask?: (value: string) => void;
   audit?: (
@@ -414,6 +420,22 @@ export class GitHome {
     return repo;
   }
 
+  /** Whether an address is the official source (or the release's upstream), which is read and never written. */
+  private readOnly(url: string): boolean {
+    return isReadOnlySource(url, undefined) || (this.o.readOnly?.(url) ?? false);
+  }
+
+  /**
+   * A repository to commit to or push to. One saved before its address became the official source is refused here, so
+   * the app never writes there whatever its settings file says.
+   */
+  private writable(name: string | undefined): Stored {
+    const repo = this.stored(name);
+    if (this.readOnly(repo.url))
+      throw new GitHomeError('validation_failed', readOnlyReason(repo.url));
+    return repo;
+  }
+
   async list(): Promise<GitHomeRepository[]> {
     const out: GitHomeRepository[] = [];
     for (const r of [...this.repos].sort((a, b) => a.name.localeCompare(b.name)))
@@ -447,6 +469,7 @@ export class GitHome {
         'A repository is named with lowercase letters, digits and hyphens.',
       );
     const url = checkHomeUrl(req.url, { ...(this.o.allowLocal ? { allowLocal: true } : {}) });
+    if (this.readOnly(url)) throw new GitHomeError('validation_failed', readOnlyReason(url));
     if (this.o.allowed && !/^file:/i.test(url) && !this.o.allowed(url))
       throw new GitHomeError(
         'validation_failed',
@@ -705,7 +728,7 @@ export class GitHome {
     w: HomeWrite,
     by: { person: Person; actor: ActorRef },
   ): Promise<Omit<GitHomeWrite, 'push'> & { preview?: GitHomeDiff }> {
-    const repo = this.stored(w.repository);
+    const repo = this.writable(w.repository);
     const parts = dirParts(w.dir);
     const files = w.files.map((f) => {
       const path = f.path.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -828,7 +851,7 @@ export class GitHome {
     by: { person: Person; actor: ActorRef },
     o: { auto?: boolean } = {},
   ): Promise<GitHomeRepository> {
-    const repo = this.stored(name);
+    const repo = this.writable(name);
     const done = await exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
       const before = await this.pushState(repo);
       if (before.state === 'empty') return undefined;
@@ -954,7 +977,7 @@ export class GitHome {
     w: { repository?: string | undefined; dir: string; message: string },
     by: { person: Person; actor: ActorRef },
   ): Promise<Omit<GitHomeWrite, 'push'>> {
-    const repo = this.stored(w.repository);
+    const repo = this.writable(w.repository);
     dirParts(w.dir);
     // Nothing was ever written here, so there is nothing to take out (and no reason to reach the remote).
     if (!existsSync(join(this.cloneDir(repo.url), '.git')))

@@ -35,6 +35,12 @@ try {
   if (s.krama.replicas)
     console.log(`Replica: ${s.krama.replicas.id} (several servers share this database)`);
   console.log(`Policy: ${s.config.policySources.join(' < ')}`);
+  const official = s.config.policy.officialSource;
+  console.log(
+    official
+      ? `Official source: ${official.url}@${official.sha.slice(0, 12)}`
+      : 'Official source: off (no official packs are listed)',
+  );
   if (s.config.tokenGenerated)
     console.log(`A new access token was written to ${s.config.home}/token`);
   const stop = () => void s.close().finally(() => process.exit(0));

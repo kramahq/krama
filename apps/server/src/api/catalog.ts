@@ -75,7 +75,8 @@ export function catalogHandlers(): Handlers {
     listPacks: async (req) => {
       const q = req.query as ListQuery & { status?: string; tag?: string };
       const status = csvParam(q.status);
-      const packs = (await orgOf(req).ports.packs.list())
+      // The catalogue as people see it, with the official packs nobody installed yet (the engine's port has only what is).
+      const packs = (await (await req.ctx.krama.packsFor(req.orgId)).catalogue())
         .filter(
           (p) =>
             (!status || status.includes(p.status)) &&
@@ -85,7 +86,12 @@ export function catalogHandlers(): Handlers {
         .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
       return pickFieldsPage(paginate(packs.map(presentPack), q), q.fields);
     },
-    getPack: async (req) => presentPack(await requirePack(orgOf(req), req.params['id']!)),
+    getPack: async (req) => {
+      const id = req.params['id']!;
+      const p = await (await req.ctx.krama.packsFor(req.orgId)).catalogueGet(id);
+      if (!p) throw notFound('Pack', id);
+      return presentPack(p);
+    },
     getPackManifest: async (req) => ({ ...(await requirePack(orgOf(req), req.params['id']!)) }),
     getPackInputsSchema: async (req) =>
       (await requirePack(orgOf(req), req.params['id']!)).inputsSchema,

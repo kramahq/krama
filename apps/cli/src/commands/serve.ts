@@ -23,6 +23,9 @@ unchanged, so the server's own flags all work:
   --public-url <url>    the address people and agents reach this server at (needed for sign-in with a provider)
   --runner-release-url <url>  where install.sh and install.ps1 download the runner from (https; or KRAMA_RUNNER_RELEASE_URL)
   --identity <file>     identity providers people sign in with (default <home>/identity.json, if present)
+  --official-source <url|off>  where reviewed agents and official packs come from (or KRAMA_OFFICIAL_SOURCE;
+                        default the kramahq/krama-packs repository); off lists no official packs
+  --official-source-sha <sha>  the full commit it is pinned to (or KRAMA_OFFICIAL_SOURCE_SHA; default this release's)
   --allowed-backends a,b  --cors <origin>  --external-hosts a,b  --delegation-mode <m>  --delegation-proxy <url>
 `;
 
@@ -71,6 +74,9 @@ export async function serveCommand(argv: string[], io: Io): Promise<number> {
         (server.config.publicUrl ? '' : ' - set --public-url to enable it') +
         '\n',
     );
+  // Where the reviewed agents and the official packs come from (a fork, when the operator set one).
+  const official = server.config.policy?.officialSource;
+  if (official) io.out(`Official source: ${official.url}@${official.sha.slice(0, 12)}\n`);
   if (server.config.tokenGenerated)
     io.out(`A new access token was written to ${server.config.home}/token\n`);
   io.out('Press Ctrl-C to stop.\n');

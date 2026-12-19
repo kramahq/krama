@@ -52,6 +52,7 @@ export function GitReview({
   initial,
   updateId,
   autoPreview,
+  oneConfirm,
   title,
   onDone,
   onCancel,
@@ -61,6 +62,11 @@ export function GitReview({
   updateId?: string;
   /** Preview the source as soon as the card opens, when the address is already known. */
   autoPreview?: boolean;
+  /**
+   * The source is the server's official source: one button allows every permission listed above and installs,
+   * so a reviewed pack installs in one confirm. Each permission is still shown and is what is consented to.
+   */
+  oneConfirm?: boolean;
   title?: string;
   onDone: (id: string) => void;
   onCancel: () => void;
@@ -140,12 +146,15 @@ export function GitReview({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the person's roles are known
   }, [autoPreview, canPreview]);
-  async function install() {
-    if (!result || !answered || invalid || expired || !canInstall || saving || conflict) return;
+  async function install(grant?: string[]) {
+    const effective = grant ?? granted;
+    const complete = !!preview && preview.permissions.every((p) => effective.includes(p.id));
+    if (!result || !complete || invalid || expired || !canInstall || saving || conflict) return;
+    if (grant) setGranted(grant);
     setSaving(true);
     setError('');
     try {
-      const item = await applyPreview(result, granted, updateId);
+      const item = await applyPreview(result, effective, updateId);
       await refresh();
       onDone(item.id);
     } catch (e) {
@@ -164,9 +173,15 @@ export function GitReview({
         ? 'The source changed. Preview it again'
         : invalid
           ? 'Fix the errors under Validation first'
-          : !answered
+          : !answered && !oneConfirm
             ? 'Allow every permission above to install'
             : '';
+  const pending = preview ? preview.permissions.filter((p) => !granted.includes(p.id)).length : 0;
+  const installLabel = updateId ? 'Apply reviewed update' : `Install ${kind}`;
+  const actionLabel =
+    oneConfirm && pending > 0
+      ? `Allow ${pending} ${pending === 1 ? 'permission' : 'permissions'} and ${updateId ? 'update' : 'install'}`
+      : installLabel;
   const name =
     result?.kind === 'pack'
       ? result.preview.manifest.name
@@ -488,8 +503,11 @@ export function GitReview({
               inset
             />
             <p className="m-0 text-[13px] text-ink3">
-              Each requested permission needs your consent. A declined request prevents
-              installation.
+              {oneConfirm && preview!.permissions.length === 0
+                ? 'This pack asks for no permissions.'
+                : oneConfirm
+                  ? `These are what the pack asks for. ${updateId ? 'Applying' : 'Installing'} allows all of them; nothing else is allowed.`
+                  : 'Each requested permission needs your consent. A declined request prevents installation.'}
             </p>
           </section>
           <div className="flex flex-col gap-2 border-t border-line pt-5 sm:flex-row sm:items-center">
@@ -505,8 +523,15 @@ export function GitReview({
               <ArrowLeft className="size-3.5" aria-hidden />
               {expired || conflict ? 'Preview again' : 'Edit source'}
             </Button>
-            <Button variant="primary" busy={saving} disabled={!!why} onClick={() => void install()}>
-              {updateId ? 'Apply reviewed update' : `Install ${kind}`}
+            <Button
+              variant="primary"
+              busy={saving}
+              disabled={!!why}
+              onClick={() =>
+                void install(oneConfirm ? preview!.permissions.map((p) => p.id) : undefined)
+              }
+            >
+              {actionLabel}
             </Button>
             {why === 'expired' ? (
               <p role="alert" className="m-0 text-[13px] text-bad">

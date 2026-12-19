@@ -46,7 +46,8 @@ async function start(packs: string[], extra: Record<string, unknown> = {}) {
   const problems: [string, string][] = [];
   const s = await serve({
     argv: ['--home', home, '--token', TOKEN, '--port', '0', ...packs.flatMap((p) => ['--pack', p])],
-    env: {},
+    // The official packs come from the network; these tests are about packs on disk.
+    env: { KRAMA_OFFICIAL_SOURCE: 'off' },
     onError: (e, where) => void problems.push([where, (e as Error).message]),
     krama: { engineVersion: '0.3.0', tickMs: 3_600_000, ...extra },
   });

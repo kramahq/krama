@@ -6696,6 +6696,7 @@ export interface OperationTypes {
         status: 'installed' | 'available' | 'update_available' | 'disabled' | 'draft';
         source: { type: 'git'; url: string; ref: string; sha: string; path?: string };
         trust: 'trusted' | 'verified' | 'untrusted' | 'blocked';
+        official?: { url: string; sha: string };
         engine: { requires: string; compatible: boolean };
         methodology?: {
           id: string;
@@ -6871,6 +6872,7 @@ export interface OperationTypes {
       status: 'installed' | 'available' | 'update_available' | 'disabled' | 'draft';
       source: { type: 'git'; url: string; ref: string; sha: string; path?: string };
       trust: 'trusted' | 'verified' | 'untrusted' | 'blocked';
+      official?: { url: string; sha: string };
       engine: { requires: string; compatible: boolean };
       methodology?: {
         id: string;
@@ -7077,6 +7079,7 @@ export interface OperationTypes {
       status: 'installed' | 'available' | 'update_available' | 'disabled' | 'draft';
       source: { type: 'git'; url: string; ref: string; sha: string; path?: string };
       trust: 'trusted' | 'verified' | 'untrusted' | 'blocked';
+      official?: { url: string; sha: string };
       engine: { requires: string; compatible: boolean };
       methodology?: {
         id: string;
@@ -7283,6 +7286,7 @@ export interface OperationTypes {
       status: 'installed' | 'available' | 'update_available' | 'disabled' | 'draft';
       source: { type: 'git'; url: string; ref: string; sha: string; path?: string };
       trust: 'trusted' | 'verified' | 'untrusted' | 'blocked';
+      official?: { url: string; sha: string };
       engine: { requires: string; compatible: boolean };
       methodology?: {
         id: string;
@@ -7453,6 +7457,7 @@ export interface OperationTypes {
       status: 'installed' | 'available' | 'update_available' | 'disabled' | 'draft';
       source: { type: 'git'; url: string; ref: string; sha: string; path?: string };
       trust: 'trusted' | 'verified' | 'untrusted' | 'blocked';
+      official?: { url: string; sha: string };
       engine: { requires: string; compatible: boolean };
       methodology?: {
         id: string;
@@ -7623,6 +7628,7 @@ export interface OperationTypes {
       status: 'installed' | 'available' | 'update_available' | 'disabled' | 'draft';
       source: { type: 'git'; url: string; ref: string; sha: string; path?: string };
       trust: 'trusted' | 'verified' | 'untrusted' | 'blocked';
+      official?: { url: string; sha: string };
       engine: { requires: string; compatible: boolean };
       methodology?: {
         id: string;
@@ -7793,6 +7799,7 @@ export interface OperationTypes {
       status: 'installed' | 'available' | 'update_available' | 'disabled' | 'draft';
       source: { type: 'git'; url: string; ref: string; sha: string; path?: string };
       trust: 'trusted' | 'verified' | 'untrusted' | 'blocked';
+      official?: { url: string; sha: string };
       engine: { requires: string; compatible: boolean };
       methodology?: {
         id: string;

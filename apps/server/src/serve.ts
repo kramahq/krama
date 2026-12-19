@@ -65,6 +65,8 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     packDirs: config.packs,
     definitions: input.krama?.definitions ?? [],
     policy: config.policy.engine,
+    // Where the reviewed agents and the built-in packs come from: the release's pin unless the operator set another.
+    ...(config.policy.officialSource ? { officialSource: config.policy.officialSource } : {}),
     recovery: config.recovery,
     attachments: config.attachments,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
