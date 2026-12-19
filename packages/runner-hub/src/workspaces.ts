@@ -25,6 +25,8 @@ export interface RunnerWorkspaceBrowserOptions {
 }
 
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** Between a runner's id and a workspace's id there: a runner id never holds one. */
+const QUALIFY = '.';
 
 const CODES: Record<string, WorkspaceErrorCode> = {
   not_found: 'not_found',
@@ -39,17 +41,44 @@ const CODES: Record<string, WorkspaceErrorCode> = {
  * holds the run (ADR-0035). The control plane never reads an agent's disk. Where a run is comes from the hub's record of
  * the agents it started, which outlives the agents' own records; a run the hub has not seen (the server restarted) is
  * looked for on the organisation's connected runners, and remembered once found.
+ *
+ * A run whose agents are on several runners has workspaces on each. Those of the runner it was placed on keep their own
+ * ids (`shared`, an agent's id); those of any other runner are named `<runnerId>.<id>`, since two runners may both have
+ * a `shared` one. A runner that does not answer leaves its workspaces out of the list rather than hiding the others.
  */
 export class RunnerWorkspaceBrowser implements WorkspaceBrowser {
   constructor(private readonly o: RunnerWorkspaceBrowserOptions) {}
 
   async list(runId: string): Promise<WorkspaceInfo[]> {
     if (!SAFE.test(runId)) return [];
-    const placed = this.o.hub.placementOf(runId);
-    if (placed && placed.orgId === this.o.orgId)
-      return (await this.ask(placed.runnerId, 'workspace.list', { runId: runId as never }))
-        .workspaces;
-    return (await this.find(runId))?.workspaces ?? [];
+    const [first, ...others] = this.holders(runId);
+    if (!first) return (await this.find(runId))?.workspaces ?? [];
+    const own = (
+      await this.ask(first, 'workspace.list', { runId: runId as never }).catch((e: unknown) => {
+        // With nobody else to ask, the run's one machine being away is the answer.
+        if (!others.length) throw e;
+        return { workspaces: [] as WorkspaceInfo[] };
+      })
+    ).workspaces;
+    const rest = await Promise.all(
+      others.map(async (runnerId) => {
+        try {
+          const r = await this.ask(runnerId, 'workspace.list', { runId: runId as never });
+          return r.workspaces.map((w) => ({ ...w, id: `${runnerId}${QUALIFY}${w.id}` }));
+        } catch {
+          return []; // that machine is away: its workspaces come back with it
+        }
+      }),
+    );
+    return [...own, ...rest.flat()];
+  }
+
+  /** The runners of this organisation that hold part of the run: the one it was placed on first. */
+  private holders(runId: string): string[] {
+    return this.o.hub
+      .placementsOf(runId)
+      .filter((p) => p.orgId === this.o.orgId)
+      .map((p) => p.runnerId);
   }
 
   async tree(
@@ -57,10 +86,10 @@ export class RunnerWorkspaceBrowser implements WorkspaceBrowser {
     workspaceId: string,
     path = '',
   ): Promise<{ entries: WorkspaceEntry[]; truncated: boolean }> {
-    const runner = await this.runnerOf(runId, workspaceId);
-    const r = await this.ask(runner, 'workspace.tree', {
+    const at = await this.where(runId, workspaceId);
+    const r = await this.ask(at.runner, 'workspace.tree', {
       runId: runId as never,
-      workspaceId,
+      workspaceId: at.workspaceId,
       path: this.path(path),
     });
     return { entries: r.entries, truncated: r.truncated };
@@ -72,10 +101,10 @@ export class RunnerWorkspaceBrowser implements WorkspaceBrowser {
     path: string,
     range: { offset?: number; maxBytes?: number } = {},
   ): Promise<WorkspaceFileRange> {
-    const runner = await this.runnerOf(runId, workspaceId);
-    const r = await this.ask(runner, 'workspace.read', {
+    const at = await this.where(runId, workspaceId);
+    const r = await this.ask(at.runner, 'workspace.read', {
       runId: runId as never,
-      workspaceId,
+      workspaceId: at.workspaceId,
       path: this.path(path),
       ...(range.offset !== undefined ? { offset: range.offset } : {}),
       ...(range.maxBytes !== undefined ? { maxBytes: range.maxBytes } : {}),
@@ -90,10 +119,10 @@ export class RunnerWorkspaceBrowser implements WorkspaceBrowser {
   }
 
   async gitStatus(runId: string, workspaceId: string): Promise<WorkspaceGitStatus> {
-    const runner = await this.runnerOf(runId, workspaceId);
-    return await this.ask(runner, 'workspace.gitStatus', {
+    const at = await this.where(runId, workspaceId);
+    return await this.ask(at.runner, 'workspace.gitStatus', {
       runId: runId as never,
-      workspaceId,
+      workspaceId: at.workspaceId,
     });
   }
 
@@ -102,10 +131,10 @@ export class RunnerWorkspaceBrowser implements WorkspaceBrowser {
     workspaceId: string,
     base?: string,
   ): Promise<{ base: string; diff: string; truncated: boolean }> {
-    const runner = await this.runnerOf(runId, workspaceId);
-    const r = await this.ask(runner, 'workspace.diff', {
+    const at = await this.where(runId, workspaceId);
+    const r = await this.ask(at.runner, 'workspace.diff', {
       runId: runId as never,
-      workspaceId,
+      workspaceId: at.workspaceId,
       ...(base !== undefined ? { base } : {}),
     });
     return { base: r.base ?? base ?? 'HEAD', diff: r.diff, truncated: r.truncated };
@@ -128,14 +157,26 @@ export class RunnerWorkspaceBrowser implements WorkspaceBrowser {
     return path;
   }
 
-  private async runnerOf(runId: string, workspaceId: string): Promise<string> {
+  /** The runner that holds a workspace of the run, and the workspace's id there. */
+  private async where(
+    runId: string,
+    workspaceId: string,
+  ): Promise<{ runner: string; workspaceId: string }> {
     if (!SAFE.test(runId) || !SAFE.test(workspaceId))
       throw new WorkspaceError('not_found', 'No such workspace');
-    const placed = this.o.hub.placementOf(runId);
-    if (placed && placed.orgId === this.o.orgId) return placed.runnerId;
+    const holders = this.holders(runId);
+    const dot = workspaceId.indexOf(QUALIFY);
+    if (dot > 0) {
+      // `<runnerId>.<id>`: a workspace on a runner other than the one the run was placed on.
+      const runner = workspaceId.slice(0, dot);
+      const inner = workspaceId.slice(dot + 1);
+      if (holders.slice(1).includes(runner) && SAFE.test(inner))
+        return { runner, workspaceId: inner };
+    }
+    if (holders[0]) return { runner: holders[0], workspaceId };
     const found = await this.find(runId);
     if (!found) throw new WorkspaceError('not_found', 'No such workspace');
-    return found.runnerId;
+    return { runner: found.runnerId, workspaceId };
   }
 
   /** Asks the organisation's connected runners which of them holds a run no record names. */

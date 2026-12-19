@@ -795,3 +795,36 @@ describe('a server that stops in the middle', () => {
     expect(await w.jobs()).toHaveLength(1);
   });
 });
+
+describe('a snapshot counts against the organisation’s storage while it is kept (#124)', () => {
+  const STORAGE = 'storage.bytes';
+
+  it('is counted when it is stored and uncounted when the run is put back', async () => {
+    const { h, run, runNow, book, hibernate, answerIt, engine } = await waiting();
+    await h.p.store.quotas.put({ storageBytes: 10_000_000 }, h.p.clock.now().toISOString());
+    const before = await h.p.store.counters.get(STORAGE);
+    await hibernate();
+    const kept = (await runNow()).hibernation?.snapshot?.bytes ?? 0;
+    expect(kept).toBeGreaterThan(0);
+    expect((await book())?.storedBytes).toBe(kept);
+    expect(await h.p.store.counters.get(STORAGE)).toBe(before + kept);
+    expect((await engine.quotas.usage(0)).storageCovers).toContain('snapshots');
+
+    await answerIt();
+    await engine.hibernation.ensureAwake(run.id);
+    expect((await runNow()).hibernation).toBeUndefined();
+    expect((await book())?.storedBytes).toBeUndefined();
+    expect(await h.p.store.counters.get(STORAGE)).toBe(before);
+  });
+
+  it('is not taken when the organisation’s storage is full: the run stays as it is', async () => {
+    const { h, boxes, runNow, book, hibernate } = await waiting();
+    await h.p.store.quotas.put({ storageBytes: 1 }, h.p.clock.now().toISOString());
+    await h.p.store.counters.add(STORAGE, 1);
+    await hibernate();
+    expect((await runNow()).hibernation).toBeUndefined();
+    expect(boxes.calls.some((c) => c.startsWith('snapshot:'))).toBe(false);
+    expect((await book())?.lastAttempt).toMatchObject({ reason: 'storage_full', failures: 0 });
+    expect(await h.p.store.counters.get(STORAGE)).toBe(1);
+  });
+});

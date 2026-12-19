@@ -142,7 +142,7 @@ function orgUsage(s: MockState, orgId: string): OrgUsage {
     },
     queuedRuns: s.runs.filter((r) => r.status === 'queued').length,
     period: { day: today, month: today.slice(0, 7) },
-    storageCovers: ['artifacts'],
+    storageCovers: ['artifacts', 'snapshots'],
     canEdit: true,
   };
 }

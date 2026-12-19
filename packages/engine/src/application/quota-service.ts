@@ -23,7 +23,7 @@ import type { Store } from '../ports/index.js';
 import { audit, nowIso, type Ctx } from './context.js';
 
 /** What the usage report covers for storage, so nobody mistakes it for the organisation's whole footprint. */
-export const STORAGE_COVERS = ['artifacts'] as const;
+export const STORAGE_COVERS = ['artifacts', 'snapshots'] as const;
 
 /** A quota that is reached is a rule of the platform, with the numbers on it. */
 export function quotaError(r: QuotaRefusal): DomainError {

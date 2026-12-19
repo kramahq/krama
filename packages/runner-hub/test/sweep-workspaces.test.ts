@@ -229,3 +229,63 @@ describe('the workspace browser asks the runner that holds the run', () => {
     expect(await refusal(browser.list('run_1'))).toBe('unavailable');
   });
 });
+
+describe('a run whose agents are on two runners (#124)', () => {
+  const binding = (id: string, runnerId: string) => ({
+    agentInstanceId: id,
+    runnerId,
+    orgId: 'org_local',
+    runId: 'run_1',
+    endpoints: [],
+    digest: `sha256:${'a'.repeat(64)}`,
+    secretRefs: [],
+    credentials: {},
+  });
+  /** A runner with one shared workspace for the run, holding a file named after it. */
+  const holding = (name: string, agent: string) => ({
+    'workspace.list': () => ({ workspaces: [{ id: 'shared', mode: 'shared', agents: [agent] }] }),
+    'workspace.tree': (p: { workspaceId: string }) => ({
+      entries: [
+        {
+          name: `${name}-${p.workspaceId}.txt`,
+          path: `${name}-${p.workspaceId}.txt`,
+          type: 'file',
+          size: 1,
+        },
+      ],
+      truncated: false,
+    }),
+  });
+
+  it('lists the workspaces of both, names the other runner’s apart, and reaches each on its own runner', async () => {
+    const hub = new RunnerHub();
+    await fakeRunner(hub, 'rnr_a', holding('a', 'agt_coder') as never);
+    await fakeRunner(hub, 'rnr_b', holding('b', 'agt_lead') as never);
+    hub.bind(binding('agt_coder', 'rnr_a'));
+    hub.bind(binding('agt_lead', 'rnr_b'));
+    expect(hub.placementsOf('run_1').map((p) => p.runnerId)).toEqual(['rnr_b', 'rnr_a']);
+    const browser = new RunnerWorkspaceBrowser({ hub, orgId: 'org_local' });
+    expect(await browser.list('run_1')).toEqual([
+      { id: 'shared', mode: 'shared', agents: ['agt_lead'] },
+      { id: 'rnr_a.shared', mode: 'shared', agents: ['agt_coder'] },
+    ]);
+    expect((await browser.tree('run_1', 'shared')).entries[0]!.name).toBe('b-shared.txt');
+    expect((await browser.tree('run_1', 'rnr_a.shared')).entries[0]!.name).toBe('a-shared.txt');
+    // A name for a runner that does not hold the run is not a way to reach it: it is the placed runner's to answer.
+    expect((await browser.tree('run_1', 'rnr_zz.shared')).entries[0]!.name).toBe(
+      'b-rnr_zz.shared.txt',
+    );
+  });
+
+  it('still lists one runner’s workspaces while the other is away', async () => {
+    const hub = new RunnerHub();
+    const away = await fakeRunner(hub, 'rnr_a', holding('a', 'agt_coder') as never);
+    await fakeRunner(hub, 'rnr_b', holding('b', 'agt_lead') as never);
+    hub.bind(binding('agt_coder', 'rnr_a'));
+    hub.bind(binding('agt_lead', 'rnr_b'));
+    away.close();
+    await new Promise((r) => setTimeout(r, 50));
+    const browser = new RunnerWorkspaceBrowser({ hub, orgId: 'org_local', requestTimeoutMs: 300 });
+    expect((await browser.list('run_1')).map((w) => w.id)).toEqual(['shared']);
+  });
+});

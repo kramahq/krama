@@ -114,7 +114,7 @@ describe('usage and limits API', () => {
       overrides: {},
       usage: { concurrentRuns: 0, runsPerDay: 0, storageBytes: 0, runners: 0 },
       queuedRuns: 0,
-      storageCovers: ['artifacts'],
+      storageCovers: ['artifacts', 'snapshots'],
     });
     expect((await call('acme-requester', 'GET', `/orgs/${ACME}/usage`)).statusCode).toBe(403);
     // An administrator of another organisation cannot read it either.
