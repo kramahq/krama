@@ -8,9 +8,11 @@ import {
   artifact,
   createRun,
   decision,
+  deferDecision,
   finding,
   gitStatus,
   phase,
+  reassignDecision,
   resolveDecision,
   run,
   runCost,
@@ -601,8 +603,10 @@ const asyncOp: Opts = { status: 202, response: operation };
     'Resume with optional context',
     'requester(own)/operator',
     {
-      body: z.object({ context: str }).optional(),
+      body: z.object({ context: z.string().trim().max(20_000).optional() }).optional(),
       response: run,
+      description:
+        'Continues a paused, interrupted, blocked or sleeping run. `context` is a note from the person to the orchestrator (what changed, what to do next); it is recorded in the run transcript and given to the orchestrator as it picks the run up.',
     },
   );
   d(
@@ -822,6 +826,8 @@ const asyncOp: Opts = { status: 202, response: operation };
       runId: str,
       assignee: str,
       overdue: z.coerce.boolean().optional(),
+      /** `false`: leave out decisions snoozed until later (the inbox's default view); `true`: only those. */
+      deferred: z.enum(['true', 'false']).optional(),
     }),
     response: page(decision),
   });
@@ -840,17 +846,16 @@ const asyncOp: Opts = { status: 202, response: operation };
     },
   );
   d('POST', '/decisions/{id}/defer', 'deferDecision', 'Snooze', 'approver', {
-    body: z.object({ until: z.iso.datetime() }),
+    body: deferDecision,
     response: decision,
-    ...later(),
+    description:
+      'Leaves a pending decision out of the default inbox view until `until`. It stays pending and can still be answered; a run waiting on it keeps waiting. `until` must be in the future, before the deadline, and at most 30 days ahead. Snoozing again replaces the time. Recorded in the audit log and in the run transcript.',
   });
   d('POST', '/decisions/{id}/reassign', 'reassignDecision', 'Reassign', 'approver/operator', {
-    body: z.object({
-      roles: z.array(z.string()).optional(),
-      users: z.array(z.string()).optional(),
-    }),
+    body: reassignDecision,
     response: decision,
-    ...later(),
+    description:
+      'Replaces who may answer a pending decision: the roles and people named. Publishes `decision.reassigned`, which notifies them. Recorded in the audit log and in the run transcript.',
   });
   d('GET', '/runs/{id}/decisions', 'listRunDecisions', 'Decisions of a run', 'viewer', {
     query: q({ status: str }),

@@ -174,3 +174,73 @@ export const expire = (record: DecisionRecord, at: string): DecisionRecord =>
   close(record, 'expired', at);
 export const cancel = (record: DecisionRecord, at: string): DecisionRecord =>
   close(record, 'canceled', at);
+
+const DAY_MS = 86_400_000;
+/** The longest a decision can be snoozed for at once (the contract's `DECISION_DEFER_MAX_DAYS`). */
+export const DEFER_MAX_DAYS = 30;
+
+const invalid = (field: string, message: string): DomainError =>
+  new DomainError('invalid_input', message, { errors: [{ field, message }] });
+
+const assertPending = (d: Decision): void => {
+  if (d.status !== 'pending')
+    throw new DomainError('decision_resolved', `Decision ${d.id} is already ${d.status}`, {
+      status: d.status,
+    });
+};
+
+/**
+ * Snoozes a pending decision until `until`: it stays pending and answerable, and the inbox leaves it out of its default
+ * view until then. The time must be ahead of `now`, before the deadline (a decision must not time out while nobody can
+ * see it), and at most `DEFER_MAX_DAYS` away.
+ */
+export function deferDecision(
+  record: DecisionRecord,
+  until: string,
+  by: ActorRef,
+  now: string,
+): DecisionRecord {
+  const d = record.decision;
+  assertPending(d);
+  const t = Date.parse(until);
+  if (Number.isNaN(t)) throw invalid('until', 'Not a date and time');
+  const at = Date.parse(now);
+  if (t <= at) throw invalid('until', 'Pick a time in the future');
+  if (t - at > DEFER_MAX_DAYS * DAY_MS)
+    throw invalid('until', `A decision can be snoozed for at most ${DEFER_MAX_DAYS} days`);
+  if (d.deadline && t >= Date.parse(d.deadline))
+    throw invalid(
+      'until',
+      'Pick a time before the deadline, or the decision would time out unseen',
+    );
+  return {
+    ...record,
+    decision: { ...d, deferredUntil: new Date(t).toISOString(), deferredBy: by },
+  };
+}
+
+/** Replaces who may answer a pending decision. Names are trimmed and de-duplicated; at least one is needed. */
+export function reassignDecision(
+  record: DecisionRecord,
+  to: { roles?: readonly string[]; users?: readonly string[] },
+): DecisionRecord {
+  const d = record.decision;
+  assertPending(d);
+  const clean = (xs: readonly string[] | undefined) => [
+    ...new Set((xs ?? []).map((x) => x.trim()).filter(Boolean)),
+  ];
+  const roles = clean(to.roles);
+  const users = clean(to.users);
+  if (roles.length + users.length === 0) throw invalid('users', 'Name at least one role or person');
+  return {
+    ...record,
+    decision: {
+      ...d,
+      assignees: { ...(roles.length ? { roles } : {}), ...(users.length ? { users } : {}) },
+    },
+  };
+}
+
+/** Whether a decision is snoozed at `now` (pending, with a snooze time still ahead). */
+export const isDeferred = (d: Decision, now: string): boolean =>
+  d.status === 'pending' && d.deferredUntil !== undefined && d.deferredUntil > now;

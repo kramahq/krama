@@ -127,7 +127,9 @@ const SKIP_NOTIFIED = new Set(['offline', 'not_accepting', 'unknown_runner', 'wa
 /** Which events go to the notifier: what a person must act on, and what happened without anyone there. */
 function notifies(e: DomainEvent): boolean {
   switch (e.type) {
+    // A decision handed to other people: they have to hear it is theirs now.
     case 'decision.requested':
+    case 'decision.reassigned':
     case 'budget.exceeded':
     case 'run.paused_runner_away':
     case 'run.approval_needed_unattended':

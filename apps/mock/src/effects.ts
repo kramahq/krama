@@ -205,12 +205,76 @@ export function resolveDecision(
   return d;
 }
 
+const pendingOnly = (d: Decision): void => {
+  if (d.status !== 'pending')
+    throw new ProblemError(
+      'decision_resolved',
+      'Decision already resolved',
+      `Decision ${d.id} is ${d.status}`,
+    );
+};
+
+/** Snoozes a pending decision, with the same rules as the server: ahead, before the deadline, at most 30 days. */
+export function deferDecision(bus: EventBus, d: Decision, until: string): Decision {
+  pendingOnly(d);
+  const t = Date.parse(until);
+  const now = Date.now();
+  const refuse = (message: string) =>
+    new ProblemError('validation_failed', message, undefined, [{ field: 'until', message }]);
+  if (Number.isNaN(t)) throw refuse('Not a date and time');
+  if (t <= now) throw refuse('Pick a time in the future');
+  if (t - now > 30 * 86_400_000) throw refuse('A decision can be snoozed for at most 30 days');
+  if (d.deadline && t >= Date.parse(d.deadline))
+    throw refuse('Pick a time before the deadline, or the decision would time out unseen');
+  d.deferredUntil = new Date(t).toISOString();
+  d.deferredBy = ME;
+  bus.emit(
+    'decision.deferred',
+    { type: 'decision', id: d.id },
+    { kind: d.kind, title: d.title, until: d.deferredUntil },
+    d.runId,
+    ME,
+  );
+  return d;
+}
+
+/** Hands a pending decision to other roles or people. */
+export function reassignDecision(
+  bus: EventBus,
+  d: Decision,
+  body: { roles?: string[]; users?: string[]; note?: string },
+): Decision {
+  pendingOnly(d);
+  const clean = (xs?: string[]) => [...new Set((xs ?? []).map((x) => x.trim()).filter(Boolean))];
+  const roles = clean(body.roles);
+  const users = clean(body.users);
+  if (roles.length + users.length === 0)
+    throw new ProblemError('validation_failed', 'Name at least one role or person', undefined, [
+      { field: 'users', message: 'Name at least one role or person' },
+    ]);
+  d.assignees = { ...(roles.length ? { roles } : {}), ...(users.length ? { users } : {}) };
+  bus.emit(
+    'decision.reassigned',
+    { type: 'decision', id: d.id },
+    {
+      kind: d.kind,
+      title: d.title,
+      assignees: d.assignees,
+      ...(body.note ? { note: body.note } : {}),
+    },
+    d.runId,
+    ME,
+  );
+  return d;
+}
+
 export function controlRun(
   s: MockState,
   bus: EventBus,
   run: Run,
   action: 'pause' | 'resume' | 'stop',
   reason?: string,
+  context?: string,
 ): Run {
   const from = run.status;
   const bad = (msg: string) => new ProblemError('conflict', msg, `Run ${run.id} is ${from}`);
@@ -220,9 +284,22 @@ export function controlRun(
     run.status = 'paused';
     run.statusReason = 'Paused by you';
   } else if (action === 'resume') {
-    if (!['paused', 'interrupted', 'blocked'].includes(from)) throw bad('Run cannot be resumed');
+    if (!['paused', 'interrupted', 'blocked', 'waiting'].includes(from))
+      throw bad('Run cannot be resumed');
     run.status = 'running';
     delete run.statusReason;
+    const note = context?.trim();
+    if (note) {
+      // What the person said on resume shows in the conversation, as the server's transcript records it.
+      const e = bus.emit(
+        'activity.message',
+        { type: 'run', id: run.id },
+        { kind: 'message', text: note, from: 'user' },
+        run.id,
+        ME,
+      );
+      s.activity.push({ id: e.id, at: e.at, type: 'message', runId: run.id, text: note });
+    }
   } else {
     if (['completed', 'failed', 'stopped'].includes(from)) throw bad('Run already ended');
     run.status = 'stopped';

@@ -382,6 +382,7 @@ export const EVENT_TYPES = [
   'decision.resolved',
   'decision.expired',
   'decision.reassigned',
+  'decision.deferred',
   'artifact.created',
   'artifact.updated',
   'artifact.status_changed',

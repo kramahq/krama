@@ -51,6 +51,7 @@ import {
   Card,
   Disclosure,
   Fact,
+  Field,
   Gauge,
   Notice,
   Page,
@@ -348,12 +349,64 @@ function RunTime({ run }: { run: Run }) {
   );
 }
 
+/** A note for the lead, sent with Resume. An empty note is the plain Resume. */
+function ResumeNote({
+  runId,
+  onDone,
+  disabled,
+}: {
+  runId: string;
+  onDone: () => void;
+  disabled?: boolean;
+}) {
+  const resume = useRunAction('resume');
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const id = `resume-note-${runId}`;
+  return (
+    <form
+      className="flex w-full flex-col gap-2 sm:max-w-md"
+      onSubmit={(e) => {
+        e.preventDefault();
+        resume.mutate(
+          { id: runId, context: text },
+          { onSuccess: onDone, onError: (err) => toast.error('Could not resume', err.message) },
+        );
+      }}
+    >
+      <Field label="Note for the lead" htmlFor={id} optional>
+        <textarea
+          id={id}
+          rows={3}
+          maxLength={20000}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="What changed, or what to do next"
+          className="w-full"
+        />
+      </Field>
+      <div>
+        <Button
+          type="submit"
+          variant="secondary"
+          size="sm"
+          busy={resume.isPending}
+          disabled={disabled}
+        >
+          Resume
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 function Actions({ run }: { run: Run }) {
   const pause = useRunAction('pause');
   const resume = useRunAction('resume');
   const stop = useRunAction('stop');
   const toast = useToast();
   const [confirmStop, setConfirmStop] = useState(false);
+  const [noting, setNoting] = useState(false);
   const fail = (what: string) => (e: Error) =>
     toast.error(`Could not ${what}`, e instanceof ApiError ? e.message : e.message);
   const canPause = run.status === 'running' || run.status === 'planning';
@@ -385,12 +438,20 @@ function Actions({ run }: { run: Run }) {
             <Play className="size-4" aria-hidden /> Resume
           </Button>
         )}
+        {canResume && !noting && (
+          <Button variant="ghost" size="sm" onClick={() => setNoting(true)}>
+            Resume with a note
+          </Button>
+        )}
         {live && (
           <Button variant="ghost" onClick={() => setConfirmStop(true)}>
             <Square className="size-3.5" aria-hidden /> Stop
           </Button>
         )}
       </div>
+      {canResume && noting && (
+        <ResumeNote runId={run.id} disabled={runnerAway} onDone={() => setNoting(false)} />
+      )}
       {canResume && runnerAway && (
         <p className="m-0 text-[13px] text-ink2">You can resume once the runner is back online</p>
       )}
@@ -495,6 +556,7 @@ function Overview({ run }: { run: Run }) {
 function Banners({ run: r }: { run: Run }) {
   const resume = useRunAction('resume');
   const toast = useToast();
+  const [noting, setNoting] = useState(false);
   const notice = runnerNotice(r);
   const byItself = unattendedNote(r);
   const asleep = hibernationNotice(r);
@@ -543,20 +605,34 @@ function Banners({ run: r }: { run: Run }) {
           tone="warn"
           title="This run was interrupted"
           action={
-            <Button
-              variant="primary"
-              size="sm"
-              busy={resume.isPending}
-              onClick={() =>
-                resume.mutate(r.id, { onError: (e) => toast.error('Could not resume', e.message) })
-              }
-            >
-              <Play className="size-3.5" aria-hidden /> Resume
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                busy={resume.isPending}
+                onClick={() =>
+                  resume.mutate(r.id, {
+                    onError: (e) => toast.error('Could not resume', e.message),
+                  })
+                }
+              >
+                <Play className="size-3.5" aria-hidden /> Resume
+              </Button>
+              {!noting && (
+                <Button variant="ghost" size="sm" onClick={() => setNoting(true)}>
+                  Resume with a note
+                </Button>
+              )}
+            </div>
           }
         >
           {sentence(r.statusReason ?? 'It stopped before it finished')} Nothing already done is
           repeated.
+          {noting && (
+            <div className="mt-3">
+              <ResumeNote runId={r.id} onDone={() => setNoting(false)} />
+            </div>
+          )}
         </Notice>
       )}
       {r.status === 'waiting' && r.wake && (

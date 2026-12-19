@@ -247,10 +247,10 @@ describe('Run detail', () => {
     expect(
       screen.getByText(/Server restarted mid-phase\. Nothing already done is repeated/),
     ).toBeTruthy(); // ended properly
-    expect(screen.getAllByRole('button', { name: /Resume/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(1);
     expect(screen.getByLabelText('Interrupted here')).toBeTruthy();
     expect(screen.queryByLabelText('Working')).toBeNull();
-    await user.click(screen.getByRole('button', { name: /Resume/ }));
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
     await waitFor(() => expect(runs().resume).toHaveBeenCalledWith('run_1'));
   });
 

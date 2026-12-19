@@ -250,7 +250,9 @@ export function createClient(o: ClientOptions) {
         get<Run>(`/runs/${id}`, expand ? { expand } : undefined),
       create: (body: CreateRun) => post<Run>('/runs', body),
       pause: (id: string) => post<Run>(`/runs/${id}/pause`),
-      resume: (id: string) => post<Run>(`/runs/${id}/resume`),
+      /** `context`: a note for the run's orchestrator, recorded in the transcript. */
+      resume: (id: string, context?: string) =>
+        post<Run>(`/runs/${id}/resume`, context ? { context } : undefined),
       stop: (id: string) => post<Run>(`/runs/${id}/stop`),
       activity: (id: string, q?: Query) => get<Page<ActivityItem>>(`/runs/${id}/activity`, q),
       /** All of a run's activity, oldest first, following the cursor (the API caps a page at 200). */
@@ -276,6 +278,11 @@ export function createClient(o: ClientOptions) {
       get: (id: string) => get<Decision>(`/decisions/${id}`),
       resolve: (id: string, body: ResolveDecision) =>
         post<Decision>(`/decisions/${id}/resolve`, body),
+      /** Snoozes a pending decision until `until` (ISO date and time). */
+      defer: (id: string, until: string) => post<Decision>(`/decisions/${id}/defer`, { until }),
+      /** Replaces who may answer a pending decision. */
+      reassign: (id: string, body: { roles?: string[]; users?: string[]; note?: string }) =>
+        post<Decision>(`/decisions/${id}/reassign`, body),
     },
 
     /**

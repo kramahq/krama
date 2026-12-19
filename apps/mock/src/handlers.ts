@@ -20,7 +20,14 @@ import {
 } from '@kramahq/contract';
 import type { FastifyReply } from 'fastify';
 import type { EventBus } from './bus.js';
-import { controlRun, followUpRun, resolveDecision, touchRun } from './effects.js';
+import {
+  controlRun,
+  deferDecision,
+  followUpRun,
+  reassignDecision,
+  resolveDecision,
+  touchRun,
+} from './effects.js';
 import { ProblemError, notFound } from './problems.js';
 import type { MockState } from './state.js';
 import { rolloutView, rulesOf, runnerWithUpdate, validateSettingsPatch } from './runner-updates.js';
@@ -489,7 +496,8 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       return r;
     },
     pauseRun: (req) => controlRun(s, bus, run(req.params.id!), 'pause'),
-    resumeRun: (req) => controlRun(s, bus, run(req.params.id!), 'resume'),
+    resumeRun: (req) =>
+      controlRun(s, bus, run(req.params.id!), 'resume', undefined, req.body?.context),
     stopRun: (req) => controlRun(s, bus, run(req.params.id!), 'stop', req.body?.reason),
     followUpRun: (req) =>
       followUpRun(s, bus, run(req.params.id!), req.body.text as string, autoProgress),
@@ -646,11 +654,29 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
           (!q.status || csv(q.status).includes(d.status)) &&
           (!q.kind || csv(q.kind).includes(d.kind)) &&
           (!q.runId || d.runId === q.runId) &&
+          (!q.assignee ||
+            Boolean(d.assignees?.users?.includes(q.assignee)) ||
+            Boolean(d.assignees?.roles?.includes(q.assignee))) &&
+          (q.deferred === undefined ||
+            (d.status === 'pending' &&
+              d.deferredUntil !== undefined &&
+              d.deferredUntil > new Date().toISOString()) ===
+              (q.deferred === 'true')) &&
           textMatch(q.q, d.title, d.question),
       ),
     getDecision: (req) => find(s.decisions, req.params.id!, 'Decision'),
     resolveDecision: (req) =>
       resolveDecision(s, bus, find(s.decisions, req.params.id!, 'Decision'), req.body),
+    deferDecision: (req) => {
+      const d = deferDecision(bus, find(s.decisions, req.params.id!, 'Decision'), req.body.until);
+      emitAudit('decision.deferred', { type: 'decision', id: d.id });
+      return d;
+    },
+    reassignDecision: (req) => {
+      const d = reassignDecision(bus, find(s.decisions, req.params.id!, 'Decision'), req.body);
+      emitAudit('decision.reassigned', { type: 'decision', id: d.id });
+      return d;
+    },
     listRunDecisions: (req) =>
       page(
         s.decisions.filter(

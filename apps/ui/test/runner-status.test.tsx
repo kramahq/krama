@@ -172,7 +172,7 @@ describe('the run page', () => {
     expect(
       await screen.findByText('Paused: your laptop was away for more than 15 minutes'),
     ).toBeTruthy();
-    const resume = screen.getByRole('button', { name: /Resume/ }) as HTMLButtonElement;
+    const resume = screen.getByRole('button', { name: 'Resume' }) as HTMLButtonElement;
     expect(resume.disabled).toBe(true);
     unmount();
 
@@ -181,7 +181,7 @@ describe('the run page', () => {
     );
     renderApp('/runs/run_1');
     expect(await screen.findByText(/Your laptop is back/)).toBeTruthy();
-    const ready = screen.getByRole('button', { name: /Resume/ }) as HTMLButtonElement;
+    const ready = screen.getByRole('button', { name: 'Resume' }) as HTMLButtonElement;
     expect(ready.disabled).toBe(false);
     await user.click(ready);
     expect(runs().resume).toHaveBeenCalledWith('run_1');

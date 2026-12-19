@@ -444,6 +444,13 @@ export const decision = z.object({
   approvals: z.array(z.object({ optionId: z.string(), by: actorRef, at: iso })).optional(),
   deadline: iso.optional(),
   onTimeout: z.enum(['expire', 'escalate', 'auto_approve', 'auto_reject']).optional(),
+  /**
+   * Snoozed until then: the inbox leaves it out of its default view until this time. It stays pending and can still be
+   * answered; a deadline still applies.
+   */
+  deferredUntil: iso.optional(),
+  /** Who snoozed it, when `deferredUntil` is set. */
+  deferredBy: actorRef.optional(),
   createdAt: iso,
   resolvedAt: iso.optional(),
   resolution: z
@@ -459,6 +466,30 @@ export const resolveDecision = z.object({
   scope: z.enum(['once', 'project']).optional(),
 });
 export type ResolveDecision = z.infer<typeof resolveDecision>;
+
+/** The longest a decision can be snoozed for at once. */
+export const DECISION_DEFER_MAX_DAYS = 30;
+
+export const deferDecision = z.object({
+  /** When it comes back into the inbox. In the future, before the decision's deadline, at most 30 days ahead. */
+  until: z.iso.datetime({ offset: true }),
+});
+export type DeferDecision = z.infer<typeof deferDecision>;
+
+export const reassignDecision = z
+  .object({
+    /** Roles that may answer it now (replacing the ones before). */
+    roles: z.array(z.string().trim().min(1)).max(20).optional(),
+    /** People (user ids) who may answer it now (replacing the ones before). */
+    users: z.array(z.string().trim().min(1)).max(50).optional(),
+    /** Why, for the record and for the people it now goes to. */
+    note: z.string().trim().max(2000).optional(),
+  })
+  .refine((b) => (b.roles?.length ?? 0) + (b.users?.length ?? 0) > 0, {
+    message: 'Name at least one role or person',
+    path: ['users'],
+  });
+export type ReassignDecision = z.infer<typeof reassignDecision>;
 
 // ---- Artifacts -------------------------------------------------------------
 

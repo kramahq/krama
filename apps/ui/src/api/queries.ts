@@ -3,6 +3,7 @@ import { ApiError } from '@kramahq/sdk';
 import type {
   CreateRun,
   OrgRole,
+  ReassignDecision,
   ResolveDecision,
   SetOrgSandboxes,
   SetQuotas,
@@ -162,10 +163,43 @@ export function useResolveDecision() {
   });
 }
 
+function invalidateDecisions(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: ['decisions'] });
+  void qc.invalidateQueries({ queryKey: ['run-decisions'] });
+  void qc.invalidateQueries({ queryKey: ['runs'] });
+  void qc.invalidateQueries({ queryKey: ['run'] });
+}
+
+/** Snoozes a waiting decision until a time: the Inbox leaves it out of its default view, and it can still be answered. */
+export function useDeferDecision() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, until }: { id: string; until: string }) =>
+      api.api.deferDecision({ params: { id }, body: { until } }),
+    onSettled: () => invalidateDecisions(qc),
+  });
+}
+
+/** Hands a waiting decision to other people or roles. */
+export function useReassignDecision() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: ReassignDecision }) =>
+      api.api.reassignDecision({ params: { id }, body }),
+    onSettled: () => invalidateDecisions(qc),
+  });
+}
+
+/** Pause, resume or stop. Resume may carry a note for the lead; without one it is the plain call. */
 export function useRunAction(action: 'pause' | 'resume' | 'stop') {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.runs[action](id),
+    mutationFn: (arg: string | { id: string; context?: string }) => {
+      const { id, context } = typeof arg === 'string' ? { id: arg, context: undefined } : arg;
+      return action === 'resume' && context?.trim()
+        ? api.api.resumeRun({ params: { id }, body: { context: context.trim() } })
+        : api.runs[action](id);
+    },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['runs'] });
       void qc.invalidateQueries({ queryKey: ['run'] });

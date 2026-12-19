@@ -1,6 +1,8 @@
 import type { ActorRef, Decision, Run } from '@kramahq/contract';
 import {
+  deferDecision,
   openDecision,
+  reassignDecision,
   resolve,
   type DecisionRecord,
   type EffectKind,
@@ -172,6 +174,118 @@ export class DecisionService {
       });
     }
     return out.decision;
+  }
+
+  /**
+   * Snoozes a pending decision until `until`. Nothing about the run changes: it keeps waiting. Who snoozed it, and until
+   * when, goes on the control record and the run transcript.
+   */
+  async defer(decisionId: string, until: string, by: ActorRef): Promise<Decision> {
+    const { c } = this;
+    const d = await c.p.store.transaction(async (tx) => {
+      const cur = await tx.decisions.get(decisionId);
+      if (!cur)
+        throw new DomainError('not_found', `Decision ${decisionId} not found`, { decisionId });
+      const next = deferDecision(cur.value, until, by, nowIso(c));
+      await tx.decisions.put(next, cur.version);
+      await audit(
+        c,
+        tx,
+        by,
+        'decision.deferred',
+        { type: 'decision', id: decisionId },
+        { until: next.decision.deferredUntil },
+      );
+      return next.decision;
+    });
+    if (d.runId)
+      await transcribe(c, {
+        runId: d.runId,
+        actor: auditActorOf(by),
+        kind: 'decision.deferred',
+        source: 'api',
+        decisionId: d.id,
+        payload: { until: d.deferredUntil, by },
+      });
+    await publish(
+      c,
+      [
+        {
+          type: 'decision.deferred',
+          subject: { type: 'decision', id: d.id },
+          ...(d.runId ? { runId: d.runId } : {}),
+          data: { kind: d.kind, title: d.title, until: d.deferredUntil },
+        },
+      ],
+      by,
+    );
+    return d;
+  }
+
+  /**
+   * Hands a pending decision to other roles or people, replacing who could answer it before. The new assignees hear of
+   * it through the notifier (`decision.reassigned`).
+   */
+  async reassign(
+    decisionId: string,
+    to: { roles?: string[]; users?: string[]; note?: string },
+    by: ActorRef,
+  ): Promise<Decision> {
+    const { c } = this;
+    const out = await c.p.store.transaction(async (tx) => {
+      const cur = await tx.decisions.get(decisionId);
+      if (!cur)
+        throw new DomainError('not_found', `Decision ${decisionId} not found`, { decisionId });
+      const before = cur.value.decision.assignees;
+      const next = reassignDecision(cur.value, to);
+      await tx.decisions.put(next, cur.version);
+      await audit(
+        c,
+        tx,
+        by,
+        'decision.reassigned',
+        { type: 'decision', id: decisionId },
+        {
+          from: before ?? {},
+          to: next.decision.assignees ?? {},
+          ...(to.note ? { note: to.note } : {}),
+        },
+      );
+      return { d: next.decision, before };
+    });
+    const d = out.d;
+    if (d.runId)
+      await transcribe(c, {
+        runId: d.runId,
+        actor: auditActorOf(by),
+        kind: 'decision.reassigned',
+        source: 'api',
+        decisionId: d.id,
+        payload: {
+          from: out.before ?? {},
+          to: d.assignees ?? {},
+          ...(to.note ? { note: to.note } : {}),
+          by,
+        },
+      });
+    await publish(
+      c,
+      [
+        {
+          type: 'decision.reassigned',
+          subject: { type: 'decision', id: d.id },
+          ...(d.runId ? { runId: d.runId } : {}),
+          data: {
+            kind: d.kind,
+            title: d.title,
+            assignees: d.assignees ?? {},
+            ...(to.note ? { note: to.note } : {}),
+          },
+        },
+      ],
+      by,
+    );
+    return d;
   }
 
   /** Expires pending decisions past their deadline, honouring `onTimeout`. */

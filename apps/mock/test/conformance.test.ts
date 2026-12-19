@@ -127,6 +127,41 @@ describe('flows', () => {
     expect((await ask('   ')).statusCode).toBe(422);
   });
 
+  it('a snoozed decision leaves the default inbox view and stays answerable (#23)', async () => {
+    const post = (path: string, payload: object) =>
+      mock.app.inject({ method: 'POST', url: `/api/v1${path}`, payload });
+    const ids = async (q: string) =>
+      (await mock.app.inject({ url: `/api/v1/decisions?status=pending${q}` }))
+        .json()
+        .items.map((d: { id: string }) => d.id);
+    expect(
+      (await post('/decisions/dec_SLIDES/defer', { until: '2001-01-01T00:00:00Z' })).statusCode,
+    ).toBe(422);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const res = await post('/decisions/dec_SLIDES/defer', { until });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ status: 'pending', deferredUntil: until });
+    expect(await ids('&deferred=false')).not.toContain('dec_SLIDES');
+    expect(await ids('&deferred=true')).toEqual(['dec_SLIDES']);
+    expect((await resolve('dec_SLIDES', { optionId: 'approve' })).statusCode).toBe(200);
+  });
+
+  it('a decision can be handed to someone else (#23)', async () => {
+    const res = await mock.app.inject({
+      method: 'POST',
+      url: '/api/v1/decisions/dec_SLIDES/reassign',
+      payload: { users: ['u_dev'], note: 'yours' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().assignees).toEqual({ users: ['u_dev'] });
+    const empty = await mock.app.inject({
+      method: 'POST',
+      url: '/api/v1/decisions/dec_SLIDES/reassign',
+      payload: { users: [] },
+    });
+    expect(empty.statusCode).toBe(422);
+  });
+
   it('multi-approver gate needs `need` approvals', async () => {
     const first = (await resolve('dec_PROD', { optionId: 'approve' })).json();
     expect(first.status).toBe('pending');
