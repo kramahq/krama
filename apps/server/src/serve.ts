@@ -55,7 +55,12 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     // The version packs check their `engine` range against is the one this server reports.
     engineVersion: packageVersion(),
     // An external secret manager on loopback is reachable only when the server itself runs on loopback.
-    externalSecrets: { allowLoopback: isLoopback(config.host) },
+    // An operator's proxy and private-network allow-list for it, when set (docs/integrations-egress.md).
+    externalSecrets: {
+      allowLoopback: isLoopback(config.host),
+      proxy: config.policy.integrations.proxy,
+      privateNetwork: config.policy.integrations.privateNetwork.secrets,
+    },
     ...input.krama,
     onError,
     home: config.home,
@@ -68,10 +73,13 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     // Where the reviewed agents and the built-in packs come from: the release's pin unless the operator set another.
     ...(config.policy.officialSource ? { officialSource: config.policy.officialSource } : {}),
     recovery: config.recovery,
+    // How agents Krama did not start are reached; the secrets they name are resolved when Krama is composed.
+    ...(config.policy.externalAgents ? { externalAgents: config.policy.externalAgents } : {}),
     attachments: config.attachments,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
     ...(config.devRunnerConnect ? { preferClientRunner: true } : {}),
     ...(config.identityKey ? { identityKey: config.identityKey } : {}),
+    ...(config.identityKeyPrevious ? { identityKeyPrevious: config.identityKeyPrevious } : {}),
     ...(config.hosted ? { hosted: config.hosted } : {}),
     ...(config.replicas
       ? {

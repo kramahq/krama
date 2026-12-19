@@ -3,6 +3,7 @@ import type {
   AuditEntry,
   MemoryRecord,
   MemoryScope,
+  OrgMember,
   OrgSecretView,
   Project,
   Schedule,
@@ -278,6 +279,68 @@ export const audit: AuditEntry[] = [
   action: action as string,
   subject: { type: st as string, id: sid as string },
 }));
+
+/** The people of the organisation, as an administrator would see them. Priya is the signed-in administrator. */
+export const orgMembers: OrgMember[] = [
+  {
+    userId: 'u_priya',
+    name: 'Priya',
+    email: 'priya@example.com',
+    role: 'admin',
+    roles: ['admin'],
+    createdAt: at(90 * 24 * 60),
+    lastSignInAt: at(5),
+    you: true,
+  },
+  {
+    userId: 'u_marcus',
+    name: 'Marcus Lindqvist',
+    email: 'marcus@example.com',
+    role: 'admin',
+    roles: ['admin'],
+    createdAt: at(80 * 24 * 60),
+    lastSignInAt: at(60 * 20),
+    you: false,
+  },
+  {
+    userId: 'u_dana',
+    name: 'Dana Okafor',
+    email: 'dana@example.com',
+    role: 'operator',
+    roles: ['operator'],
+    createdAt: at(60 * 24 * 60),
+    lastSignInAt: at(60 * 3),
+    you: false,
+  },
+  {
+    userId: 'u_ren',
+    name: 'Ren Takahashi',
+    email: 'ren@example.com',
+    role: 'author',
+    roles: ['author'],
+    createdAt: at(40 * 24 * 60),
+    lastSignInAt: at(60 * 24 * 2),
+    you: false,
+  },
+  {
+    userId: 'u_sofia',
+    name: 'Sofia Alvarez',
+    email: 'sofia@example.com',
+    role: 'requester',
+    roles: ['requester'],
+    createdAt: at(20 * 24 * 60),
+    lastSignInAt: at(60 * 24),
+    you: false,
+  },
+  {
+    userId: 'u_jon',
+    name: 'Jon',
+    role: 'viewer',
+    roles: ['viewer'],
+    createdAt: at(3 * 24 * 60),
+    you: false,
+  },
+];
 
 /** The organisation's secrets: one Claude API key, as an administrator would have added it. Values are never held here. */
 export const orgSecrets: OrgSecretView[] = [

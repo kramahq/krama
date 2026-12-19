@@ -100,6 +100,8 @@ describe('Schedules list', () => {
       expect(calls().pauseSchedule).toHaveBeenCalledWith({ params: { id: 'sch_a' } }),
     );
     expect(await screen.findByText('Schedule paused')).toBeTruthy();
+    // It happened at once, with no question first, and can be taken back.
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Resume: Paused one' }));
     await waitFor(() =>
@@ -124,21 +126,47 @@ describe('Schedules list', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not start a run');
   });
 
-  it('asks before deleting, and deletes only when confirmed', async () => {
+  it('taking back a pause resumes the schedule', async () => {
+    const user = userEvent.setup();
+    renderApp('/schedules');
+    await user.click(await screen.findByRole('button', { name: 'Pause: Active one' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls().resumeSchedule).toHaveBeenCalledWith({ params: { id: 'sch_a' } }),
+    );
+    expect(await screen.findByText('Undone')).toBeTruthy();
+  });
+
+  it('deletes at once with no question, and Undo brings the schedule back without deleting it', async () => {
     const user = userEvent.setup();
     renderApp('/schedules');
     await user.click(await screen.findByRole('button', { name: 'Delete: Active one' }));
-    expect(calls().deleteSchedule).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Keep it' }));
-    expect(screen.getByRole('button', { name: 'Delete: Active one' })).toBeTruthy();
+    // No dialog: the schedule is gone from the list and the toast says so.
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(await screen.findByText('Schedule deleted')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Delete: Active one' })).toBeNull();
+    // It is held, not yet deleted: closing the tab now would keep it.
     expect(calls().deleteSchedule).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: 'Delete: Active one' }));
-    await user.click(screen.getByRole('button', { name: 'Delete schedule' }));
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByRole('button', { name: 'Delete: Active one' })).toBeTruthy();
+    expect(calls().deleteSchedule).not.toHaveBeenCalled();
+  });
+
+  it('sends the delete when the toast is dismissed, and says if the server refuses', async () => {
+    const user = userEvent.setup();
+    calls().deleteSchedule!.mockRejectedValue(problem(409));
+    renderApp('/schedules');
+    await user.click(await screen.findByRole('button', { name: 'Delete: Active one' }));
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
     await waitFor(() =>
       expect(calls().deleteSchedule).toHaveBeenCalledWith({ params: { id: 'sch_a' } }),
     );
-    expect(await screen.findByText('Schedule deleted')).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Could not delete the schedule',
+    );
+    // It comes back, because it was not deleted.
+    expect(await screen.findByRole('button', { name: 'Delete: Active one' })).toBeTruthy();
   });
 
   it('says a proposed schedule waits in the Inbox, and offers no Run now, Pause or Resume', async () => {
@@ -211,8 +239,8 @@ describe('Schedule detail', () => {
     const user = userEvent.setup();
     const { router } = renderApp('/schedules/sch_1');
     await user.click(await screen.findByRole('button', { name: 'Delete: Nightly check' }));
-    await user.click(screen.getByRole('button', { name: 'Delete schedule' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/schedules'));
+    expect(await screen.findByText('Schedule deleted')).toBeTruthy();
   });
 
   it('shows a proposed schedule’s note and not its Run now', async () => {

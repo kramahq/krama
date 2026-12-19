@@ -41,6 +41,7 @@ import {
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { pluralise } from '@/lib/format';
+import { hideForUndo, releaseHidden } from '@/lib/pending-removals';
 import { canAuthor, isAdmin } from '@/lib/roles';
 import type { Tone } from '@/lib/status';
 import { LoadError } from './errors';
@@ -454,9 +455,19 @@ function Actions({
     },
     onSuccess: async () => {
       await refresh();
-      if (enabled) toast.ok('Pack disabled', 'New runs cannot use it. Enable it again at any time');
+      if (enabled)
+        toast.undoable({
+          title: 'Pack disabled',
+          detail: `New runs cannot use ${name}`,
+          undo: () => enable.mutateAsync(),
+        });
       else toast.ok('Pack enabled', 'New runs can use it again');
     },
+  });
+  // The inverse of "Disable pack", for its "Undo".
+  const enable = useMutation({
+    mutationFn: () => api.api.enablePack({ params: { id } }),
+    onSuccess: () => refresh(),
   });
   const remove = useMutation({
     mutationFn: () => removeCatalogItem(kind, id),
@@ -467,6 +478,30 @@ function Actions({
       onRemoved();
     },
   });
+  /**
+   * A pack goes in one click. It leaves the lists at once and the removal is sent when the time for "Undo" is up, so
+   * closing the tab inside that time keeps the pack. If the server then refuses (a run is using it) it comes back, with
+   * the reason.
+   */
+  const removeWithUndo = () => {
+    hideForUndo('pack', id);
+    onRemoved();
+    toast.undoable({
+      title: 'Pack removed',
+      detail: name,
+      undo: () => releaseHidden('pack', id),
+      commit: async () => {
+        try {
+          await removeCatalogItem('pack', id);
+          await refresh();
+        } catch (e) {
+          toast.error(`Could not remove ${name}`, e instanceof Error ? e.message : undefined);
+        } finally {
+          releaseHidden('pack', id);
+        }
+      },
+    });
+  };
   const pending = toggle.isPending || remove.isPending;
   if (!managed)
     return (
@@ -501,6 +536,7 @@ function Actions({
           className="text-bad hover:text-bad"
           disabled={pending}
           onClick={() => {
+            if (kind === 'pack') return removeWithUndo();
             remove.reset();
             setConfirm(true);
           }}

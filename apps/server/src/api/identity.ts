@@ -1,16 +1,24 @@
 import {
   API_BASE_PATH,
   CSRF_HEADER,
+  highestRole,
   createIdentityConnection as createConnectionBody,
   isConnectionId,
   signInQuery,
   type AuthSession,
   type IdentityConnection,
   type OrgId,
+  type OrgMember,
+  type UpdateMember,
   type SignOutResult,
   type UpdateIdentityConnection,
 } from '@kramahq/contract';
-import type { IdGenerator, StoredConnection } from '@kramahq/engine';
+import type {
+  IdGenerator,
+  IdentityUser,
+  StoredConnection,
+  OrgMember as StoredMember,
+} from '@kramahq/engine';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -45,6 +53,21 @@ export function toApiConnection(c: StoredConnection): IdentityConnection {
     source: c.source,
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
+  };
+}
+
+/** The API shape of a person of an organisation. */
+export function toApiMember(m: StoredMember, callerId: string | undefined): OrgMember {
+  const u: IdentityUser = m.user;
+  return {
+    userId: u.id,
+    name: u.name,
+    ...(u.email ? { email: u.email } : {}),
+    role: highestRole(m.roles) ?? 'viewer',
+    roles: m.roles,
+    createdAt: u.createdAt,
+    ...(u.lastSignInAt ? { lastSignInAt: u.lastSignInAt } : {}),
+    you: u.id === callerId,
   };
 }
 
@@ -282,6 +305,28 @@ export function identityHandlers(o: {
       await identity.directory.connections(req.orgId).put(next);
       identity.forget(next.id);
       return toApiConnection(next);
+    },
+
+    listMembers: async (req) => ({
+      items: (await identity.directory.members(req.orgId)).map((m) =>
+        toApiMember(m, req.principal.id),
+      ),
+    }),
+
+    updateMember: async (req) => {
+      const userId = req.params['userId'] ?? '';
+      const { role } = req.body as UpdateMember;
+      const all = await identity.directory.members(req.orgId);
+      const held = all.find((m) => m.user.id === userId);
+      if (!held) throw notFound('Person', userId);
+      const wasAdmin = held.roles.includes('admin');
+      if (wasAdmin && role !== 'admin' && !all.some((m) => m !== held && m.roles.includes('admin')))
+        throw new ApiProblem(
+          'conflict',
+          'This is the last administrator. Make someone else an administrator first',
+        );
+      await identity.directory.setMembership(userId, req.orgId, [role]);
+      return toApiMember({ user: held.user, roles: [role] }, req.principal.id);
     },
 
     deleteIdentityConnection: async (req) => {

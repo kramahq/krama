@@ -86,6 +86,11 @@ export interface ServerConfig {
    */
   identityKey?: Uint8Array;
   /**
+   * Keys the identity key replaced (`KRAMA_IDENTITY_KEY_PREVIOUS`, comma-separated, issue #90): what the database is
+   * sealed with under one of them is sealed again with the identity key at start. Never logged or returned by the API.
+   */
+  identityKeyPrevious?: Uint8Array[];
+  /**
    * Several servers share one Postgres database (`--replicas`, `KRAMA_REPLICAS=1`; M13.6b): each drives the runs it started,
    * holds the runners that connected to it, and reaches what the others hold. Absent (the default): this server is alone.
    * Needs `databaseUrl`.
@@ -354,6 +359,25 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
       throw new ConfigError('KRAMA_IDENTITY_KEY must be 32 bytes written as base64');
     }
 
+  let identityKeyPrevious: Uint8Array[] | undefined;
+  const rawPrevious = env['KRAMA_IDENTITY_KEY_PREVIOUS']
+    ?.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rawPrevious?.length) {
+    if (!identityKey)
+      throw new ConfigError(
+        'KRAMA_IDENTITY_KEY_PREVIOUS names the keys a new KRAMA_IDENTITY_KEY replaces: set KRAMA_IDENTITY_KEY too',
+      );
+    try {
+      identityKeyPrevious = rawPrevious.map((k) => SecretBox.parseKey(k));
+    } catch {
+      throw new ConfigError(
+        'Each KRAMA_IDENTITY_KEY_PREVIOUS key must be 32 bytes written as base64',
+      );
+    }
+  }
+
   let replicas: ServerConfig['replicas'];
   if (args.replicas === true || env['KRAMA_REPLICAS']?.trim() === '1') {
     if (!databaseUrl)
@@ -406,6 +430,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     ...(replicas ? { replicas } : {}),
     ...(identity ? { identity } : {}),
     ...(identityKey ? { identityKey } : {}),
+    ...(identityKeyPrevious ? { identityKeyPrevious } : {}),
     attachments: {
       maxUploadBytes: megabytes(
         args['max-upload-mb'] ?? env['KRAMA_MAX_UPLOAD_MB'],

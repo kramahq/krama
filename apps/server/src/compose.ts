@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
-import { A2AGateway } from '@kramahq/gateway';
+import { A2AGateway, type ProxyConfig } from '@kramahq/gateway';
 import {
   Git,
   OrgSources,
@@ -83,6 +83,7 @@ import {
   SecretBox,
   openPglite,
   openPostgres,
+  type IdentityKeyCheck,
   type OpenedStore,
 } from '@kramahq/store';
 import { API_BASE_PATH } from '@kramahq/contract';
@@ -121,8 +122,9 @@ import { HomeAgents } from './git-home/agents.js';
 import { GitHome } from './git-home/service.js';
 import { outlineAgent, type Obj } from '@kramahq/builder';
 import { KRAMA_VARS } from '@kramahq/pack';
-import { openIdentity, type IdentityStorage } from './identity/storage.js';
-import { providerFetch } from './identity/egress.js';
+import { checkKey, openIdentity, type IdentityStorage } from './identity/storage.js';
+import { onPrivateNetwork, providerFetch, type PrivateNetwork } from './identity/egress.js';
+import { externalAgentOptions, type ExternalAgentsSettings } from './agents/external-settings.js';
 import { OrgSecretService } from './secrets/service.js';
 import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
 import { shippedTools } from './tools/shipped.js';
@@ -254,12 +256,27 @@ export interface KramaOptions {
    * first start. Replicas sharing a database must share it.
    */
   identityKey?: Uint8Array;
+  /** Keys the identity key replaced: values sealed with one are sealed again with the identity key at start (issue #90). */
+  identityKeyPrevious?: readonly Uint8Array[];
+  /**
+   * How agents Krama did not start are reached (issue #29): per origin auth and TLS material, the proxy and which signed
+   * cards are trusted. Each credential is a secret name, resolved through the server's secret resolver at start; a name
+   * that is not set stops the start (`ExternalAgentsError`).
+   */
+  externalAgents?: ExternalAgentsSettings;
   /**
    * How an organisation's external secret manager is reached (ADR-0036). By default through the same guard as identity
    * providers (no private or metadata addresses, no redirects); loopback is let through only when the server itself runs
    * on loopback. `fetch` replaces it (tests).
    */
-  externalSecrets?: { allowLoopback?: boolean; fetch?: typeof fetch };
+  externalSecrets?: {
+    allowLoopback?: boolean;
+    /** The outbound proxy (default none). */
+    proxy?: ProxyConfig;
+    /** Private hosts and networks a secret manager may be on (default none): docs/integrations-egress.md. */
+    privateNetwork?: PrivateNetwork;
+    fetch?: typeof fetch;
+  };
   /**
    * Hosted placement (M13.4a): a sandbox container per run that has a hosted agent. Which agents are hosted is placement's
    * decision; `hostedPacks` is a deprecated alias for a server-wide `hosted` default on the packs it names. Absent:
@@ -308,6 +325,8 @@ export interface Krama {
   ports: Ports;
   /** People, provider connections, sessions and sign-in attempts, in the database (ADR-0038). */
   identity: IdentityStorage;
+  /** What the identity key check found at start: the key recorded, the same, or rotated from a previous one (issue #90). */
+  identityKey: IdentityKeyCheck;
   /** The built-in organisation's recorder (`transcripts.forOrg(orgId)` is any other's), which writes everything said and done in a run to the audit ledger, with secrets masked first. */
   transcript: TranscriptRecorder;
   /** The recorder of every organisation (`transcripts.forOrg(orgId)`), each writing to its own organisation's ledger and blobs. */
@@ -407,7 +426,27 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     (o.databaseUrl ? await openPostgres(o.databaseUrl) : await openPglite(join(o.home, 'db')));
   const auditDb: OpenedStore | undefined =
     o.auditStorage === 'separate' ? await openPglite(join(o.home, 'audit-db')) : undefined;
-  const identity = openIdentity(db, { home: o.home, key: o.identityKey });
+  const identity = openIdentity(db, {
+    home: o.home,
+    key: o.identityKey,
+    previous: o.identityKeyPrevious,
+  });
+  // A key that is not the one the database is sealed with stops the start here, before anything reads a secret.
+  let identityKey: IdentityKeyCheck;
+  try {
+    identityKey = await checkKey(db, identity, o.home);
+  } catch (e) {
+    if (!o.store) await db.close().catch(() => undefined);
+    await auditDb?.close().catch(() => undefined);
+    throw e;
+  }
+  for (const [table, n] of Object.entries(identityKey.unreadable))
+    o.onError?.(
+      new Error(
+        `${n} value(s) in ${table} are sealed with a key this server was not given; they cannot be read`,
+      ),
+      'identity-key',
+    );
   const clock = o.clock ?? new SystemClock();
   let closed = false;
   const remoteReads = new Set<Promise<void>>();
@@ -911,19 +950,24 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
   // Each organisation's secrets are sealed under a key derived for it from the deployment's identity key (ADR-0036).
-  const secretBoxes = new Map<OrgId, SecretBox>();
-  const secretBox = (orgId: OrgId): SecretBox => {
-    let b = secretBoxes.get(orgId);
-    if (!b) secretBoxes.set(orgId, (b = new SecretBox(identity.deriveKey(`org-secrets:${orgId}`))));
-    return b;
-  };
+  const secretBox = (orgId: OrgId): SecretBox => identity.orgSecretBox(orgId);
   const externalFetch =
     o.externalSecrets?.fetch ??
-    providerFetch({ allowLoopback: !!o.externalSecrets?.allowLoopback });
+    providerFetch({
+      allowLoopback: !!o.externalSecrets?.allowLoopback,
+      ...(o.externalSecrets?.proxy ? { proxy: o.externalSecrets.proxy } : {}),
+      ...(o.externalSecrets?.privateNetwork
+        ? { privateNetwork: o.externalSecrets.privateNetwork }
+        : {}),
+    });
+  const secretsNetwork = o.externalSecrets?.privateNetwork;
   const orgSecrets = new OrgSecretService({
     store: new PgOrgSecretStore(db.db, db.rls, secretBox),
     audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
     external: (s) => new VaultKv2({ ...s, fetch: externalFetch }),
+    ...(secretsNetwork && !secretsNetwork.empty
+      ? { privateNetwork: (address: string) => onPrivateNetwork(secretsNetwork, address) }
+      : {}),
     mask: (value, ref) => redactor.addValue(value, `secret:${ref}`),
     ...(o.clock ? { now: () => new Date(o.clock!.now()) } : {}),
   });
@@ -1351,6 +1395,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // security, and hand out any organisation's view. The adapters outside the database keep each organisation's data in a
   // place of its own (artifact and audit-blob directories, the pack registry, the transcript's chains) and make it the
   // first time that organisation is asked for, only for an organisation this server knows.
+  // The operator's settings for agents Krama did not start, their secrets resolved now (and so masked from here on).
+  let externalAgents: Awaited<ReturnType<typeof externalAgentOptions>>;
+  try {
+    externalAgents = await externalAgentOptions(o.externalAgents, (name) => secrets.resolve(name));
+  } catch (e) {
+    await runners.close().catch(() => undefined);
+    await replicas?.close().catch(() => undefined);
+    if (!o.store) await db.close().catch(() => undefined);
+    await auditDb?.close().catch(() => undefined);
+    throw e;
+  }
   const tenant: TenantPorts = {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
     store: auditDb ? db.store.withoutLedger() : db.store,
@@ -1375,6 +1430,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     transcript: transcripts,
     // What the gateway sees of a run is recorded in the transcript of the organisation the call was made for.
     gateway: new A2AGateway({
+      ...externalAgents,
       tap: createGatewayTap((_runId, orgId) =>
         orgId && known(orgId as OrgId) ? transcripts.forOrg(orgId as OrgId) : undefined,
       ),
@@ -1705,6 +1761,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     engine,
     ports,
     identity,
+    identityKey,
     transcript,
     transcripts,
     mcp,

@@ -133,6 +133,31 @@ export function identityDirectoryContract(
       expect(await d.memberships('usr_other')).toHaveLength(0);
       await expect(d.setMembership('usr_m', 'nope' as OrgId, ['viewer'])).rejects.toThrow();
     });
+
+    it('lists the people of one organisation with their roles, oldest first', async () => {
+      const d = await make();
+      const person = (id: string) => ({
+        id,
+        issuer: 'https://idp.example.test',
+        subject: `sub-${id}`,
+        name: `Name ${id}`,
+        createdAt: at,
+      });
+      for (const id of ['usr_l1', 'usr_l2', 'usr_l3']) await d.putUser(person(id));
+      await d.setMembership('usr_l1', ORG_A, ['admin']);
+      await d.setMembership('usr_l2', ORG_B, ['viewer']);
+      await d.setMembership('usr_l3', ORG_A, ['viewer']);
+      await d.setMembership('usr_ghost', ORG_A, ['viewer']); // no record of the person: left out
+      const mine = await d.members(ORG_A);
+      expect(mine.map((m) => [m.user.id, m.roles])).toEqual([
+        ['usr_l1', ['admin']],
+        ['usr_l3', ['viewer']],
+      ]);
+      expect((await d.members(ORG_B)).map((m) => m.user.id)).toEqual(['usr_l2']);
+      await d.setMembership('usr_l1', ORG_A, []);
+      expect((await d.members(ORG_A)).map((m) => m.user.id)).toEqual(['usr_l3']);
+      await expect(d.members('nope' as OrgId)).rejects.toThrow();
+    });
   });
 }
 

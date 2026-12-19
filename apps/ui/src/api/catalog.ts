@@ -7,6 +7,7 @@ import {
   type AgentDefinition,
   type Pack,
 } from '@kramahq/contract';
+import { useHidden } from '@/lib/pending-removals';
 import { api } from './client';
 
 export type CatalogKind = 'pack' | 'agent';
@@ -46,12 +47,16 @@ async function allPages<T>(
   } while (cursor);
   return { items };
 }
-export const useLibraryPacks = () =>
-  useQuery({
+export const useLibraryPacks = () => {
+  // A pack being removed (held for "Undo") is already gone from the list.
+  const hidden = useHidden('pack');
+  return useQuery({
     queryKey: ['packs'],
     queryFn: () => allPages<Pack>((cursor) => api.packs.list({ limit: 100, cursor })),
     staleTime: 30_000,
+    select: (d) => ({ ...d, items: d.items.filter((p) => !hidden(p.id)) }),
   });
+};
 export const useLibraryAgents = () =>
   useQuery({
     queryKey: ['agent-definitions'],

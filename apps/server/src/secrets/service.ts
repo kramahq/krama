@@ -38,6 +38,11 @@ export interface OrgSecretServiceOptions {
   audit: SecretAudit;
   /** Opens a connection to an organisation's external manager. Absent: external managers are not available. */
   external?: (setting: VaultSetting & { token: string }) => ExternalSecretBackend;
+  /**
+   * Whether a manager's address is on the operator's private-network allow-list (by name or literal address), so the
+   * settings change says so on the control chain. Absent: no allow-list.
+   */
+  privateNetwork?: (address: string) => boolean;
   /** Told each value as it is set, so the server masks it in what it records from then on. */
   mask?: (value: string, ref: string) => void;
   now?: () => Date;
@@ -328,6 +333,7 @@ export class OrgSecretService {
         ...(vault
           ? { address: vault.address, mount: vault.mount, pathPrefix: vault.pathPrefix }
           : {}),
+        ...(vault && this.o.privateNetwork?.(vault.address) ? { privateNetwork: true } : {}),
         tokenReplaced: !!token,
       },
     );

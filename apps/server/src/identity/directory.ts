@@ -17,6 +17,7 @@ import {
   type ConnectionRepository,
   type IdentityDirectory,
   type IdentityUser,
+  type OrgMember,
   type StoredConnection,
 } from '@kramahq/engine';
 import { z } from 'zod';
@@ -30,7 +31,7 @@ const clone = <T>(v: T): T => structuredClone(v);
 export class MemoryIdentityDirectory implements IdentityDirectory {
   private readonly byId = new Map<ConnectionId, StoredConnection>();
   private readonly users = new Map<string, IdentityUser>();
-  private readonly members = new Map<string, OrgMembership[]>();
+  private readonly byUser = new Map<string, OrgMembership[]>();
 
   constructor(seed: { connections?: StoredConnection[] } = {}) {
     for (const c of seed.connections ?? []) this.byId.set(c.id, clone(c));
@@ -90,18 +91,29 @@ export class MemoryIdentityDirectory implements IdentityDirectory {
   }
 
   async memberships(userId: string): Promise<OrgMembership[]> {
-    return clone(this.members.get(userId) ?? []);
+    return clone(this.byUser.get(userId) ?? []);
   }
 
   async setMembership(userId: string, orgId: OrgId, roles: readonly OrgRole[]): Promise<void> {
     const org = requireOrgId(orgId);
-    const list = this.members.get(userId) ?? [];
+    const list = this.byUser.get(userId) ?? [];
     const i = list.findIndex((m) => m.orgId === org);
     if (!roles.length) {
       if (i >= 0) list.splice(i, 1);
     } else if (i >= 0) list[i] = { orgId: org, roles: [...roles] };
     else list.push({ orgId: org, roles: [...roles] });
-    this.members.set(userId, list);
+    this.byUser.set(userId, list);
+  }
+
+  async members(orgId: OrgId): Promise<OrgMember[]> {
+    const org = requireOrgId(orgId);
+    const found: OrgMember[] = [];
+    for (const [userId, list] of this.byUser) {
+      const m = list.find((x) => x.orgId === org);
+      const user = this.users.get(userId);
+      if (m && user) found.push({ user: clone(user), roles: [...m.roles] });
+    }
+    return found;
   }
 }
 
