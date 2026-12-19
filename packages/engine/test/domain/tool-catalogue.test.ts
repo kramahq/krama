@@ -86,6 +86,32 @@ describe('one description, every backend', () => {
     });
   });
 
+  it('starts a package tool through cmd /c on Windows, and leaves addresses and other systems alone', () => {
+    const args = ['-y', '@brave/brave-search-mcp-server@2.2.0', '--transport', 'stdio'];
+    expect(renderTool(search, 'a2a-claude', 'unattended', 'search', 'windows').entry).toMatchObject(
+      {
+        type: 'stdio',
+        command: 'cmd',
+        args: ['/c', 'npx', ...args],
+      },
+    );
+    expect(
+      renderTool(search, 'a2a-opencode', 'unattended', 'search', 'windows').entry['command'],
+    ).toEqual(['cmd', '/c', 'npx', ...args]);
+    expect(renderTool(search, 'a2a-claude', 'unattended', 'search', 'macos').entry).toMatchObject({
+      command: 'npx',
+      args,
+    });
+    // A program that is not a shim is started as it is.
+    const direct = { ...search, server: { ...search.server, command: 'uvx' } } as typeof search;
+    expect(renderTool(direct, 'a2a-claude', 'unattended', 'x', 'windows').entry).toMatchObject({
+      command: 'uvx',
+    });
+    expect(renderTool(docs, 'a2a-claude', 'unattended', 'docs', 'windows').entry).toMatchObject({
+      type: 'http',
+    });
+  });
+
   it('writes a server at an address in the shape each backend reads', () => {
     const headers = { Authorization: 'Bearer ${DOCS_TOKEN}' };
     const http = { type: 'http', url: 'https://mcp.example.com/mcp', headers };
