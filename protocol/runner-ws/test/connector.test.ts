@@ -277,5 +277,5 @@ describe('certificate authorities', () => {
       );
     expect(await run({ NODE_EXTRA_CA_CERTS: CERT })).toBe('true');
     expect(await run({ NODE_EXTRA_CA_CERTS: '' })).toMatch(/failed: [\s\S]*not trusted/);
-  });
+  }, 30_000); // starts two node processes, slow on a hosted Windows runner
 });
