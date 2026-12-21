@@ -35,6 +35,8 @@ spec:
       annotations: {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
+      # A Service named krama would inject KRAMA_PORT=tcp://..., which the server reads as its port.
+      enableServiceLinks: false
       serviceAccountName: {{ include "krama.serviceAccountName" . }}
       terminationGracePeriodSeconds: {{ .Values.replicas.terminationGracePeriodSeconds }}
       # The server needs its service account token to talk to the API (the sandboxes never get one).
@@ -211,7 +213,8 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
-        - { name: home, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        - name: home
+          emptyDir: {{- toYaml .Values.homeVolume | nindent 12 }}
         - { name: tmp, emptyDir: { sizeLimit: 512Mi } }
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}

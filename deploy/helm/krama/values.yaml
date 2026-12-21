@@ -188,6 +188,12 @@ metrics:
   # A Secret that holds the bearer token the scraper sends (required when enabled).
   tokenSecret: { existingSecret: '', key: token }
 
+# The emptyDir behind /home/krama. Small and in memory suits a server whose agents run elsewhere. Agents that run in this
+# pod keep session files and caches here: give them disk, for example `{ sizeLimit: 2Gi }`.
+homeVolume:
+  medium: Memory
+  sizeLimit: 64Mi
+
 resources:
   requests: { cpu: 250m, memory: 512Mi }
   limits: { memory: 2Gi }
