@@ -34,7 +34,7 @@ A quiet console. Flat neutral surfaces, hairline borders, no shadows on the page
 
 ## 3. Type
 
-- **Host Grotesk** for everything a person reads. Weights 400 and 500; 600 only for the wordmark.
+- **Atkinson Hyperlegible Next** for everything a person reads. Weights 400 and 500; 600 only for the wordmark. It was chosen over Host Grotesk, Inter, Geist and IBM Plex Sans on the real screens: the hyphen in an id or a file path reads as a hyphen, capital I, lowercase l, 1, 0 and O are all different shapes, and it is the narrowest of them at 13 to 14 pixels, so a phone row truncates less.
 - **Atkinson Hyperlegible Mono** (class `measured`) only for what the system measured or wrote: an id, a version, a hash, a cost, a count, a time, a command, code. Never for a label, a heading or a button.
 - Sizes: page title `text-2xl` (24px), section title `text-base` (16px) medium, body `text-sm` (14px), support `text-[13px]`, small label and meta `text-xs` (12px). Nothing below 12px except the 11px names on the navigation rail.
 - Sentence case everywhere. No capitals for labels, no letter spacing on small text, no italics for emphasis. A small label is the class `label`.

@@ -1,11 +1,9 @@
-/* Hallmark Â· shape: app screen Â· genre: modern-minimal Â· theme: Console (deal 2/3, seed operations-console-where-person-e648Â·a40aefe3Â·2026-12-16Â·r0) Â· redesign: full
- * nav: one piece of markup, a bottom bar on a phone, a rail on a tablet, a sidebar on a desktop Â· signature: the needs-you queue; amber is a person, blue is an agent Â· states: loading, empty, error, full Â· console: paper (light), graphite (dark)
- * axes: dark/grotesk-sans/chromatic-amber Â· posture: restrained Â· modes: light+dark Â· contrast: pass Â· v2.0.0 */
-/* Hallmark Â· pre-emit critique: P4 H4 E4 S4 R4 V4 Â· weakest: S, a console could be any operations tool; led with the needs-you queue and the person/agent colour rule from the Live view instead of stat cards */
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Console (deal 2/3, seed operations-console-where-person-e648·a40aefe3·2026-12-16·r0) · redesign: full
+ * nav: one piece of markup, a bottom bar on a phone, a rail on a tablet, a sidebar on a desktop · signature: the needs-you queue; amber is a person, blue is an agent · states: loading, empty, error, full · console: paper (light), graphite (dark)
+ * axes: dark/grotesk-sans/chromatic-amber · posture: restrained · modes: light+dark · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: S, a console could be any operations tool; led with the needs-you queue and the person/agent colour rule from the Live view instead of stat cards */
 @import 'tailwindcss';
-@import '@fontsource/host-grotesk/400.css';
-@import '@fontsource/host-grotesk/500.css';
-@import '@fontsource/host-grotesk/600.css';
+@import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
 @import '@fontsource/atkinson-hyperlegible-mono/400.css';
 @import '@fontsource/atkinson-hyperlegible-mono/500.css';
 
@@ -102,7 +100,7 @@
   --color-focus: var(--focus);
   --color-scrim: var(--scrim);
   --shadow-pop: var(--shadow-pop);
-  --font-sans: 'Host Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
   --radius-card: 12px;
   --radius-control: 8px;
