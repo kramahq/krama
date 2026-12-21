@@ -24,3 +24,23 @@ if (credentials.keyIsDue()) await credentials.rotateKey();
 - **Keys**: Ed25519 by default (`generateDeviceKey('ES256')` for P-256). `rotateKey()` replaces the key with both keys signing; rotate every 30 to 90 days (`keyIsDue()`).
 - **Key stores**: `FileKeyStore` (JSON, directory `0700`, file `0600`, replaced atomically; on Windows the user's profile ACL applies), `MemoryKeyStore`. The CLI adds the macOS Keychain, Windows DPAPI and the Linux Secret Service behind the same `KeyStore` interface.
 - **Never trusted from the server**: the server's metadata must name its own host; plain `http` is accepted only for a server on this machine.
+
+## Install
+
+<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
+
+> Not on npm yet. Until the first release, run from a checkout.
+
+```sh
+npm i @kramahq/runner-identity
+```
+
+Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`. This package is pre-1.0 and its API can change in any release.
+
+## Links
+
+- [Source in the Krama repository](https://github.com/kramahq/krama/tree/main/runner/runner-identity)
+- [Documentation](https://github.com/kramahq/krama-docs)
+- [Report a problem](https://github.com/kramahq/krama/issues)
+
+Part of [Krama](https://github.com/kramahq/krama), an open-source control plane for coding agents. Licensed under [Apache-2.0](https://github.com/kramahq/krama/blob/main/LICENSE).

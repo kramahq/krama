@@ -6,6 +6,21 @@
     "access": "public"
   },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "protocol/runner-protocol"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/protocol/runner-protocol#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "runner",
+    "protocol",
+    "json-schema"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -29,6 +44,9 @@
     "PROTOCOL.md",
     "README.md"
   ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc -b",
     "generate": "tsc -b && node scripts/generate-schema.mjs",

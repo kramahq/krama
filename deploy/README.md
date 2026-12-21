@@ -47,8 +47,8 @@ one-time join token, runs the agents of one run, and stops them on `SIGTERM`.
 > provisioner is configured, and admits the runner as `hosted` for its one run. `ws://` to a host that is not loopback is
 > refused by the connector, so the Docker adapter sets `KRAMA_ALLOW_INSECURE_LINK=1` when the control URL is `ws://`
 > (the token then crosses the container network in clear: use `wss://` anywhere else). The token is temporary and works
-> once: if the link drops the runner exits after `KRAMA_LINK_LOST_EXIT_MS` and the sandbox ends. M13.3b replaces both the
-> token and this behaviour with the runner's own identity.
+> once: if the link drops the runner exits after `KRAMA_LINK_LOST_EXIT_MS` and the sandbox ends. A later release replaces both the
+> token and this behaviour with the runner's own identity (ADR-0038).
 
 ### Server (`ghcr.io/kramahq/server`)
 

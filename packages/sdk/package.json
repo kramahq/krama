@@ -5,6 +5,22 @@
     "access": "public"
   },
   "license": "Apache-2.0",
+  "description": "A typed TypeScript client for the Krama API, with a resumable event stream.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/packages/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "sdk",
+    "api-client",
+    "typescript"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -21,6 +37,9 @@
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",

@@ -5,6 +5,23 @@
     "access": "public"
   },
   "license": "Apache-2.0",
+  "description": "The Krama API contract: Zod schemas, the route table, the OpenAPI document and JSON Schemas.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "packages/contract"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/packages/contract#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "api",
+    "openapi",
+    "zod",
+    "schema"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -24,6 +41,9 @@
     "openapi.json",
     "schemas"
   ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",

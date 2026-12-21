@@ -2,6 +2,25 @@
   "name": "kramahq",
   "version": "0.0.1",
   "license": "Apache-2.0",
+  "description": "The Krama command line: start the server, run packs, answer the Inbox, check packs and audit bundles.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "apps/cli"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/apps/cli#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "kramahq",
+    "cli",
+    "ai-agents",
+    "coding-agents",
+    "a2a",
+    "orchestration"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
