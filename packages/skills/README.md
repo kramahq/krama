@@ -1,0 +1,17 @@
+# @kramahq/skills
+
+A reserved name for Krama agent skills. It has no API yet: it exports only the constant `PACKAGE_NAME`. Do not depend on it.
+
+> Placeholder. There is nothing to install or import from it yet.
+
+## Who it is for
+
+Nobody yet.
+
+## Links
+
+- [Source in the Krama repository](https://github.com/kramahq/krama/tree/main/packages/skills)
+- [Documentation](https://github.com/kramahq/krama-docs)
+- [Report a problem](https://github.com/kramahq/krama/issues)
+
+Part of [Krama](https://github.com/kramahq/krama), an open-source control plane for coding agents. Licensed under [Apache-2.0](https://github.com/kramahq/krama/blob/main/LICENSE).

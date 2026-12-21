@@ -2,6 +2,24 @@
   "name": "@kramahq/server",
   "version": "0.1.0",
   "license": "Apache-2.0",
+  "description": "The Krama control plane: the HTTP API, the web app, runs, the Inbox, audit and cost, with an embedded or Postgres database.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "apps/server"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/apps/server#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "control-plane",
+    "ai-agents",
+    "coding-agents",
+    "a2a",
+    "server"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

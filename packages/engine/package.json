@@ -5,6 +5,23 @@
     "access": "public"
   },
   "license": "Apache-2.0",
+  "description": "The Krama engine: runs, phases, decisions, budget, audit chain and the ports the control plane is built on.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "packages/engine"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/packages/engine#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "engine",
+    "ai-agents",
+    "audit",
+    "orchestration"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -21,6 +38,9 @@
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",

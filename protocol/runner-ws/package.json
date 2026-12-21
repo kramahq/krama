@@ -6,6 +6,21 @@
     "access": "public"
   },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "protocol/runner-ws"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/protocol/runner-ws#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "runner",
+    "websocket",
+    "proxy"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -20,6 +35,9 @@
     "dist",
     "README.md"
   ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",

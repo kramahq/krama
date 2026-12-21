@@ -5,6 +5,21 @@
     "access": "public"
   },
   "license": "Apache-2.0",
+  "description": "Fire times for cron, interval and one-off schedules, and a ticker that runs due jobs, for Krama.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "packages/scheduler"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/packages/scheduler#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "scheduler",
+    "cron"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,6 +32,9 @@
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",

@@ -169,7 +169,7 @@ rbac:
 admissionPolicy:
   enabled: true
 
-# Creates the RuntimeClass. Leave it off when the cluster already has one (mars does: `gvisor`, handler `runsc`).
+# Creates the RuntimeClass. Leave it off when the cluster already has one (for example one named `gvisor`, handler `runsc`).
 runtimeClass:
   create: false
   name: gvisor

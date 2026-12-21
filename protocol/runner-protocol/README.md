@@ -68,3 +68,23 @@ change is a new version, with its own schema and kit, and the older one is kept 
 ## Licence
 
 Apache-2.0.
+
+## Install
+
+<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
+
+> Not on npm yet. Until the first release, run from a checkout.
+
+```sh
+npm i @kramahq/runner-protocol
+```
+
+Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`. This package is pre-1.0 and its API can change in any release.
+
+## Links
+
+- [Source in the Krama repository](https://github.com/kramahq/krama/tree/main/protocol/runner-protocol)
+- [Documentation](https://github.com/kramahq/krama-docs)
+- [Report a problem](https://github.com/kramahq/krama/issues)
+
+Part of [Krama](https://github.com/kramahq/krama), an open-source control plane for coding agents. Licensed under [Apache-2.0](https://github.com/kramahq/krama/blob/main/LICENSE).

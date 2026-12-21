@@ -1,7 +1,7 @@
 # Running hosted sandboxes on Kubernetes: runbook
 
-For the first run on a real cluster: `mars` (one node, MicroK8s v1.35, x86_64, RuntimeClass `gvisor` with handler `runsc`
-already created) and later `oci-k8s-host` (k3s, arm64). Nothing here has run against a cluster yet: the adapter is tested
+For the first run on a real cluster, written for two kinds: a one-node MicroK8s (x86_64) with a RuntimeClass `gvisor` (handler
+`runsc`) already created, and a k3s node (arm64). Nothing here has run against a cluster yet: the adapter is tested
 against a mocked API. Each step says how to see that it worked, and what to look at when it did not.
 
 What you are starting: `krama-server --provisioner kubernetes`. When a hosted run's first agent is placed, the server
@@ -16,8 +16,8 @@ ends, the sandbox and its token Secret are deleted.
 | Runtime class         | `gvisor` (check it, step 1)                            | `kata` where there is nested virtualisation      |
 | Egress                | Public internet on 443 only, never private ranges      | Named addresses and hosts only                   |
 
-Run the commands on the node (or with its kubeconfig). `kubectl` below is `microk8s kubectl` on mars and `k3s kubectl` on
-`oci-k8s-host`; `ctr` is `microk8s ctr` or `k3s ctr`.
+Run the commands on the node (or with its kubeconfig). `kubectl` below is `microk8s kubectl` on MicroK8s and `k3s kubectl` on
+k3s; `ctr` is `microk8s ctr` or `k3s ctr`.
 
 ## 1. The cluster, and gVisor
 
@@ -26,7 +26,7 @@ kubectl get nodes -o wide                  # one node Ready; note its INTERNAL-I
 kubectl get runtimeclass gvisor            # HANDLER runsc
 ```
 
-The runtime class only names a handler: containerd must know it. On mars the containerd restart is still pending, so do it
+The runtime class only names a handler: containerd must know it. Restart containerd after you register the handler, so do it
 first and prove a pod runs under gVisor before anything else:
 
 ```sh
@@ -53,13 +53,13 @@ which is not isolated enough for anything but a smoke test.
 ## 2. The runner image on the node
 
 The node cannot pull `ghcr.io/kramahq/runner` until it is published, so build it where Docker is and import it. From the
-repository root (Docker with buildx; `--platform` is the node's architecture: `linux/amd64` for mars, `linux/arm64` for
-`oci-k8s-host`; nothing in the build runs target code, so a different build machine is fine):
+repository root (Docker with buildx; `--platform` is the node's architecture: `linux/amd64` for an x86_64 node, `linux/arm64` for
+an arm64 node; nothing in the build runs target code, so a different build machine is fine):
 
 ```sh
 node deploy/images/scripts/build-images.mjs --image runner --tag dev --platform linux/amd64 --load
 docker save ghcr.io/kramahq/runner:dev -o runner-dev.tar        # keeps the image name inside the archive
-scp runner-dev.tar mars:                                        # or any copy you like
+scp runner-dev.tar <node>:                                     # or any copy you like
 ```
 
 On the node:
@@ -79,7 +79,7 @@ pulled. If the OCI archive from `--oci-dir` lists under another name, `ctr -n k8
 ### 3a. On the node, outside the cluster (the first run)
 
 ```sh
-microk8s config > ~/mars.kubeconfig            # k3s: sudo cat /etc/rancher/k3s/k3s.yaml, with the server address set to the node's
+microk8s config > ~/krama.kubeconfig            # k3s: sudo cat /etc/rancher/k3s/k3s.yaml, with the server address set to the node's
 NODE_IP=<the node's INTERNAL-IP>
 
 export KRAMA_SECRET_ANTHROPIC_MAIN=<an Anthropic API key>     # see step 6: held by the server, never put in a pod
@@ -87,7 +87,7 @@ export KRAMA_K8S_CONTROL_CIDRS=$NODE_IP/32                    # lets sandboxes r
 export KRAMA_K8S_EGRESS_INTERNET_PORTS=443                    # model APIs and git hosts; private ranges stay blocked
 
 node apps/server/dist/main.js --host 0.0.0.0 --allow-remote \
-  --provisioner kubernetes --kubeconfig ~/mars.kubeconfig --k8s-mode pod \
+  --provisioner kubernetes --kubeconfig ~/krama.kubeconfig --k8s-mode pod \
   --runner-image ghcr.io/kramahq/runner:dev \
   --runner-control-url ws://$NODE_IP:4747/api/v1/runners/connect \
   --hosted-packs '*'
@@ -195,8 +195,8 @@ Hosted placement refuses an agent whose credential is a subscription login, so g
 1. In each agent's `agent.yaml` (a copy of a pack from `krama-packs`, loaded with `--pack <dir>` or installed in the UI) set
    `authMode: apiKey` and `backend.secrets: { ANTHROPIC_API_KEY: anthropic-main }` (the environment variable the backend reads
    -> a secret reference).
-2. Give the server the secret: `KRAMA_SECRET_ANTHROPIC_MAIN=<key>` in its environment (the built-in organisation's store is the
-   server's environment until M13.4c). The runner fetches the value from the control plane for that one agent process; it is not in
+2. Give the server the secret: `KRAMA_SECRET_ANTHROPIC_MAIN=<key>` in its environment (the built-in organisation reads its secrets from the
+   server's environment). The runner fetches the value from the control plane for that one agent process; it is not in
    any pod specification.
 3. Start the server as in step 3 with `--hosted-packs '*'` (or the pack's id), start a run of the pack, and watch step 4.
 4. End the run, then check that the sandbox is gone: `kubectl -n <ns> get pods,secrets` is empty. Stop the server in the middle of
@@ -329,12 +329,12 @@ ClusterRoleBinding; the server can read every Secret): a throwaway cluster only.
 
 ## Notes by cluster
 
-**mars (MicroK8s v1.35, x86_64, one node).** `microk8s enable dns` (CoreDNS in `kube-system` with label `k8s-app=kube-dns`, which is
+**MicroK8s (v1.35, x86_64, one node).** `microk8s enable dns` (CoreDNS in `kube-system` with label `k8s-app=kube-dns`, which is
 what the DNS policy expects). The default CNI is Calico (supports NetworkPolicy; check `microk8s kubectl get pods -n kube-system`);
 if you disabled it, policies are silently ignored. `microk8s enable hostpath-storage` for the chart's PVC. Images: `microk8s ctr -n k8s.io`.
 The kubeconfig from `microk8s config` points at the node's address. `microk8s kubectl` is the client.
 
-**oci-k8s-host (k3s, arm64).** k3s ships Flannel, whose policy controller (kube-router) enforces NetworkPolicy by default unless
+**k3s (arm64).** k3s ships Flannel, whose policy controller (kube-router) enforces NetworkPolicy by default unless
 k3s was started with `--disable-network-policy`: check `k3s kubectl get pods -A`. CoreDNS is in `kube-system` with `k8s-app=kube-dns`.
 The runner image must be the `linux/arm64` build (the wrappers' native binaries differ); the agent-sandbox controller image is
 multi-arch. Install `runsc` for arm64 and register it in the containerd template (step 1). Images: `k3s ctr -n k8s.io images import`.
@@ -348,7 +348,7 @@ Its kubeconfig (`/etc/rancher/k3s/k3s.yaml`) names `127.0.0.1`: change it to the
 - **gVisor and the CLIs.** The provider CLIs (Claude Code, Codex) have not been shown to run under `runsc` yet. If a run fails inside the
   sandbox (not before it connects), try `KRAMA_K8S_RUNTIME_CLASS=none` once to separate gVisor from everything else, then go back.
   gVisor's default network and file-system modes are slower; a known cost.
-- **Tests did not touch a cluster.** Run the real-cluster test once: `KRAMA_SLOW_TESTS=1 KRAMA_TEST_KUBECONFIG=~/mars.kubeconfig
+- **Tests did not touch a cluster.** Run the real-cluster test once: `KRAMA_SLOW_TESTS=1 KRAMA_TEST_KUBECONFIG=~/krama.kubeconfig
 KRAMA_TEST_K8S_RUNTIME_CLASS=gvisor pnpm -F @kramahq/provisioner-kubernetes test` (it makes and removes a namespace of its own).
 - **Egress by host name.** A network policy knows addresses, so `KRAMA_K8S_EGRESS_HOSTS` is resolved when a namespace is set up and
   every ten minutes; a provider that rotates addresses fast needs `KRAMA_K8S_EGRESS_INTERNET_PORTS` instead.
