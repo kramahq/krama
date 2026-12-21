@@ -71,7 +71,13 @@ node apps/cli/dist/main.js inbox
 
 ### About subscription sign-ins
 
-An agent wrapper can sign in with a subscription or with an API key. Providers differ on whether a subscription may be driven by an automated tool, and the terms change. Check your provider's terms before you use a subscription sign-in with Krama. For Claude and Antigravity, use an API key unless the provider's current terms allow your use.
+An agent wrapper can sign in with a subscription or with an API key. Providers differ on whether a subscription may be used through another tool, and the terms change:
+
+- **GitHub Copilot and OpenAI Codex:** your subscription sign-in can be used, on your own machine.
+- **Claude and Antigravity:** use an API key or a cloud or enterprise credential. A consumer subscription is a problem through a third-party tool.
+- **OpenCode:** the terms of the model provider behind it apply.
+
+A subscription sign-in is only ever used on the machine of the person it belongs to, never in a hosted sandbox. Your provider's terms are the authority; check them before you rely on a subscription.
 
 ## The five backends
 
