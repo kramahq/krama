@@ -4,9 +4,9 @@ import spawn from 'cross-spawn';
 import type { ChildProcess } from 'node:child_process';
 import { buildLaunch, deriveLaunch, type BuildProblem } from '../config-builder.js';
 import { CONFINEMENT_VAR, confinementEnabled } from '../confinement.js';
-import { Ledger, writeFileAtomic } from './ledger.js';
+import { Ledger, writeFileAtomic, type LedgerEntry } from './ledger.js';
 import { resolveDirectLaunch } from './direct-launch.js';
-import { defaultListenerOps, type ListenerOps } from './listeners.js';
+import { defaultListenerOps, isLoopback, type ListenerOps } from './listeners.js';
 import { LogTail } from './log-tail.js';
 import { PortAllocator } from './port-allocator.js';
 import { defaultKillOps, killTree, type KillOps } from './process-tree.js';
@@ -174,6 +174,7 @@ export class ProcessAgentRuntime {
         (await this.probe(`http://127.0.0.1:${port}`, '/.well-known/agent-card.json')).ok,
       kill: (pid) => killTree(pid, { ops: this.ops, graceMs: this.o.stopGraceMs ?? 3000 }),
       listeners: (port) => this.listenerOps.listeners(port),
+      owners: (port) => this.listenerOps.owners(port),
       platform: this.ops.platform,
     });
     const h = this.o.health ?? { intervalMs: 15_000, timeoutMs: 3000, maxFailures: 3 };
@@ -489,11 +490,25 @@ export class ProcessAgentRuntime {
           : `${descriptor.id} exited during start-up`,
       );
     }
+    await this.recordListener({ id, pid: child.pid, port, startedAt: now, configPath });
     const card = await this.fetchJson(agent.url, descriptor.launch.readyPath);
     if (card) agent.card = card;
     agent.lastHealthAt = this.o.clock.now().toISOString();
     await this.setStatus(entry, spec.assignment ? 'busy' : 'idle');
     return entry;
+  }
+
+  /** Notes which process listens on the port now that the agent answers, so a later crash can be cleaned up by pid. */
+  private async recordListener(base: LedgerEntry): Promise<void> {
+    try {
+      const owner = (await this.listenerOps.owners(base.port)).find(
+        (o) => isLoopback(o.address) && o.pid !== process.pid,
+      );
+      if (owner && owner.pid !== base.pid)
+        await this.ledger.add({ ...base, listenerPid: owner.pid });
+    } catch {
+      /* best effort: the recorded pid and the command-line lookup still apply */
+    }
   }
 
   private async waitReady(
