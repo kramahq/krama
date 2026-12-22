@@ -39,7 +39,8 @@
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "prepack": "node ../../scripts/check-pack-files.mjs"
   },
   "dependencies": {
     "@kramahq/contract": "workspace:*",

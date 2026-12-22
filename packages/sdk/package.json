@@ -45,7 +45,8 @@
     "test": "vitest run --passWithNoTests",
     "lint": "eslint .",
     "generate": "node scripts/generate.mjs",
-    "generate:check": "node scripts/generate.mjs --check"
+    "generate:check": "node scripts/generate.mjs --check",
+    "prepack": "node ../../scripts/check-pack-files.mjs"
   },
   "dependencies": {
     "@kramahq/contract": "workspace:*"

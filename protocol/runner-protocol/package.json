@@ -52,7 +52,8 @@
     "generate": "tsc -b && node scripts/generate-schema.mjs",
     "generate:check": "tsc -b && node scripts/generate-schema.mjs --check",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint . && pnpm generate:check"
+    "lint": "eslint . && pnpm generate:check",
+    "prepack": "node ../../scripts/check-pack-files.mjs"
   },
   "dependencies": {
     "zod": "^4.6.5"

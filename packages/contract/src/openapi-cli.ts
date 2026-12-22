@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -19,9 +19,14 @@ const schema = z.toJSONSchema(backendDescriptor, {
   io: 'input',
   unrepresentable: 'any',
 });
-mkdirSync(dirname(schemaOut), { recursive: true });
-writeFileSync(
-  schemaOut,
-  `${JSON.stringify({ title: 'Krama backend descriptor', ...schema }, null, 2)}\n`,
-);
-console.log(`Wrote ${schemaOut}`);
+const schemaDoc = { title: 'Krama backend descriptor', ...schema };
+// The file is committed and formatted by Prettier: rewrite it only when its content changes, so a build leaves a clean tree.
+const same =
+  existsSync(schemaOut) &&
+  JSON.stringify(JSON.parse(readFileSync(schemaOut, 'utf8'))) === JSON.stringify(schemaDoc);
+if (same) console.log(`${schemaOut} is up to date`);
+else {
+  mkdirSync(dirname(schemaOut), { recursive: true });
+  writeFileSync(schemaOut, `${JSON.stringify(schemaDoc, null, 2)}\n`);
+  console.log(`Wrote ${schemaOut}`);
+}
