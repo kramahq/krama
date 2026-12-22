@@ -1,6 +1,5 @@
 ---
-'@kramahq/store': minor
-'@kramahq/server': minor
+'kramahq': minor
 ---
 
 The identity key is checked at start, and can be rotated (issue #90). The database records the fingerprint of the key

@@ -1,5 +1,5 @@
 ---
-'@kramahq/server': minor
+'kramahq': minor
 '@kramahq/runner-cli': patch
 ---
 

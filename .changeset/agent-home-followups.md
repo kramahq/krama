@@ -1,7 +1,7 @@
 ---
-'@kramahq/contract': minor
-'@kramahq/builder': minor
+'kramahq': minor
 '@kramahq/sdk': minor
+'@kramahq/contract': minor
 ---
 
 Finish the git home's agents. An independent agent kept in the git home is changed in the app

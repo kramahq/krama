@@ -1,7 +1,5 @@
 ---
-'@kramahq/engine': minor
-'@kramahq/store': minor
-'@kramahq/server': patch
+'kramahq': minor
 ---
 
 A request made with a session cookie reads its session, the person and their memberships in one database transaction

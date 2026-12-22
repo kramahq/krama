@@ -1,5 +1,5 @@
 ---
-'@kramahq/server': minor
+'kramahq': minor
 ---
 
 External agents can be configured in a running server (issue #29). The policy file's new `externalAgents` section sets,

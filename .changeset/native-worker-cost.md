@@ -1,5 +1,5 @@
 ---
-'@kramahq/engine': patch
+'kramahq': patch
 ---
 
 Count the cost an a2a-claude worker reports when its task finishes under native delegation. It arrives during the

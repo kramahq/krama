@@ -1,5 +1,5 @@
 ---
-'@kramahq/server': minor
+'kramahq': minor
 ---
 
 Calls to identity providers and secret managers can go through an outbound proxy, and can reach named private hosts.
