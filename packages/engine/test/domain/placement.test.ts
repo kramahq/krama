@@ -109,7 +109,27 @@ describe('runner checks', () => {
     const other = runner('theirs', { ownerId: 'usr_other' });
     const [r] = refused({ runners: [other] });
     expect(r!.detail).toContain('belongs to someone else');
-    expect(placed({ runners: [{ ...other, shared: true }] }).where).toMatchObject({
+    expect(
+      placed({
+        agents: [agent('a', { mode: 'apiKey' })],
+        runners: [{ ...other, shared: true }],
+        policy: { hosted: { allowed: false, auto: false } },
+      }).where,
+    ).toMatchObject({ runnerId: 'theirs' });
+  });
+  it("never runs someone else's agent on a shared runner with its owner's subscription login", () => {
+    const shared = runner('theirs', { ownerId: 'usr_other', shared: true });
+    // No authMode: the backend's default, its local login, is meant.
+    const [r] = refused({ runners: [shared] });
+    expect(r!.detail).toContain("owner's subscription login");
+    expect(r!.detail).toContain('authMode to apiKey');
+    const [stated] = refused({
+      agents: [agent('a', { mode: 'subscriptionLogin' })],
+      runners: [shared],
+    });
+    expect(stated!.detail).toContain("owner's subscription login");
+    // The owner's own runs still use it.
+    expect(placed({ runners: [shared], caller: { userId: 'usr_other' } }).where).toMatchObject({
       runnerId: 'theirs',
     });
   });
