@@ -10,13 +10,9 @@ Contributors, and operators who host the installers for their own server.
 
 ## Install
 
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
-
 This package is private: it is not published to npm on its own. Its code ships inside [`kramahq`](https://github.com/kramahq/krama/tree/main/apps/cli).
 
-Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
+To work on it, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
 
 ## Example
 

@@ -126,13 +126,9 @@ The kit's README describes the file format and what each exchange requires.
 
 ## Install
 
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
-
 This package is private: it is not published to npm on its own. Its code ships inside [`kramahq`](https://github.com/kramahq/krama/tree/main/apps/cli) and [`@kramahq/runner-cli`](https://github.com/kramahq/krama/tree/main/runner/runner-cli).
 
-Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`. This package is pre-1.0 and its API can change in any release.
+To work on it, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`. This package is pre-1.0 and its API can change in any release.
 
 ## Links
 
