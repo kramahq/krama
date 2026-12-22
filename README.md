@@ -1,5 +1,7 @@
 # Krama
 
+**Claude plans. Codex builds. You decide.**
+
 Krama is an open-source control plane for the coding agents you already use. It runs a team of them (Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity) as one piece of work, asks you when they need a decision, and keeps a record of what they did and what it cost.
 
 > **Status: early alpha.** Krama is pre-1.0. Expect rough edges and changes between releases. Run it on a machine you control, and read the [security policy](https://github.com/kramahq/.github/blob/main/SECURITY.md) before you expose it to a network.
@@ -12,6 +14,18 @@ Krama is an open-source control plane for the coding agents you already use. It 
 - **A record you can check.** Run transcripts are kept without loss, and the audit log is hash-chained so you can verify an exported bundle.
 - **Cost and budget.** Cost is what the provider reports (not every backend reports one), and a budget cap is enforced.
 - **Organisations and roles.** People sign in, belong to organisations and have roles.
+
+## Two example runs
+
+**Software.** The `sdlc` pack takes a Jira story from analysis to testing. A lead plans the work and hands it to specialists, and when the team needs a decision, such as which auth flow to build, the run stops and the question waits in your Inbox.
+
+![The Inbox, with a question from the lead waiting for an answer](https://raw.githubusercontent.com/kramahq/krama-docs/main/site/assets/screens/inbox.webp)
+
+**Not code.** The `deck` pack turns a spreadsheet and a brief into a board presentation. A researcher writes the briefing, a writer drafts the outline, you approve it, and a designer builds the deck. The lead checks every number on a slide against the briefing.
+
+![The Live view of a deck run, waiting for the outline to be approved](https://raw.githubusercontent.com/kramahq/krama-docs/main/site/assets/screens/deck.webp)
+
+The screens show sample data. The packs are in [krama-packs](https://github.com/kramahq/krama-packs).
 
 ## Quick start
 
