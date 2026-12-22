@@ -1,8 +1,9 @@
 import { parseArgs } from 'node:util';
 import { PACK_FILE } from '@kramahq/pack';
 import { runnerMain, systemHost } from '@kramahq/runner-cli';
-import type { RunningServer, serve } from '@kramahq/server';
+import type { RunningServer, runDemo, serve } from '@kramahq/server';
 import { auditCommand } from './commands/audit.js';
+import { demoCommand } from './commands/demo.js';
 import { findPacks, formatReports, validatePacks } from './commands/pack-validate.js';
 import { isRemoteCommand, remoteCommand, remoteSummaries } from './commands/remote.js';
 import { serveCommand } from './commands/serve.js';
@@ -19,6 +20,7 @@ pack is valid, 1 when one is not, 2 when it could not run.
 
 const SUMMARIES: [string, string][] = [
   ['serve', 'Start the Krama server in this terminal'],
+  ['demo', 'Watch one run on scripted agents: nothing to install or sign in to'],
   ...remoteSummaries(),
   ['runner', 'Run agents on this computer for a Krama server (connect, status, ...)'],
   ['pack validate', 'Check a pack before you install it'],
@@ -55,6 +57,8 @@ export interface Io {
   /** Where the built web app is, when no flag or variable says (default: looked up next to the CLI's code). */
   uiDir?: string | undefined;
   untilStopped?: () => Promise<void>;
+  /** Runs the built-in demo for `krama demo`. */
+  demo?: typeof runDemo;
 }
 
 /** Runs the command line and returns the exit code. */
@@ -65,6 +69,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return 0;
   }
   if (cmd === 'serve') return serveCommand(rest, io);
+  if (cmd === 'demo') return demoCommand(rest, io);
   if (cmd === 'runner')
     return runnerMain(
       rest,

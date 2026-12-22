@@ -99,6 +99,8 @@ pnpm demo
 
 `pnpm demo` runs a small team of built-in demo agents through a run in the terminal, including a decision. It starts no real agent and spends nothing.
 
+Once the packages are on npm, `npx kramahq demo` runs the same demo with no checkout.
+
 ### Run a real pack
 
 <!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->

@@ -19,11 +19,14 @@ You need Node.js 24 or newer. A real run also needs the agent wrapper each of th
 > Not on npm yet. Until the first release, run from a checkout.
 
 ```sh
+npx kramahq demo
 npx kramahq pack validate ./my-pack
 npx kramahq serve --pack ./my-pack
 ```
 
-`serve` starts the server on `http://127.0.0.1:4747`, prints a sign-in link for the web app and keeps its data in `~/.krama`. In a second terminal, the other commands find that server on their own:
+`demo` runs one run end to end on scripted agents in the terminal, with nothing to install or sign in to and nothing spent, so you can see what a run looks like first.
+
+`serve` starts the server on `http://127.0.0.1:4747`, prints a sign-in link for the web app and keeps its data in `~/.krama`. The package carries the built web app, so no flag is needed to serve it; `--ui-dir <dir>` serves another build, and `--no-ui` serves none. In a second terminal, the other commands find that server on their own:
 
 <!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
 
@@ -38,7 +41,7 @@ npx kramahq inbox
 
 From a checkout, build once (`pnpm install && pnpm build`) and use `node apps/cli/dist/main.js` in place of `npx kramahq`.
 
-`krama --help` lists every command: `serve`, `status`, `packs`, `sandbox`, `run`, `runs`, `stop`, `pause`, `resume`, `inbox`, `decide`, `runner`, `pack validate` and `audit verify`. Exit codes: 0 ok, 1 failed, 2 usage error, 3 (`run --watch`) a run needs a decision. The [command line reference](https://github.com/kramahq/krama-docs/blob/main/docs/guides/cli.md) covers every flag.
+`krama --help` lists every command: `serve`, `demo`, `status`, `packs`, `sandbox`, `run`, `runs`, `stop`, `pause`, `resume`, `inbox`, `decide`, `runner`, `pack validate` and `audit verify`. Exit codes: 0 ok, 1 failed, 2 usage error, 3 (`run --watch`) a run needs a decision. The [command line reference](https://github.com/kramahq/krama-docs/blob/main/docs/guides/cli.md) covers every flag.
 
 ## Links
 
