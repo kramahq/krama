@@ -181,6 +181,11 @@ beforeAll(async () => {
     backends,
     engineVersion: '0.3.0',
     sources: { git },
+    // A server with several organisations is shared: its own runner uses no subscription login, so the orchestrator is the
+    // scripted demo agent rather than the default Claude one.
+    policy: {
+      defaultOrchestrator: { definitionId: 'orchestrator/default', backend: 'a2a-demo' },
+    },
   });
   await krama.orgs.add({ id: ORG_A, name: 'A', createdAt: '2026-12-16T00:00:00.000Z' });
   await krama.orgs.add({ id: ORG_B, name: 'B', createdAt: '2026-12-16T00:00:01.000Z' });

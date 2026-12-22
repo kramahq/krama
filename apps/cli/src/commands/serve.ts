@@ -17,7 +17,8 @@ unchanged, so the server's own flags all work:
   --policy <file>       policy file (default <home>/policy.json)
   --pack <dir>          load the pack in this folder (repeatable; or KRAMA_PACKS)
   --recovery <mode>     after a crash: auto restarts interrupted runs (default), manual leaves them for a person
-  --ui-dir <dir>        serve the web app from this folder (or KRAMA_UI_DIR; default: apps/ui/dist of a checkout, if built)
+  --ui-dir <dir>        serve the web app from this folder (or KRAMA_UI_DIR; default: the web app this package
+                        carries, else apps/ui/dist of a checkout, if built)
   --no-ui               do not serve the web app (or KRAMA_UI=0)
   --print-link          print the sign-in link, with the token, even when the output is not a terminal
   --public-url <url>    the address people and agents reach this server at (needed for sign-in with a provider)

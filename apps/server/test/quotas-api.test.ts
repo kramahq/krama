@@ -77,7 +77,12 @@ beforeAll(async () => {
     packs: [DEMO_PACK],
     definitions: DEMO_DEFINITIONS,
     backends,
-    policy: { quotas: { defaults: { runsPerDay: 100 } } },
+    // A server with several organisations is shared: its own runner uses no subscription login, so the orchestrator is the
+    // scripted demo agent rather than the default Claude one.
+    policy: {
+      quotas: { defaults: { runsPerDay: 100 } },
+      defaultOrchestrator: { definitionId: 'orchestrator/default', backend: 'a2a-demo' },
+    },
     // Placement refuses a run no runner can take; Acme's agents run on this machine.
     inProcessOrgs: [ACME],
   });

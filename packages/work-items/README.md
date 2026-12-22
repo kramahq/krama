@@ -2,7 +2,7 @@
 
 A reserved name for Krama work-item integrations (the issue trackers a run can be tied to). It has no API yet: it exports only the constant `PACKAGE_NAME`. Do not depend on it.
 
-> Placeholder. There is nothing to install or import from it yet.
+> Placeholder. The package is private and not published to npm until it has an API.
 
 ## Who it is for
 

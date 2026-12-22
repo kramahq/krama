@@ -45,9 +45,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node dist/openapi-cli.js",
     "test": "vitest run --passWithNoTests",
     "lint": "eslint .",
+    "prepack": "node ../../scripts/check-pack-files.mjs",
     "openapi": "tsc -b && node dist/openapi-cli.js"
   },
   "dependencies": {

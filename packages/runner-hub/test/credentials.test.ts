@@ -176,7 +176,7 @@ describe('placement: the runtime refuses a subscription login on a hosted runner
       assignment: { runId: 'run_1' },
     }) as SpawnSpec;
 
-  const runtimeOn = async (kind: RunnerKind) => {
+  const runtimeOn = async (kind: RunnerKind, shared = false) => {
     const hub = new RunnerHub();
     await connect(hub, 'rnr_x', kind, 'org_a');
     const requests: string[] = [];
@@ -191,6 +191,7 @@ describe('placement: the runtime refuses a subscription login on a hosted runner
       ids: { next: (p) => `${p}_1` },
       endpoints: () => ({}),
       backendAuth: (b) => (b === 'a2a-claude' ? claude : undefined),
+      sharedServer: async () => shared,
     });
     return { rt, requests, hub };
   };
@@ -208,13 +209,28 @@ describe('placement: the runtime refuses a subscription login on a hosted runner
     },
   );
 
+  it.each(['subscriptionLogin', undefined] as const)(
+    'refuses the in-process runner of a shared server when the mode is %s',
+    async (mode) => {
+      const { rt, requests } = await runtimeOn('inprocess', true);
+      const e = await rt.spawn(spec(mode)).catch((x: unknown) => x);
+      expect((e as DomainError).code).toBe('credential_not_allowed');
+      expect((e as Error).message).toContain('not used on a shared server');
+      expect(requests).toEqual([]);
+    },
+  );
+
   it('does not refuse a client runner, nor an API key on a hosted one (the spawn goes out)', async () => {
     for (const [kind, mode] of [
       ['client', undefined],
       ['inprocess', 'subscriptionLogin'],
       ['hosted', 'apiKey'],
+      // A shared server's own runner still takes a key; a person's machine is not the server's.
+      ['inprocess-shared', 'apiKey'],
+      ['client-shared', undefined],
     ] as const) {
-      const { rt, requests } = await runtimeOn(kind);
+      const shared = kind.endsWith('-shared');
+      const { rt, requests } = await runtimeOn(kind.replace('-shared', '') as RunnerKind, shared);
       // The fake runner never answers `agent.spawn`; that it was sent is what shows the rule let it through.
       const e = await Promise.race([
         rt.spawn(spec(mode)).catch((x: unknown) => x),

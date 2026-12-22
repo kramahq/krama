@@ -72,6 +72,11 @@ export interface PlacementPolicy {
   allowedRunners?: readonly string[] | undefined;
   /** Development: a connected machine of a person is preferred to every other place, hosted included. */
   preferClient?: boolean | undefined;
+  /**
+   * More than one person uses this server (sign-in is set up, or the organisation is not the built-in one). Its own
+   * in-process runner then never runs an agent that would sign in with the machine's subscription login.
+   */
+  sharedServer?: boolean | undefined;
 }
 
 export interface PlacementInput {
@@ -215,6 +220,7 @@ function check(
     backend: a.backend,
     mode: a.mode,
     runner: p.where.type === 'hosted' ? 'hosted' : p.where.kind,
+    sharedServer: i.policy.sharedServer,
   });
   if (!credential.ok) return { ok: false, why: credential.message };
   if (p.where.type === 'hosted') {
@@ -247,6 +253,26 @@ function check(
       ok: false,
       why: `${p.label} belongs to someone else and is not shared. Use one of your own machines.`,
     };
+  // A subscription login (stated, or the backend's default when the agent states no authMode) belongs to the person
+  // signed in on that machine: it only runs that person's own runs, never someone else's on a shared runner (OD9).
+  if (
+    r.kind === 'client' &&
+    r.ownerId &&
+    r.ownerId !== i.caller.userId &&
+    effectiveMode(a) === 'subscriptionLogin'
+  ) {
+    const modes =
+      a.backend.auth?.modes.filter((m) => m.mode !== 'subscriptionLogin').map((m) => m.mode) ?? [];
+    return {
+      ok: false,
+      why:
+        `${p.label} is shared, but ${a.name} would sign in there with its owner's subscription login, which works ` +
+        `only for their own runs. ` +
+        (modes.length
+          ? `Set the agent's authMode to ${modes.join(' or ')}, or use one of your own machines.`
+          : 'Use one of your own machines.'),
+    };
+  }
   const b = r.backends.find((x) => x.id === a.backend.id);
   if (!b || !b.installed)
     return { ok: false, why: `${a.backend.id} is not installed on ${p.label}.` };

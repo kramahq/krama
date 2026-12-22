@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/work-items",
   "version": "0.0.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Reserved name for Krama work-item integrations. No API yet.",
   "repository": {

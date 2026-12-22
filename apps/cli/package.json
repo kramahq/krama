@@ -1,6 +1,9 @@
 {
   "name": "kramahq",
   "version": "0.0.1",
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "Apache-2.0",
   "description": "The Krama command line: start the server, run packs, answer the Inbox, check packs and audit bundles.",
   "repository": {
@@ -31,12 +34,15 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "ui"
   ],
   "scripts": {
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "prepack": "node scripts/copy-ui.mjs && node ../../scripts/check-pack-files.mjs",
+    "postpack": "node scripts/copy-ui.mjs --clean"
   },
   "bin": {
     "krama": "./dist/main.js",

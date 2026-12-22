@@ -109,7 +109,27 @@ describe('runner checks', () => {
     const other = runner('theirs', { ownerId: 'usr_other' });
     const [r] = refused({ runners: [other] });
     expect(r!.detail).toContain('belongs to someone else');
-    expect(placed({ runners: [{ ...other, shared: true }] }).where).toMatchObject({
+    expect(
+      placed({
+        agents: [agent('a', { mode: 'apiKey' })],
+        runners: [{ ...other, shared: true }],
+        policy: { hosted: { allowed: false, auto: false } },
+      }).where,
+    ).toMatchObject({ runnerId: 'theirs' });
+  });
+  it("never runs someone else's agent on a shared runner with its owner's subscription login", () => {
+    const shared = runner('theirs', { ownerId: 'usr_other', shared: true });
+    // No authMode: the backend's default, its local login, is meant.
+    const [r] = refused({ runners: [shared] });
+    expect(r!.detail).toContain("owner's subscription login");
+    expect(r!.detail).toContain('authMode to apiKey');
+    const [stated] = refused({
+      agents: [agent('a', { mode: 'subscriptionLogin' })],
+      runners: [shared],
+    });
+    expect(stated!.detail).toContain("owner's subscription login");
+    // The owner's own runs still use it.
+    expect(placed({ runners: [shared], caller: { userId: 'usr_other' } }).where).toMatchObject({
       runnerId: 'theirs',
     });
   });
@@ -178,6 +198,41 @@ describe('runner checks', () => {
     expect(
       refused({ agents: [agent('a', { target: { labels: ['tpu'] } })], runners })[0]!.message,
     ).toContain('tpu');
+  });
+});
+
+describe("the server's own runner on a shared server", () => {
+  const server = runner('srv', { kind: 'inprocess', ownerId: undefined, labels: [] });
+  const noHosted = { hosted: { allowed: false, auto: false } };
+
+  it("runs a subscription agent on one person's install, as before", () => {
+    expect(placed({ runners: [server], policy: noHosted }).where).toMatchObject({
+      runnerId: 'srv',
+    });
+  });
+
+  it('refuses a subscription agent there, by default or stated, for every backend with a login', () => {
+    const shared = { ...noHosted, sharedServer: true };
+    expect(refused({ runners: [server], policy: shared })[0]!.detail).toContain(
+      'not used on a shared server',
+    );
+    const codex = agent('a', {
+      mode: 'subscriptionLogin',
+      backend: { id: 'a2a-codex', auth: claudeAuth },
+    });
+    expect(refused({ agents: [codex], runners: [server], policy: shared })[0]!.detail).toContain(
+      'not used on a shared server',
+    );
+  });
+
+  it("takes an agent with a key there, and a subscription agent goes to the caller's own machine", () => {
+    const shared = { ...noHosted, sharedServer: true };
+    expect(
+      placed({ agents: [agent('a', { mode: 'apiKey' })], runners: [server], policy: shared }).where,
+    ).toMatchObject({ runnerId: 'srv' });
+    expect(placed({ runners: [server, runner('mine')], policy: shared }).where).toMatchObject({
+      runnerId: 'mine',
+    });
   });
 });
 

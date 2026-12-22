@@ -42,7 +42,8 @@
     "test": "vitest run",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate --name init && node scripts/embed-migrations.ts",
-    "db:check": "node scripts/embed-migrations.ts --check"
+    "db:check": "node scripts/embed-migrations.ts --check",
+    "prepack": "node ../../scripts/check-pack-files.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",

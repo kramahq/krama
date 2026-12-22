@@ -11,6 +11,8 @@ export default tseslint.config(
       '.changeset/**',
       '**/*.cjs',
       '**/test/fixtures/**/*.mjs',
+      // The web app copied into the CLI package while it is packed.
+      'apps/cli/ui/**',
     ],
   },
   js.configs.recommended,
@@ -25,7 +27,7 @@ export default tseslint.config(
   {
     // A Node script that also runs a callback inside the browser it drives.
     files: [
-      'apps/ui/scripts/**/*.mjs',
+      'apps/*/scripts/**/*.mjs',
       'scripts/**/*.mjs',
       'packages/*/scripts/**/*.mjs',
       'deploy/*/scripts/**/*.mjs',
