@@ -14,9 +14,7 @@ Operators who build their own runner image. The Docker and Kubernetes provisione
 
 > Not on npm yet. Until the first release, run from a checkout.
 
-```sh
-npm i @kramahq/runner-container
-```
+This package is private: it is not published to npm on its own. Its code ships inside the runner container image (`deploy/images/runner`).
 
 Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
 

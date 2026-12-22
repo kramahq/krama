@@ -1,10 +1,8 @@
 {
   "name": "@kramahq/gateway",
   "version": "0.3.1",
+  "private": true,
   "description": "The A2A gateway of the Krama control plane: how the server talks to agents (ADR-0003, ADR-0037).",
-  "publishConfig": {
-    "access": "public"
-  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

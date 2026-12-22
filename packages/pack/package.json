@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/pack",
   "version": "0.1.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Read, validate and describe Krama packs: the krama-pack.yaml file, its agents, files and permission surface.",
   "repository": {

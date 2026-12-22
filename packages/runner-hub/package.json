@@ -1,10 +1,8 @@
 {
   "name": "@kramahq/runner-hub",
   "version": "0.0.0",
+  "private": true,
   "description": "The control plane's end of the runner link: the registry of connected runners and the agent runtime that starts agents on them (ADR-0035).",
-  "publishConfig": {
-    "access": "public"
-  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

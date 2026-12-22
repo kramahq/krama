@@ -14,9 +14,7 @@ Operators who run agents in containers get this through the server. It is a pack
 
 > Not on npm yet. Until the first release, run from a checkout.
 
-```sh
-npm i @kramahq/provisioner-docker
-```
+This package is private: it is not published to npm on its own. Its code ships inside [`kramahq`](https://github.com/kramahq/krama/tree/main/apps/cli).
 
 Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
 

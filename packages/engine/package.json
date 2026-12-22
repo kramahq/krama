@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/engine",
   "version": "0.4.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "The Krama engine: runs, phases, decisions, budget, audit chain and the ports the control plane is built on.",
   "repository": {

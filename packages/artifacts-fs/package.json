@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/artifacts-fs",
   "version": "0.1.3",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Filesystem storage for Krama run artifacts, audit blobs and run snapshots.",
   "repository": {

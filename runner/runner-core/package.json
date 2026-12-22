@@ -1,10 +1,8 @@
 {
   "name": "@kramahq/runner-core",
   "version": "0.0.0",
+  "private": true,
   "description": "The Krama runner core: runs agents for runs through the agent runtime, with loopback stand-ins, a spool and one publishing function (ADR-0035).",
-  "publishConfig": {
-    "access": "public"
-  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

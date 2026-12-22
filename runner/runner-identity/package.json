@@ -1,10 +1,8 @@
 {
   "name": "@kramahq/runner-identity",
   "version": "0.0.0",
+  "private": true,
   "description": "How a Krama runner proves who it is: attach to an organisation, hold a device key, authenticate with private_key_jwt and DPoP (ADR-0038).",
-  "publishConfig": {
-    "access": "public"
-  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
