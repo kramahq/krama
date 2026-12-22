@@ -66,6 +66,11 @@ export interface RemoteAgentRuntimeOptions {
    */
   backendAuth?: (backend: string) => BackendAuth | undefined;
   /**
+   * Whether more than one person uses this server for the organisation. Then the credential rule also refuses a
+   * subscription login on the in-process runner. Absent: one person, as on a local install.
+   */
+  sharedServer?: (orgId: string) => Promise<boolean>;
+  /**
    * Whether the organisation has a secret by this name. With it, an agent on the in-process runner that binds nothing
    * for a variable its backend authenticates with gets the saved key of that name, so a key added in the app just works.
    */
@@ -297,6 +302,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
         },
         mode: spec.definition.backend.authMode,
         runner: placed.kind,
+        sharedServer: placed.kind === 'inprocess' && (await this.o.sharedServer?.(orgId)) === true,
       });
     const inputs = spec.workspace.mode === 'shared' ? await this.o.inputs?.(runId) : undefined;
     if (inputs?.length && !hub.supports(runnerId, SPAWN_INPUTS_FEATURE))

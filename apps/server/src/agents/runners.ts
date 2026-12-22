@@ -131,6 +131,8 @@ export function createAgentRunners(o: {
    * encrypted store (M13.4c) this is the server's own secret resolver.
    */
   secretStore: OrgSecretStore;
+  /** Whether more than one person uses this server for the organisation (see `RemoteAgentRuntimeOptions`). */
+  sharedServer?: (orgId: string) => Promise<boolean>;
   /** Told each value the broker hands over, so the server masks it in what it records. */
   maskSecret?: (value: string, ref: string) => void;
   /** Told which references the broker issued to which agent (never a value). */
@@ -264,6 +266,7 @@ export function createAgentRunners(o: {
     ...(o.place ? { place: o.place } : {}),
     resumable: (b) => o.backends.get(b)?.capabilities.resumableSessions,
     backendAuth: (b) => o.backends.get(b)?.auth,
+    ...(o.sharedServer ? { sharedServer: o.sharedServer } : {}),
     hasSecret: async (orgId, name) => (await o.secretStore(orgId as never, name)) !== undefined,
     events: o.events,
     ...(o.onConsent ? { onConsent: o.onConsent } : {}),

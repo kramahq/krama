@@ -15,11 +15,18 @@ export interface CredentialPlacementInput {
   mode?: BackendAuthMode | undefined;
   /** The kind of the runner the agent would start on. */
   runner: PlacementKind;
+  /**
+   * The server is used by more than one person (sign-in is set up, or the organisation is not the built-in one). Its
+   * own in-process runner then only uses credentials the organisation gave, never the machine's subscription login.
+   */
+  sharedServer?: boolean | undefined;
 }
 
 export type CredentialPlacementRefusal =
   /** A subscription login (stated, or the backend's default) on a hosted runner. */
   | 'subscription_on_hosted'
+  /** A subscription login (stated, or the backend's default) on the in-process runner of a shared server. */
+  | 'subscription_on_shared_server'
   /** The backend does not say how it signs in, so nothing proves a hosted agent would use an organisation credential. */
   | 'undeclared_on_hosted'
   /** The agent states a mode the backend does not offer. */
@@ -62,14 +69,29 @@ export function checkCredentialPlacement(i: CredentialPlacementInput): Credentia
       detail: `${i.backend.id} offers: ${offered.join(', ')}. The agent states authMode "${i.mode}".`,
     };
 
-  if (i.runner !== 'hosted') return { ok: true, mode };
-
   const hostable = auth?.modes.filter((m) => m.mode !== 'subscriptionLogin') ?? [];
   const needs = (modes: readonly BackendAuthMode[]) =>
     auth?.modes
       .filter((m) => modes.includes(m.mode) && m.env.length)
       .map((m) => `${m.mode}: ${m.env.join(', ')}`)
       .join('; ');
+
+  // On a server more than one person uses, the server's own runner signs in with what the organisation gave only: the
+  // machine's subscription login belongs to whoever signed in on it, not to everyone who can start a run.
+  if (i.runner === 'inprocess' && i.sharedServer && mode === 'subscriptionLogin') {
+    const modes = hostable.map((m) => m.mode);
+    const words = modes.map((m) => LABEL[m]).join(' or ');
+    return {
+      ok: false,
+      reason: 'subscription_on_shared_server',
+      message: modes.length
+        ? `${name} cannot run on this server: a subscription login is not used on a shared server. It needs ${words}; add one in Settings \u2192 Credentials, or run it on your own machine.`
+        : `${name} cannot run on this server: its backend only signs in with a subscription login, which is not used on a shared server. Run it on your own machine.`,
+      detail: `${i.backend.id} ${i.mode ? 'is set to authMode "subscriptionLogin"' : 'uses a subscription login unless told otherwise'}, and this server is shared. Set authMode to ${modes.join(' or ') || 'a mode the backend offers'}${needs(['apiKey', 'cloudCredential']) ? ` (${needs(['apiKey', 'cloudCredential'])})` : ''}, or place it on a runner on the user's machine.`,
+    };
+  }
+
+  if (i.runner !== 'hosted') return { ok: true, mode };
 
   if (!auth)
     return {

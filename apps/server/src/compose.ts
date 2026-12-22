@@ -95,7 +95,7 @@ import { StudioService } from './studio/service.js';
 import { AgentPool } from './agents/pool.js';
 import { liveAgentInOrg } from './agents/in-use.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
-import { ServerPlacementPlanner, agentPlacer } from './agents/placement.js';
+import { ServerPlacementPlanner, agentPlacer, sharedServerCheck } from './agents/placement.js';
 import { FileRolloutStore, RunnerUpdateService } from './runner-auth/updates.js';
 import { workspaceChangesSink } from './changes.js';
 import type { HostedConfig } from './agents/hosted-config.js';
@@ -591,8 +591,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     onChanged: () => hubOf.current?.refreshUpdates(),
     ...(o.onError ? { onError: o.onError } : {}),
   });
+  // One person or many: on a shared server the server's own runner never uses the machine's subscription login.
+  const sharedServer = sharedServerCheck(identity.directory);
   const runners = createAgentRunners({
     orgId: ORG_LOCAL,
+    sharedServer,
     updates: runnerUpdates.advisor(),
     backends,
     runtime: {
@@ -1594,6 +1597,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         }
       : {}),
     ...(o.preferClientRunner ? { preferClient: true } : {}),
+    sharedServer,
   });
   ports.placement = placement;
   ports.packSandbox = (orgId, pack) => packSandboxes.settingFor(orgId, pack);

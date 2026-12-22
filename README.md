@@ -147,7 +147,7 @@ An agent wrapper can sign in with a subscription or with an API key. Providers d
 - **Claude and Antigravity:** use an API key or a cloud or enterprise credential. A consumer subscription is a problem through a third-party tool.
 - **OpenCode:** the terms of the model provider behind it apply.
 
-A subscription sign-in is only ever used on the machine of the person it belongs to, never in a hosted sandbox. Your provider's terms are the authority; check them before you rely on a subscription.
+A subscription sign-in is only ever used on the machine of the person it belongs to: never in a hosted sandbox, on someone else's shared runner, or by the server itself when several people use it (sign-in is set up, or it holds more than one organisation). There, agents sign in with an API key or a cloud credential. Your provider's terms are the authority; check them before you rely on a subscription.
 
 ## The five backends
 

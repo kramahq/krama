@@ -201,6 +201,41 @@ describe('runner checks', () => {
   });
 });
 
+describe("the server's own runner on a shared server", () => {
+  const server = runner('srv', { kind: 'inprocess', ownerId: undefined, labels: [] });
+  const noHosted = { hosted: { allowed: false, auto: false } };
+
+  it("runs a subscription agent on one person's install, as before", () => {
+    expect(placed({ runners: [server], policy: noHosted }).where).toMatchObject({
+      runnerId: 'srv',
+    });
+  });
+
+  it('refuses a subscription agent there, by default or stated, for every backend with a login', () => {
+    const shared = { ...noHosted, sharedServer: true };
+    expect(refused({ runners: [server], policy: shared })[0]!.detail).toContain(
+      'not used on a shared server',
+    );
+    const codex = agent('a', {
+      mode: 'subscriptionLogin',
+      backend: { id: 'a2a-codex', auth: claudeAuth },
+    });
+    expect(refused({ agents: [codex], runners: [server], policy: shared })[0]!.detail).toContain(
+      'not used on a shared server',
+    );
+  });
+
+  it("takes an agent with a key there, and a subscription agent goes to the caller's own machine", () => {
+    const shared = { ...noHosted, sharedServer: true };
+    expect(
+      placed({ agents: [agent('a', { mode: 'apiKey' })], runners: [server], policy: shared }).where,
+    ).toMatchObject({ runnerId: 'srv' });
+    expect(placed({ runners: [server, runner('mine')], policy: shared }).where).toMatchObject({
+      runnerId: 'mine',
+    });
+  });
+});
+
 describe('automatic placement', () => {
   it("puts a subscription agent on the owner's connected machine", () => {
     const p = placed({

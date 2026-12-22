@@ -12,7 +12,7 @@ import { JoinTokens, RunnerHub, RunnerUnavailableError } from '@kramahq/runner-h
 import { LinkedRunner } from '@kramahq/runner-core';
 import { memoryConnector } from '@kramahq/runner-link';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ServerPlacementPlanner, agentPlacer } from '../src/agents/placement.js';
+import { ServerPlacementPlanner, agentPlacer, sharedServerCheck } from '../src/agents/placement.js';
 
 const ORG = 'org_local' as const;
 const me = { type: 'user', id: 'usr_me', name: 'Me' } as const;
@@ -69,6 +69,9 @@ describe('placement through the server', () => {
     hosted?: boolean | { relay: false };
     preferClient?: boolean;
     serverRequest?: ConstructorParameters<typeof ServerPlacementPlanner>[0]['serverRequest'];
+    /** The server's own in-process runner is connected too. */
+    inProcess?: boolean;
+    sharedServer?: boolean;
   }) => {
     const dir = mkdtempSync(join(tmpdir(), 'krama place '));
     dirs.push(dir);
@@ -77,7 +80,7 @@ describe('placement through the server', () => {
     stop.push(() => hub.close());
     const start = async (
       id: `rnr_${string}`,
-      kind: 'client' | 'hosted',
+      kind: 'client' | 'hosted' | 'inprocess',
       signedIn: boolean | 'unknown',
       runId?: string,
     ) => {
@@ -110,6 +113,7 @@ describe('placement through the server', () => {
       o.laptop === false
         ? undefined
         : await start('rnr_laptop', 'client', o.laptop?.signedIn ?? true);
+    if (o.inProcess) await start('rnr_server', 'inprocess', true);
     const records: RunnerRecord[] = o.records ?? [
       {
         id: 'rnr_laptop',
@@ -140,6 +144,7 @@ describe('placement through the server', () => {
       ...(o.hosted ? { hosted: o.hosted === true ? {} : o.hosted } : {}),
       ...(o.preferClient ? { preferClient: true } : {}),
       ...(o.serverRequest ? { serverRequest: o.serverRequest } : {}),
+      ...(o.sharedServer !== undefined ? { sharedServer: async () => o.sharedServer! } : {}),
     });
     /** Takes a runner away and waits until the hub has noticed. */
     const away = async (r: LinkedRunner, id: string) => {
@@ -228,6 +233,30 @@ describe('placement through the server', () => {
     const no = await setup({ laptop: { signedIn: false } });
     const bad = await plan(no.planner, 'krama');
     expect(bad.outcome.ok).toBe(false);
+  });
+
+  it("runs the subscription agent on one person's server, and never on a shared one", async () => {
+    const own = await setup({ laptop: false, inProcess: true, sharedServer: false });
+    const ok = await plan(own.planner, 'krama');
+    expect(ok.outcome.ok && ok.outcome.agents['coder']!.where).toMatchObject({
+      runnerId: 'rnr_server',
+    });
+    const shared = await setup({ laptop: false, inProcess: true, sharedServer: true });
+    const { outcome } = await plan(shared.planner, 'krama');
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    // The orchestrator signs in with a key, so only the subscription agent is refused.
+    expect(outcome.refusals.map((r) => r.agents[0])).toEqual(['coder']);
+    expect(outcome.refusals[0]!.detail).toContain('not used on a shared server');
+    expect(outcome.refusals[0]!.detail).toContain('needs an API key');
+  });
+
+  it('counts a server as shared once sign-in is set up or for another organisation', async () => {
+    const shared = (connections: boolean) =>
+      sharedServerCheck({ hasConnections: async () => connections });
+    expect(await shared(false)('org_local')).toBe(false);
+    expect(await shared(true)('org_local')).toBe(true);
+    expect(await shared(false)('org_acme')).toBe(true);
   });
 
   it('merges the run’s request over the pack’s, and the deprecated hosted-packs switch under both', async () => {

@@ -122,3 +122,51 @@ describe('credential placement: a subscription login is never placed on a hosted
     }
   });
 });
+
+describe('credential placement: a shared server never uses the machine’s subscription login', () => {
+  const server = (over: Partial<Parameters<typeof checkCredentialPlacement>[0]> = {}) =>
+    checkCredentialPlacement(input({ runner: 'inprocess', sharedServer: true, ...over }));
+
+  it('refuses the backend default and a stated subscription login on the server’s own runner', () => {
+    for (const mode of [undefined, 'subscriptionLogin'] as const) {
+      const r = server(mode ? { mode } : {});
+      expect(r).toMatchObject({ ok: false, reason: 'subscription_on_shared_server' });
+      if (r.ok) return;
+      expect(r.message).toContain('not used on a shared server');
+      expect(r.message).toContain('an API key');
+      expect(r.detail).toContain('Set authMode to apiKey');
+      expect(r.detail).toContain('ANTHROPIC_API_KEY');
+    }
+  });
+
+  it('names every mode that is not a subscription, and says so when there is none', () => {
+    const withCloud: BackendAuth = {
+      ...claude,
+      modes: [
+        ...claude.modes,
+        { mode: 'cloudCredential', description: 'c', env: ['C'], options: [], confirmed: false },
+      ],
+    };
+    const r = server({ backend: { id: 'a2a-x', auth: withCloud } });
+    expect(!r.ok && r.message).toContain('an API key or a cloud credential');
+    expect(!r.ok && r.detail).toContain('apiKey or cloudCredential');
+    const only = server({ backend: { id: 'a2a-login', auth: onlyLogin } });
+    expect(!only.ok && only.message).toContain('only signs in with a subscription login');
+  });
+
+  it('accepts a key or a cloud credential there', () => {
+    expect(server({ mode: 'apiKey' })).toEqual({ ok: true, mode: 'apiKey' });
+    expect(server({ backend: { id: 'a2a-gemini', auth: gemini } })).toEqual({
+      ok: true,
+      mode: 'apiKey',
+    });
+  });
+
+  it('leaves one person’s install and people’s own machines as they were', () => {
+    expect(checkCredentialPlacement(input({ runner: 'inprocess' }))).toEqual({
+      ok: true,
+      mode: 'subscriptionLogin',
+    });
+    expect(server({ runner: 'client' })).toEqual({ ok: true, mode: 'subscriptionLogin' });
+  });
+});

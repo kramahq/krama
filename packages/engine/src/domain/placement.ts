@@ -72,6 +72,11 @@ export interface PlacementPolicy {
   allowedRunners?: readonly string[] | undefined;
   /** Development: a connected machine of a person is preferred to every other place, hosted included. */
   preferClient?: boolean | undefined;
+  /**
+   * More than one person uses this server (sign-in is set up, or the organisation is not the built-in one). Its own
+   * in-process runner then never runs an agent that would sign in with the machine's subscription login.
+   */
+  sharedServer?: boolean | undefined;
 }
 
 export interface PlacementInput {
@@ -215,6 +220,7 @@ function check(
     backend: a.backend,
     mode: a.mode,
     runner: p.where.type === 'hosted' ? 'hosted' : p.where.kind,
+    sharedServer: i.policy.sharedServer,
   });
   if (!credential.ok) return { ok: false, why: credential.message };
   if (p.where.type === 'hosted') {

@@ -190,7 +190,7 @@ Try pod mode first, then agent-sandbox without a pool, then the pool.
 
 ## 6. Run the demo with API-key agents
 
-Hosted placement refuses an agent whose credential is a subscription login, so give the pack's agents an API key:
+Hosted placement refuses an agent whose credential is a subscription login, and so does the server's own runner once people sign in, so give the pack's agents an API key:
 
 1. In each agent's `agent.yaml` (a copy of a pack from `krama-packs`, loaded with `--pack <dir>` or installed in the UI) set
    `authMode: apiKey` and `backend.secrets: { ANTHROPIC_API_KEY: anthropic-main }` (the environment variable the backend reads

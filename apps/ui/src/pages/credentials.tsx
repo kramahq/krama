@@ -100,8 +100,8 @@ export function CredentialsPage() {
                   ) : undefined
                 }
               >
-                Hosted agents need an API key from your organisation. A personal subscription login
-                only works on your own machine.
+                Hosted agents, and agents on a server several people use, need an API key from your
+                organisation. A personal subscription login only works on your own machine.
               </EmptyState>
             </Card>
           )}

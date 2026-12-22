@@ -1,4 +1,5 @@
 import type { BackendRegistry } from '@kramahq/agent-runtime';
+import { ORG_LOCAL } from '@kramahq/contract';
 import type { AgentPlacement, OrgId, Pack, PlacementRequest, Run } from '@kramahq/contract';
 import {
   DomainError,
@@ -22,6 +23,18 @@ import {
   type RunnerHub,
 } from '@kramahq/runner-hub';
 import { RELAY_AGENT_FEATURE } from '@kramahq/runner-protocol';
+
+/**
+ * Whether more than one person uses this server for an organisation (ADR-0035, OD9). A server where people sign in (an
+ * identity connection is set up, usable or not) or that holds another organisation than the built-in one is shared, and
+ * its own runner then signs agents in with organisation credentials only. Otherwise it is one person's install, reached
+ * with the access token alone, and the machine's login is that person's.
+ */
+export function sharedServerCheck(directory: {
+  hasConnections(): Promise<boolean>;
+}): (orgId: string) => Promise<boolean> {
+  return async (orgId) => orgId !== ORG_LOCAL || (await directory.hasConnections());
+}
 
 export interface PlacementPlannerOptions {
   hub: RunnerHub;
@@ -47,6 +60,11 @@ export interface PlacementPlannerOptions {
   serverRequest?: (pack: Pack) => PlacementRequest | undefined;
   /** Deprecated `preferClientRunner`: a connected machine of a person comes before every other place. */
   preferClient?: boolean;
+  /**
+   * Whether more than one person uses this server for the organisation (sign-in is set up, or it is not the built-in
+   * organisation). Then the server's own runner never uses the machine's subscription login. Absent: one person.
+   */
+  sharedServer?: (orgId: OrgId) => Promise<boolean>;
   /** An organisation's own rules. */
   orgPolicy?: (orgId: OrgId) => { allowHosted?: boolean; allowedRunners?: string[] } | undefined;
 }
@@ -154,6 +172,7 @@ export class ServerPlacementPlanner implements PlacementPlanner {
       },
       ...(org?.allowedRunners ? { allowedRunners: org.allowedRunners } : {}),
       ...(o.preferClient ? { preferClient: true } : {}),
+      ...((await o.sharedServer?.(orgId)) ? { sharedServer: true } : {}),
     };
   }
 }
