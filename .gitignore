@@ -18,3 +18,6 @@ Thumbs.db
 # Runner packaging output and the pinned Node cache
 dist-pkg/
 runner/runner-cli/.cache/
+
+# The web app copied into the CLI package while it is packed
+apps/cli/ui/
