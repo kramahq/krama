@@ -143,6 +143,8 @@ module.exports = {
     // Workspace packages resolve through the pnpm symlink to <zone>/<pkg>/dist/. Resolve them (so every rule
     // sees the edge) but never traverse into build output: dist is a terminal node, not a source.
     doNotFollow: { path: ['node_modules', '(^|/)dist/'] },
+    // The npm bundles of the published packages (scripts/bundle-package.mjs) are build output too.
+    exclude: { path: '(^|/)bundle/' },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: {
       exportsFields: ['exports'],

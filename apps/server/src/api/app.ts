@@ -1,5 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual as safeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cors from '@fastify/cors';
 import {
   API_BASE_PATH,
@@ -178,12 +180,21 @@ export async function runnerAuthFromConfig(
 /** How often ended sessions and expired sign-in attempts are removed. */
 const IDENTITY_SWEEP_MS = 10 * 60_000;
 
+/**
+ * The version of the package this code was installed with: the nearest package.json above this file. That is the
+ * server's own in a checkout or an image, and the `kramahq` package's when the server is bundled into it.
+ */
 export const packageVersion = (): string => {
-  try {
-    const p = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-    return typeof p.version === 'string' ? p.version : '0.0.0';
-  } catch {
-    return '0.0.0';
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    try {
+      const p = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+      return typeof p.version === 'string' ? p.version : '0.0.0';
+    } catch {
+      const up = dirname(dir);
+      if (up === dir) return '0.0.0';
+      dir = up;
+    }
   }
 };
 

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const enabled = process.env.KRAMA_SLOW_TESTS === '1';
-const DEMO = fileURLToPath(new URL('../dist/demo/run.js', import.meta.url));
+const DEMO = fileURLToPath(new URL('../dist/demo/bin.js', import.meta.url));
 
 /** A child process whose output is collected line by line. */
 class Proc {

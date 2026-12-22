@@ -17,7 +17,7 @@
     "format:check": "prettier --check .",
     "changeset": "changeset",
     "prepare": "husky",
-    "demo": "turbo run build --filter=@kramahq/server && node apps/server/dist/demo/run.js",
+    "demo": "turbo run build --filter=@kramahq/server && node apps/server/dist/demo/bin.js",
     "dev:ui": "node scripts/dev-ui.mjs"
   },
   "devDependencies": {

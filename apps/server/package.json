@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/server",
   "version": "0.1.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "The Krama control plane: the HTTP API, the web app, runs, the Inbox, audit and cost, with an embedded or Postgres database.",
   "repository": {
@@ -39,12 +37,12 @@
     "build": "tsc -b",
     "test": "vitest run --passWithNoTests",
     "lint": "eslint .",
-    "demo": "node dist/demo/run.js",
+    "demo": "node dist/demo/bin.js",
     "start": "node dist/main.js",
     "prepack": "node ../../scripts/check-pack-files.mjs"
   },
   "bin": {
-    "krama-demo": "./dist/demo/run.js",
+    "krama-demo": "./dist/demo/bin.js",
     "krama-server": "./dist/main.js"
   },
   "dependencies": {

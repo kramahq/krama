@@ -11,3 +11,5 @@ deploy/helm/*/templates
 packages/contract/openapi.json
 # The web app copied into the CLI package while it is packed
 apps/cli/ui
+# The npm bundles of the published packages (scripts/bundle-package.mjs)
+bundle

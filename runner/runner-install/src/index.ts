@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /** The installers a server can hand out: `GET /install.sh` and `GET /install.ps1`. */
 export type InstallScriptKind = 'sh' | 'ps1';
@@ -30,7 +30,11 @@ const templates = new Map<InstallScriptKind, string>();
 function template(kind: InstallScriptKind): string {
   let t = templates.get(kind);
   if (t === undefined) {
-    t = readFileSync(new URL(`../scripts/install.${kind}`, import.meta.url), 'utf8');
+    // `../scripts/` is this package's own folder of them; a bundle that carries this code (the `kramahq` package)
+    // puts them in `runner-install/` beside itself instead.
+    const own = new URL(`../scripts/install.${kind}`, import.meta.url);
+    const bundled = new URL(`./runner-install/install.${kind}`, import.meta.url);
+    t = readFileSync(existsSync(own) ? own : bundled, 'utf8');
     templates.set(kind, t);
   }
   return t;
