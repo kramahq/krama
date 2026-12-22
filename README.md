@@ -1,31 +1,85 @@
-# Krama
+<div align="center">
+  <img src=".github/assets/logo.svg" alt="Krama" width="72">
 
-**Claude plans. Codex builds. You decide.**
+  <h1>Claude plans. Codex builds. You decide.</h1>
 
-Krama is an open-source control plane for the coding agents you already use. It runs a team of them (Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity) as one piece of work, asks you when they need a decision, and keeps a record of what they did and what it cost.
+  <p>Krama is an open-source control plane that runs the coding agents you already use as one team.</p>
+
+  <p>
+    <a href="#quick-start"><strong>Quick start</strong></a> ·
+    <a href="https://github.com/kramahq/krama-docs/blob/main/docs/guides/getting-started.md">Docs</a> ·
+    <a href="https://github.com/kramahq/krama-packs">Packs</a> ·
+    <a href="#what-you-get">What you get</a> ·
+    <a href="https://github.com/kramahq/krama/discussions">Discussions</a>
+  </p>
+
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/kramahq/krama" alt="Licence: Apache-2.0"></a>
+    <a href="https://github.com/kramahq/krama/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kramahq/krama/ci.yml?branch=main&label=ci" alt="CI status"></a>
+    <img src="https://img.shields.io/badge/status-early%20alpha-orange" alt="Status: early alpha">
+    <img src="https://img.shields.io/badge/node-24%2B-brightgreen" alt="Node.js 24 or newer">
+    <a href="https://github.com/kramahq/krama/stargazers"><img src="https://img.shields.io/github/stars/kramahq/krama" alt="GitHub stars"></a>
+  </p>
+
+  <img src=".github/assets/live.webp" alt="The Live view of a run: the lead hands work to the developer while you watch" width="880">
+</div>
+
+Krama runs a team of coding agents (Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity) on one piece of work. It asks you when the team needs a decision, and it keeps a record of what each agent did and what it cost.
+
+- Mix vendors in one run: a lead on one backend hands work to specialists on others.
+- Answer every agent's question in one Inbox, in the web app, on the command line or on a phone.
+- Run agents on your laptop, in a container or in a Kubernetes sandbox. Runners connect out, so no inbound port is opened.
+- Keep a lossless transcript and a hash-chained audit log that you can verify offline.
+- Set one budget for the whole team. The run stops and asks when it is reached.
+- Self-host all of it. The core is Apache-2.0.
 
 > **Status: early alpha.** Krama is pre-1.0. Expect rough edges and changes between releases. Run it on a machine you control, and read the [security policy](https://github.com/kramahq/.github/blob/main/SECURITY.md) before you expose it to a network.
 
-## What it does
+The screens on this page show sample data.
 
-- **Packs.** A team of agents is described in a versioned folder, a _pack_, that Krama installs from git. The pack names an orchestrator and the agents it can call.
-- **Inbox.** When an agent asks a question or needs an approval, it lands in one Inbox, in the web app or on the command line.
-- **Runners that dial out.** Agents run on a runner: this machine, a container, or a Kubernetes sandbox. A runner connects out to the server, so it needs no inbound port.
-- **A record you can check.** Run transcripts are kept without loss, and the audit log is hash-chained so you can verify an exported bundle.
-- **Cost and budget.** Cost is what the provider reports (not every backend reports one), and a budget cap is enforced.
-- **Organisations and roles.** People sign in, belong to organisations and have roles.
+## What you get
 
-## Two example runs
+[Teams from git](#teams-you-install-from-git) · [One Inbox](#one-inbox-for-every-question) · [The record](#a-record-you-can-prove) · [Cost](#real-cost-or-no-number) · [Not only code](#the-same-team-for-work-that-is-not-code)
 
-**Software.** The `sdlc` pack takes a Jira story from analysis to testing. A lead plans the work and hands it to specialists, and when the team needs a decision, such as which auth flow to build, the run stops and the question waits in your Inbox.
+### Teams you install from git
 
-![The Inbox, with a question from the lead waiting for an answer](https://raw.githubusercontent.com/kramahq/krama-docs/main/site/assets/screens/inbox.webp)
+A team is a _pack_: a folder with a `krama-pack.yaml`, installed from git and pinned to a commit. Before it installs, Krama shows what the pack asks for (tools, network hosts, secrets) and you choose what to allow. An update shows a diff, and a rollback restores every pin.
 
-**Not code.** The `deck` pack turns a spreadsheet and a brief into a board presentation. A researcher writes the briefing, a writer drafts the outline, you approve it, and a designer builds the deck. The lead checks every number on a slide against the briefing.
+<p align="center">
+  <img src=".github/assets/consent.webp" alt="The review screen for a pack, listing the tools and hosts it asks for" width="760">
+</p>
 
-![The Live view of a deck run, waiting for the outline to be approved](https://raw.githubusercontent.com/kramahq/krama-docs/main/site/assets/screens/deck.webp)
+### One Inbox for every question
 
-The screens show sample data. The packs are in [krama-packs](https://github.com/kramahq/krama-packs).
+A permission prompt or a question from any agent becomes a decision in the Inbox, and your answer goes back to the agent that asked. A run that is waiting goes to sleep and wakes with its state.
+
+<p align="center">
+  <img src=".github/assets/inbox.webp" alt="The Inbox, with a question from the lead waiting for an answer" width="760">
+</p>
+
+### A record you can prove
+
+Every run keeps a lossless transcript of what each agent said, called and changed, and a hash-chained log of who approved what. Export a run and check it offline with `krama audit verify`. A transcript that was cut short fails the check.
+
+<p align="center">
+  <img src=".github/assets/activity.webp" alt="The Activity tab of a run, with each tool call and its result" width="760">
+</p>
+
+### Real cost, or no number
+
+Cost is the figure the provider reported. Where a provider reports none, Krama shows none and never estimates. One budget covers the whole team: when the run reaches it, the team stops and asks you.
+
+<p align="center">
+  <img src=".github/assets/cost.webp" alt="The Cost tab of a run, with one agent's cost shown as not reported" width="620">
+</p>
+
+### The same team, for work that is not code
+
+A pack decides what the team does. The `sdlc` pack takes a Jira story from analysis to testing. The `deck` pack turns a spreadsheet and a brief into a board presentation: a researcher writes the briefing, a writer drafts the outline, you approve it, and a designer builds the deck. The first-party packs are in [krama-packs](https://github.com/kramahq/krama-packs).
+
+<p align="center">
+  <img src=".github/assets/deck.webp" alt="The Live view of a deck run, waiting for the outline to be approved" width="760">
+</p>
 
 ## Quick start
 
