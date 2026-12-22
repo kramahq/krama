@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/skills",
   "version": "0.0.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Reserved name for Krama agent skills. No API yet.",
   "repository": {

@@ -2,7 +2,7 @@
 
 A reserved name for Krama agent skills. It has no API yet: it exports only the constant `PACKAGE_NAME`. Do not depend on it.
 
-> Placeholder. There is nothing to install or import from it yet.
+> Placeholder. The package is private and not published to npm until it has an API.
 
 ## Who it is for
 
