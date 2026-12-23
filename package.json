@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "turbo run build",
-    "test": "turbo run test",
+    "test": "node scripts/test.mjs",
     "lint": "turbo run lint && pnpm lint:deps && pnpm lint:changesets",
     "lint:deps": "depcruise apps packages protocol runner ee --config .dependency-cruiser.cjs",
     "lint:changesets": "node scripts/check-changesets.mjs",
