@@ -449,7 +449,7 @@ describe('Schedules that run on your own computer', () => {
     await user.selectOptions(await screen.findByLabelText('Run on'), 'rnr_laptop');
     expect(
       screen.getByText(
-        'Your laptop must be on and connected; it may sleep only if you allow keep-awake.',
+        'Your machine must be on and connected; it may sleep only if you allow keep-awake.',
       ),
     ).toBeTruthy();
     expect(screen.getByText('Takes scheduled runs.')).toBeTruthy();

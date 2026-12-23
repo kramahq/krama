@@ -786,6 +786,10 @@ export const steps: Step[] = [
   },
 ];
 
+/**
+ * A run's activity, in the shape the server records it: a tool result carries the `itemId` of its call, which is how the
+ * web app joins the two. A call with no result here is one that is still going.
+ */
 const act = (
   runId: string,
   rows: [
@@ -795,16 +799,30 @@ const act = (
     text: string,
     extra?: Partial<ActivityItem>,
   ][],
-): ActivityItem[] =>
-  rows.map(([min, agent, type, text, extra], i) => ({
-    id: `act_${runId.slice(-5)}_${i}`,
-    at: at(min),
-    type,
-    runId: runId as ActivityItem['runId'],
-    agent: { id: `agt_${agent}`, role: agent.replace(/-\d+$/, ''), backend: 'a2a-codex' },
-    text,
-    ...extra,
-  }));
+): ActivityItem[] => {
+  const open = new Map<string, string>();
+  return rows.map(([min, agent, type, text, extra], i) => {
+    const key = `${agent} ${extra?.toolName}`;
+    if (type === 'tool_call') open.set(key, `call_${runId.slice(-5)}_${i}`);
+    const itemId = type === 'tool_call' || type === 'tool_result' ? open.get(key) : undefined;
+    if (type === 'tool_result') open.delete(key);
+    return {
+      id: `act_${runId.slice(-5)}_${i}`,
+      at: at(min),
+      type,
+      runId: runId as ActivityItem['runId'],
+      agent: { id: `agt_${agent}`, role: agent.replace(/-\d+$/, ''), backend: 'a2a-codex' },
+      text,
+      ...(itemId ? { data: { raw: JSON.stringify({ itemId }) } } : {}),
+      ...extra,
+    };
+  });
+};
+
+/** The end of an agent's turn. Without it the Live view shows the agent as still working. */
+const finished: Partial<ActivityItem> = {
+  data: { raw: JSON.stringify({ eventType: 'agent_finished' }) },
+};
 
 export const activity: ActivityItem[] = [
   ...act('run_01J9AIDLC', [
@@ -824,8 +842,10 @@ export const activity: ActivityItem[] = [
       'Comparing the epic against existing notification code paths before drafting requirements.',
     ],
     [190, 'analyst-1', 'artifact', 'requirements.md v1 created'],
+    [189, 'analyst-1', 'status', 'agent finished', finished],
     [185, 'architect-1', 'message', 'Asked analyst-1: is push in scope for v1? → yes'],
     [180, 'architect-1', 'artifact', 'units-of-work.md v1 created'],
+    [179, 'architect-1', 'status', 'agent finished', finished],
     [12, 'orchestrator', 'decision', 'Requested review: Mob Elaboration'],
   ]),
   ...act('run_01J9VID', [
@@ -844,7 +864,9 @@ export const activity: ActivityItem[] = [
       'voiceover.mp3 (1:34)',
       { toolName: 'tts.synthesize', durationMs: 18200, cost: usd(4.3) },
     ],
+    [37, 'voice-1', 'status', 'agent finished', finished],
     [10, 'critic-1', 'decision', 'Looped back to Video: voiceover desync at 00:42'],
+    [10, 'critic-1', 'status', 'agent finished', finished],
     [9, 'video-1', 'tool_call', 'render.submit clips=3..5', { toolName: 'render.submit' }],
     [1, 'video-1', 'status', 'Render 62% · ETA 2 m 20 s'],
   ]),
@@ -858,7 +880,9 @@ export const activity: ActivityItem[] = [
       'Applied (+5 −2)',
       { toolName: 'git.apply', durationMs: 220 },
     ],
+    [117, 'developer-1', 'status', 'agent finished', finished],
     [60, 'reviewer-1', 'message', 'Cross-backend review: 1 minor finding'],
+    [59, 'reviewer-1', 'status', 'agent finished', finished],
     [6, 'developer-2', 'status', 'Blocked: waiting for decision on partner auth flow'],
     [
       3,
