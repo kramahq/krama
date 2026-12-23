@@ -236,7 +236,9 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const auth = new TokenAuth(config.token, o.principal);
   const idem = o.idempotency ?? new IdempotencyStore();
   const handlers: Handlers = {
-    ...platformHandlers(new Preferences(config.home)),
+    ...platformHandlers(
+      new Preferences(config.home, krama.documents?.document(ORG_LOCAL, 'preferences.json')),
+    ),
     ...events.handlers,
     ...operationHandlers(),
     ...workHandlers({ autoStart: o.autoStartRuns ?? true }),

@@ -1,4 +1,3 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { A2A_VERSIONS } from '@kramahq/gateway';
 import {
@@ -8,9 +7,11 @@ import {
   type ViewerId,
   type health,
 } from '@kramahq/contract';
+import { updateDocument, type JsonDocument } from '@kramahq/engine';
 import type { z } from 'zod';
 import { ROLES, toMe } from './auth.js';
 import type { ApiContext, Handlers } from './context.js';
+import { fileDocument } from '../documents.js';
 import { ApiProblem } from './problems.js';
 
 type Health = z.infer<typeof health>;
@@ -128,33 +129,29 @@ export function mergePatch(target: Record<string, unknown>, patch: Record<string
   return out;
 }
 
-/** UI preferences for the one local user, kept in `<home>/preferences.json` (written atomically). */
+type Values = Record<string, unknown>;
+
+/**
+ * UI preferences, one set for the server: in `<home>/preferences.json`, or in the document given, where several servers
+ * share them and a server's disk does not last.
+ */
 export class Preferences {
-  private readonly file: string;
-  private cache: Record<string, unknown> | undefined;
-  constructor(home: string) {
-    this.file = join(home, 'preferences.json');
+  private readonly doc: JsonDocument<Values>;
+  constructor(home: string, doc?: JsonDocument<Values>) {
+    this.doc = doc ?? fileDocument<Values>(join(home, 'preferences.json'), { lenient: true });
   }
-  get(): Record<string, unknown> {
-    if (this.cache) return this.cache;
-    try {
-      const v: unknown = JSON.parse(readFileSync(this.file, 'utf8'));
-      this.cache =
-        v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-    } catch {
-      this.cache = {};
-    }
-    return this.cache;
+  async get(): Promise<Values> {
+    const { value } = await this.doc.get();
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   }
-  patch(p: Record<string, unknown>): Record<string, unknown> {
-    const next = mergePatch(this.get(), p);
-    if (JSON.stringify(next).length > 64 * 1024)
-      throw new ApiProblem('validation_failed', 'Preferences are limited to 64 KiB');
-    mkdirSync(join(this.file, '..'), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(next, null, 2));
-    renameSync(tmp, this.file);
-    this.cache = next;
+  async patch(p: Values): Promise<Values> {
+    let next: Values = {};
+    await updateDocument(this.doc, (had) => {
+      next = mergePatch(had && typeof had === 'object' && !Array.isArray(had) ? had : {}, p);
+      if (JSON.stringify(next).length > 64 * 1024)
+        throw new ApiProblem('validation_failed', 'Preferences are limited to 64 KiB');
+      return next;
+    });
     return next;
   }
 }
@@ -167,11 +164,11 @@ export function platformHandlers(prefs: Preferences): Handlers {
       return caps;
     },
     getHealth: (req) => buildHealth(req.ctx),
-    getMe: (req): Me => toMe(req.principal, req.orgId, prefs.get()),
-    patchPreferences: (req): Me => {
+    getMe: async (req): Promise<Me> => toMe(req.principal, req.orgId, await prefs.get()),
+    patchPreferences: async (req): Promise<Me> => {
       if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body))
         throw new ApiProblem('validation_failed', 'Expected a JSON object');
-      return toMe(req.principal, req.orgId, prefs.patch(req.body as Record<string, unknown>));
+      return toMe(req.principal, req.orgId, await prefs.patch(req.body as Values));
     },
   };
 }

@@ -32,7 +32,10 @@ const RUN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const addressed = (sha: string): string => `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`;
 
 /** The key prefix of one kind of an organisation's objects: the same path as under `<home>`. The id is checked. */
-export function orgPrefix(orgId: OrgId, kind: 'artifacts' | 'audit-blobs' | 'snapshots'): string {
+export function orgPrefix(
+  orgId: OrgId,
+  kind: 'artifacts' | 'audit-blobs' | 'snapshots' | 'repositories',
+): string {
   return `orgs/${requireOrgId(orgId)}/${kind}/`;
 }
 

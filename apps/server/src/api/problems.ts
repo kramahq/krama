@@ -1,5 +1,6 @@
 import { PROBLEM_CODES, type Problem } from '@kramahq/contract';
-import { DomainError, VersionConflictError } from '@kramahq/engine';
+import { DocumentConflictError, DomainError, VersionConflictError } from '@kramahq/engine';
+import { BusyError } from '../org-locks.js';
 import { GitError } from '@kramahq/git';
 import { PackError } from '../packs/manager.js';
 import { StudioError } from '../studio/service.js';
@@ -92,6 +93,9 @@ export function toProblem(err: unknown, traceId: string): ApiProblem {
       traceId,
       ...(fieldErrors(err.details?.errors) ? { errors: fieldErrors(err.details?.errors)! } : {}),
     });
+  // Another server got there first, or has not finished: nothing was written, and the same request can be made again.
+  if (err instanceof DocumentConflictError || err instanceof BusyError)
+    return new ApiProblem('conflict', err.message, { traceId });
   if (err instanceof StudioError)
     return new ApiProblem(
       err.code === 'invalid'

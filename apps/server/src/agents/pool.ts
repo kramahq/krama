@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   agentDefinition,
@@ -10,7 +9,14 @@ import {
   type AgentPreviewRequest,
   type PermissionRequest,
 } from '@kramahq/contract';
-import { canonicalJson, DomainError, sha256Hex } from '@kramahq/engine';
+import {
+  canonicalJson,
+  DomainError,
+  LiveDocument,
+  retryOnConflict,
+  sha256Hex,
+  type JsonDocument,
+} from '@kramahq/engine';
 import {
   loadAgentDir,
   permissionSurface,
@@ -22,6 +28,7 @@ import {
 } from '@kramahq/pack';
 import { remoteAllowed, type SourceRef } from '@kramahq/git';
 import type { PackManagerOptions } from '../packs/manager.js';
+import { LocalPreviews, fileDocument, oneAtATime, type PreviewStore } from '../documents.js';
 import { InstallError, consentFor, sourcePermission } from '../catalog-install.js';
 
 type Consent = { granted: string[]; declined: string[] };
@@ -43,7 +50,12 @@ interface Entry {
   current: Version;
   history: Version[];
 }
-interface Held {
+/** What the registry holds. */
+export interface AgentRegistry {
+  version: 1;
+  agents: Entry[];
+}
+export interface HeldAgentPreview {
   request: Request;
   preview: AgentPreview;
   expiresAt: number;
@@ -62,69 +74,106 @@ export type AgentPoolOptions = Pick<
   | 'audit'
   | 'now'
   | 'previewTtlMs'
+  | 'exclusive'
 > & {
+  /** The registry, when it is not `registry.json` in `dir`: a document that other servers change too. */
+  registry?: JsonDocument<AgentRegistry>;
+  /** Where previews wait to be installed. Default: in this server's memory. */
+  previews?: PreviewStore<HeldAgentPreview>;
+  /**
+   * Keep an agent whose repository cannot be read now, and say so when it is used, instead of failing to open. For a
+   * server that fetches everything again when it starts: one remote that is gone must not take the others with it.
+   */
+  keepUnreadable?: boolean;
   builtin?: readonly AgentDefinition[];
   /** Refuse mutations while an unfinished run may still select or use this definition. */
   inUse?: (definition: AgentDefinition) => Promise<boolean>;
 };
 
+/** How often an installed agent whose repository could not be read is looked for again. */
+const RETRY_UNREADABLE_MS = 60_000;
+
 /** Persistent, reviewed wrapper-config versions. Installing registers a definition; processes still start per run. */
 export class AgentPool {
-  private entries = new Map<string, Entry>();
-  private readonly previews = new Map<string, Held>();
+  /** What is installed, as the registry says it. Replaced whole, never changed in place. */
+  private entries: ReadonlyMap<string, Entry> = new Map();
+  private live!: LiveDocument<AgentRegistry>;
+  private readonly previews: PreviewStore<HeldAgentPreview>;
   private readonly configs = new Map<string, Record<string, unknown>>();
-  private tail: Promise<unknown> = Promise.resolve();
+  /** Why versions could not be read, by `id@digest`, and when that was last tried. */
+  private readonly unreadable = new Map<string, string>();
+  private triedAt = 0;
   private readonly now: () => Date;
   private constructor(private readonly o: AgentPoolOptions) {
     this.now = o.now ?? (() => new Date());
+    this.previews = o.previews ?? new LocalPreviews();
   }
 
   static async open(o: AgentPoolOptions): Promise<AgentPool> {
-    await mkdir(o.dir, { recursive: true });
     const pool = new AgentPool(o);
-    let raw: { agents: Entry[] };
-    try {
-      raw = JSON.parse(await readFile(join(o.dir, 'registry.json'), 'utf8')) as { agents: Entry[] };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return pool;
-      throw e;
-    }
-    for (const entry of raw.agents) {
-      const id = entry.request.id;
-      if (o.builtin?.some((d) => d.id === id))
+    const registry =
+      o.registry ?? fileDocument<AgentRegistry>(join(o.dir, 'registry.json'), { mode: 0o600 });
+    pool.live = await LiveDocument.open(registry, (v) => pool.adopt(v?.agents ?? []));
+    return pool;
+  }
+
+  /** The version of the registry this pool answers from. */
+  get version(): string {
+    return this.live.version;
+  }
+
+  /** Takes in what another server installed since, and looks again for what could not be read. */
+  async refresh(): Promise<boolean> {
+    const changed = await this.live.refresh();
+    if (!changed && this.unreadable.size && Date.now() - this.triedAt > RETRY_UNREADABLE_MS)
+      await this.read([...this.entries.values()]);
+    return changed;
+  }
+
+  /** Whether an installed agent could not be read when it was last tried, so it is worth trying again now and then. */
+  get incomplete(): boolean {
+    return this.unreadable.size > 0;
+  }
+
+  private async adopt(agents: Entry[]): Promise<void> {
+    for (const { request } of agents)
+      if (this.o.builtin?.some((d) => d.id === request.id))
         throw new InstallError(
           'conflict',
-          `Installed agent ${id} conflicts with a built-in definition`,
+          `Installed agent ${request.id} conflicts with a built-in definition`,
         );
+    await this.read(agents);
+    this.entries = new Map(agents.map((e) => [e.request.id, e]));
+  }
+
+  /** Reads every version not read yet, and checks that each is what was recorded when it was installed. */
+  private async read(agents: Entry[]): Promise<void> {
+    this.triedAt = Date.now();
+    this.unreadable.clear();
+    for (const entry of agents)
       for (const version of entry.history) {
+        const key = `${version.definition.id}@${version.digest}`;
+        if (this.configs.has(key) || this.unreadable.has(key)) continue;
         agentDefinition.parse(version.definition);
-        const load = await pool.load(
-          await o.sources.at(version.source, version.sha),
-          version.definition.backend.secrets ?? {},
-          version.source.path,
-        );
-        if (
-          !load.ok ||
-          pool.digest(
-            {
-              ...entry.request,
-              source: version.source,
-              secrets: version.definition.backend.secrets ?? {},
-            },
-            version.sha,
-            load,
-          ) !== version.digest
-        )
+        let dir: string;
+        try {
+          dir = await this.o.sources.at(version.source, version.sha);
+        } catch (e) {
+          if (!this.o.keepUnreadable) throw e;
+          this.unreadable.set(key, (e as Error).message);
+          continue;
+        }
+        const secrets = version.definition.backend.secrets ?? {};
+        const load = await this.load(dir, secrets, version.source.path);
+        const request = { ...entry.request, source: version.source, secrets };
+        if (!load.ok || this.digest(request, version.sha, load) !== version.digest)
           throw new InstallError(
             'invalid',
-            `Installed agent ${id} no longer matches its recorded version`,
+            `Installed agent ${entry.request.id} no longer matches its recorded version`,
             load.issues.map((i) => ({ ...i, severity: i.severity === 'error' ? 'error' : 'warn' })),
           );
-        pool.remember(version, load);
+        this.remember(version, load);
       }
-      pool.entries.set(id, entry);
-    }
-    return pool;
   }
 
   list(): AgentDefinition[] {
@@ -138,7 +187,10 @@ export class AgentPool {
   }
   config(def: AgentDefinition): { json: Record<string, unknown> } | undefined {
     if (def.source.type !== 'git') return undefined;
-    const json = this.configs.get(`${def.id}@${def.source.digest}`);
+    const key = `${def.id}@${def.source.digest}`;
+    const json = this.configs.get(key);
+    const why = json ? undefined : this.unreadable.get(key);
+    if (why) throw new DomainError('invalid_graph', `Agent ${def.id} cannot be used now. ${why}`);
     if (!json) return undefined;
     const descriptor = this.o.backends.get(def.backend.wrapper);
     if (!descriptor || !(descriptor.providerKey in json))
@@ -203,20 +255,16 @@ export class AgentPool {
     if (!entry) throw new InstallError('not_found', `Agent ${id} is not installed from git`);
     return entry;
   }
-  private exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.tail.then(work, work);
-    this.tail = run.catch(() => undefined);
-    return run;
-  }
-  private async persist(entries: Map<string, Entry>): Promise<void> {
-    const file = join(this.o.dir, 'registry.json');
-    const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
-    await writeFile(
-      temp,
-      `${JSON.stringify({ version: 1, agents: [...entries.values()] }, null, 2)}\n`,
-      { mode: 0o600 },
+  /** Makes a change from what is installed now, and again from the start when another server changed it meanwhile. */
+  private exclusive<T>(work: (from: string) => Promise<T>): Promise<T> {
+    const alone = this.o.exclusive ?? ((w) => oneAtATime(`agents:${resolve(this.o.dir)}`, w));
+    return alone(() =>
+      retryOnConflict(async () => {
+        await this.live.refresh();
+        // The version the change starts from: a newer one taken in meanwhile is a reason to start again.
+        return work(this.live.version);
+      }),
     );
-    await rename(temp, file);
   }
   private load(
     path: string,
@@ -395,7 +443,7 @@ export class AgentPool {
       expiresAt: new Date(expiresAt).toISOString(),
       ...(diff ? { diff } : {}),
     };
-    this.previews.set(preview.previewId, {
+    await this.previews.put(preview.previewId, {
       request,
       preview,
       expiresAt,
@@ -403,8 +451,8 @@ export class AgentPool {
     });
     return structuredClone(preview);
   }
-  private take(review: Review, id?: string): Held {
-    const held = this.previews.get(review.previewId);
+  private async take(review: Review, id?: string): Promise<HeldAgentPreview> {
+    const held = await this.previews.get(review.previewId);
     if (!held || held.expiresAt <= this.now().getTime())
       throw new InstallError('conflict', 'That preview has expired; preview the agent again');
     if (held.preview.manifestDigest !== review.manifestDigest)
@@ -416,30 +464,31 @@ export class AgentPool {
     return held;
   }
   install(review: Review, actor: ActorRef): Promise<AgentDefinition> {
-    return this.exclusive(async () => {
-      const held = this.take(review);
+    return this.exclusive(async (from) => {
+      const held = await this.take(review);
       if (this.get(held.request.id))
         throw new InstallError(
           'conflict',
           `Agent ${held.request.id} already exists; update it instead`,
         );
-      return this.apply(held, review, actor);
+      return this.apply(from, held, review, actor);
     });
   }
   update(id: string, review: Review, actor: ActorRef): Promise<AgentDefinition> {
-    return this.exclusive(async () => {
+    return this.exclusive(async (from) => {
       const entry = this.entry(id);
-      const held = this.take(review, id);
+      const held = await this.take(review, id);
       if (held.previous !== entry.current.digest)
         throw new InstallError('conflict', 'This agent changed since the update preview');
       await this.requireUnused(entry.current.definition);
       if (held.preview.manifestDigest === entry.current.digest)
         throw new InstallError('conflict', 'That is the version installed now');
-      return this.apply(held, review, actor, entry);
+      return this.apply(from, held, review, actor, entry);
     });
   }
   private async apply(
-    held: Held,
+    from: string,
+    held: HeldAgentPreview,
     review: Review,
     actor: ActorRef,
     old?: Entry,
@@ -482,13 +531,13 @@ export class AgentPool {
     };
     const next = new Map(this.entries);
     next.set(definition.id, entry);
-    await this.commit(next, () => this.record(version, actor));
     this.remember(version, load);
-    this.previews.delete(review.previewId);
+    await this.commit(from, next, () => this.record(version, actor));
+    await this.previews.delete(review.previewId);
     return structuredClone(definition);
   }
   rollback(id: string, sha: string, actor: ActorRef, digest?: string): Promise<AgentDefinition> {
-    return this.exclusive(async () => {
+    return this.exclusive(async (from) => {
       const entry = this.entry(id);
       await this.requireUnused(entry.current.definition);
       const target = [...entry.history]
@@ -515,17 +564,17 @@ export class AgentPool {
         current: version,
         history: [...entry.history, version],
       });
-      await this.commit(next, () => this.record(version, actor));
+      await this.commit(from, next, () => this.record(version, actor));
       return structuredClone(version.definition);
     });
   }
   uninstall(id: string, actor: ActorRef): Promise<void> {
-    return this.exclusive(async () => {
+    return this.exclusive(async (from) => {
       const entry = this.entry(id);
       await this.requireUnused(entry.current.definition);
       const next = new Map(this.entries);
       next.delete(id);
-      await this.commit(next, async () => {
+      await this.commit(from, next, async () => {
         await this.o.audit?.(
           'agent_definition.uninstalled',
           actor,
@@ -535,15 +584,20 @@ export class AgentPool {
       });
     });
   }
-  private async commit(next: Map<string, Entry>, audit: () => Promise<void>): Promise<void> {
-    await this.persist(next);
+  private async commit(
+    from: string,
+    next: Map<string, Entry>,
+    audit: () => Promise<void>,
+  ): Promise<void> {
+    const before = [...this.entries.values()];
+    const saved = await this.live.save({ version: 1, agents: [...next.values()] }, from);
     try {
       await audit();
     } catch (e) {
-      await this.persist(this.entries);
+      // What is not on record did not happen.
+      await this.live.save({ version: 1, agents: before }, saved);
       throw e;
     }
-    this.entries = next;
   }
   private async requireUnused(definition: AgentDefinition): Promise<void> {
     if (await this.o.inUse?.(definition))

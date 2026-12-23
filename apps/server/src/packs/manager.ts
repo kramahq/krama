@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { remoteAllowed, type LockEntry, type SourceRef, type Sources } from '@kramahq/git';
@@ -16,8 +15,16 @@ import {
   withAbsolutePaths,
 } from '@kramahq/pack';
 import type { ActorRef, Pack, PackPreview, PermissionRequest } from '@kramahq/contract';
-import type { BackendCatalog, PackRepository, SecretResolver } from '@kramahq/engine';
+import {
+  LiveDocument,
+  retryOnConflict,
+  type BackendCatalog,
+  type JsonDocument,
+  type PackRepository,
+  type SecretResolver,
+} from '@kramahq/engine';
 
+import { LocalPreviews, fileDocument, oneAtATime, type PreviewStore } from '../documents.js';
 import { InstallError as PackError, consentFor, sourcePermission } from '../catalog-install.js';
 import { discoverPacks, isOfficialUrl, type OfficialSource } from '../official-source.js';
 export { InstallError as PackError } from '../catalog-install.js';
@@ -63,7 +70,28 @@ export interface AuthoredUse {
   pack?: Pack;
 }
 
-interface Held {
+/** Versions of a pack made here that are being tried. */
+interface Trial {
+  entry: Entry;
+  versions: PackVersion[];
+}
+
+/** What the registry holds. */
+export interface PackRegistry {
+  version: 1;
+  packs?: Entry[];
+  trials?: Trial[];
+}
+
+/** The registry while it is being changed: a copy, which becomes what is installed once it is saved. */
+interface Changing {
+  /** The version of the registry the copy was made from. */
+  from: string;
+  entries: Map<string, Entry>;
+  trials: Map<string, Trial>;
+}
+
+export interface HeldPackPreview {
   src: { url: string; ref: string; path: string };
   sha: string;
   digest: string;
@@ -81,6 +109,17 @@ interface Held {
 export interface PackManagerOptions {
   /** Where the registry lives. */
   dir: string;
+  /** The registry, when it is not `registry.json` in `dir`: a document that other servers change too. */
+  registry?: JsonDocument<PackRegistry>;
+  /** Where previews wait to be installed. Default: in this server's memory. */
+  previews?: PreviewStore<HeldPackPreview>;
+  /**
+   * Runs a change as the only one to what this organisation installed, packs and agents alike: both move the pins they
+   * share. Default: one change of this manager at a time.
+   */
+  exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** Told of an installed pack that could not be read, when it is asked for (its repository is gone, say). */
+  onUnreadable?: (packId: string, e: unknown) => void;
   sources: Sources;
   backends: BackendCatalog;
   secrets: SecretResolver;
@@ -121,6 +160,8 @@ const REGISTRY = 'registry.json';
 const OFFICIAL_WAIT_MS = 20_000;
 /** How long after the official source could not be read it is tried again. */
 const OFFICIAL_RETRY_MS = 60_000;
+/** How often it is said again that an installed pack cannot be read. */
+const UNREADABLE_EVERY_MS = 10 * 60_000;
 
 /** Each agent's wrapper config with its file paths made absolute, by agent id. */
 const agentConfigs = (load: PackLoad): Record<string, Record<string, unknown>> =>
@@ -143,13 +184,15 @@ const asRef = (s: { url: string; ref: string; path: string }): SourceRef => s;
  * would change and a rollback can put every pin back. Nothing installs without a preview of exactly that digest.
  */
 export class PackManager implements PackRepository {
-  private entries = new Map<string, Entry>();
-  private readonly previews = new Map<string, Held>();
+  /** What is installed, as the registry says it. Replaced whole, never changed in place. */
+  private entries: ReadonlyMap<string, Entry> = new Map();
+  private live!: LiveDocument<PackRegistry>;
+  private readonly previews: PreviewStore<HeldPackPreview>;
   /**
    * Versions of packs made here that are being tried and are not in use: a run of one reads it by its commit, and no
    * other run ever sees it. By pack id.
    */
-  private trials = new Map<string, { entry: Entry; versions: PackVersion[] }>();
+  private trials: ReadonlyMap<string, Trial> = new Map();
   private readonly loaded = new Map<string, Pack>();
   /** Each loaded version's agent configs, by `pack@sha`, for the runtime (`agentFiles`). */
   private readonly files = new Map<string, Record<string, Record<string, unknown>>>();
@@ -158,35 +201,56 @@ export class PackManager implements PackRepository {
   /** The official source's packs at its pin, read once for that commit; or when the last try failed. */
   private official?: { at: number; packs?: Pack[]; loading?: Promise<Pack[]> };
   private readonly now: () => Date;
+  /** When an installed pack was last said to be unreadable. */
+  private readonly told = new Map<string, number>();
 
   private constructor(private readonly o: PackManagerOptions) {
     this.now = o.now ?? (() => new Date());
+    this.previews = o.previews ?? new LocalPreviews();
   }
 
   static async open(o: PackManagerOptions): Promise<PackManager> {
-    await mkdir(o.dir, { recursive: true });
     const m = new PackManager(o);
-    try {
-      const raw = JSON.parse(await readFile(join(o.dir, REGISTRY), 'utf8')) as {
-        packs?: Entry[];
-        trials?: { entry: Entry; versions: PackVersion[] }[];
-      };
-      for (const e of raw.packs ?? []) m.entries.set(e.id, e);
-      for (const t of raw.trials ?? []) m.trials.set(t.entry.id, t);
-    } catch {
-      /* nothing installed yet */
-    }
+    const registry =
+      o.registry ?? fileDocument<PackRegistry>(join(o.dir, REGISTRY), { lenient: true });
+    m.live = await LiveDocument.open(registry, (v) => {
+      m.entries = new Map((v?.packs ?? []).map((e) => [e.id, e]));
+      m.trials = new Map((v?.trials ?? []).map((t) => [t.entry.id, t]));
+    });
     return m;
   }
 
-  private async save(): Promise<void> {
-    const file = join(this.o.dir, REGISTRY);
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(
-      tmp,
-      `${JSON.stringify({ version: 1, packs: [...this.entries.values()], trials: [...this.trials.values()] }, null, 2)}\n`,
+  /** The version of the registry this manager answers from. */
+  get version(): string {
+    return this.live.version;
+  }
+
+  /** Takes in what another server installed since. Whether there was anything. */
+  refresh(): Promise<boolean> {
+    return this.live.refresh();
+  }
+
+  /**
+   * Makes a change to what is installed, from what is installed now. When another server changed it all the same (this one
+   * was thought gone while it hung), nothing was written and the change is made again from the start.
+   */
+  private change<T>(work: (c: Changing) => Promise<T>): Promise<T> {
+    const alone = this.o.exclusive ?? ((w) => oneAtATime(`packs:${resolve(this.o.dir)}`, w));
+    return alone(() =>
+      retryOnConflict(async () => {
+        await this.live.refresh();
+        const from = this.live.version;
+        const copy = structuredClone({ entries: this.entries, trials: this.trials });
+        return work({ from, ...copy } as Changing);
+      }),
     );
-    await rename(tmp, file);
+  }
+
+  private async save(c: Changing): Promise<void> {
+    await this.live.save(
+      { version: 1, packs: [...c.entries.values()], trials: [...c.trials.values()] },
+      c.from,
+    );
   }
 
   /** Packs that are not installed from git: the ones built into this server and the ones named at start-up. */
@@ -376,7 +440,7 @@ export class PackManager implements PackRepository {
   async list(): Promise<Pack[]> {
     const installed: Pack[] = [];
     for (const e of this.entries.values()) {
-      const p = await this.packOf(e).catch(() => undefined);
+      const p = await this.packOf(e).catch((err: unknown) => this.unreadable(e.id, err));
       if (p) installed.push(p);
     }
     return [...this.bundled(), ...installed];
@@ -388,7 +452,7 @@ export class PackManager implements PackRepository {
     if (builtin) return builtin;
     const e = this.entries.get(id);
     const v = e ? (sha ? this.versionAt(e, sha) : e.current) : undefined;
-    if (e && v) return this.packOf(e, v).catch(() => undefined);
+    if (e && v) return this.packOf(e, v).catch((err: unknown) => this.unreadable(id, err));
     // A version being tried is found only by the commit a run was started with.
     const trial = sha ? this.trials.get(id) : undefined;
     const tried = trial?.versions.find((t) => t.sha === sha);
@@ -397,6 +461,16 @@ export class PackManager implements PackRepository {
           () => undefined,
         )
       : undefined;
+  }
+
+  /** A pack that cannot be read is not offered; why is said once in a while, for whoever runs the server. */
+  private unreadable(id: string, e: unknown): undefined {
+    const now = Date.now();
+    if (now - (this.told.get(id) ?? 0) > UNREADABLE_EVERY_MS) {
+      this.told.set(id, now);
+      this.o.onUnreadable?.(id, e);
+    }
+    return undefined;
   }
 
   /** The installed version of a pack and whether it was made here, without loading it. */
@@ -432,7 +506,10 @@ export class PackManager implements PackRepository {
   /** Every version this pack has been, newest first. */
   versions(id: string): PackVersion[] {
     const e = this.entry(id);
-    return [e.current, ...[...e.history].reverse().filter((v) => v !== e.current)];
+    // The last of the history is the current one, written down once more.
+    const [last, ...before] = [...e.history].reverse();
+    const same = last?.sha === e.current.sha && last.at === e.current.at;
+    return [e.current, ...(last && !same ? [last] : []), ...before];
   }
 
   /** The directory an installed pack is checked out in (read-only), for browsing its files. */
@@ -452,13 +529,13 @@ export class PackManager implements PackRepository {
     return load.file;
   }
 
-  private entry(id: string): Entry {
-    const e = this.entries.get(id);
+  private entry(id: string, entries = this.entries): Entry {
+    const e = entries.get(id);
     if (!e) throw new PackError('not_found', `Pack ${id} is not installed`);
     return e;
   }
 
-  private loadEnv(mode: 'locked' | 'peek' | 'pin'): PackLoadEnv {
+  private loadEnv(mode: 'locked' | 'peek' | 'pin', touched?: SourceRef[]): PackLoadEnv {
     const { sources } = this.o;
     return {
       backends: this.o.backends,
@@ -469,6 +546,7 @@ export class PackManager implements PackRepository {
           const p = await sources.peek(s);
           return { dir: p.dir, sha: p.sha };
         }
+        touched?.push(s);
         const r = await sources.resolve(s, mode === 'pin' ? { update: true } : {});
         return { dir: r.dir, sha: r.entry.sha };
       },
@@ -529,7 +607,7 @@ export class PackManager implements PackRepository {
   private async build(
     src: { url: string; ref: string; path: string },
     against?: Entry,
-  ): Promise<{ preview: PackPreview; held: Held }> {
+  ): Promise<{ preview: PackPreview; held: HeldPackPreview }> {
     const peeked = await this.o.sources.peek(asRef(src));
     const load = await loadPackDir(peeked.dir, this.loadEnv('peek'));
     const trust = this.trustOf(src.url);
@@ -594,7 +672,7 @@ export class PackManager implements PackRepository {
       ...(diff ? { diff } : {}),
       expiresAt: new Date(expiresAt).toISOString(),
     };
-    const held: Held = {
+    const held: HeldPackPreview = {
       src,
       sha: peeked.sha,
       digest: load.digest ?? '',
@@ -605,26 +683,39 @@ export class PackManager implements PackRepository {
       ...(load.ok ? {} : { errors: issues.filter((i) => i.severity === 'error') }),
       expiresAt,
     };
-    this.previews.set(previewId, held);
     return { preview, held };
+  }
+
+  /** Keeps what was shown, so it can be installed as it was shown. */
+  private async shown(built: {
+    preview: PackPreview;
+    held: HeldPackPreview;
+  }): Promise<PackPreview> {
+    await this.previews.put(built.preview.previewId, built.held);
+    return built.preview;
   }
 
   /** Resolves, validates and describes a pack (with what it asks to be allowed) without installing or pinning anything. */
   async preview(req: PackSource): Promise<PackPreview> {
-    return (await this.build(normSrc(req))).preview;
+    return this.shown(await this.build(normSrc(req)));
   }
 
   /** The same for a newer commit of an installed pack, with the diff against what is installed. */
   async previewUpdate(id: string, to?: { ref?: string }): Promise<PackPreview> {
     const e = this.entry(id);
     const src = { ...e.source, ...(to?.ref ? { ref: to.ref } : {}) };
-    return (await this.build(src, e)).preview;
+    return this.shown(await this.build(src, e));
   }
 
   // ---- doing --------------------------------------------------------------------------------------------------------
 
-  private take(previewId: string, digest: string, kind: 'install' | 'update', id?: string): Held {
-    const held = this.previews.get(previewId);
+  private async take(
+    previewId: string,
+    digest: string,
+    kind: 'install' | 'update',
+    id?: string,
+  ): Promise<HeldPackPreview> {
+    const held = await this.previews.get(previewId);
     if (!held || held.expiresAt < this.now().getTime())
       throw new PackError(
         'conflict',
@@ -648,12 +739,13 @@ export class PackManager implements PackRepository {
 
   /** Pins the pack and everything it pulls in, and checks it is still exactly what was previewed. */
   private async pin(
-    held: Held,
+    held: HeldPackPreview,
   ): Promise<{ load: PackLoad; version: Omit<PackVersion, 'at' | 'by' | 'action' | 'consent'> }> {
     const before = await this.o.sources.snapshot();
+    const touched: SourceRef[] = [asRef(held.src)];
     try {
       const r = await this.o.sources.resolve(asRef(held.src), { update: true });
-      const load = await loadPackDir(r.dir, this.loadEnv('pin'));
+      const load = await loadPackDir(r.dir, this.loadEnv('pin', touched));
       if (r.entry.sha !== held.sha || load.digest !== held.digest || !load.ok)
         throw new PackError(
           'conflict',
@@ -673,7 +765,7 @@ export class PackManager implements PackRepository {
       };
     } catch (e) {
       // A pin made for an install that did not happen is not left behind for the next one.
-      await this.o.sources.replaceLock(before);
+      await this.o.sources.undo(before, touched);
       throw e;
     }
   }
@@ -686,36 +778,38 @@ export class PackManager implements PackRepository {
     },
     actor: ActorRef,
   ): Promise<Pack> {
-    const held = this.take(req.previewId, req.manifestDigest, 'install');
-    if (this.entries.has(held.packId) || this.bundled().some((p) => p.id === held.packId))
-      throw new PackError(
-        'conflict',
-        `A pack called ${held.packId} is already installed; update it instead`,
-      );
-    const consent = consentFor(held.permissions, req.consent);
-    const { version } = await this.pin(held);
-    const at = this.now().toISOString();
-    const v: PackVersion = {
-      ...version,
-      at,
-      by: actor.id,
-      action: 'install',
-      consent,
-    };
-    const entry: Entry = {
-      id: held.packId,
-      name: held.packId.replace(/^pack_/, ''),
-      source: held.src,
-      status: 'installed',
-      trust: this.trustOf(held.src.url),
-      current: v,
-      history: [v],
-    };
-    this.entries.set(entry.id, entry);
-    await this.save();
-    this.previews.delete(req.previewId);
-    await this.record('pack.installed', actor, entry, v);
-    return (await this.get(entry.id))!;
+    return this.change(async (c) => {
+      const held = await this.take(req.previewId, req.manifestDigest, 'install');
+      if (c.entries.has(held.packId) || this.bundled().some((p) => p.id === held.packId))
+        throw new PackError(
+          'conflict',
+          `A pack called ${held.packId} is already installed; update it instead`,
+        );
+      const consent = consentFor(held.permissions, req.consent);
+      const { version } = await this.pin(held);
+      const at = this.now().toISOString();
+      const v: PackVersion = {
+        ...version,
+        at,
+        by: actor.id,
+        action: 'install',
+        consent,
+      };
+      const entry: Entry = {
+        id: held.packId,
+        name: held.packId.replace(/^pack_/, ''),
+        source: held.src,
+        status: 'installed',
+        trust: this.trustOf(held.src.url),
+        current: v,
+        history: [v],
+      };
+      c.entries.set(entry.id, entry);
+      await this.save(c);
+      await this.previews.delete(req.previewId);
+      await this.record('pack.installed', actor, entry, v);
+      return (await this.get(entry.id))!;
+    });
   }
 
   async update(
@@ -727,29 +821,35 @@ export class PackManager implements PackRepository {
     },
     actor: ActorRef,
   ): Promise<Pack> {
-    const e = this.entry(id);
-    const held = this.take(req.previewId, req.manifestDigest, 'update', id);
-    if (held.packId !== id)
-      throw new PackError('conflict', `That commit holds ${held.packId}, not ${id}`);
-    // What was allowed before stays allowed; only what is new has to be answered.
-    const consent = consentFor(held.permissions, req.consent, new Set(e.current.consent?.granted));
-    const { version } = await this.pin(held);
-    if (version.sha === e.current.sha && version.digest === e.current.digest)
-      throw new PackError('conflict', 'That is what is installed already');
-    const v: PackVersion = {
-      ...version,
-      at: this.now().toISOString(),
-      by: actor.id,
-      action: 'update',
-      consent,
-    };
-    e.source = held.src;
-    e.current = v;
-    e.history.push(v);
-    await this.save();
-    this.previews.delete(req.previewId);
-    await this.record('pack.updated', actor, e, v);
-    return (await this.get(id))!;
+    return this.change(async (c) => {
+      const e = this.entry(id, c.entries);
+      const held = await this.take(req.previewId, req.manifestDigest, 'update', id);
+      if (held.packId !== id)
+        throw new PackError('conflict', `That commit holds ${held.packId}, not ${id}`);
+      // What was allowed before stays allowed; only what is new has to be answered.
+      const consent = consentFor(
+        held.permissions,
+        req.consent,
+        new Set(e.current.consent?.granted),
+      );
+      const { version } = await this.pin(held);
+      if (version.sha === e.current.sha && version.digest === e.current.digest)
+        throw new PackError('conflict', 'That is what is installed already');
+      const v: PackVersion = {
+        ...version,
+        at: this.now().toISOString(),
+        by: actor.id,
+        action: 'update',
+        consent,
+      };
+      e.source = held.src;
+      e.current = v;
+      e.history.push(v);
+      await this.save(c);
+      await this.previews.delete(req.previewId);
+      await this.record('pack.updated', actor, e, v);
+      return (await this.get(id))!;
+    });
   }
 
   /**
@@ -773,73 +873,71 @@ export class PackManager implements PackRepository {
     const src = normSrc(req.src);
     if (!this.o.sources.isLocal(src.url))
       throw new PackError('forbidden', 'Only a pack made on this instance can be used this way');
-    const peeked = await this.build(src);
-    const packId = peeked.held.packId;
-    if (this.takenByAnother(packId, req.name))
-      throw new PackError(
-        'conflict',
-        `There is already a pack called ${packId.replace(/^pack_/, '')} here that was not made in the Studio. Give this one another name.`,
+    return this.change(async (c) => {
+      const { held } = await this.build(src);
+      const { packId } = held;
+      if (this.takenByAnother(packId, req.name))
+        throw new PackError(
+          'conflict',
+          `There is already a pack called ${packId.replace(/^pack_/, '')} here that was not made in the Studio. Give this one another name.`,
+        );
+      const existing = c.entries.get(packId);
+      if (held.errors)
+        throw new PackError('invalid', 'This pack has errors and cannot be used', held.errors);
+      if (!held.compatible)
+        throw new PackError('engine_incompatible', 'This pack needs a different version of Krama');
+      // Everything any version of it was ever allowed here: going back to one needs no second answer.
+      const tried = c.trials.get(packId)?.versions ?? [];
+      const already = new Set(
+        [...(existing?.history ?? []), ...tried].flatMap((v) => v.consent?.granted ?? []),
       );
-    const existing = this.entries.get(packId);
-    // The preview is not handed to anyone: what was read is used here and now.
-    this.previews.delete(peeked.preview.previewId);
-    const { held } = peeked;
-    if (held.errors)
-      throw new PackError('invalid', 'This pack has errors and cannot be used', held.errors);
-    if (!held.compatible)
-      throw new PackError('engine_incompatible', 'This pack needs a different version of Krama');
-    // Everything any version of it was ever allowed here: going back to one needs no second answer.
-    const tried = this.trials.get(packId)?.versions ?? [];
-    const already = new Set(
-      [...(existing?.history ?? []), ...tried].flatMap((v) => v.consent?.granted ?? []),
-    );
-    const fresh = held.permissions.filter((p) => !already.has(p.id));
-    const answered = new Set(req.granted);
-    if (fresh.length > 0 && (!req.mayAllow || !fresh.every((p) => answered.has(p.id))))
-      return { packId, sha: held.sha, needs: fresh };
-    const { version } = await this.pin(held);
-    const v: PackVersion = {
-      ...version,
-      at: this.now().toISOString(),
-      by: actor.id,
-      action: existing ? 'update' : 'install',
-      consent: { granted: held.permissions.map((p) => p.id), declined: [] },
-    };
-    const entry: Entry = existing ?? {
-      id: packId,
-      name: packId.replace(/^pack_/, ''),
-      source: held.src,
-      status: 'installed',
-      trust: 'trusted',
-      current: v,
-      history: [],
-      authored: req.name,
-    };
-    if (req.trial) {
-      const held2 = this.trials.get(packId) ?? { entry: { ...entry, history: [] }, versions: [] };
-      held2.versions = [...held2.versions.filter((t) => t.sha !== v.sha), v].slice(-20);
-      this.trials.set(packId, held2);
-      await this.save();
-      await this.record('pack.tried', actor, entry, v);
-      return { packId, sha: v.sha, needs: [] };
-    }
-    if (existing && existing.current.sha === v.sha && existing.current.digest === v.digest)
+      const fresh = held.permissions.filter((p) => !already.has(p.id));
+      const answered = new Set(req.granted);
+      if (fresh.length > 0 && (!req.mayAllow || !fresh.every((p) => answered.has(p.id))))
+        return { packId, sha: held.sha, needs: fresh };
+      const { version } = await this.pin(held);
+      const v: PackVersion = {
+        ...version,
+        at: this.now().toISOString(),
+        by: actor.id,
+        action: existing ? 'update' : 'install',
+        consent: { granted: held.permissions.map((p) => p.id), declined: [] },
+      };
+      const entry: Entry = existing ?? {
+        id: packId,
+        name: packId.replace(/^pack_/, ''),
+        source: held.src,
+        status: 'installed',
+        trust: 'trusted',
+        current: v,
+        history: [],
+        authored: req.name,
+      };
+      if (req.trial) {
+        const held2 = c.trials.get(packId) ?? { entry: { ...entry, history: [] }, versions: [] };
+        held2.versions = [...held2.versions.filter((t) => t.sha !== v.sha), v].slice(-20);
+        c.trials.set(packId, held2);
+        await this.save(c);
+        await this.record('pack.tried', actor, entry, v);
+        return { packId, sha: v.sha, needs: [] };
+      }
+      if (existing && existing.current.sha === v.sha && existing.current.digest === v.digest)
+        return { packId, sha: v.sha, needs: [], pack: (await this.get(packId))! };
+      entry.source = held.src;
+      entry.current = v;
+      entry.history.push(v);
+      entry.authored = req.name;
+      c.entries.set(packId, entry);
+      await this.save(c);
+      await this.record(existing ? 'pack.updated' : 'pack.installed', actor, entry, v);
       return { packId, sha: v.sha, needs: [], pack: (await this.get(packId))! };
-    entry.source = held.src;
-    entry.current = v;
-    entry.history.push(v);
-    entry.authored = req.name;
-    this.entries.set(packId, entry);
-    await this.save();
-    await this.record(existing ? 'pack.updated' : 'pack.installed', actor, entry, v);
-    return { packId, sha: v.sha, needs: [], pack: (await this.get(packId))! };
+    });
   }
 
   /** What a version of a pack made here asks to be allowed that no version of it has been allowed yet. */
   async authoredNeeds(req: { name: string; src: PackSource }): Promise<PermissionRequest[]> {
     const src = normSrc(req.src);
-    const { preview, held } = await this.build(src);
-    this.previews.delete(preview.previewId);
+    const { held } = await this.build(src);
     const existing = this.entries.get(held.packId);
     const tried = this.trials.get(held.packId)?.versions ?? [];
     const already = new Set(
@@ -850,46 +948,52 @@ export class PackManager implements PackRepository {
 
   /** Puts an earlier version back: the pack's own commit and every pin the version used (its agents too). */
   async rollback(id: string, sha: string, actor: ActorRef): Promise<Pack> {
-    const e = this.entry(id);
-    const target = [...e.history].reverse().find((v) => v.sha === sha || v.sha.startsWith(sha));
-    if (!target) throw new PackError('not_found', `${id} was never installed at ${sha}`);
-    if (target.sha === e.current.sha && target.digest === e.current.digest)
-      throw new PackError('conflict', 'That is the version installed now');
-    await this.o.sources.restore(target.locks);
-    const v: PackVersion = {
-      ...target,
-      at: this.now().toISOString(),
-      by: actor.id,
-      action: 'rollback',
-    };
-    e.source = target.source;
-    e.current = v;
-    e.history.push(v);
-    await this.save();
-    await this.record('pack.rolled_back', actor, e, v);
-    return (await this.get(id))!;
+    return this.change(async (c) => {
+      const e = this.entry(id, c.entries);
+      const target = [...e.history].reverse().find((v) => v.sha === sha || v.sha.startsWith(sha));
+      if (!target) throw new PackError('not_found', `${id} was never installed at ${sha}`);
+      if (target.sha === e.current.sha && target.digest === e.current.digest)
+        throw new PackError('conflict', 'That is the version installed now');
+      await this.o.sources.restore(target.locks);
+      const v: PackVersion = {
+        ...target,
+        at: this.now().toISOString(),
+        by: actor.id,
+        action: 'rollback',
+      };
+      e.source = target.source;
+      e.current = v;
+      e.history.push(v);
+      await this.save(c);
+      await this.record('pack.rolled_back', actor, e, v);
+      return (await this.get(id))!;
+    });
   }
 
   async setEnabled(id: string, enabled: boolean, actor: ActorRef): Promise<Pack> {
-    const e = this.entry(id);
-    e.status = enabled ? 'installed' : 'disabled';
-    await this.save();
-    await this.record(enabled ? 'pack.enabled' : 'pack.disabled', actor, e, e.current);
-    return (await this.get(id))!;
+    return this.change(async (c) => {
+      const e = this.entry(id, c.entries);
+      e.status = enabled ? 'installed' : 'disabled';
+      await this.save(c);
+      await this.record(enabled ? 'pack.enabled' : 'pack.disabled', actor, e, e.current);
+      return (await this.get(id))!;
+    });
   }
 
   /** Takes the pack out of the catalogue. Its commits stay in the mirror and the lock file, so nothing is lost. */
   async uninstall(id: string, actor: ActorRef): Promise<void> {
-    const e = this.entry(id);
-    const active = (await this.o.activeRuns?.(id)) ?? 0;
-    if (active > 0)
-      throw new PackError(
-        'conflict',
-        `${active === 1 ? '1 run is' : `${active} runs are`} still using ${id}. Let ${active === 1 ? 'it' : 'them'} end or stop ${active === 1 ? 'it' : 'them'} first; disabling the pack stops new runs meanwhile.`,
-      );
-    this.entries.delete(id);
-    await this.save();
-    await this.record('pack.uninstalled', actor, e, e.current);
+    return this.change(async (c) => {
+      const e = this.entry(id, c.entries);
+      const active = (await this.o.activeRuns?.(id)) ?? 0;
+      if (active > 0)
+        throw new PackError(
+          'conflict',
+          `${active === 1 ? '1 run is' : `${active} runs are`} still using ${id}. Let ${active === 1 ? 'it' : 'them'} end or stop ${active === 1 ? 'it' : 'them'} first; disabling the pack stops new runs meanwhile.`,
+        );
+      c.entries.delete(id);
+      await this.save(c);
+      await this.record('pack.uninstalled', actor, e, e.current);
+    });
   }
 
   private async record(kind: string, actor: ActorRef, e: Entry, v: PackVersion): Promise<void> {

@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type {
   ActorRef,
@@ -20,6 +20,9 @@ import {
   scanText,
   type Person,
 } from '@kramahq/git';
+import { LiveDocument, retryOnConflict, type JsonDocument } from '@kramahq/engine';
+import { fileDocument } from '../documents.js';
+import { DiskRepositories, type OwnRepository, type Repositories } from '../repositories.js';
 import { isReadOnlySource, readOnlyReason } from '../official-source.js';
 
 /** Something asked of the git home that is refused, with the problem the API answers. */
@@ -41,15 +44,34 @@ interface Stored {
   credential?: string;
   default: boolean;
   /** How the last push went. `reason` is words for a person, with anything secret taken out. */
-  lastPush?: { ok: boolean; at: string; reason?: string };
+  lastPush?: {
+    ok: boolean;
+    at: string;
+    reason?: string;
+    /** How many pushes were tried by themselves since a person last asked for one, for the server that tries next. */
+    attempts?: number;
+  };
   pushedAt?: string;
   updatedBy?: string;
   updatedAt?: string;
 }
 
+/** What the settings hold. */
+export interface GitHomeSettings {
+  version: 1;
+  repositories?: Stored[];
+}
+
 export interface GitHomeOptions {
   /** The organisation's own directory for this: its settings file and one clone for each repository. */
   dir: string;
+  /**
+   * The settings, when they are not `home.json` in `dir`: a document that other servers read and change too. Pushes are
+   * then tried again by whichever server is there to do it.
+   */
+  settings?: JsonDocument<GitHomeSettings>;
+  /** What keeps the clones. Default: they are only in `dir`. */
+  repositories?: Repositories;
   git?: Git;
   /** The value of one of the organisation's secrets, by name. Used for a push and a fetch, and kept nowhere. */
   secret: (name: string) => Promise<string | undefined>;
@@ -145,6 +167,8 @@ const REPO_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const NETWORK_MS = 45_000;
 const MAX_PATCH = 200_000;
+/** How often a server looks for commits that another one made and did not get to push. */
+const LOOK_EVERY_MS = 5 * 60_000;
 
 /** What is left of a deadline for the next network step; none left is a timeout, said as one. */
 function left(deadline: number): number {
@@ -157,19 +181,6 @@ function left(deadline: number): number {
 export const homeAgentDir = (name: string, backend: string): string => `agents/${name}/${backend}`;
 /** The directory a pack has in a repository of the git home. */
 export const homePackDir = (name: string): string => `packs/${name}`;
-
-const locks = new Map<string, Promise<unknown>>();
-async function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = locks.get(key) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  const tail = run.catch(() => undefined);
-  locks.set(key, tail);
-  try {
-    return await run;
-  } finally {
-    if (locks.get(key) === tail) locks.delete(key);
-  }
-}
 
 const identity = (p: Person) => ({
   GIT_AUTHOR_NAME: p.name,
@@ -272,14 +283,24 @@ export class GitHome {
   private readonly git: Git;
   private readonly now: () => Date;
   private readonly networkMs: number;
-  private repos: Stored[] = [];
+  /** The settings as they were last read. Replaced whole, never changed in place. */
+  private repos: readonly Stored[] = [];
+  private live!: LiveDocument<GitHomeSettings>;
+  private readonly kept: Repositories;
+  private looking?: ReturnType<typeof setInterval>;
+  private resuming: Promise<void> = Promise.resolve();
   private agentsKept = new Map<string, { head: string; agents: HomeAgentFiles[] }>();
   /** The commit that last changed a directory as of a commit: it never changes, so it is kept. */
   private lastKept = new Map<string, string>();
   /** The pushes being tried again by themselves, by repository. Told from the clone again at each start. */
   private retries = new Map<
     string,
-    { attempts: number; nextAt?: string; stopped: boolean; timer?: ReturnType<typeof setTimeout> }
+    {
+      attempts: number;
+      nextAt?: string;
+      stopped: boolean;
+      timer?: ReturnType<typeof setTimeout>;
+    }
   >();
   private closed = false;
 
@@ -287,20 +308,48 @@ export class GitHome {
     this.git = o.git ?? new Git();
     this.now = o.now ?? (() => new Date());
     this.networkMs = o.networkMs ?? NETWORK_MS;
+    this.kept = o.repositories ?? new DiskRepositories();
   }
 
   static async open(o: GitHomeOptions): Promise<GitHome> {
     const home = new GitHome(o);
-    try {
-      const raw = JSON.parse(await readFile(join(o.dir, FILE), 'utf8')) as {
-        repositories?: Stored[];
-      };
-      home.repos = Array.isArray(raw.repositories) ? raw.repositories : [];
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    const settings =
+      o.settings ?? fileDocument<GitHomeSettings>(join(o.dir, FILE), { mode: 0o600 });
+    home.live = await LiveDocument.open(settings, (v) => {
+      home.repos = Array.isArray(v?.repositories) ? v.repositories : [];
+      // Whether trying stopped is for the settings to say: a person may have asked for a push on another server.
+      if (o.settings)
+        for (const [name, r] of home.retries) if (r.stopped) home.retries.delete(name);
+    });
+    if (!o.settings) await home.resume();
+    else {
+      // The clones may have to be fetched from where they are kept, which nobody should wait for here.
+      const look = () => void (home.resuming = home.resuming.then(() => home.resume()));
+      look();
+      home.looking = setInterval(look, LOOK_EVERY_MS);
+      home.looking.unref();
     }
-    await home.resume();
     return home;
+  }
+
+  /** The version of the settings this answers from. */
+  get version(): string {
+    return this.live.version;
+  }
+
+  /** Takes in what another server changed in the settings. Whether there was anything. */
+  refresh(): Promise<boolean> {
+    return this.live.refresh();
+  }
+
+  /** Changes the settings from what they are now, however often another server gets there first. */
+  private async settle(change: (repos: readonly Stored[]) => Stored[]): Promise<void> {
+    await retryOnConflict(async () => {
+      await this.live.refresh();
+      const from = this.live.version;
+      const next = change(this.repos).sort((a, b) => a.name.localeCompare(b.name));
+      await this.live.save({ version: 1, repositories: next }, from);
+    });
   }
 
   // ---- trying the push again by itself --------------------------------------------------------------------------------
@@ -312,13 +361,16 @@ export class GitHome {
 
   /**
    * What was committed and not pushed when the last process stopped is tried again: it is told from each clone (commits
-   * the remote does not have), not from anything written down, so nothing is missed and nothing is tried twice.
+   * the remote does not have), not from anything written down, so nothing is missed and nothing is tried twice. With
+   * several servers each looks now and then for what one that is gone left behind; how many tries there were is in the
+   * settings, and before each try a server sees whether another one made it (`push`).
    */
   private async resume(): Promise<void> {
     if (!this.delays.length) return;
     for (const repo of this.repos) {
+      if (this.closed || this.retries.has(repo.name)) continue;
       const state = await this.pushState(repo).catch(() => undefined);
-      if (state && state.ahead > 0) this.schedule(repo.name, 0);
+      if (state && state.ahead > 0) this.schedule(repo.name, repo.lastPush?.attempts ?? 0);
     }
   }
 
@@ -328,6 +380,8 @@ export class GitHome {
     if (had?.timer) clearTimeout(had.timer);
     if (this.closed || !this.delays.length) return void this.retries.delete(name);
     const delay = this.delays[done];
+    // The last push there was when this one is planned: when there is another by then, someone else tried meanwhile.
+    const after = this.repos.find((r) => r.name === name)?.lastPush?.at;
     if (delay === undefined) {
       this.retries.set(name, { attempts: done, stopped: true });
       return;
@@ -338,8 +392,12 @@ export class GitHome {
       r.attempts = done + 1;
       delete r.timer;
       delete r.nextAt;
-      void this.push(name, RETRIER, { auto: true }).catch(() => {
-        // The repository was taken away, or this instance is stopping: there is nothing more to try.
+      void this.push(name, RETRIER, {
+        auto: true,
+        ...(this.o.settings ? { planned: { after } } : {}),
+      }).catch(() => {
+        // The repository was taken away, or this instance is stopping: there is nothing more to try. Where other servers
+        // have a part in it, whichever looks next finds what is left.
         this.retries.delete(name);
       });
     }, delay);
@@ -352,9 +410,16 @@ export class GitHome {
     });
   }
 
-  private retryOf(name: string): GitHomeAutoRetry | undefined {
-    const r = this.retries.get(name);
-    if (!r) return undefined;
+  private retryOf(repo: Stored): GitHomeAutoRetry | undefined {
+    const r = this.retries.get(repo.name);
+    if (!r) {
+      // Another server is at it, or was until it stopped.
+      const attempts = repo.lastPush?.attempts;
+      const max = this.delays.length;
+      return attempts === undefined || !max
+        ? undefined
+        : { attempts, max, stopped: attempts >= max };
+    }
     return {
       attempts: r.attempts,
       max: this.delays.length,
@@ -363,32 +428,58 @@ export class GitHome {
     };
   }
 
+  /** Resolves when looking for what is left to push has ended. After `close`, it does not start again. */
+  settled(): Promise<void> {
+    return this.resuming;
+  }
+
   /** Stops trying anything by itself. What was committed stays, and the next start picks it up. */
   close(): void {
     this.closed = true;
+    clearInterval(this.looking);
     for (const r of this.retries.values()) if (r.timer) clearTimeout(r.timer);
     this.retries.clear();
   }
 
   // ---- the settings ---------------------------------------------------------------------------------------------------
 
-  private async persist(): Promise<void> {
-    await mkdir(this.o.dir, { recursive: true });
-    const file = join(this.o.dir, FILE);
-    const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
-    const repositories = [...this.repos].sort((a, b) => a.name.localeCompare(b.name));
-    await writeFile(temp, `${JSON.stringify({ version: 1, repositories }, null, 2)}\n`, {
-      mode: 0o600,
-    });
-    await rename(temp, file);
+  private own(url: string): OwnRepository {
+    const name = createHash('sha256').update(normalizeRemote(url)).digest('hex').slice(0, 16);
+    return { kind: 'git-home', name, dir: join(this.o.dir, 'repos', name) };
   }
 
   private cloneDir(url: string): string {
-    return join(
-      this.o.dir,
-      'repos',
-      createHash('sha256').update(normalizeRemote(url)).digest('hex').slice(0, 16),
-    );
+    return this.own(url).dir;
+  }
+
+  /** The clone of a repository as it was last kept, or nothing when nothing was ever written to it. */
+  private async clone(repo: Stored): Promise<string | undefined> {
+    const own = this.own(repo.url);
+    await this.kept.fresh(own);
+    return existsSync(join(own.dir, '.git')) ? own.dir : undefined;
+  }
+
+  /** Reads from the clone kept of a remote, when it is one of this organisation's: brought up to date first. */
+  async hold<T>(url: string, read: () => Promise<T>): Promise<T> {
+    const n = normalizeRemote(url);
+    const repo = this.repos.find((r) => normalizeRemote(r.url) === n);
+    if (repo) await this.kept.fresh(this.own(repo.url));
+    return read();
+  }
+
+  /** Changes a repository as the only one doing so, by its settings as they are once it is this one's turn. */
+  private alone<T>(name: string | undefined, work: (repo: Stored) => Promise<T>): Promise<T> {
+    const was = this.writable(name);
+    return this.kept.change(this.own(was.url), async () => {
+      if (this.o.settings) await this.refresh();
+      const repo = this.writable(was.name);
+      if (this.cloneDir(repo.url) !== this.cloneDir(was.url))
+        throw new GitHomeError(
+          'conflict',
+          `The address of ${was.name} was changed meanwhile. Try again.`,
+        );
+      return work(repo);
+    });
   }
 
   /** The clone kept of a remote, when it is one of this organisation's home repositories and something was written. */
@@ -449,7 +540,7 @@ export class GitHome {
 
   private async view(r: Stored): Promise<GitHomeRepository> {
     const push = await this.pushState(r);
-    const retry = push.ahead > 0 ? this.retryOf(r.name) : undefined;
+    const retry = push.ahead > 0 ? this.retryOf(r) : undefined;
     return {
       name: r.name,
       url: redactUrls(r.url),
@@ -475,15 +566,33 @@ export class GitHome {
         'validation_failed',
         `${normalizeRemote(url)} is not in this instance's list of allowed sources, so nothing kept there could be read back. Ask whoever runs this instance to allow it.`,
       );
+    // An address that changes leaves the old clone behind, so nobody may be writing to it.
+    const old = this.repos.find((r) => r.name === name);
+    if (old && normalizeRemote(old.url) !== normalizeRemote(url))
+      await this.kept.change(this.own(old.url), () => this.place(name, url, req, by));
+    else await this.place(name, url, req, by);
+    return this.view(this.stored(name));
+  }
+
+  private async place(
+    name: string,
+    url: string,
+    req: SetGitHomeRepository,
+    by: ActorRef,
+  ): Promise<void> {
+    if (this.o.settings) await this.refresh();
     const have = this.repos.find((r) => r.name === name);
-    const other = this.repos.find(
-      (r) => r.name !== name && normalizeRemote(r.url) === normalizeRemote(url),
-    );
-    if (other)
-      throw new GitHomeError(
-        'conflict',
-        `That repository is already here under the name ${other.name}.`,
+    const unique = (repos: readonly Stored[]): void => {
+      const other = repos.find(
+        (r) => r.name !== name && normalizeRemote(r.url) === normalizeRemote(url),
       );
+      if (other)
+        throw new GitHomeError(
+          'conflict',
+          `That repository is already here under the name ${other.name}.`,
+        );
+    };
+    unique(this.repos);
     const credential =
       req.credential === null ? undefined : (req.credential?.trim() ?? have?.credential);
     if (credential && isSsh(url))
@@ -507,29 +616,30 @@ export class GitHome {
           `${name} holds ${state.ahead === 1 ? 'a commit' : `${state.ahead} commits`} that ${state.ahead === 1 ? 'was' : 'were'} not pushed to the address it has now. Push first, then change the address.`,
         );
     }
-    const makeDefault = req.default === true || this.repos.length === 0 || (have?.default ?? false);
-    const next: Stored = {
-      name,
-      url,
-      branch: req.branch?.trim() || have?.branch || 'main',
-      ...(credential ? { credential } : {}),
-      default: makeDefault,
-      ...(have?.lastPush && normalizeRemote(have.url) === normalizeRemote(url)
-        ? { lastPush: have.lastPush }
-        : {}),
-      ...(have?.pushedAt && normalizeRemote(have.url) === normalizeRemote(url)
-        ? { pushedAt: have.pushedAt }
-        : {}),
-      updatedBy: by.id,
-      updatedAt: this.now().toISOString(),
-    };
-    this.repos = [
-      ...this.repos
-        .filter((r) => r.name !== name)
-        .map((r) => (makeDefault ? { ...r, default: false } : r)),
-      next,
-    ];
-    await this.persist();
+    const sameAddress = !!have && normalizeRemote(have.url) === normalizeRemote(url);
+    let next!: Stored;
+    await this.settle((repos) => {
+      unique(repos);
+      const now = repos.find((r) => r.name === name);
+      const makeDefault = req.default === true || repos.length === 0 || (now?.default ?? false);
+      next = {
+        name,
+        url,
+        branch: req.branch?.trim() || now?.branch || 'main',
+        ...(credential ? { credential } : {}),
+        default: makeDefault,
+        ...(sameAddress && now?.lastPush ? { lastPush: now.lastPush } : {}),
+        ...(sameAddress && now?.pushedAt ? { pushedAt: now.pushedAt } : {}),
+        updatedBy: by.id,
+        updatedAt: this.now().toISOString(),
+      };
+      return [
+        ...repos
+          .filter((r) => r.name !== name)
+          .map((r) => (makeDefault ? { ...r, default: false } : r)),
+        next,
+      ];
+    });
     await this.o.audit?.(
       'git_home.repository_set',
       by,
@@ -542,29 +652,35 @@ export class GitHome {
         ...(credential ? { credential } : {}),
       },
     );
-    return this.view(next);
   }
 
   async remove(name: string, by: ActorRef): Promise<void> {
-    const repo = this.stored(name);
-    const state = await this.pushState(repo);
-    if (state.ahead > 0)
-      throw new GitHomeError(
-        'conflict',
-        `${name} holds ${state.ahead === 1 ? 'a commit' : `${state.ahead} commits`} that ${state.ahead === 1 ? 'was' : 'were'} not pushed. Push first, so nothing that was made is lost.`,
+    const was = this.stored(name);
+    await this.kept.change(this.own(was.url), async () => {
+      if (this.o.settings) await this.refresh();
+      const repo = this.stored(name);
+      const state = await this.pushState(repo);
+      if (state.ahead > 0)
+        throw new GitHomeError(
+          'conflict',
+          `${name} holds ${state.ahead === 1 ? 'a commit' : `${state.ahead} commits`} that ${state.ahead === 1 ? 'was' : 'were'} not pushed. Push first, so nothing that was made is lost.`,
+        );
+      await this.settle((repos) => {
+        const left = repos.filter((r) => r.name !== name);
+        return left.some((r) => r.default) || !left[0]
+          ? left
+          : [{ ...left[0], default: true }, ...left.slice(1)];
+      });
+      const retry = this.retries.get(name);
+      if (retry?.timer) clearTimeout(retry.timer);
+      this.retries.delete(name);
+      await this.o.audit?.(
+        'git_home.repository_removed',
+        by,
+        { type: 'git_home_repository', id: name },
+        { url: redactUrls(repo.url) },
       );
-    this.repos = this.repos.filter((r) => r.name !== name);
-    const retry = this.retries.get(name);
-    if (retry?.timer) clearTimeout(retry.timer);
-    this.retries.delete(name);
-    if (repo.default && this.repos[0]) this.repos[0] = { ...this.repos[0], default: true };
-    await this.persist();
-    await this.o.audit?.(
-      'git_home.repository_removed',
-      by,
-      { type: 'git_home_repository', id: name },
-      { url: redactUrls(repo.url) },
-    );
+    });
   }
 
   // ---- the clone ------------------------------------------------------------------------------------------------------
@@ -697,9 +813,9 @@ export class GitHome {
   }
 
   private async pushState(repo: Stored): Promise<GitHomePush> {
-    const dir = this.cloneDir(repo.url);
-    const head = existsSync(join(dir, '.git')) ? await this.rev(dir, 'HEAD') : undefined;
-    if (!head) return { state: 'empty', ahead: 0 };
+    const dir = await this.clone(repo);
+    const head = dir ? await this.rev(dir, 'HEAD') : undefined;
+    if (!dir || !head) return { state: 'empty', ahead: 0 };
     const remote = await this.rev(dir, `refs/remotes/origin/${repo.branch}`);
     const ahead = Number(
       await this.git
@@ -728,7 +844,7 @@ export class GitHome {
     w: HomeWrite,
     by: { person: Person; actor: ActorRef },
   ): Promise<Omit<GitHomeWrite, 'push'> & { preview?: GitHomeDiff }> {
-    const repo = this.writable(w.repository);
+    this.writable(w.repository);
     const parts = dirParts(w.dir);
     const files = w.files.map((f) => {
       const path = f.path.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -753,7 +869,7 @@ export class GitHome {
     });
     if (files.length === 0)
       throw new GitHomeError('validation_failed', `There is nothing to keep in ${w.dir}`);
-    return exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
+    return this.alone(w.repository, async (repo) => {
       const dir = await this.ensureClone(repo);
       if (w.preview) {
         // What the write would change, said by git, and then nothing of it is left behind.
@@ -830,6 +946,7 @@ export class GitHome {
         { cwd: dir, env: identity(by.person) },
       );
       const sha = (await this.rev(dir, 'HEAD'))!;
+      await this.kept.keep(this.own(repo.url));
       this.agentsKept.delete(repo.name);
       await this.o.audit?.(
         'git_home.committed',
@@ -849,12 +966,15 @@ export class GitHome {
   async push(
     name: string | undefined,
     by: { person: Person; actor: ActorRef },
-    o: { auto?: boolean } = {},
+    o: { auto?: boolean; planned?: { after: string | undefined } } = {},
   ): Promise<GitHomeRepository> {
-    const repo = this.writable(name);
-    const done = await exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
+    const { name: called } = this.writable(name);
+    const done = await this.alone(called, async (repo) => {
       const before = await this.pushState(repo);
       if (before.state === 'empty') return undefined;
+      // Another server got to it since this try was planned: what is left, if anything, waits its turn again.
+      if (o.planned && (before.ahead === 0 || repo.lastPush?.at !== o.planned.after))
+        return before.ahead;
       const dir = await this.ensureClone(repo);
       const at = this.now().toISOString();
       let hidden: string[] = [];
@@ -888,12 +1008,26 @@ export class GitHome {
       } catch (e) {
         outcome = { ok: false, reason: scrub(pushProblem(e), hidden) };
       }
+      // What the remote has now is part of the clone: kept before anything says it was pushed.
+      await this.kept.keep(this.own(repo.url));
+      const attempts = o.auto ? (repo.lastPush?.attempts ?? 0) + 1 : 0;
+      await this.settle((repos) =>
+        repos.map((r) =>
+          r.name === repo.name
+            ? {
+                ...r,
+                lastPush: {
+                  ok: outcome.ok,
+                  at,
+                  ...(outcome.ok ? {} : { reason: outcome.reason }),
+                  ...(this.o.settings && !outcome.ok ? { attempts } : {}),
+                },
+                ...(outcome.ok ? { pushedAt: at } : {}),
+              }
+            : r,
+        ),
+      );
       const stored = this.repos.find((r) => r.name === repo.name);
-      if (stored) {
-        stored.lastPush = { ok: outcome.ok, at, ...(outcome.ok ? {} : { reason: outcome.reason }) };
-        if (outcome.ok) stored.pushedAt = at;
-        await this.persist();
-      }
       const after = { push: await this.pushState(stored ?? repo) };
       await this.o.audit?.(
         outcome.ok ? 'git_home.pushed' : 'git_home.push_failed',
@@ -913,11 +1047,16 @@ export class GitHome {
     // A push that did not get everything to the remote is tried again by itself, waiting longer each time; one a person
     // asked for starts that over.
     if (done === undefined || done === 0) {
-      const r = this.retries.get(repo.name);
+      const r = this.retries.get(called);
       if (r?.timer) clearTimeout(r.timer);
-      this.retries.delete(repo.name);
-    } else this.schedule(repo.name, o.auto ? (this.retries.get(repo.name)?.attempts ?? 0) : 0);
-    return this.view(this.repos.find((r) => r.name === repo.name) ?? repo);
+      this.retries.delete(called);
+    } else {
+      const tried = this.o.settings
+        ? this.repos.find((r) => r.name === called)?.lastPush?.attempts
+        : this.retries.get(called)?.attempts;
+      this.schedule(called, o.auto ? (tried ?? 0) : 0);
+    }
+    return this.view(this.stored(called));
   }
 
   // ---- reading --------------------------------------------------------------------------------------------------------
@@ -926,9 +1065,9 @@ export class GitHome {
   async agents(): Promise<HomeAgentFiles[]> {
     const out: HomeAgentFiles[] = [];
     for (const repo of this.repos) {
-      const dir = this.cloneDir(repo.url);
-      const head = existsSync(join(dir, '.git')) ? await this.rev(dir, 'HEAD') : undefined;
-      if (!head) continue;
+      const dir = await this.clone(repo);
+      const head = dir ? await this.rev(dir, 'HEAD') : undefined;
+      if (!dir || !head) continue;
       const kept = this.agentsKept.get(repo.name);
       if (kept?.head === head) {
         out.push(...kept.agents);
@@ -980,9 +1119,9 @@ export class GitHome {
     const repo = this.writable(w.repository);
     dirParts(w.dir);
     // Nothing was ever written here, so there is nothing to take out (and no reason to reach the remote).
-    if (!existsSync(join(this.cloneDir(repo.url), '.git')))
+    if (!(await this.clone(repo)))
       throw new GitHomeError('not_found', `${repo.name} holds nothing at ${w.dir}`);
-    return exclusive(`git-home:${this.cloneDir(repo.url)}`, async () => {
+    return this.alone(w.repository, async (repo) => {
       const dir = await this.ensureClone(repo);
       try {
         const { env } = await this.remoteEnv(repo);
@@ -1000,6 +1139,7 @@ export class GitHome {
         env: identity(by.person),
       });
       const sha = (await this.rev(dir, 'HEAD'))!;
+      await this.kept.keep(this.own(repo.url));
       this.agentsKept.delete(repo.name);
       await this.o.audit?.(
         'git_home.removed',
@@ -1019,9 +1159,9 @@ export class GitHome {
   ): Promise<{ sha: string; files: HomeFile[] }> {
     const repo = this.stored(repository);
     dirParts(dirPath);
-    const clone = this.cloneDir(repo.url);
-    const sha = existsSync(join(clone, '.git')) ? await this.rev(clone, ref) : undefined;
-    if (!sha) throw new GitHomeError('not_found', `${repo.name} has no commit ${ref}`);
+    const clone = await this.clone(repo);
+    const sha = clone ? await this.rev(clone, ref) : undefined;
+    if (!clone || !sha) throw new GitHomeError('not_found', `${repo.name} has no commit ${ref}`);
     const listed = await this.git
       .text(['ls-tree', '-r', '--name-only', sha, '--', dirPath], { cwd: clone })
       .catch(() => '');
@@ -1049,8 +1189,8 @@ export class GitHome {
     const key = `${repo.name}\n${ref}\n${dirPath}`;
     const kept = this.lastKept.get(key);
     if (kept) return kept;
-    const clone = this.cloneDir(repo.url);
-    if (!existsSync(join(clone, '.git'))) return undefined;
+    const clone = await this.clone(repo);
+    if (!clone) return undefined;
     const sha = await this.rev(clone, ref);
     if (!sha) return undefined;
     const last = await this.git
@@ -1071,11 +1211,11 @@ export class GitHome {
   ): Promise<GitHomeDiff> {
     const repo = this.stored(repository);
     dirParts(dirPath);
-    const clone = this.cloneDir(repo.url);
+    const clone = await this.clone(repo);
     for (const ref of [from, to])
-      if (!existsSync(join(clone, '.git')) || !(await this.rev(clone, ref)))
+      if (!clone || !(await this.rev(clone, ref)))
         throw new GitHomeError('not_found', `${repo.name} has no commit ${ref}`);
-    return this.diffOf(clone, [from, to], from, to, dirPath);
+    return this.diffOf(clone!, [from, to], from, to, dirPath);
   }
 
   private async diffOf(
@@ -1127,9 +1267,9 @@ export class GitHome {
     repository: string | undefined,
   ): Promise<{ name: string; dir: string; sha: string }[]> {
     const repo = this.stored(repository);
-    const clone = this.cloneDir(repo.url);
-    const head = existsSync(join(clone, '.git')) ? await this.rev(clone, 'HEAD') : undefined;
-    if (!head) return [];
+    const clone = await this.clone(repo);
+    const head = clone ? await this.rev(clone, 'HEAD') : undefined;
+    if (!clone || !head) return [];
     const listed = await this.git
       .text(['ls-tree', '-r', '--name-only', head, '--', 'packs'], { cwd: clone })
       .catch(() => '');
@@ -1155,8 +1295,8 @@ export class GitHome {
   /** Whether a directory is already kept in a repository, so a second thing is not written over the first. */
   async has(repository: string | undefined, dir: string): Promise<boolean> {
     const repo = this.stored(repository);
-    const clone = this.cloneDir(repo.url);
-    if (!existsSync(join(clone, '.git'))) return false;
+    const clone = await this.clone(repo);
+    if (!clone) return false;
     return stat(join(clone, ...dir.split('/'))).then(
       () => true,
       () => false,

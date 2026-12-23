@@ -1,6 +1,6 @@
 # @kramahq/object-store
 
-Object storage for Krama: run artifacts, audit blobs and the snapshots of waiting runs in Amazon S3, an S3-compatible store (Cloudflare R2, SeaweedFS) or Azure Blob Storage. It implements the same storage ports of [`@kramahq/engine`](https://github.com/kramahq/krama/tree/main/packages/engine) as [`@kramahq/artifacts-fs`](https://github.com/kramahq/krama/tree/main/packages/artifacts-fs).
+Object storage for Krama: run artifacts, audit blobs, the snapshots of waiting runs and the git repositories people make in the app, in Amazon S3, an S3-compatible store (Cloudflare R2, SeaweedFS) or Azure Blob Storage. It implements the same storage ports of [`@kramahq/engine`](https://github.com/kramahq/krama/tree/main/packages/engine) as [`@kramahq/artifacts-fs`](https://github.com/kramahq/krama/tree/main/packages/artifacts-fs).
 
 > Krama is in early alpha. This package is pre-1.0 and its API can change in any release.
 
@@ -31,6 +31,12 @@ To work on it, clone the repository and build it: `git clone https://github.com/
 S3 credentials come from the usual AWS places: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, workload identity, or an instance role.
 
 The server checks at start that it can write, read, list and delete, and does not start if it cannot. Files already in the data folder are not copied: choose before you start using it.
+
+## Servers without a disk that lasts
+
+With object storage on, the server's data folder is a cache: installed packs and agents, settings and preferences are in the database, and Studio packs and the clones of the git home are stored here as git bundles, one after each change. Several servers can then run with no shared disk, and a server that starts with an empty one loses nothing. Give every server the same `KRAMA_DATABASE_URL`, `KRAMA_IDENTITY_KEY` and `KRAMA_TOKEN`: without them each makes its own in its data folder. Work in progress of an agent that runs inside the server process is still only on its disk.
+
+A pack or agent installed from git is fetched again from its remote, at the commit it was installed at. If that remote is gone, the server says so and the pack cannot run until it is back.
 
 ## Test
 

@@ -52,7 +52,12 @@ import type {
   StudioPublishResult,
   StudioVersion,
 } from '@kramahq/contract';
-import type { BackendCatalog, SecretResolver } from '@kramahq/engine';
+import {
+  updateDocument,
+  type BackendCatalog,
+  type JsonDocument,
+  type SecretResolver,
+} from '@kramahq/engine';
 import {
   Git,
   GitError,
@@ -78,6 +83,13 @@ import { cleanPath, homeAgentId, sameRepo } from '../agents/catalogue.js';
 import type { AgentPool } from '../agents/pool.js';
 import { GitHomeError, homeAgentDir, homePackDir, type GitHome } from '../git-home/service.js';
 import type { PackManager } from '../packs/manager.js';
+import { fileDocument } from '../documents.js';
+import {
+  DiskRepositories,
+  STUDIO_SCHEME,
+  type OwnRepository,
+  type Repositories,
+} from '../repositories.js';
 import { isReadOnlySource, readOnlyReason } from '../official-source.js';
 
 /** Why something in the Studio did not happen, in terms a route can map to a status. */
@@ -110,6 +122,14 @@ export interface May {
 export interface StudioServiceOptions {
   /** Where this organisation's authored packs live: one repository each. Nothing else is kept here. */
   dir: string;
+  /**
+   * What is noted of each pack beside its repository, when that is not `<name>.json` in `dir`: a document that other
+   * servers read too. A pack is then named by `krama-studio://<name>` wherever it is pinned, because the directory it is
+   * in is only this server's, and its remote is part of the note, because the repository is made anew on each server.
+   */
+  notes?: (name: string) => JsonDocument<StudioNote>;
+  /** What keeps the repositories. Default: they are only in `dir`. */
+  repositories?: Repositories;
   git?: Git;
   sources: Sources;
   packs: PackManager;
@@ -158,6 +178,13 @@ export interface StudioServiceOptions {
   now?: () => Date;
 }
 
+/** The repository of a pack made here, under the directory of an organisation's Studio. Nothing for a name no pack has. */
+export function studioRepository(dir: string, name: string): OwnRepository | undefined {
+  return NAME.test(name)
+    ? { kind: 'studio', name, dir: join(dir, name), drafts: join(dir, `.${name}.drafts`) }
+    : undefined;
+}
+
 const DRAFT = 'work';
 const DRAFT_REF = `draft/${DRAFT}`;
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -171,19 +198,6 @@ const exists = (p: string): Promise<boolean> =>
     () => true,
     () => false,
   );
-
-const locks = new Map<string, Promise<unknown>>();
-async function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = locks.get(key) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  const tail = run.catch(() => undefined);
-  locks.set(key, tail);
-  try {
-    return await run;
-  } finally {
-    if (locks.get(key) === tail) locks.delete(key);
-  }
-}
 
 const safeParse = (text: string): unknown => {
   try {
@@ -231,12 +245,14 @@ async function staysInside(dir: string, path: string): Promise<boolean> {
   }
 }
 
-interface Meta {
+export interface StudioNote {
   createdAt: string;
   createdBy: string;
   copiedFrom?: string;
   /** The repository of the git home it is kept in, by name. */
   home?: { repository: string };
+  /** Where it is pushed to, where the repository's own configuration does not last. Never with a credential in it. */
+  remote?: string;
 }
 
 /**
@@ -249,6 +265,7 @@ interface Meta {
 export class StudioService {
   private readonly git: Git;
   private readonly now: () => Date;
+  private readonly kept: Repositories;
   private readonly gitCache = new Map<
     string,
     { at: number; value?: { dir: string; sha: string }; error?: Error }
@@ -257,6 +274,7 @@ export class StudioService {
   constructor(private readonly o: StudioServiceOptions) {
     this.git = o.git ?? new Git();
     this.now = o.now ?? (() => new Date());
+    this.kept = o.repositories ?? new DiskRepositories();
   }
 
   // ---- where things are ---------------------------------------------------------------------------------------------
@@ -267,8 +285,33 @@ export class StudioService {
     return join(this.o.dir, name);
   }
 
+  private own(name: string): OwnRepository {
+    this.dirOf(name);
+    return studioRepository(this.o.dir, name)!;
+  }
+
+  /** The address a pack is read and pinned by. */
+  private address(name: string): string {
+    return this.o.notes ? `${STUDIO_SCHEME}${name}` : resolve(this.dirOf(name));
+  }
+
+  /** Changes a pack as the only one doing so. Not to be asked for inside a change of the same pack. */
+  private alone<T>(name: string, work: () => Promise<T>): Promise<T> {
+    return this.kept.change(this.own(name), work);
+  }
+
+  private async names(): Promise<string[]> {
+    return (
+      (await this.kept.names('studio')) ??
+      (await readdir(this.o.dir, { withFileTypes: true }).catch(() => []))
+        .filter((d) => d.isDirectory() && NAME.test(d.name))
+        .map((d) => d.name)
+    );
+  }
+
   private async repo(name: string): Promise<Repo> {
     const dir = this.dirOf(name);
+    await this.kept.fresh(this.own(name));
     if (!(await exists(join(dir, '.git'))))
       throw new StudioError('not_found', `There is no pack called ${name} in the Studio`);
     return Repo.open(dir, { git: this.git });
@@ -278,12 +321,22 @@ export class StudioService {
     return (await repo.draft(DRAFT)) ?? (await repo.createDraft(DRAFT, SYSTEM));
   }
 
-  private async meta(name: string): Promise<Meta | undefined> {
-    try {
-      return JSON.parse(await readFile(join(this.o.dir, `${name}.json`), 'utf8')) as Meta;
-    } catch {
-      return undefined;
-    }
+  private note(name: string): JsonDocument<StudioNote> {
+    return (
+      this.o.notes?.(name) ??
+      fileDocument<StudioNote>(join(this.o.dir, `${name}.json`), { lenient: true })
+    );
+  }
+
+  private async meta(name: string): Promise<StudioNote | undefined> {
+    return (await this.note(name).get()).value;
+  }
+
+  /** Where a pack is pushed to, if anyone said. */
+  private async remoteOf(repo: Repo, name: string): Promise<string | undefined> {
+    return this.o.notes
+      ? (await this.meta(name))?.remote
+      : (await repo.remotes()).find((r) => r.name === 'origin')?.url;
   }
 
   private backendInfos(): BackendInfo[] {
@@ -500,7 +553,7 @@ export class StudioService {
     }
     const sha = await this.refOf(repo, at);
     const revision = (await repo.revisions()).find((r) => r.sha === sha);
-    const dir = await this.o.sources.at({ url: repo.dir, path: '' }, sha);
+    const dir = await this.o.sources.at({ url: this.address(name), path: '' }, sha);
     return (
       await this.documentOf(
         name,
@@ -553,7 +606,10 @@ export class StudioService {
     const dir =
       at === undefined || at === 'draft'
         ? (await this.draft(repo)).dir
-        : await this.o.sources.at({ url: repo.dir, path: '' }, await this.refOf(repo, at));
+        : await this.o.sources.at(
+            { url: this.address(name), path: '' },
+            await this.refOf(repo, at),
+          );
     const bytes = (await staysInside(dir, clean))
       ? await readFile(join(dir, clean)).catch(() => undefined)
       : undefined;
@@ -615,11 +671,11 @@ export class StudioService {
     // The draft's directory is where it always is; asking git for it is only needed when it is not there yet.
     const draftDir = join(repo.draftsDir, DRAFT);
     const draft = (await exists(draftDir)) ? { dir: draftDir } : await this.draft(repo);
-    const [head, main, revisions, remotes] = await Promise.all([
+    const [head, main, revisions, remote] = await Promise.all([
       repo.resolve(DRAFT_REF),
       repo.resolve('main'),
       repo.revisions(),
-      repo.remotes(),
+      this.remoteOf(repo, name),
     ]);
     const latestRev = revisions.find((r) => r.sha === main);
     const production = { sha: main, revision: latestRev };
@@ -638,14 +694,13 @@ export class StudioService {
     const saves = differs || !latestRev ? await repo.log(`main..${DRAFT_REF}`, { limit: 200 }) : [];
     const last = saves[0];
     const meta = await this.meta(name);
-    const remote = remotes.find((r) => r.name === 'origin');
     const latest = latestRev
       ? await this.versionOf(repo, latestRev, production.sha, inUseSha, full)
       : undefined;
     let waiting: StudioPack['waiting'];
     if (full && latestRev && inUseSha !== latestRev.sha) {
       const needs = await this.o.packs
-        .authoredNeeds({ name, src: { url: repo.dir, ref: latestRev.name } })
+        .authoredNeeds({ name, src: { url: this.address(name), ref: latestRev.name } })
         .catch(() => []);
       if (needs.length) waiting = { version: latestRev.n, permissions: needs };
     }
@@ -684,7 +739,7 @@ export class StudioService {
         ? { inUse: await this.versionOf(repo, inUseRev, production.sha, inUseSha, full) }
         : {}),
       ...(waiting ? { waiting } : {}),
-      ...(remote ? { remote: { url: redactUrls(remote.url) } } : {}),
+      ...(remote ? { remote: { url: redactUrls(remote) } } : {}),
       ...(meta?.copiedFrom ? { copiedFrom: meta.copiedFrom } : {}),
       ...(home ? { home } : {}),
       updatedAt: new Date(last?.at ?? latestRev?.at ?? meta?.createdAt ?? this.now()).toISOString(),
@@ -696,9 +751,7 @@ export class StudioService {
   }
 
   async list(): Promise<StudioPack[]> {
-    const names = (await readdir(this.o.dir, { withFileTypes: true }).catch(() => []))
-      .filter((d) => d.isDirectory() && NAME.test(d.name))
-      .map((d) => d.name);
+    const names = await this.names();
     const all = await Promise.all(
       names.map((name) => this.summary(name, false).catch(() => undefined)),
     );
@@ -710,7 +763,7 @@ export class StudioService {
 
   async create(req: CreateStudioPack, who: Who): Promise<StudioPack> {
     const { name } = req;
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const dir = this.dirOf(name);
       if (await exists(dir))
         throw new StudioError('conflict', `There is already a pack called ${name} in the Studio`, [
@@ -739,7 +792,7 @@ export class StudioService {
           from.version === undefined
             ? (await this.draft(other)).dir
             : await this.o.sources.at(
-                { url: other.dir, path: '' },
+                { url: this.address(from.name), path: '' },
                 (await other.revision(from.version)).sha,
               );
         copiedFrom = `pack_${from.name}`;
@@ -798,17 +851,18 @@ export class StudioService {
             'conflict',
             'This organisation has no git home to keep a pack in. An administrator names a repository under Settings first.',
           );
-        const meta: Meta = {
+        const meta: StudioNote = {
           createdAt: this.now().toISOString(),
           createdBy: who.actor.id,
           ...(copiedFrom ? { copiedFrom } : {}),
           ...(kept ? { home: { repository: kept.repository } } : {}),
         };
-        await writeFile(join(this.o.dir, `${name}.json`), `${JSON.stringify(meta, null, 2)}\n`);
+        await updateDocument(this.note(name), () => meta);
+        await this.kept.keep(this.own(name));
         // The push is a step of its own: when it fails the pack is made all the same, and its state says so.
         if (kept) await this.o.home!.push(kept.repository, who);
       } catch (e) {
-        await this.destroy(name);
+        await this.destroy(name).catch(() => undefined);
         throw this.problem(e);
       }
       await this.record('studio.pack.created', who, name, copiedFrom ? { copiedFrom } : {});
@@ -817,14 +871,14 @@ export class StudioService {
   }
 
   private async destroy(name: string): Promise<void> {
-    const dir = join(this.o.dir, name);
-    for (const p of [join(this.o.dir, `.${name}.drafts`), dir, join(this.o.dir, `${name}.json`)])
-      await rm(p, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+    await this.kept.remove(this.own(name));
+    const { value, version } = await this.note(name).get();
+    if (value !== undefined) await this.note(name).remove(version);
   }
 
   /** Removes a pack from the Studio, with its history. Refused while a version of it is in use. */
   async remove(name: string, who: Who): Promise<void> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       await this.repo(name);
       if (this.o.packs.installed(`pack_${name}`)?.authored === name)
         throw new StudioError(
@@ -860,7 +914,7 @@ export class StudioService {
   }
 
   async change(name: string, req: StudioChangeRequest, who: Who): Promise<StudioChangeResult> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const repo = await this.repo(name);
       const draft = await this.draft(repo);
       if (!(await draft.isClean())) await draft.discardPending();
@@ -998,6 +1052,7 @@ export class StudioService {
         });
         const head = saved?.sha ?? before;
         const at = this.now().toISOString();
+        await this.kept.keep(this.own(name));
         if (saved)
           await this.record('studio.draft.saved', who, name, {
             save: saved.sha,
@@ -1255,11 +1310,15 @@ export class StudioService {
 
   /** Stops keeping a pack in the git home, when its directory there was removed. Its draft and versions stay. */
   async forgetHome(name: string, repository: string): Promise<void> {
-    await exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    await this.alone(name, async () => {
       const meta = await this.meta(name);
-      if (!meta?.home || meta.home.repository !== repository) return;
-      delete meta.home;
-      await writeFile(join(this.o.dir, `${name}.json`), `${JSON.stringify(meta, null, 2)}\n`);
+      if (meta?.home?.repository !== repository) return;
+      await updateDocument(this.note(name), (had) => {
+        if (!had?.home) return undefined;
+        const rest = { ...had };
+        delete rest.home;
+        return rest;
+      });
     });
   }
 
@@ -1284,7 +1343,7 @@ export class StudioService {
 
   /** Puts the draft back to how it was at an earlier save, as a new save: what came after is undone and stays on record. */
   async undo(name: string, to: string, who: Who): Promise<StudioChangeResult> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const repo = await this.repo(name);
       const draft = await this.draft(repo);
       if (!(await draft.isClean())) await draft.discardPending();
@@ -1297,6 +1356,7 @@ export class StudioService {
       const saved = await draft.restore(target.sha, who.person, { message });
       const head = saved?.sha ?? before;
       const at = this.now().toISOString();
+      await this.kept.keep(this.own(name));
       if (saved)
         await this.record('studio.draft.saved', who, name, {
           save: saved.sha,
@@ -1316,7 +1376,7 @@ export class StudioService {
 
   /** Throws the work in progress away: the draft is what is published again. */
   async discard(name: string, who: Who): Promise<StudioPack> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const repo = await this.repo(name);
       if (!(await repo.production()).revision)
         throw new StudioError(
@@ -1325,6 +1385,7 @@ export class StudioService {
         );
       if (await repo.draft(DRAFT)) await repo.discardDraft(DRAFT, who.person);
       await repo.createDraft(DRAFT, who.person);
+      await this.kept.keep(this.own(name));
       await this.record('studio.draft.discarded', who, name);
       return this.summary(name);
     });
@@ -1370,7 +1431,7 @@ export class StudioService {
     let newPermissions: PermissionRequest[] = [];
     if (o.permissions && files.length > 0)
       newPermissions = await this.o.packs
-        .authoredNeeds({ name, src: { url: repo.dir, ref: to } })
+        .authoredNeeds({ name, src: { url: this.address(name), ref: to } })
         .catch(() => []);
     return {
       from,
@@ -1459,7 +1520,6 @@ export class StudioService {
   }
 
   private async useRevision(
-    repo: Repo,
     name: string,
     revision: Revision,
     granted: readonly string[],
@@ -1467,7 +1527,7 @@ export class StudioService {
     may: May,
   ): Promise<Pick<StudioPublishResult, 'inUse' | 'needs'>> {
     const used = await this.o.packs.useAuthored(
-      { name, src: { url: repo.dir, ref: revision.name }, granted, mayAllow: may.allow },
+      { name, src: { url: this.address(name), ref: revision.name }, granted, mayAllow: may.allow },
       who.actor,
     );
     if (used.needs.length > 0)
@@ -1505,7 +1565,7 @@ export class StudioService {
     who: Who,
     may: May,
   ): Promise<StudioPublishResult> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const repo = await this.repo(name);
       const draft = await this.draft(repo);
       if (!(await draft.isClean())) await draft.discardPending();
@@ -1549,6 +1609,8 @@ export class StudioService {
           message: req.note,
         });
         await repo.promote(revision.n, who.person);
+        // What is in use must never name a version that only this server has.
+        await this.kept.keep(this.own(name));
         await this.record('studio.version.published', who, name, {
           version: revision.n,
           sha: revision.sha,
@@ -1557,8 +1619,8 @@ export class StudioService {
         const use =
           req.use === false
             ? { inUse: false }
-            : await this.useRevision(repo, name, revision, req.consent?.granted ?? [], who, may);
-        const kept = await this.keepVersion(repo, name, revision, who);
+            : await this.useRevision(name, revision, req.consent?.granted ?? [], who, may);
+        const kept = await this.keepVersion(name, revision, who);
         return { ...(await this.published(repo, name, revision, use)), ...kept };
       } catch (e) {
         throw this.problem(e);
@@ -1572,7 +1634,6 @@ export class StudioService {
    * problem is said and not thrown.
    */
   private async keepVersion(
-    repo: Repo,
     name: string,
     revision: Revision,
     who: Who,
@@ -1580,7 +1641,7 @@ export class StudioService {
     const repository = (await this.meta(name))?.home?.repository;
     if (!repository || !this.o.home) return {};
     try {
-      const dir = await this.o.sources.at({ url: repo.dir, path: '' }, revision.sha);
+      const dir = await this.o.sources.at({ url: this.address(name), path: '' }, revision.sha);
       const made = await this.o.home.write(
         {
           repository,
@@ -1606,12 +1667,12 @@ export class StudioService {
     who: Who,
     may: May,
   ): Promise<StudioPublishResult> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const repo = await this.repo(name);
       const revision = await repo.revision(version).catch(() => {
         throw new StudioError('not_found', `There is no version ${version} of ${name}`);
       });
-      const use = await this.useRevision(repo, name, revision, granted, who, may);
+      const use = await this.useRevision(name, revision, granted, who, may);
       if (use.inUse) await this.record('studio.version.used', who, name, { version });
       return this.published(repo, name, revision, use);
     });
@@ -1628,16 +1689,17 @@ export class StudioService {
     who: Who,
     may: May,
   ): Promise<StudioPublishResult> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const repo = await this.repo(name);
       try {
         const done = await repo.rollback(to, who.person, note ? { message: note } : {});
+        await this.kept.keep(this.own(name));
         await this.record('studio.version.rolled_back', who, name, {
           to,
           version: done.revision.n,
           sha: done.sha,
         });
-        const use = await this.useRevision(repo, name, done.revision, [], who, may);
+        const use = await this.useRevision(name, done.revision, [], who, may);
         return await this.published(repo, name, done.revision, use);
       } catch (e) {
         if (e instanceof GitError && e.code === 'not_found')
@@ -1664,7 +1726,7 @@ export class StudioService {
       o.version === undefined
         ? (await this.draft(repo)).dir
         : await this.o.sources.at(
-            { url: repo.dir, path: '' },
+            { url: this.address(name), path: '' },
             (await repo.revision(o.version)).sha,
           );
     const { document, load } = await this.documentOf(name, dir, { kind: 'draft', head: '' }, false);
@@ -1811,7 +1873,7 @@ export class StudioService {
     who: Who,
     may: May,
   ): Promise<{ packId: string; sha: string; needs: PermissionRequest[]; of: string }> {
-    return exclusive(`studio:${this.o.dir}:${name}`, async () => {
+    return this.alone(name, async () => {
       const repo = await this.repo(name);
       let ref: string;
       let dir: string;
@@ -1822,7 +1884,7 @@ export class StudioService {
         dir = draft.dir;
       } else {
         ref = (await repo.revision(o.version)).sha;
-        dir = await this.o.sources.at({ url: repo.dir, path: '' }, ref);
+        dir = await this.o.sources.at({ url: this.address(name), path: '' }, ref);
       }
       const { document } = await this.documentOf(name, dir, { kind: 'draft', head: ref }, false);
       const errors = document.issues.filter((i) => i.severity === 'error');
@@ -1833,10 +1895,17 @@ export class StudioService {
           errors.map((i) => ({ field: i.path, message: i.message })),
         );
       try {
+        if (this.kept.durable) {
+          // A run that tries a save reads it for as long as it lasts, also after the draft is thrown away: a branch keeps it.
+          await repo.runner.run(['branch', '-f', `trial/${ref.slice(0, 12)}`, ref], {
+            cwd: repo.dir,
+          });
+          await this.kept.keep(this.own(name));
+        }
         const used = await this.o.packs.useAuthored(
           {
             name,
-            src: { url: repo.dir, ref },
+            src: { url: this.address(name), ref },
             granted: o.granted,
             mayAllow: may.allow,
             trial: true,
@@ -1890,7 +1959,23 @@ export class StudioService {
       throw new StudioError('invalid', readOnlyReason(url.trim()), [
         { field: 'url', message: 'The official source is read-only here' },
       ]);
-    await repo.setRemote(url.trim());
+    // Where it lasts it is a note in the database, which is no place for a credential.
+    if (this.o.notes && /^https?:\/\/[^/]*@/i.test(url.trim()))
+      throw new StudioError(
+        'invalid',
+        'That address holds a user name or a token. Take it out of the address; the machine Krama runs on signs in with its own git credentials.',
+        [{ field: 'url', message: 'Use the address without a user name or a token' }],
+      );
+    await this.alone(name, async () => {
+      if (this.o.notes)
+        await updateDocument(this.note(name), (had) => ({
+          createdAt: this.now().toISOString(),
+          createdBy: who.actor.id,
+          ...had,
+          remote: url.trim(),
+        }));
+      else await repo.setRemote(url.trim());
+    });
     await this.record('studio.remote.set', who, name, { remote: redactUrls(url.trim()) });
     return this.summary(name);
   }
@@ -1906,25 +1991,27 @@ export class StudioService {
     rejected: { ref: string; reason: string }[];
   }> {
     const repo = await this.repo(name);
-    const remote = (await repo.remotes()).find((r) => r.name === 'origin');
+    const remote = await this.remoteOf(repo, name);
     if (!remote)
       throw new StudioError('conflict', 'This pack has no remote yet. Say where to push it first.');
     // A remote saved before the official source was what it is now is still never pushed to.
-    if (this.writesNever(remote.url))
-      throw new StudioError('forbidden', readOnlyReason(remote.url));
+    if (this.writesNever(remote)) throw new StudioError('forbidden', readOnlyReason(remote));
     if (!(await repo.production()).revision)
       throw new StudioError(
         'conflict',
         'Nothing of this pack is published yet, so there is nothing to push',
       );
     try {
-      const r = await repo.push(who.person, { drafts: 'none' });
+      const r = await this.alone(name, async () => {
+        if (this.o.notes) await repo.setRemote(remote);
+        return repo.push(who.person, { drafts: 'none' });
+      });
       await this.record('studio.remote.pushed', who, name, {
-        remote: remote.url,
+        remote: remote,
         pushed: r.pushed,
         rejected: r.rejected,
       });
-      return { remote: remote.url, ...r };
+      return { remote: remote, ...r };
     } catch (e) {
       if (e instanceof GitError)
         throw new StudioError(
@@ -1944,11 +2031,7 @@ export class StudioService {
   // ---- what there is to choose from ---------------------------------------------------------------------------------
 
   async options(may: May): Promise<StudioChoices> {
-    const studio = new Set(
-      (await readdir(this.o.dir, { withFileTypes: true }).catch(() => []))
-        .filter((d) => d.isDirectory() && NAME.test(d.name))
-        .map((d) => `pack_${d.name}`),
-    );
+    const studio = new Set((await this.names()).map((name) => `pack_${name}`));
     const packs = await this.o.packs.list();
     return {
       backends: this.backendInfos().map((b) => ({
