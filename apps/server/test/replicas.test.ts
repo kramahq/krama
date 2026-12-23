@@ -7,11 +7,12 @@ import { API_BASE_PATH, ORG_LOCAL, type EventEnvelope, type Run } from '@kramahq
 import type { Clock } from '@kramahq/engine';
 import { firstMessage } from '@kramahq/orchestrator-mcp';
 import { HIBERNATE_JOB } from '@kramahq/engine';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { RunnerLink, memoryConnector } from '@kramahq/runner-link';
 import { WORKSPACE_CHANGES_FEATURE, changesObjectPath } from '@kramahq/runner-protocol';
 import { openOn, openPglite, type OpenedStore } from '@kramahq/store';
 import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
 import { DEMO_BACKEND, DEMO_DEFINITIONS, DEMO_PACK } from '../src/demo/pack.js';
@@ -759,10 +760,30 @@ describe('configuration', () => {
 const pgUrl = process.env.KRAMA_TEST_POSTGRES_URL;
 const pgIt = it.skipIf(process.env.KRAMA_SLOW_TESTS !== '1' || !pgUrl);
 describe('on Postgres', () => {
+  // A database of its own. The store's tests use the one in KRAMA_TEST_POSTGRES_URL at the same time and seal its
+  // identity secrets with their own key, so a server with this file's key would refuse to start on it.
+  const database = `krama_replicas_${randomBytes(6).toString('hex')}`;
+  const admin = async (statement: string) => {
+    const client = new pg.Client({ connectionString: pgUrl });
+    await client.connect();
+    try {
+      await client.query(statement);
+    } finally {
+      await client.end();
+    }
+  };
+  afterAll(async () => {
+    if (process.env.KRAMA_SLOW_TESTS === '1' && pgUrl)
+      await admin(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+  });
+
   pgIt(
     'drives a run on one server, takes commands for it from the other, and moves it when the lease lapses',
     async () => {
-      const { a, b } = await cluster({ postgres: pgUrl! });
+      await admin(`CREATE DATABASE ${database}`);
+      const own = new URL(pgUrl!);
+      own.pathname = `/${database}`;
+      const { a, b } = await cluster({ postgres: own.toString() });
       const id = await startOn(a);
       expect(await holderOf(b, id)).toBe('rep_a');
       await b.engine.runs.pause(id, user);

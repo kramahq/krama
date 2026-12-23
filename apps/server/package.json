@@ -50,10 +50,10 @@
     "@fastify/websocket": "^11.3.8",
     "@kramahq/agent-runtime": "workspace:*",
     "@kramahq/artifacts-fs": "workspace:*",
+    "@kramahq/builder": "workspace:*",
     "@kramahq/contract": "workspace:*",
     "@kramahq/engine": "workspace:*",
     "@kramahq/gateway": "workspace:*",
-    "@kramahq/builder": "workspace:*",
     "@kramahq/git": "workspace:*",
     "@kramahq/orchestrator-mcp": "workspace:*",
     "@kramahq/pack": "workspace:*",
@@ -82,7 +82,9 @@
     "@kramahq/runner-identity": "workspace:*",
     "@kramahq/sdk": "workspace:*",
     "@types/oidc-provider": "^9.16.1",
-    "@types/ws": "^8.18.2"
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "pg": "^8.23.1"
   },
   "engines": {
     "node": ">=24"
