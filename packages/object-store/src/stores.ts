@@ -248,7 +248,13 @@ export class ObjectSnapshotBlobs implements SnapshotBlobs {
   }
 
   async runs(): Promise<string[]> {
-    return (await this.storage.folders(this.prefix)).filter((r) => RUN.test(r));
+    // Told from the parts and not from folder names: SeaweedFS still lists a folder whose last object is gone.
+    const runs = new Set<string>();
+    for await (const key of this.storage.list(this.prefix)) {
+      const [run, part] = key.slice(this.prefix.length).split('/');
+      if (run && part && RUN.test(run) && SHA.test(part)) runs.add(run);
+    }
+    return [...runs];
   }
 }
 

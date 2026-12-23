@@ -108,33 +108,19 @@ export class S3Storage implements ObjectStorage {
     }
   }
 
-  private async *pages(prefix: string, delimiter?: string) {
+  async *list(prefix: string): AsyncIterable<string> {
     let token: string | undefined;
     do {
       const page = await this.client.send(
         new ListObjectsV2Command({
           Bucket: this.o.bucket,
           Prefix: this.o.prefix + prefix,
-          ...(delimiter ? { Delimiter: delimiter } : {}),
           ...(token ? { ContinuationToken: token } : {}),
         }),
       );
-      yield page;
+      for (const o of page.Contents ?? []) if (o.Key) yield o.Key.slice(this.o.prefix.length);
       token = page.IsTruncated ? page.NextContinuationToken : undefined;
     } while (token);
-  }
-
-  async *list(prefix: string): AsyncIterable<string> {
-    for await (const page of this.pages(prefix))
-      for (const o of page.Contents ?? []) if (o.Key) yield o.Key.slice(this.o.prefix.length);
-  }
-
-  async folders(prefix: string): Promise<string[]> {
-    const out: string[] = [];
-    const skip = this.o.prefix.length + prefix.length;
-    for await (const page of this.pages(prefix, '/'))
-      for (const p of page.CommonPrefixes ?? []) if (p.Prefix) out.push(p.Prefix.slice(skip, -1));
-    return out;
   }
 
   async remove(key: string): Promise<void> {

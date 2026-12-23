@@ -87,14 +87,6 @@ export class AzureStorage implements ObjectStorage {
       yield b.name.slice(this.o.prefix.length);
   }
 
-  async folders(prefix: string): Promise<string[]> {
-    const out: string[] = [];
-    const at = this.o.prefix + prefix;
-    for await (const i of this.container.listBlobsByHierarchy('/', { prefix: at }))
-      if (i.kind === 'prefix') out.push(i.name.slice(at.length, -1));
-    return out;
-  }
-
   async remove(key: string): Promise<void> {
     await this.blob(key).deleteIfExists();
   }

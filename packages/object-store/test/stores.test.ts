@@ -144,7 +144,6 @@ for (const driver of drivers)
       const keys: string[] = [];
       for await (const k of s.list('a/')) keys.push(k);
       expect(keys.sort()).toEqual(['a/b/two', 'a/one']);
-      expect(await s.folders('a/')).toEqual(['b']);
       await s.remove('a/one');
       await s.remove('a/one');
       expect(await s.size('a/one')).toBeUndefined();

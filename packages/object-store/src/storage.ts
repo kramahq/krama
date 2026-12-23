@@ -27,8 +27,6 @@ export interface ObjectStorage {
   size(key: string): Promise<number | undefined>;
   /** Every key under a prefix. */
   list(prefix: string): AsyncIterable<string>;
-  /** The names directly under a prefix that have something below them, as folders would be. */
-  folders(prefix: string): Promise<string[]>;
   /** Removing what is not there is not an error. */
   remove(key: string): Promise<void>;
   close(): void;
@@ -99,15 +97,6 @@ export class MemoryObjectStorage implements ObjectStorage {
   }
   async *list(prefix: string): AsyncIterable<string> {
     for (const k of [...this.objects.keys()].sort()) if (k.startsWith(prefix)) yield k;
-  }
-  async folders(prefix: string): Promise<string[]> {
-    const names = new Set<string>();
-    for (const k of this.objects.keys()) {
-      if (!k.startsWith(prefix)) continue;
-      const rest = k.slice(prefix.length);
-      if (rest.includes('/')) names.add(rest.slice(0, rest.indexOf('/')));
-    }
-    return [...names].sort();
   }
   async remove(key: string): Promise<void> {
     this.objects.delete(key);
