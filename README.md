@@ -187,7 +187,7 @@ pnpm build && pnpm test && pnpm lint
 
 ### Tests
 
-`pnpm test` is the development loop and is kept fast: it runs every package, but the slow tests are left out. These are the multi-step flows over real `git` processes, server restarts, real timers and child processes, and the repeats of a behaviour that a quicker test already covers. Each area keeps at least one quick test in the default run.
+`pnpm test` is the development loop and is kept fast: it runs every package, but the slow tests are left out. These are the multi-step flows over real `git` processes, server restarts, real timers and child processes, and the repeats of a behaviour that a quicker test already covers. Each area keeps at least one quick test in the default run. The run uses as many workers as the machine has free memory for; set `TURBO_CONCURRENCY` (packages at once) and `VITEST_MAX_WORKERS` (workers in each) to choose yourself.
 
 Run everything, as CI and the release check do, with the opt-in flag:
 

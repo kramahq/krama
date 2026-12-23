@@ -11,7 +11,8 @@
     },
     "test": {
       "dependsOn": ["build"],
-      "env": ["KRAMA_SLOW_TESTS", "KRAMA_TEST_POSTGRES_URL"]
+      "env": ["KRAMA_SLOW_TESTS", "KRAMA_TEST_POSTGRES_URL"],
+      "passThroughEnv": ["VITEST_MAX_WORKERS"]
     }
   }
 }
