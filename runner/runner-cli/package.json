@@ -1,6 +1,6 @@
 {
   "name": "@kramahq/runner-cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The Krama runner command line: krama runner connect, start, status, approve, logout, uninstall; packaged as one executable per OS (ADR-0035).",
   "publishConfig": {
     "access": "public",
