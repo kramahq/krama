@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { describeObjectStore } from '@kramahq/object-store';
 import { ConfigError } from './api/config.js';
 import { PolicyError, integrationLines } from './api/policy.js';
 import { accessLines } from './api/ui.js';
@@ -34,6 +35,7 @@ try {
       'Runner connections: ON, development only (an admin token connects a runner at /api/v1/runners/connect)',
     );
   console.log(`Recovery after a restart: ${s.config.recovery}`);
+  if (s.config.objectStore) console.log(`Files: ${describeObjectStore(s.config.objectStore)}`);
   if (s.krama.replicas)
     console.log(`Replica: ${s.krama.replicas.id} (several servers share this database)`);
   console.log(`Policy: ${s.config.policySources.join(' < ')}`);

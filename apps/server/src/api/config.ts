@@ -4,6 +4,11 @@ import { homedir, hostname } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_MAX_ATTACHMENTS, type StoredConnection } from '@kramahq/engine';
+import {
+  ObjectStoreConfigError,
+  readObjectStoreConfig,
+  type ObjectStoreConfig,
+} from '@kramahq/object-store';
 import { SecretBox } from '@kramahq/store';
 import { IdentityFileError, readIdentityFile, type IdentityFile } from '../identity/directory.js';
 import { HostedConfigError, readHostedConfig, type HostedConfig } from '../agents/hosted-config.js';
@@ -114,6 +119,11 @@ export interface ServerConfig {
    * it needs a bearer token (`KRAMA_METRICS_TOKEN`), because the figures name organisations.
    */
   metrics?: { token?: string };
+  /**
+   * Keeps artifacts, transcript bodies and snapshots in object storage (`KRAMA_OBJECT_STORE=s3` or `azure`, with the
+   * settings of `readObjectStoreConfig`). Absent (the default): files under `<home>`.
+   */
+  objectStore?: ObjectStoreConfig;
 }
 
 export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
@@ -421,10 +431,24 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     metrics = mtoken ? { token: mtoken } : {};
   }
 
+  let objectStore: ObjectStoreConfig | undefined;
+  try {
+    objectStore = readObjectStoreConfig(env);
+  } catch (e) {
+    if (e instanceof ObjectStoreConfigError) throw new ConfigError(e.message);
+    throw e;
+  }
+  const link = args['attachments-link'] === true || env['KRAMA_ATTACHMENTS_LINK']?.trim() === '1';
+  if (link && objectStore)
+    throw new ConfigError(
+      'Files in object storage cannot be hard-linked into workspaces: leave out --attachments-link (KRAMA_ATTACHMENTS_LINK)',
+    );
+
   return {
     home,
     host,
     packs,
+    ...(objectStore ? { objectStore } : {}),
     ...(hosted ? { hosted } : {}),
     ...(metrics ? { metrics } : {}),
     ...(replicas ? { replicas } : {}),
@@ -444,7 +468,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
         'attachments limit',
       ),
       ...(rawDelivery ? { delivery: rawDelivery as AttachmentDelivery } : {}),
-      link: args['attachments-link'] === true || env['KRAMA_ATTACHMENTS_LINK']?.trim() === '1',
+      link,
     },
     ...(publicUrl ? { publicUrl } : {}),
     ...(runnerReleaseUrl ? { runnerReleaseUrl } : {}),

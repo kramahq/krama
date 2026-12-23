@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
+import { checkStorage, objectStores, type ObjectStorage } from '@kramahq/object-store';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
 import { A2AGateway, type ProxyConfig } from '@kramahq/gateway';
 import {
@@ -112,6 +113,7 @@ import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
 import {
   migrateLocalStorage,
+  moveToObjectStorage,
   orgGitHomePath,
   orgSnapshotsPath,
   orgStorePath,
@@ -189,6 +191,11 @@ export interface KramaOptions {
    * every local install): this server is alone and none of that runs.
    */
   replicas?: ReplicaOptions;
+  /**
+   * Where artifacts, transcript bodies and snapshots are kept instead of under `home`. It is checked at start (a write, a
+   * read, a list and a delete), what `home` already holds is copied to it once, and `close()` closes it.
+   */
+  objectStorage?: ObjectStorage;
   /** Git sources: which remotes may be used, which are trusted, and whether they must be signed. */
   sources?: {
     allow?: string[];
@@ -421,6 +428,10 @@ export interface Krama {
  */
 export async function createKrama(o: KramaOptions): Promise<Krama> {
   const backends = o.backends ?? BackendRegistry.withBuiltins();
+  // Before anything is opened: a wrong bucket or permission is said at once, and nothing has to be closed again.
+  const objectsEncrypted = o.objectStorage
+    ? (await checkStorage(o.objectStorage)).encrypted
+    : false;
   const db: OpenedStore =
     o.store ??
     (o.databaseUrl ? await openPostgres(o.databaseUrl) : await openPglite(join(o.home, 'db')));
@@ -483,6 +494,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const ids = new UlidIdGenerator();
   // What a server kept before organisations had places of their own is the built-in organisation's: move it there.
   await migrateLocalStorage(o.home);
+  await moveToObjectStorage(o.home, o.objectStorage);
   const orgs = new OrgRegistry(db.store.organizations);
   await orgs.load();
   const known = (orgId: OrgId): boolean => orgs.has(orgId);
@@ -504,10 +516,23 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // The audit ledger keeps each organisation's chains apart, and so do the blob store and the transcript: a run is
   // recorded in the ledger and blobs of the organisation it belongs to.
   const ledgers = (auditDb ?? db).ledger;
-  const auditBlobs = new FsAuditBlobsRoot({
-    dirFor: (orgId) => orgStorePath(o.home, orgId, 'audit-blobs'),
-    known,
-  });
+  const objects =
+    o.objectStorage &&
+    objectStores({
+      storage: o.objectStorage,
+      encrypted: objectsEncrypted,
+      tmpDir: join(o.home, 'tmp', 'uploads'),
+      catalogFor: (orgId) => db.store.forOrg(orgId).artifacts,
+      ids,
+      clock,
+      known,
+    });
+  const auditBlobs =
+    objects?.auditBlobs ??
+    new FsAuditBlobsRoot({
+      dirFor: (orgId) => orgStorePath(o.home, orgId, 'audit-blobs'),
+      known,
+    });
   const transcripts = new OrgTranscripts({
     ledger: ledgers,
     blobs: auditBlobs,
@@ -1413,15 +1438,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
     store: auditDb ? db.store.withoutLedger() : db.store,
     events: db.events,
-    artifacts: new FsArtifactRoot({
-      dirFor: (orgId) => orgStorePath(o.home, orgId, 'artifacts'),
-      catalogFor: (orgId) => db.store.forOrg(orgId).artifacts,
-      ids,
-      clock,
-      // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
-      materializeMode: o.attachments?.link ? 'link' : 'copy',
-      known,
-    }),
+    artifacts:
+      objects?.artifacts ??
+      new FsArtifactRoot({
+        dirFor: (orgId) => orgStorePath(o.home, orgId, 'artifacts'),
+        catalogFor: (orgId) => db.store.forOrg(orgId).artifacts,
+        ids,
+        clock,
+        // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
+        materializeMode: o.attachments?.link ? 'link' : 'copy',
+        known,
+      }),
     packs: perOrg(packRepository, { known }),
     clock,
     ids,
@@ -1451,10 +1478,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
             hub: runners.hub,
             runtime: runners.runtime,
             leases: runners.hosted,
-            blobs: new FsSnapshotBlobsRoot({
-              dirFor: (orgId) => orgSnapshotsPath(o.home, orgId),
-              known,
-            }),
+            blobs:
+              objects?.snapshots ??
+              new FsSnapshotBlobsRoot({
+                dirFor: (orgId) => orgSnapshotsPath(o.home, orgId),
+                known,
+              }),
             restorable: (backend) => {
               const d = backends.get(backend);
               return (
@@ -1856,6 +1885,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
       if (!o.store) await db.close();
       await auditDb?.close();
+      o.objectStorage?.close();
     },
   };
 }

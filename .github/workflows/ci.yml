@@ -61,6 +61,47 @@ jobs:
       # Linux jobs use the picked runner. macOS and Windows stay on GitHub-hosted runners: a Linux self-hosted runner cannot run them.
       os: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && format('["{0}", "macos-latest", "windows-latest"]', needs.runner.outputs.label) || format('["{0}"]', needs.runner.outputs.label) }}
       node-versions: '["24"]'
+  # The object storage suite against real servers: SeaweedFS for the S3 driver and Azurite for the Azure one. The main job
+  # runs the same suite in memory. They are started by hand because a service container cannot be given arguments, and on
+  # ports Docker picks, since a self-hosted runner may have others in use.
+  object-store:
+    needs: runner
+    if: ${{ inputs.full || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ${{ needs.runner.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@kramahq/object-store
+      - name: Start SeaweedFS and Azurite
+        run: |
+          s3=$(docker run -d --rm -p 127.0.0.1::8333 chrislusf/seaweedfs:4.59 server -dir=/data -s3)
+          echo "S3_CONTAINER=$s3" >> "$GITHUB_ENV"
+          azure=$(docker run -d --rm -p 127.0.0.1::10000 mcr.microsoft.com/azure-storage/azurite:3.38.0 azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck)
+          echo "AZURE_CONTAINER=$azure" >> "$GITHUB_ENV"
+          s3_url="http://$(docker port "$s3" 8333/tcp | head -1)"
+          azure_url="http://$(docker port "$azure" 10000/tcp | head -1)"
+          for url in "$s3_url" "$azure_url"; do
+            for i in $(seq 60); do
+              # Any answer will do: both refuse a request without a signature.
+              curl -s -o /dev/null "$url" && break
+              [ "$i" = 60 ] && { echo "::error::$url did not start"; docker logs "$s3"; docker logs "$azure"; exit 1; }
+              sleep 1
+            done
+          done
+          echo "KRAMA_TEST_S3_ENDPOINT=$s3_url" >> "$GITHUB_ENV"
+          # The account and key every Azurite has: published in its documentation, not a secret.
+          echo "KRAMA_TEST_AZURE_CONNECTION_STRING=DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=$azure_url/devstoreaccount1;" >> "$GITHUB_ENV"
+      - run: pnpm -F @kramahq/object-store exec vitest run
+        env:
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+      - if: always()
+        run: docker rm -f $S3_CONTAINER $AZURE_CONTAINER || true
   # The same Store contract suite runs against hosted Postgres (PGlite is covered by the main job).
   store-postgres:
     needs: runner

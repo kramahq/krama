@@ -55,6 +55,7 @@
     "@kramahq/engine": "workspace:*",
     "@kramahq/gateway": "workspace:*",
     "@kramahq/git": "workspace:*",
+    "@kramahq/object-store": "workspace:*",
     "@kramahq/orchestrator-mcp": "workspace:*",
     "@kramahq/pack": "workspace:*",
     "@kramahq/provisioner-docker": "workspace:*",
