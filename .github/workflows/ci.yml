@@ -65,8 +65,11 @@ jobs:
     needs: runner
     uses: kramahq/.github/.github/workflows/ci.yml@main
     with:
-      # Linux jobs use the picked runner. macOS and Windows stay on GitHub-hosted runners: a Linux self-hosted runner cannot run them.
-      os: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && format('["{0}", "macos-latest", "windows-latest"]', needs.runner.outputs.label) || format('["{0}"]', needs.runner.outputs.label) }}
+      # Linux jobs use the picked runner. Windows stays on a GitHub-hosted runner: a Linux self-hosted runner cannot run it.
+      # macOS is off for now: GitHub rarely has a machine free. It is tested by hand on a Mac before a release
+      # (docs/release-checklist.md). To turn it back on, use this line in place of the one below it.
+      # os: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && format('["{0}", "macos-latest", "windows-latest"]', needs.runner.outputs.label) || format('["{0}"]', needs.runner.outputs.label) }}
+      os: ${{ (inputs.full || startsWith(github.ref, 'refs/tags/')) && format('["{0}", "windows-latest"]', needs.runner.outputs.label) || format('["{0}"]', needs.runner.outputs.label) }}
       node-versions: '["24"]'
   # The object storage suite against real servers: SeaweedFS for the S3 driver and Azurite for the Azure one. The main job
   # runs the same suite in memory. They are started by hand because a service container cannot be given arguments, and on
