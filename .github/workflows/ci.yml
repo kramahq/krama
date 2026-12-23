@@ -102,6 +102,50 @@ jobs:
           AWS_SECRET_ACCESS_KEY: test
       - if: always()
         run: docker rm -f $S3_CONTAINER $AZURE_CONTAINER || true
+  # Several servers as an installation has them: processes with no disk in common, on one Postgres and one S3 store. The
+  # object store is started by hand, as above. The test itself waits until something written there can be read back.
+  multi-server:
+    needs: runner
+    if: ${{ inputs.full || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ${{ needs.runner.outputs.label }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: krama
+          POSTGRES_DB: krama
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      KRAMA_TEST_POSTGRES_URL: postgres://postgres:krama@localhost:5432/krama
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@kramahq/server
+      - name: Start SeaweedFS
+        run: |
+          s3=$(docker run -d --rm -p 127.0.0.1::8333 chrislusf/seaweedfs:4.59 server -dir=/data -s3)
+          echo "S3_CONTAINER=$s3" >> "$GITHUB_ENV"
+          url="http://$(docker port "$s3" 8333/tcp | head -1)"
+          for i in $(seq 60); do
+            # Any answer will do: it refuses a request without a signature.
+            curl -s -o /dev/null "$url" && break
+            [ "$i" = 60 ] && { echo "::error::$url did not start"; docker logs "$s3"; exit 1; }
+            sleep 1
+          done
+          echo "KRAMA_TEST_S3_ENDPOINT=$url" >> "$GITHUB_ENV"
+      - run: pnpm -F @kramahq/server exec vitest run test/multi-process.test.ts
+        env:
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+      - if: always()
+        run: docker rm -f $S3_CONTAINER || true
   # The same Store contract suite runs against hosted Postgres (PGlite is covered by the main job).
   store-postgres:
     needs: runner

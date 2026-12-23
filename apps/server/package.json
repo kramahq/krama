@@ -80,6 +80,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1196.0",
     "@kramahq/runner-identity": "workspace:*",
     "@kramahq/sdk": "workspace:*",
     "@types/oidc-provider": "^9.16.1",
