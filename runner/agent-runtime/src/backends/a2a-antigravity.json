@@ -9,7 +9,11 @@
     "install": "npm i -g a2a-antigravity@1.2.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
     "version": "1.2.0",
-    "minVersion": "1.2.0"
+    "minVersion": "1.2.0",
+    "setup": ["setup"]
+  },
+  "signIn": {
+    "help": "Add a GEMINI_API_KEY under Credentials, or set it (or GOOGLE_APPLICATION_CREDENTIALS) on this machine."
   },
   "launch": {
     "defaultPort": 3040,

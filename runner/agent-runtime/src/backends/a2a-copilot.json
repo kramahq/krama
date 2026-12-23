@@ -15,6 +15,12 @@
     "name": "GitHub Copilot CLI",
     "bin": "copilot"
   },
+  "signIn": {
+    "check": {
+      "probe": "copilot-sdk"
+    },
+    "help": "Sign in with the GitHub CLI (gh auth login) as someone with a Copilot seat, or set GITHUB_TOKEN on this machine."
+  },
   "launch": {
     "defaultPort": 3000,
     "readyPath": "/.well-known/agent-card.json",

@@ -46,6 +46,7 @@ import { ApiProblem, toProblem, validationProblem } from './problems.js';
 import { registerRunnerConnect, type RunnerConnectLimits } from './runner-connect.js';
 import { identityHandlers, registerSignIn } from './identity.js';
 import { runnerHandlers } from './runners.js';
+import { systemHealthHandlers } from './system-health.js';
 import { secretHandlers } from './secrets.js';
 import { toolHandlers } from './tools.js';
 import { agentCatalogueHandlers } from './agent-catalogue.js';
@@ -69,6 +70,8 @@ export interface ApiOptions {
    * something else starts it, which is what route tests want.
    */
   autoStartRuns?: boolean;
+  /** Told after a pack is installed or updated. Never waited for. */
+  onPackInstalled?: ApiContext['onPackInstalled'];
   /** Idle event streams send a comment this often (ms). */
   heartbeatMs?: number;
   /** Most event streams open at once (default 100). */
@@ -229,6 +232,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     operations,
     identity,
     runnerAuth,
+    ...(o.onPackInstalled ? { onPackInstalled: o.onPackInstalled } : {}),
   };
   const tickets = krama.downloads.tickets;
   const events = eventStreams({
@@ -284,6 +288,7 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     ...quotaHandlers(),
     ...sandboxHandlers(),
     ...runnerHandlers(),
+    ...systemHealthHandlers(),
     ...secretHandlers(),
     ...toolHandlers(),
     ...agentCatalogueHandlers(),

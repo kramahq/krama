@@ -65,8 +65,8 @@ function Unavailable({ detail, admin }: { detail: string; admin: boolean }) {
   return (
     <Card>
       <EmptyState icon={<Laptop aria-hidden />} title="Machines are not available on this server">
-        Your agents run on the computer this server runs on, so there is nothing to connect. Runs
-        work as they are.
+        Your agents run on the computer this server runs on, so there is nothing to connect.{' '}
+        <Link to="/health">System health</Link> shows which agents it can run.
       </EmptyState>
       {admin && (
         <div className="border-t border-line px-4 py-1">

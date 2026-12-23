@@ -1,18 +1,21 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@kramahq/sdk';
 import type {
+  CheckMachine,
   CreateRun,
   OrgRole,
   ReassignDecision,
   ResolveDecision,
   SetOrgSandboxes,
   SetQuotas,
+  SystemHealth,
 } from '@kramahq/contract';
 import type { OrgSandboxes, OrgUsage } from '@/lib/quotas';
 import type { DecisionQuery, RunQuery } from '@kramahq/sdk';
 import { api } from './client';
 import { fetchChangeContent } from '@/lib/attachments';
 import { useHidden } from '@/lib/pending-removals';
+import { installing } from '@/lib/system-health';
 
 /** One place for query keys, so the live layer can invalidate exactly what an event touches. */
 export const keys = {
@@ -399,6 +402,34 @@ export const useRunners = (opts: { poll?: boolean } = {}) =>
     // The connect page watches for a machine attaching.
     refetchInterval: (q) => (opts.poll && !q.state.data?.unavailable ? 3000 : false),
   });
+
+// ---- System health -------------------------------------------------------------------
+
+const systemHealthKey = ['system-health'] as const;
+
+/** Which agents each machine can run. Asked again by itself only while something is being installed. */
+export const useSystemHealth = () =>
+  useQuery({
+    queryKey: systemHealthKey,
+    queryFn: () => api.api.getSystemHealth({}),
+    retry: false,
+    refetchInterval: (q) => (installing(q.state.data?.machines) ? 3000 : false),
+  });
+
+/** Has a machine looked at again, or an agent installed on it; the answer takes that machine's place in the list. */
+export function useCheckMachine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CheckMachine) => api.api.checkSystemHealth({ body }),
+    onSuccess: (machine) =>
+      qc.setQueryData<SystemHealth>(systemHealthKey, (was) =>
+        was
+          ? { machines: was.machines.map((m) => (m.id === machine.id ? machine : m)) }
+          : undefined,
+      ),
+    onError: () => void qc.invalidateQueries({ queryKey: systemHealthKey }),
+  });
+}
 
 export function useRevokeRunner() {
   const qc = useQueryClient();

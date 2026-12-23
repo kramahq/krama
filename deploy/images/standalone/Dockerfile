@@ -57,6 +57,7 @@ COPY --from=build /opt/krama/ui /opt/krama/ui
 COPY --chmod=0755 deploy/images/standalone/entrypoint.sh /opt/krama/entrypoint.sh
 ARG REVISION=unknown
 ENV NODE_ENV=production HOME=/home/krama KRAMA_HOME=/data KRAMA_HOST=0.0.0.0 KRAMA_ALLOW_REMOTE=1 KRAMA_UI_DIR=/opt/krama/ui \
+    KRAMA_WRAPPERS=path \
     PATH=/usr/local/sbin:/usr/local/bin:/opt/wrappers/node_modules/.bin:/usr/sbin:/usr/bin:/sbin:/bin
 LABEL org.opencontainers.image.title="Krama standalone" \
       org.opencontainers.image.source="https://github.com/kramahq/krama" \

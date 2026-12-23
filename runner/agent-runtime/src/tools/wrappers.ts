@@ -2,14 +2,15 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BackendDescriptor } from '@kramahq/agent-runtime';
 import { compareVersions, parseVersion } from '@kramahq/runner-protocol';
+import { resolveDirectLaunch } from '../runtime/direct-launch.js';
+import type { BackendDescriptor } from '../types.js';
 import type { CommandRunner } from './exec.js';
 
 /**
  * Wrappers on this machine (spec 5a.6): the A2A wrapper of a backend is an npm package the descriptor pins to one exact
- * version. The runner installs it into its own folder, `<root>/wrappers/<package>@<version>`, the first time an agent needs
- * it, and starts it from there; it never touches the user's global packages. A newer runner (or a pack) that pins another
+ * version. The runner (the server's own included) installs it into its own folder, `<root>/wrappers/<package>@<version>`, the
+ * first time an agent needs it, and starts it from there; it never touches the user's global packages. A newer runner (or a pack) that pins another
  * version installs that beside it, and the older one is removed after.
  *
  * npm and Node: the wrapper is a Node program and the descriptor already needs the user's Node (version 20 or newer) to run
@@ -20,6 +21,9 @@ import type { CommandRunner } from './exec.js';
 
 const NAME = /^(@[a-z0-9][a-z0-9._~-]{0,213}\/)?[a-z0-9][a-z0-9._~-]{0,213}$/;
 const EXACT = /^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$/;
+/** Written in a wrapper's folder once npm put it there, and once its own setup (when it has one) succeeded. */
+const INSTALLED = '.krama-wrapper.json';
+const SET_UP = '.krama-setup.json';
 const SRI = /^sha512-[A-Za-z0-9+/]{86}==$/;
 
 export interface PinnedWrapper {
@@ -27,6 +31,8 @@ export interface PinnedWrapper {
   version: string;
   bin: string;
   integrity?: string;
+  /** What its own command is run with once after the install (see `package.setup` of the descriptor). */
+  setup?: readonly string[];
 }
 
 /** The package a descriptor pins, or `undefined` when it names no exact version (it is then taken from the machine's PATH). */
@@ -40,6 +46,7 @@ export function pinnedWrapper(d: BackendDescriptor): PinnedWrapper | undefined {
     version,
     bin: d.package.bin,
     ...(integrity && SRI.test(integrity) ? { integrity } : {}),
+    ...(d.package.setup?.length ? { setup: d.package.setup } : {}),
   };
 }
 
@@ -53,6 +60,8 @@ export interface WrappersOptions {
   platform: NodeJS.Platform;
   run: CommandRunner;
   log?: (line: string) => void;
+  /** The environment the setup command of a wrapper is run with. Default: this process's. */
+  env?: NodeJS.ProcessEnv;
   /** Longest an install may take. Default 5 minutes. */
   timeoutMs?: number;
   /** How many versions of one package are kept (the newest). Default 2: the one in use and the one before. */
@@ -61,6 +70,25 @@ export interface WrappersOptions {
 
 const folderName = (p: { name: string; version: string }) =>
   `${p.name.replace('/', '__')}@${p.version}`;
+
+/** The end of what a failing program said, on one line. */
+const lastWords = (r: { stdout: string; stderr: string }): string =>
+  (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ').slice(0, 400);
+
+/** What npm says went wrong, without its line marks and its advice: the code, and the first line that explains it. */
+function npmSaid(r: { code: number; stdout: string; stderr: string }): string {
+  const lines = (r.stderr || r.stdout)
+    .split('\n')
+    .map((l) => l.replace(/^npm (error|ERR!) ?/, '').trim())
+    .filter(Boolean);
+  const code = lines.find((l) => /^code [A-Z0-9_]+$/.test(l))?.slice(5);
+  const text = lines.find((l) => !/^(code|syscall|errno|path|dest) /.test(l));
+  const offline = /^(ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|ERR_SOCKET)/.test(code ?? '');
+  return [
+    [code, text].filter(Boolean).join(': ').slice(0, 300) || `exit ${r.code}`,
+    ...(offline ? ['The npm registry cannot be reached from this machine'] : []),
+  ].join('. ');
+}
 
 export class Wrappers {
   private readonly installing = new Map<string, Promise<void>>();
@@ -81,19 +109,19 @@ export class Wrappers {
     );
   }
 
-  async isInstalled(p: PinnedWrapper): Promise<boolean> {
-    try {
-      await access(this.binOf(p));
-      await access(join(this.dirOf(p), '.krama-wrapper.json'));
-      return true;
-    } catch {
-      return false;
-    }
+  /** Whether npm put the pinned wrapper in place (its own setup may still be to do). */
+  private present(p: PinnedWrapper): boolean {
+    return existsSync(this.binOf(p)) && existsSync(join(this.dirOf(p), INSTALLED));
   }
 
-  /** Whether the pinned wrapper is already in place (a quick look, for deciding what to start). */
+  /** Whether the pinned wrapper is in place and set up (a quick look, for deciding what to start). */
   installedSync(p: PinnedWrapper): boolean {
-    return existsSync(this.binOf(p)) && existsSync(join(this.dirOf(p), '.krama-wrapper.json'));
+    return this.present(p) && (!p.setup || existsSync(join(this.dirOf(p), SET_UP)));
+  }
+
+  /** Whether it is being installed right now, by this process. */
+  installingNow(p: PinnedWrapper): boolean {
+    return this.installing.has(folderName(p));
   }
 
   /** Installs the pinned wrapper if it is not there. Many agents asking at once share one install. */
@@ -108,7 +136,31 @@ export class Wrappers {
   }
 
   private async install(p: PinnedWrapper): Promise<void> {
-    if (await this.isInstalled(p)) return;
+    if (!this.present(p)) await this.fetch(p);
+    if (p.setup && !this.installedSync(p)) await this.setUp(p, p.setup);
+  }
+
+  /** Runs the wrapper's own setup. A failure leaves the wrapper in place, so the next try starts from here. */
+  private async setUp(p: PinnedWrapper, args: readonly string[]): Promise<void> {
+    const env = this.o.env ?? process.env;
+    this.o.log?.(`Setting up ${p.name} ${p.version} (once)...`);
+    const cmd = resolveDirectLaunch(
+      { command: this.binOf(p), args: [...args] },
+      { platform: this.o.platform, env, execPath: 'node' },
+    );
+    const r = await this.o.run(cmd.command, cmd.args, {
+      env,
+      timeoutMs: this.o.timeoutMs ?? 300_000,
+    });
+    if (r.code !== 0)
+      throw new WrapperError(`${p.name} could not be set up: ${lastWords(r) || `exit ${r.code}`}`);
+    await writeFile(
+      join(this.dirOf(p), SET_UP),
+      JSON.stringify({ args, setUpAt: new Date().toISOString() }),
+    );
+  }
+
+  private async fetch(p: PinnedWrapper): Promise<void> {
     const log = this.o.log ?? (() => undefined);
     await mkdir(this.o.root, { recursive: true, mode: 0o700 });
     const tmp = join(this.o.root, `.installing-${randomBytes(6).toString('hex')}`);
@@ -118,7 +170,7 @@ export class Wrappers {
         join(tmp, 'package.json'),
         JSON.stringify({ name: 'krama-wrapper', private: true }),
       );
-      log(`Installing ${p.name} ${p.version} (once, into the runner's own folder)...`);
+      log(`Installing ${p.name} ${p.version} (once, into Krama's own folder)...`);
       // Scripts of the package and of what it depends on are not run: a wrapper needs none, and an install must not run code.
       const args = [
         'install',
@@ -142,9 +194,7 @@ export class Wrappers {
           'Node.js with npm is needed to install the agent wrapper, and it was not found. Install Node.js 20 or newer from https://nodejs.org and try again.',
         );
       if (r.code !== 0)
-        throw new WrapperError(
-          `npm could not install ${p.name}@${p.version}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ') || `exit ${r.code}`}`,
-        );
+        throw new WrapperError(`npm could not install ${p.name}@${p.version}: ${npmSaid(r)}`);
       if (p.integrity) {
         const lock = JSON.parse(
           await readFile(join(tmp, 'node_modules', '.package-lock.json'), 'utf8'),
@@ -159,11 +209,18 @@ export class Wrappers {
         join(tmp, 'node_modules', '.bin', this.o.platform === 'win32' ? `${p.bin}.cmd` : p.bin),
       );
       await writeFile(
-        join(tmp, '.krama-wrapper.json'),
+        join(tmp, INSTALLED),
         JSON.stringify({ name: p.name, version: p.version, installedAt: new Date().toISOString() }),
       );
-      await rm(this.dirOf(p), { recursive: true, force: true });
-      await rename(tmp, this.dirOf(p));
+      // Another Krama on this machine (a server and a connected runner share the folder) may have been quicker.
+      if (this.present(p)) await rm(tmp, { recursive: true, force: true });
+      else {
+        await rm(this.dirOf(p), { recursive: true, force: true });
+        await rename(tmp, this.dirOf(p)).catch((e: unknown) => {
+          if (!this.present(p)) throw e;
+        });
+        await rm(tmp, { recursive: true, force: true });
+      }
     } catch (e) {
       await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
       throw e;

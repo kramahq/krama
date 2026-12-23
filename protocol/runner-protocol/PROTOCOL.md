@@ -68,6 +68,7 @@ The runner speaks first.
   speaks. The control plane closes the connection after it.
 
 **Capabilities** are what placement reads: operating system and architecture, each backend with whether it is installed
+(or `onDemand`: the runner installs its wrapper the first time an agent needs it, and such a backend can be placed there)
 and signed in and which ways it can get credentials there (`apiKey`, `cloudCredential`, `subscriptionLogin`), free
 labels, capacity, and whether the machine's own policy lets it take unattended runs. They are a statement by the
 runner. The runner checks again when asked to spawn, and sends `runner.capabilities` when they change.
@@ -302,6 +303,7 @@ for hours find out whether its run is still wanted before it carries on.
 | `workspace.gitStatus` | Branch and changed files.                                                                                  |
 | `workspace.diff`      | A unified diff against a base.                                                                             |
 | `update.available`    | Feature `update.policy`: a newer runner version is wanted (below).                                         |
+| `backends.check`      | Feature `backends.check`: look at the machine's backends again and say what was found (below).             |
 | `run.snapshot`        | Saves the run's workspaces and its agents' session files as parts (feature `run.snapshot`).                |
 | `snapshot.read`       | A range of one part made by `run.snapshot`.                                                                |
 | `run.restore`         | Puts parts back into the run's workspaces and session folders; the runner fetches them itself.             |
@@ -360,6 +362,15 @@ platform, that the version is newer than its own (a runner never goes back, exce
 the channel matches. It answers at once: `accepted` (it will fetch, stop taking new runs, let active runs finish within
 a window and restart), `current` (already that version or newer) or `declined` (with `detail`: for example the signature
 did not verify). It reports progress with `runner.update`.
+
+**`backends.check`** (feature `backends.check`): the runner looks at its backends again (all, or those named in `backends`)
+and answers with each as in its capabilities, with `checks` (what was looked at, each `ok`, `problem`, `pending` or
+`unknown`, with what a person can do) and `checkedAt`; it then sends `runner.capabilities`. The control plane names
+backends the runner knows and nothing else: which programs are asked, and how, is the runner's own knowledge, so this
+is not a way to run something. With `install` the wrapper of each named backend is put in place now and not at first
+use; a runner on a person's machine answers that with `forbidden`, because there it is the machine's owner who decides
+what is added to it, by approving an agent that needs it. A check says whether a key or a login is there; it never says
+its value, and a path under the home directory is written with `$HOME`.
 
 **Snapshots.** A run that waits a long time for a person may be hibernated: its sandbox is released and the run is
 put back in a new one when it carries on (ADR-0035). This is the feature `run.snapshot`. A runner offers it only where the
@@ -611,13 +622,14 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines six features:
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines seven features:
   `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on),
   `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
   on), `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
   without it), `workspace.changes` (section 8.6; a runner does not send the event or the bodies unless the control
   plane turned it on), `run.snapshot` (section 8.1; a control plane does not hibernate a run whose runner has not
-  turned it on) and `rescue` (section 8.7; a runner does not poll a control plane that did not turn it on, and one that
+  turned it on), `backends.check` (section 8.1; without it a control plane shows what the runner last reported) and
+  `rescue` (section 8.7; a runner does not poll a control plane that did not turn it on, and one that
   never had a `welcome` stops at the first `404`).
 - **Negotiation.** The runner offers a range (`protocol.min`..`protocol.max`) and the control plane chooses the
   highest version in both ranges. Features are the names both ends know.

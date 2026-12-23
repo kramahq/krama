@@ -2,7 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
 import { checkStorage, objectStores, type ObjectStorage } from '@kramahq/object-store';
-import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
+import {
+  AgentTools,
+  BackendRegistry,
+  validateOptions,
+  type RuntimeOptions,
+} from '@kramahq/agent-runtime';
 import { A2AGateway, type ProxyConfig } from '@kramahq/gateway';
 import {
   Git,
@@ -76,6 +81,7 @@ import {
   OrchestratorMcp,
   OrchestratorRunner,
   TokenRegistry,
+  placementSubjects,
   resolveGraphBackends,
   attachedFiles,
   type AgentDirectory,
@@ -110,6 +116,7 @@ import {
 import { AgentPool, type AgentRegistry, type HeldAgentPreview } from './agents/pool.js';
 import { liveAgentInOrg } from './agents/in-use.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
+import { MachineHealthService } from './agents/health.js';
 import { ServerPlacementPlanner, agentPlacer, sharedServerCheck } from './agents/placement.js';
 import { FileRolloutStore, RunnerUpdateService } from './runner-auth/updates.js';
 import { workspaceChangesSink } from './changes.js';
@@ -185,6 +192,14 @@ export interface KramaOptions {
   backends?: BackendRegistry;
   /** How a backend is executed. Default: its `bin` on PATH. Tests and the demo point this at a script. */
   resolveCommand?: RuntimeOptions['resolveCommand'];
+  /**
+   * Where this server installs the agent wrappers its own runner needs, each the first time an agent needs it
+   * (`<home>/wrappers`). `krama serve` always sets it. Absent, or with `resolveCommand`: the caller sees to the agent
+   * tools, so nothing is installed or looked at and every backend counts as there.
+   */
+  wrappersDir?: string;
+  /** Told what a person may like to know: a wrapper is being installed. */
+  onNotice?: (line: string) => void;
   /** Sub-agent timings for `native` delegation. */
   subAgents?: SubAgentsOptions;
   /**
@@ -366,6 +381,13 @@ export interface Krama {
   runners: AgentRunners;
   /** Which runner version each runner of a user's machine is steered to: the deployment's rollout and each organisation's policy. */
   runnerUpdates: RunnerUpdateService;
+  /** Which agents each machine can run, and what is missing where one cannot. */
+  machineHealth: MachineHealthService;
+  /**
+   * Installs the wrappers the agents of these packs need on this machine, in the background and ahead of their first
+   * run. Does nothing where agents are not started by this server's own tools.
+   */
+  prefetchAgents(orgId: OrgId, packs: readonly Pack[]): Promise<void>;
   /** Writes what the server itself did to an organisation's control chain (never a secret). */
   control(orgId: OrgId): ControlRecorder;
   /** Each organisation's sandbox tier and warm pool: what it chose, what the platform offers, where the pool stands (M13.6c). */
@@ -606,6 +628,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     forOrg?: (orgId: OrgId) => Ports;
     delivery?: AttachmentDelivery;
     secretStore?: OrgSecretStore;
+    machineHealth?: MachineHealthService;
     place?: NonNullable<Parameters<typeof createAgentRunners>[0]['place']>;
   } = {};
   // A runner names a run and nothing else, so the run says which organisation it is in: the one whose store holds it.
@@ -663,8 +686,18 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   });
   // One person or many: on a shared server the server's own runner never uses the machine's subscription login.
   const sharedServer = sharedServerCheck(identity.directory);
-  const runners = createAgentRunners({
+  const agentTools =
+    o.wrappersDir && !o.resolveCommand
+      ? new AgentTools({
+          root: o.wrappersDir,
+          ...(o.onNotice ? { log: o.onNotice } : {}),
+          // What was just installed (or could not be) is told to placement and to the System health page.
+          onChange: (ids) => void runners.inProcess.checkBackends(ids).catch(() => undefined),
+        })
+      : undefined;
+  const runners: AgentRunners = createAgentRunners({
     orgId: ORG_LOCAL,
+    ...(agentTools ? { tools: agentTools } : {}),
     sharedServer,
     updates: runnerUpdates.advisor(),
     backends,
@@ -1474,6 +1507,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           packs,
           pool: agentPool,
           backends,
+          // Late-bound: made with placement, below.
+          machine: () => late.machineHealth?.view(orgId, { id: '', admin: true }),
           allowedBackends: o.policy?.allowedBackends,
           checkProviderConfig: (d, section) =>
             validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
@@ -1785,7 +1820,18 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     return { ok: true };
   };
   // Where each agent of a run runs (ADR-0035): decided when the run is created, recorded on it, and read when its agents start.
+  const machineHealth = new MachineHealthService({
+    hub: runners.hub,
+    backends,
+    allowedBackends: o.policy?.allowedBackends,
+    records: (orgId) => identity.runners.forOrg(orgId).list(),
+    hasSecret: async (orgId, name) => (await late.secretStore!(orgId, name)) !== undefined,
+    sharedServer,
+  });
+  late.machineHealth = machineHealth;
   const placement = new ServerPlacementPlanner({
+    refresh: (orgId, needed) => machineHealth.refreshFor(orgId, needed),
+    savedKey: (orgId, id) => machineHealth.savedKey(orgId, id),
     hub: runners.hub,
     backends,
     orgContext,
@@ -1805,6 +1851,32 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     sharedServer,
   });
   ports.placement = placement;
+  const prefetchAgents = async (orgId: OrgId, packs: readonly Pack[]): Promise<void> => {
+    if (!agentTools?.wrappers) return;
+    const org = orgContext(orgId);
+    const needed = new Set<string>();
+    for (const pack of packs)
+      try {
+        const agents = placementSubjects({ ports: org.ports, directory: org.directory }, pack, {
+          ...(o.policy?.defaultOrchestrator ?? {
+            definitionId: 'orchestrator/default',
+            backend: 'a2a-claude',
+          }),
+          delegation: 'native',
+        });
+        for (const a of agents) needed.add(a.backend);
+      } catch {
+        // A pack whose agents cannot be resolved is reported when it is started; nothing is fetched for it.
+      }
+    await Promise.all(
+      [...needed].map(async (id) => {
+        const d = backends.get(id);
+        const allow = o.policy?.allowedBackends;
+        if (!d || (allow?.length && !allow.includes(id))) return;
+        await agentTools.prepare(d).catch((e: unknown) => o.onError?.(e, 'agents'));
+      }),
+    );
+  };
   ports.packSandbox = (orgId, pack) => packSandboxes.settingFor(orgId, pack);
   late.place = agentPlacer({
     planner: placement,
@@ -1985,6 +2057,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     runtime,
     runners,
     runnerUpdates,
+    machineHealth,
+    prefetchAgents,
     control: controlFor,
     sandboxes,
     packSandboxes,

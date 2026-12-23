@@ -1,11 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { BackendRegistry } from '@kramahq/agent-runtime';
+import { AgentTools, BackendRegistry } from '@kramahq/agent-runtime';
 import { LinkedRunner, type LocalTrust, type UpdateHooks } from '@kramahq/runner-core';
 import type { UpdateReport } from './update/updater.js';
-import { describeBackends } from './backends-report.js';
 import { runCommand, type CommandRunner } from './exec.js';
-import { Wrappers, pinnedWrapper } from './wrappers.js';
 import {
   rescuePoller,
   rescueReason,
@@ -78,25 +76,17 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
   const catalog = BackendRegistry.withBuiltins();
   mkdirSync(o.dataDir, { recursive: true });
   const run = o.run ?? runCommand;
-  // `KRAMA_WRAPPERS=path`: the wrappers are the ones on this machine's PATH, as before (a machine with no npm, or a developer).
-  const wrappers =
-    o.wrappersDir && o.env['KRAMA_WRAPPERS'] !== 'path'
-      ? new Wrappers({
-          root: o.wrappersDir,
-          platform: platform(),
-          run,
-          log: (l) => o.log?.(l),
-        })
-      : undefined;
-  const refreshBackends = async (): Promise<void> => {
-    const backends = await describeBackends({
-      catalog: catalog.list(),
-      wrappers,
-      run,
-      platform: platform(),
-    });
-    await runner.updateCapabilities((c) => ({ ...c, backends: backends as never }));
-  };
+  const tools = new AgentTools({
+    ...(o.wrappersDir ? { root: o.wrappersDir } : {}),
+    env: o.env,
+    platform: platform(),
+    run,
+    log: (l) => o.log?.(l),
+    // A wrapper that was just installed (or could not be) changes what this machine can say about its backend.
+    onChange: (ids) => void runner.checkBackends(ids).catch(() => undefined),
+  });
+  const named = (ids: string[] | undefined) =>
+    catalog.list().filter((d) => !ids || ids.includes(d.id));
   const connect = webSocketConnector({
     url: o.url,
     env: o.env,
@@ -128,23 +118,9 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
       // A secret reference names an environment variable of this machine; the value never leaves it.
       secrets: { resolve: (ref) => Promise.resolve(o.env[ref.replace(/^env:/, '')]) },
       dataDir: o.dataDir,
-      ...(wrappers
-        ? {
-            // The wrapper of a backend is put in place the first time an agent needs it, and started from there.
-            prepareBackend: async (d) => {
-              const p = pinnedWrapper(d);
-              if (!p || wrappers.installedSync(p)) return;
-              await wrappers.ensure(p);
-              void refreshBackends().catch(() => undefined);
-            },
-            resolveCommand: (d) => {
-              const p = pinnedWrapper(d);
-              return p && wrappers.installedSync(p)
-                ? { command: wrappers.binOf(p), args: [] }
-                : { command: d.package.bin, args: [] };
-            },
-          }
-        : {}),
+      // The wrapper of a backend is put in place the first time an agent needs it, and started from there.
+      prepareBackend: (d, spec) => tools.prepareFor(d, spec),
+      resolveCommand: (d) => tools.resolve(d),
     },
     // Required for a runner on a person's machine: policy, backends, folders and digests come from this machine only.
     local: { policy: o.trust.policy, consent: o.trust.consent, machine: o.name },
@@ -157,22 +133,14 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
     },
     capabilities: {
       os: { platform: osName(), arch: arch(), release: release().slice(0, 128) },
-      backends: catalog.list().map((b) => {
-        const p = wrappers ? pinnedWrapper(b) : undefined;
-        const installed = p ? wrappers!.installedSync(p) : true;
-        return {
-          id: b.id,
-          installed,
-          ...(p && installed ? { version: p.version } : {}),
-          signedIn: 'unknown' as const,
-          ...(b.providerCli ? { cli: { name: b.providerCli.name } } : {}),
-        };
-      }),
+      backends: tools.quick(catalog.list()) as never,
       labels: [],
       capacity: { maxAgents: 16, runningAgents: 0 },
       acceptsUnattended: o.trust.readPolicy().policy.acceptUnattended,
     },
     ...(o.updates ? { updates: o.updates } : {}),
+    // Never installs from here: the runner core refuses that on a person's machine.
+    backends: { check: async (ids) => (await tools.report(named(ids))) as never },
     rescue,
     onError: o.onError,
     onLease: (e) => emit('lease', e),
@@ -210,7 +178,7 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
     start: async () => {
       const r = await runner.start();
       // Now that it is connected, find out what the user's provider tools say they are (it runs each once).
-      void refreshBackends().catch(() => undefined);
+      void runner.checkBackends().catch(() => undefined);
       return r;
     },
     shutdown: () => runner.shutdown(),

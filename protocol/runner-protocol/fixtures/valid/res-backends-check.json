@@ -1,0 +1,47 @@
+{
+  "direction": "toServer",
+  "runnerKind": "client",
+  "frame": {
+    "t": "res",
+    "seq": 9,
+    "stream": 0,
+    "id": "s-7",
+    "method": "backends.check",
+    "result": {
+      "backends": [
+        {
+          "id": "a2a-claude",
+          "installed": true,
+          "version": "1.2.0",
+          "signedIn": false,
+          "authModes": [],
+          "detail": "Not signed in on this machine",
+          "checks": [
+            {
+              "id": "wrapper",
+              "label": "Krama's connection to Claude",
+              "state": "ok",
+              "detail": "a2a-claude 1.2.0"
+            },
+            {
+              "id": "sign-in",
+              "label": "Sign-in",
+              "state": "problem",
+              "detail": "Not signed in on this machine",
+              "fix": "Sign in to Claude Code on this machine.",
+              "command": "claude auth login"
+            }
+          ],
+          "checkedAt": "2026-12-23T18:05:00Z"
+        },
+        {
+          "id": "a2a-codex",
+          "installed": false,
+          "onDemand": true,
+          "signedIn": "unknown",
+          "authModes": []
+        }
+      ]
+    }
+  }
+}

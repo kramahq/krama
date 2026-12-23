@@ -1,6 +1,6 @@
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
-import type { BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
+import type { AgentTools, BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
 import { resolveSandbox, type SandboxPlace } from '@kramahq/engine';
 import type { PackSandboxSetting } from '@kramahq/contract';
 import type {
@@ -31,7 +31,7 @@ import {
   type HubReplicas,
 } from '@kramahq/runner-hub';
 import type { SpawnInput } from '@kramahq/runner-protocol';
-import { memoryConnector } from '@kramahq/runner-link';
+import { LinkClosedError, memoryConnector } from '@kramahq/runner-link';
 import { LinkedRunner } from '@kramahq/runner-core';
 import type { WorkspaceChangesSink } from '../changes.js';
 import { HostedRunners, type HostedRunnersOptions } from './hosted.js';
@@ -97,6 +97,11 @@ export function createAgentRunners(o: {
   orgId: string;
   backends: BackendRegistry;
   runtime: Omit<RuntimeOptions, 'events' | 'catalog'>;
+  /**
+   * The agent tools of this machine: installs a backend's wrapper when the first agent needs it and says what is missing.
+   * Absent where the caller sees to them (tests, the demo): every backend then counts as there.
+   */
+  tools?: AgentTools;
   /** The base URLs of the orchestrator's MCP endpoint and the event sink, once they listen. */
   endpoints: () => {
     mcp?: string | undefined;
@@ -300,18 +305,43 @@ export function createAgentRunners(o: {
   ): Promise<SandboxPlace> =>
     sandboxPlaceOf(runner, runner.kind === 'hosted' ? await hosted?.leaseOf(runId) : undefined);
   const workspaces = new RunnerWorkspaceBrowser({ hub, orgId: o.orgId });
+  const tools = o.tools;
   const makeRunner = (orgId: string, runnerId: `rnr_${string}`): LinkedRunner =>
     new LinkedRunner({
-      runtime: { ...o.runtime, catalog: o.backends },
+      runtime: {
+        ...(tools
+          ? {
+              prepareBackend: (d, spec) => tools.prepareFor(d, spec),
+              resolveCommand: (d) => tools.resolve(d),
+            }
+          : {}),
+        ...o.runtime,
+        catalog: o.backends,
+      },
+      ...(tools
+        ? {
+            backends: {
+              check: async (ids, { install }) => {
+                const named = o.backends.list().filter((d) => !ids || ids.includes(d.id));
+                // What went wrong with an install is in the report that follows.
+                if (install)
+                  await Promise.all(named.map((d) => tools.prepare(d).catch(() => undefined)));
+                return (await tools.report(named)) as never;
+              },
+            },
+          }
+        : {}),
       connect: memoryConnector((t) =>
         hub.accept(t, { orgId, runnerId, kind: 'inprocess' as const }),
       ),
       runner: { id: runnerId, kind: 'inprocess', version: '0.0.0', name: 'in-process' },
       capabilities: {
         os: { platform: os(), arch: arch(), release: release().slice(0, 128) },
-        backends: o.backends
-          .list()
-          .map((b) => ({ id: b.id, installed: true, signedIn: 'unknown' as const })),
+        backends: tools
+          ? (tools.quick(o.backends.list()) as never)
+          : o.backends
+              .list()
+              .map((b) => ({ id: b.id, installed: true, signedIn: 'unknown' as const })),
         labels: ['local'],
         capacity: { maxAgents: 1000, runningAgents: 0 },
         acceptsUnattended: true,
@@ -338,6 +368,12 @@ export function createAgentRunners(o: {
     async start() {
       await hosted?.start();
       await inProcess.start();
+      // Now that it is connected, find out what this machine has (it runs a few programs once).
+      if (tools)
+        void inProcess.checkBackends().catch((e: unknown) => {
+          // The server stopped while its machine was being looked at: there is nobody left to tell.
+          if (!(e instanceof LinkClosedError)) o.onError?.(e, 'agents');
+        });
     },
     async close() {
       await runtime.shutdown();

@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import { ORG_LOCAL } from '@kramahq/contract';
 import { openObjectStorage } from '@kramahq/object-store';
 import type { FastifyInstance } from 'fastify';
 import { buildApi, packageVersion } from './api/app.js';
@@ -34,6 +36,14 @@ export interface ServeInput extends ConfigInput {
   >;
   /** Told about problems that do not stop the server (a pack that will not load, a failed job). Default: one line on stderr. */
   onError?: (e: unknown, where: string) => void;
+  /**
+   * Get the agents of installed packs ready in the background, at start and when a pack is installed, so the first run
+   * does not wait for a download. Only for a person's own install: ignored when the server listens beyond loopback, has
+   * hosted sandboxes or is one of several, because its runs may never start an agent on this machine. Default no.
+   */
+  prefetchAgents?: boolean;
+  /** Told what a person may like to know (an agent is being installed). Default: one line on stderr. */
+  onNotice?: (line: string) => void;
 }
 
 const MAX_LINE = 400;
@@ -63,6 +73,9 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
       privateNetwork: config.policy.integrations.privateNetwork.secrets,
     },
     ...input.krama,
+    // The agents this machine runs need nothing installed by hand: their wrappers are put here when they are needed.
+    wrappersDir: join(config.home, 'wrappers'),
+    onNotice: input.onNotice ?? ((line) => process.stderr.write(`krama: ${line}\n`)),
     onError,
     home: config.home,
     ...(config.databaseUrl ? { databaseUrl: config.databaseUrl } : {}),
@@ -99,10 +112,28 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     // Installed packs are read lazily; this is where one that no longer loads is first noticed.
     for (const p of await krama.packs.problems())
       onError(new Error(`${p.id} is installed but does not load: ${p.message}`), 'pack');
-    app = await buildApi({ krama, config });
+    const prefetch =
+      input.prefetchAgents && isLoopback(config.host) && !config.hosted && !config.replicas;
+    app = await buildApi({
+      krama,
+      config,
+      ...(prefetch
+        ? { onPackInstalled: (orgId, pack) => void krama.prefetchAgents(orgId, [pack]) }
+        : {}),
+    });
     const url = await app.listen({ host: config.host, port: config.port });
     let closed = false;
     const running = app;
+    if (prefetch)
+      void krama.packs
+        .list()
+        .then((packs) =>
+          krama.prefetchAgents(
+            ORG_LOCAL,
+            packs.filter((p) => p.status !== 'available'),
+          ),
+        )
+        .catch((e: unknown) => onError(e, 'agents'));
     return {
       url,
       uiServed: hasUi(config.uiDir),

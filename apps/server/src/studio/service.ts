@@ -10,7 +10,6 @@ import {
   cp,
 } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { checkBackend, nodeProber } from '@kramahq/agent-runtime';
 import {
   ChangeError,
   EditError,
@@ -41,6 +40,7 @@ import type {
   StudioChangeResult,
   StudioCheckItem,
   StudioCheckResult,
+  SystemHealth,
   StudioDiff,
   StudioDocument,
   StudioHistory,
@@ -135,6 +135,8 @@ export interface StudioServiceOptions {
   packs: PackManager;
   pool: AgentPool;
   backends: BackendCatalog;
+  /** Which agents the machine this server runs on can run (see `MachineHealthService`). */
+  machine?: () => Promise<SystemHealth> | undefined;
   allowedBackends?: readonly string[] | undefined;
   checkProviderConfig?: PackLoadEnv['checkProviderConfig'];
   secrets: SecretResolver;
@@ -1747,6 +1749,7 @@ export class StudioService {
     const backends = new Map<string, string[]>();
     for (const a of reachable)
       if (a.backend) backends.set(a.backend.id, [...(backends.get(a.backend.id) ?? []), a.id]);
+    const here = (await this.o.machine?.())?.machines.find((m) => m.kind === 'server');
     for (const [id, users] of backends) {
       const d = this.o.backends.get(id)!;
       if (!this.allowed(id)) {
@@ -1759,22 +1762,27 @@ export class StudioService {
         });
         continue;
       }
-      const checked = await checkBackend(d, nodeProber).catch(() => undefined);
-      const failed = checked?.items.filter((i) => !i.ok && !i.optional) ?? [];
+      // What the machine Krama runs on says; nothing here starts an agent. An agent Krama installs by itself is no lack.
+      const health = here?.agents.find((a) => a.backend === id);
+      const broken = health?.state === 'problem' ? health : undefined;
+      const lacking = broken?.checks?.find((c) => c.state === 'problem' && c.id !== 'sign-in');
       items.push(
-        failed.length
+        broken
           ? {
               kind: 'backend',
               subject: d.label,
               status: 'missing',
-              message: `${d.label} is not set up on the machine Krama runs on (${failed.map((f) => f.id).join(', ')} not found)`,
-              ...(failed[0]!.fix ? { fix: failed[0]!.fix } : {}),
+              message: `${d.label} is not set up on the machine Krama runs on: ${broken.summary}`,
+              ...(lacking?.fix ? { fix: lacking.fix } : {}),
             }
           : {
               kind: 'backend',
               subject: d.label,
               status: 'ok',
-              message: `${d.label} is installed, for ${users.join(', ')}`,
+              message:
+                health?.state === 'first_use'
+                  ? `Krama installs ${d.label} the first time it is needed, for ${users.join(', ')}`
+                  : `${d.label} is installed, for ${users.join(', ')}`,
             },
       );
       // A credential for the provider: one the pack binds, one in the environment, or the tool's own sign-in.

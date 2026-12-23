@@ -39,6 +39,14 @@
         },
         "minVersion": {
           "type": "string"
+        },
+        "setup": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._=-]{1,64}$"
+          }
         }
       },
       "required": ["name", "bin", "install"]
@@ -60,9 +68,71 @@
         },
         "minVersion": {
           "type": "string"
+        },
+        "shipped": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9@{}._/-]{1,200}$"
+          }
         }
       },
       "required": ["name", "bin"]
+    },
+    "signIn": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "args": {
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._=-]{1,32}$"
+                  }
+                },
+                "signedIn": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "signedOut": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "required": ["args", "signedIn", "signedOut"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "probe": {
+                  "type": "string",
+                  "enum": ["copilot-sdk"]
+                }
+              },
+              "required": ["probe"]
+            }
+          ]
+        },
+        "login": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._=-]{1,32}$"
+          }
+        },
+        "help": {
+          "type": "string",
+          "maxLength": 400
+        }
+      },
+      "required": ["help"]
     },
     "launch": {
       "type": "object",

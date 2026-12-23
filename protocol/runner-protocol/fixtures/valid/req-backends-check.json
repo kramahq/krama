@@ -1,0 +1,15 @@
+{
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "frame": {
+    "t": "req",
+    "seq": 7,
+    "stream": 0,
+    "id": "s-7",
+    "method": "backends.check",
+    "params": {
+      "backends": ["a2a-claude"],
+      "install": false
+    }
+  }
+}

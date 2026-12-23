@@ -330,7 +330,11 @@ export function updateDetailRows(r: RunnerView): [label: string, value: string][
 
 function backendText(b: BackendInfo): string {
   const parts = [
-    b.installed ? `wrapper ${b.version ?? 'installed'}` : 'not installed',
+    b.installed
+      ? `wrapper ${b.version ?? 'installed'}`
+      : b.onDemand
+        ? 'installs when needed'
+        : 'not installed',
     b.cli
       ? `${b.cli.name} ${b.cli.version ?? 'version unknown'}${b.cli.tooOld ? ` (needs ${b.cli.minimum})` : ''}`
       : undefined,

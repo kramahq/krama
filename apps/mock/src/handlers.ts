@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  type CheckMachine,
   ORG_LOCAL,
   type ActivityItem,
   type Agent,
@@ -29,6 +30,7 @@ import {
   touchRun,
 } from './effects.js';
 import { ProblemError, notFound } from './problems.js';
+import { checkServerHealth, machinesHealth } from './health.js';
 import type { MockState } from './state.js';
 import { rolloutView, rulesOf, runnerWithUpdate, validateSettingsPatch } from './runner-updates.js';
 import { mockCatalog } from './catalog.js';
@@ -1180,6 +1182,20 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
     setOrgQuotas: (req) => {
       s.quotas = req.body.limits;
       return orgUsage(s, req.params.orgId!);
+    },
+    getSystemHealth: () => ({ machines: machinesHealth(s) }),
+    checkSystemHealth: (req) => {
+      const body = req.body as CheckMachine;
+      const m = machinesHealth(s).find((x) => x.id === body.machineId);
+      if (!m) throw new ProblemError('not_found', `No machine ${body.machineId}`);
+      if (!m.online)
+        throw new ProblemError(
+          'conflict',
+          'Offline',
+          'This machine is offline. Start Krama on it, then check again.',
+        );
+      checkServerHealth(s, m.kind === 'server' ? body : { machineId: body.machineId });
+      return machinesHealth(s).find((x) => x.id === body.machineId)!;
     },
     listRunners: (req) =>
       page(

@@ -15,6 +15,9 @@
     "name": "OpenCode",
     "bin": "opencode"
   },
+  "signIn": {
+    "help": "OpenCode keeps its own sign-ins: run `opencode auth login` where its server runs."
+  },
   "launch": {
     "defaultPort": 3000,
     "readyPath": "/.well-known/agent-card.json",

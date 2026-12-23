@@ -38,7 +38,12 @@ function sandboxFor(spec: SpawnSpec, env: Record<string, string | undefined>): S
 }
 
 export type StartErrorCode =
-  'backend_unknown' | 'config_invalid' | 'spawn_failed' | 'startup_timeout' | 'exited_early';
+  | 'backend_unknown'
+  | 'config_invalid'
+  | 'spawn_failed'
+  | 'signed_out'
+  | 'startup_timeout'
+  | 'exited_early';
 
 /** Why an agent could not be started, with what the process printed and how to fix it. */
 export class AgentStartError extends Error {
@@ -66,9 +71,10 @@ export interface RuntimeOptions {
   resolveCommand?: (d: BackendDescriptor) => { command: string; args: string[] };
   /**
    * Called before a backend is started, so a runner can put its wrapper in place the first time it is used (M13.3i). A
-   * rejection stops the start with `spawn_failed` and that message. `resolveCommand` is asked afterwards.
+   * rejection stops the start with `spawn_failed` and that message (an `AgentStartError` is passed on as it is, so a
+   * runner can say the backend is signed out). `resolveCommand` is asked afterwards.
    */
-  prepareBackend?: (d: BackendDescriptor) => Promise<void>;
+  prepareBackend?: (d: BackendDescriptor, spec: SpawnSpec) => Promise<void>;
   ambientEnv?: Record<string, string | undefined>;
   fetch?: typeof fetch;
   killOps?: KillOps;
@@ -98,6 +104,17 @@ interface Entry {
   configPath: string;
   /** A derived config written next to an agent's own directory; removed when the agent stops. */
   derivedInPlace?: boolean;
+}
+
+/**
+ * What an agent of this backend gets of the machine's environment before anything a pack binds: the base variables and
+ * the ones the backend declares. What a sign-in check must see, to say what the agent would find.
+ */
+export function agentEnv(d: BackendDescriptor, ambient: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { NO_COLOR: '1' };
+  for (const k of [...BASE_ENV, ...d.env.map((v) => v.name)])
+    if (ambient[k] !== undefined) out[k] = ambient[k];
+  return out;
 }
 
 /** Variables a child may inherit: enough to find programs and a home directory, nothing else. */
@@ -278,8 +295,9 @@ export class ProcessAgentRuntime {
   ): Promise<Entry> {
     const def = spec.definition;
     try {
-      await this.o.prepareBackend?.(descriptor);
+      await this.o.prepareBackend?.(descriptor, spec);
     } catch (e) {
+      if (e instanceof AgentStartError) throw e;
       throw new AgentStartError(
         'spawn_failed',
         `Cannot prepare ${descriptor.id} for ${def.id}: ${(e as Error).message}`,

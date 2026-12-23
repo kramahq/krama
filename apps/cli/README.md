@@ -12,7 +12,7 @@ Anyone who wants to try Krama or run it on one machine. This is the package to i
 
 ## Install and start
 
-You need Node.js 24 or newer. A real run also needs the agent wrapper each of the pack's agents uses (for example `a2a-claude`), installed and signed in; the [backend reference](https://github.com/kramahq/krama-docs/blob/main/docs/reference/backends/index.md) lists each one.
+You need Node.js 24 or newer. A real run also needs a sign-in or an API key for the agents its pack uses. Krama fetches the tool that connects it to each agent by itself, the first time it is needed, so there is nothing else to install for Claude, Codex and GitHub Copilot; OpenCode needs its own server running, and Antigravity needs Python 3.10 or newer. The web app's System health page shows what this machine can run and what is missing. The [backend reference](https://github.com/kramahq/krama-docs/blob/main/docs/reference/backends/index.md) lists each one.
 
 ```sh
 npx kramahq demo

@@ -79,6 +79,13 @@ export type ReleaseVersion = z.infer<typeof releaseVersion>;
  */
 export const RUN_SNAPSHOT_FEATURE = 'run.snapshot' as const;
 
+/**
+ * `backends.check`: the runner looks again at the backends of its machine when the control plane asks (`backends.check`),
+ * so a person can see whether a sign-in or an installation they just did worked. Without it a control plane shows what
+ * the runner last reported.
+ */
+export const BACKENDS_CHECK_FEATURE = 'backends.check' as const;
+
 // ---- Identifiers -----------------------------------------------------------
 
 export const orgId = id('org');

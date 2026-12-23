@@ -64,7 +64,7 @@ export const backendPrerequisite = z.object({
   id: z.string(),
   description: z.string(),
   kind: z.enum(['binary', 'service', 'runtime', 'account']),
-  /** How `krama doctor` checks it. A command is run without a shell; a URL is probed with GET. */
+  /** How it is checked. A command is run without a shell; a URL is probed with GET. */
   check: z.union([
     z.object({ command: z.array(z.string()).min(1), expect: z.string().optional() }),
     z.object({ url: z.string() }),
@@ -171,6 +171,14 @@ export const backendDescriptor = z.object({
     /** The npm integrity (`sha512-...`) of that version's tarball, checked after install when given. */
     integrity: z.string().optional(),
     minVersion: z.string().optional(),
+    /**
+     * Arguments the wrapper's own command is run with once, after it was installed, when it has more to fetch
+     * (`["setup"]`: the Python environment of a2a-antigravity).
+     */
+    setup: z
+      .array(z.string().regex(/^[A-Za-z0-9._=-]{1,64}$/))
+      .max(8)
+      .optional(),
   }),
   /**
    * The provider's own command line tool, which stays the user's (Codex, Claude Code): the runner reports its version and the
@@ -183,6 +191,49 @@ export const backendDescriptor = z.object({
       /** Default `--version`. */
       versionArgs: z.array(z.string()).optional(),
       minVersion: z.string().optional(),
+      /**
+       * Where the copy that comes with the wrapper is, under the wrapper's `node_modules` (the first that exists is
+       * used). `{platform}`, `{arch}` and `{exe}` are filled in with Node's names. The wrapper runs this copy, so the
+       * user needs no installation of their own.
+       */
+      shipped: z
+        .array(
+          z
+            .string()
+            .regex(/^[A-Za-z0-9@{}._/-]{1,200}$/)
+            .refine((p) => !p.startsWith('/') && !p.split('/').includes('..'), {
+              message: 'a path under node_modules',
+            }),
+        )
+        .max(8)
+        .optional(),
+    })
+    .optional(),
+  /**
+   * How a machine's sign-in to the provider is found out, without spending anything, and how a person signs in. Absent: it
+   * cannot be told, and Krama says so.
+   */
+  signIn: z
+    .object({
+      check: z
+        .union([
+          /** The provider's own tool is asked; its words are matched, `signedOut` first. */
+          z.object({
+            args: z.array(z.string().regex(/^[A-Za-z0-9._=-]{1,32}$/)).max(8),
+            signedIn: z.string().max(200),
+            signedOut: z.string().max(200),
+          }),
+          /** A check built into the runner, for a provider whose tool has no such command. */
+          z.object({ probe: z.enum(['copilot-sdk']) }),
+        ])
+        .optional(),
+      /** Arguments the provider's own tool signs in with (`["login"]`). */
+      login: z
+        .array(z.string().regex(/^[A-Za-z0-9._=-]{1,32}$/))
+        .max(8)
+        .optional(),
+      /** What a person does to sign in, in a sentence. */
+      help: z.string().max(400),
     })
     .optional(),
   launch: z.object({

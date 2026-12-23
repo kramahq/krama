@@ -65,6 +65,10 @@ export interface PlacementPlannerOptions {
    * organisation). Then the server's own runner never uses the machine's subscription login. Absent: one person.
    */
   sharedServer?: (orgId: OrgId) => Promise<boolean>;
+  /** Asks machines again about what they last said they could not run, before a run is refused for it. */
+  refresh?: (orgId: OrgId, backends: ReadonlySet<string>) => Promise<void>;
+  /** The name of a saved credential an agent of this backend would use on the server's own runner, if there is one. */
+  savedKey?: (orgId: OrgId, backendId: string) => Promise<string | undefined>;
   /** An organisation's own rules. */
   orgPolicy?: (orgId: OrgId) => { allowHosted?: boolean; allowedRunners?: string[] } | undefined;
 }
@@ -110,9 +114,11 @@ export class ServerPlacementPlanner implements PlacementPlanner {
       name: s.id,
       backend: { id: s.backend, auth: o.backends.get(s.backend)?.auth },
       mode: s.mode,
+      ownCredential: s.ownCredential,
       target: targetOf(s.id, s.isOrchestrator, layers),
       calls: s.calls,
     }));
+    await o.refresh?.(i.orgId, new Set(agents.map((a) => a.backend.id)));
     const input: PlacementInput = {
       runId: i.runId,
       agents,
@@ -126,32 +132,39 @@ export class ServerPlacementPlanner implements PlacementPlanner {
   /** The organisation's runners as placement sees them: the hub's live state joined with the runner records. */
   async runners(orgId: OrgId): Promise<PlacementRunner[]> {
     const records = new Map((await this.o.records(orgId)).map((r) => [r.id, r]));
-    return this.o.hub
+    const infos = this.o.hub
       .runners({ orgId })
-      .filter((info) => records.get(info.runnerId)?.status !== 'revoked')
-      .map((info) => {
-        const rec = records.get(info.runnerId);
-        const c = info.capabilities;
-        return {
-          id: info.runnerId,
-          name: rec?.name ?? (info.kind === 'inprocess' ? 'this server' : info.runnerId),
-          kind: info.kind,
-          ...(rec?.ownerId ? { ownerId: rec.ownerId } : {}),
-          ...(rec?.shared ? { shared: true } : {}),
-          connected: info.connected,
-          ...(takesNoWork(info) ? { updating: true } : {}),
-          backends: c.backends.map((b) => ({
-            id: b.id,
-            installed: b.installed,
-            signedIn: b.signedIn,
-          })),
-          labels: c.labels,
-          ...(info.runId ? { runId: info.runId } : {}),
-          capacity: { maxAgents: c.capacity.maxAgents, runningAgents: c.capacity.runningAgents },
-          // Its agents can call agents on other runners when its link has the relay on (ADR-0035).
-          relay: this.o.hub.supports(info.runnerId, RELAY_AGENT_FEATURE),
-        };
-      });
+      .filter((info) => records.get(info.runnerId)?.status !== 'revoked');
+    // A saved credential signs an agent in on the server's own runner, whatever the machine's login says.
+    const signedOut = infos
+      .filter((i) => i.kind === 'inprocess')
+      .flatMap((i) => i.capabilities.backends.filter((b) => b.signedIn === false).map((b) => b.id));
+    const saved = new Set<string>();
+    for (const id of new Set(signedOut)) if (await this.o.savedKey?.(orgId, id)) saved.add(id);
+    return infos.map((info) => {
+      const rec = records.get(info.runnerId);
+      const c = info.capabilities;
+      return {
+        id: info.runnerId,
+        name: rec?.name ?? (info.kind === 'inprocess' ? 'this server' : info.runnerId),
+        kind: info.kind,
+        ...(rec?.ownerId ? { ownerId: rec.ownerId } : {}),
+        ...(rec?.shared ? { shared: true } : {}),
+        connected: info.connected,
+        ...(takesNoWork(info) ? { updating: true } : {}),
+        backends: c.backends.map((b) => ({
+          id: b.id,
+          installed: b.installed,
+          ...(b.onDemand ? { onDemand: true } : {}),
+          signedIn: info.kind === 'inprocess' && saved.has(b.id) ? true : b.signedIn,
+        })),
+        labels: c.labels,
+        ...(info.runId ? { runId: info.runId } : {}),
+        capacity: { maxAgents: c.capacity.maxAgents, runningAgents: c.capacity.runningAgents },
+        // Its agents can call agents on other runners when its link has the relay on (ADR-0035).
+        relay: this.o.hub.supports(info.runnerId, RELAY_AGENT_FEATURE),
+      };
+    });
   }
 
   private async policy(orgId: OrgId): Promise<PlacementInput['policy']> {

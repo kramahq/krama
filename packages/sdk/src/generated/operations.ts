@@ -26,6 +26,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: true,
   },
+  getSystemHealth: {
+    method: 'GET',
+    path: '/system-health',
+    tag: 'Platform',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
+  checkSystemHealth: {
+    method: 'POST',
+    path: '/system-health/check',
+    tag: 'Platform',
+    perm: 'operator',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
   getMe: {
     method: 'GET',
     path: '/me',
@@ -2697,6 +2721,76 @@ export interface OperationTypes {
       components: { [key: string]: { status: 'ok' | 'degraded' | 'down'; detail?: string } };
     };
   };
+  /** GET /system-health: Which agents each machine can run */
+  getSystemHealth: {
+    params: undefined;
+    query: undefined;
+    body: undefined;
+    response: {
+      machines: {
+        id: string;
+        name: string;
+        kind: 'server' | 'connected';
+        ownerName?: string;
+        mine?: boolean;
+        os?: string;
+        online: boolean;
+        lastSeenAt?: string;
+        canCheck: boolean;
+        canInstall: boolean;
+        agents: {
+          backend: string;
+          label: string;
+          state: 'ready' | 'first_use' | 'needs_sign_in' | 'problem' | 'unknown';
+          summary: string;
+          installing?: boolean;
+          checks?: {
+            id: string;
+            label: string;
+            state: 'ok' | 'problem' | 'pending' | 'unknown';
+            detail?: string;
+            fix?: string;
+            command?: string;
+          }[];
+          checkedAt?: string;
+        }[];
+      }[];
+    };
+  };
+  /** POST /system-health/check: Look at a machine again */
+  checkSystemHealth: {
+    params: undefined;
+    query: undefined;
+    body: { machineId: string; backend?: string; install?: boolean };
+    response: {
+      id: string;
+      name: string;
+      kind: 'server' | 'connected';
+      ownerName?: string;
+      mine?: boolean;
+      os?: string;
+      online: boolean;
+      lastSeenAt?: string;
+      canCheck: boolean;
+      canInstall: boolean;
+      agents: {
+        backend: string;
+        label: string;
+        state: 'ready' | 'first_use' | 'needs_sign_in' | 'problem' | 'unknown';
+        summary: string;
+        installing?: boolean;
+        checks?: {
+          id: string;
+          label: string;
+          state: 'ok' | 'problem' | 'pending' | 'unknown';
+          detail?: string;
+          fix?: string;
+          command?: string;
+        }[];
+        checkedAt?: string;
+      }[];
+    };
+  };
   /** GET /me: Identity, roles, permissions, preferences */
   getMe: {
     params: undefined;
@@ -3139,6 +3233,7 @@ export interface OperationTypes {
         backends?: {
           id: string;
           installed: boolean;
+          onDemand?: boolean;
           version?: string;
           signedIn: boolean | 'unknown';
           detail?: string;
@@ -3224,6 +3319,7 @@ export interface OperationTypes {
       backends?: {
         id: string;
         installed: boolean;
+        onDemand?: boolean;
         version?: string;
         signedIn: boolean | 'unknown';
         detail?: string;
@@ -3306,6 +3402,7 @@ export interface OperationTypes {
       backends?: {
         id: string;
         installed: boolean;
+        onDemand?: boolean;
         version?: string;
         signedIn: boolean | 'unknown';
         detail?: string;
@@ -3388,6 +3485,7 @@ export interface OperationTypes {
       backends?: {
         id: string;
         installed: boolean;
+        onDemand?: boolean;
         version?: string;
         signedIn: boolean | 'unknown';
         detail?: string;
@@ -10906,8 +11004,21 @@ export interface OperationTypes {
           version?: string;
           integrity?: string;
           minVersion?: string;
+          setup?: string[];
         };
-        providerCli?: { name: string; bin: string; versionArgs?: string[]; minVersion?: string };
+        providerCli?: {
+          name: string;
+          bin: string;
+          versionArgs?: string[];
+          minVersion?: string;
+          shipped?: string[];
+        };
+        signIn?: {
+          check?:
+            { args: string[]; signedIn: string; signedOut: string } | { probe: 'copilot-sdk' };
+          login?: string[];
+          help: string;
+        };
         launch: {
           defaultPort: number;
           readyPath: string;
@@ -10984,8 +11095,20 @@ export interface OperationTypes {
         version?: string;
         integrity?: string;
         minVersion?: string;
+        setup?: string[];
       };
-      providerCli?: { name: string; bin: string; versionArgs?: string[]; minVersion?: string };
+      providerCli?: {
+        name: string;
+        bin: string;
+        versionArgs?: string[];
+        minVersion?: string;
+        shipped?: string[];
+      };
+      signIn?: {
+        check?: { args: string[]; signedIn: string; signedOut: string } | { probe: 'copilot-sdk' };
+        login?: string[];
+        help: string;
+      };
       launch: {
         defaultPort: number;
         readyPath: string;

@@ -1,0 +1,16 @@
+{
+  "why": "A check names backends the runner knows: the control plane cannot have a program of its choice run by calling it a backend.",
+  "direction": "toRunner",
+  "runnerKind": "client",
+  "expect": ["schema"],
+  "frame": {
+    "t": "req",
+    "seq": 7,
+    "stream": 0,
+    "id": "s-7",
+    "method": "backends.check",
+    "params": {
+      "backends": ["claude --version; id"]
+    }
+  }
+}

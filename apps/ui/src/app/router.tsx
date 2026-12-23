@@ -15,6 +15,7 @@ import { Placeholder } from '@/pages/placeholder';
 import { RunDetailPage, type RunTab } from '@/pages/run-detail';
 import { RunsPage } from '@/pages/runs';
 import { ConnectRunnerPage, RunnersPage } from '@/pages/runners';
+import { SystemHealthPage } from '@/pages/system-health';
 import { PacksPage, PackDetailPage, AgentsPage, AgentDetailPage } from '@/pages/library';
 import { ScheduleDetailPage, SchedulesPage } from '@/pages/schedules';
 import { CredentialsPage } from '@/pages/credentials';
@@ -220,6 +221,14 @@ export const runnersRoute = createRoute({
     ...given('runner', s.runner),
   }),
 });
+export const systemHealthRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/health',
+  component: SystemHealthPage,
+  validateSearch: (s: Record<string, unknown>): { agent?: string } => ({
+    ...given('agent', s.agent),
+  }),
+});
 const connectRunnerRoute = createRoute({
   getParentRoute: () => root,
   path: '/runners/connect',
@@ -322,6 +331,7 @@ const tree = root.addChildren([
   editScheduleRoute,
   usageRoute,
   runnersRoute,
+  systemHealthRoute,
   connectRunnerRoute,
   credentialsRoute,
   peopleRoute,

@@ -9,8 +9,8 @@ import {
   memoryConnector,
   type ServerSession,
 } from '@kramahq/runner-link';
-import { afterEach, describe, expect, it } from 'vitest';
-import { LinkedRunner } from '../src/index.js';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { LinkedRunner, LocalTrust, type LinkedRunnerOptions } from '../src/index.js';
 import { fakeBackend } from './fixtures/agent.js';
 
 const open: { runner: LinkedRunner; server: LinkServer; dir: string }[] = [];
@@ -22,7 +22,10 @@ afterEach(async () => {
   }
 });
 
-async function setup(overlayAllow?: string[]): Promise<ServerSession> {
+async function setup(
+  overlayAllow?: string[],
+  over: Partial<LinkedRunnerOptions> = {},
+): Promise<ServerSession> {
   const dir = mkdtempSync(join(tmpdir(), 'krama linked runner '));
   const server = new LinkServer({});
   const catalog = new BackendRegistry();
@@ -45,6 +48,7 @@ async function setup(overlayAllow?: string[]): Promise<ServerSession> {
       capacity: { maxAgents: 1, runningAgents: 0 },
     },
     ...(overlayAllow ? { overlayAllow } : {}),
+    ...over,
   });
   open.push({ runner, server, dir });
   await runner.start();
@@ -79,5 +83,60 @@ describe('the runner applies its own overlay allow-list, and the deny-list on bo
     await expect(
       session.request('agent.spawn', spawn({ mcp: { local: { type: 'stdio', command: 'sh' } } })),
     ).rejects.toThrow(FrameRefusedError);
+  });
+});
+
+describe('looking at the backends of the machine again', () => {
+  const report = (signedIn: boolean) => ({
+    id: 'a2a-claude',
+    installed: true,
+    signedIn,
+    authModes: [],
+  });
+  const capabilities = {
+    os: { platform: 'linux' as const, arch: 'x64' },
+    backends: [
+      report(false),
+      { id: 'a2a-codex', installed: false, signedIn: 'unknown' as const, authModes: [] },
+    ],
+    labels: [],
+    capacity: { maxAgents: 1, runningAgents: 0 },
+  };
+
+  it('answers with what was found and tells the control plane, leaving the others as they were', async () => {
+    const asked: unknown[] = [];
+    const session = await setup(undefined, {
+      capabilities,
+      backends: {
+        check: async (ids, o) => {
+          asked.push([ids, o]);
+          return [report(true)];
+        },
+      },
+    });
+    const r = await session.request('backends.check', { backends: ['a2a-claude'], install: true });
+    expect(r.backends).toEqual([report(true)]);
+    expect(asked).toEqual([[['a2a-claude'], { install: true }]]);
+    // What the hub keeps of it is told as a notification, tested with the server (system-health.test.ts).
+  });
+
+  it('installs nothing on a person’s machine because the control plane says so', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'krama linked trust '));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const trust = LocalTrust.open(join(dir, 'config'));
+    trust.writePolicy({});
+    let looked = 0;
+    const session = await setup(undefined, {
+      capabilities,
+      local: { policy: trust.policy, consent: trust.consent, machine: 'laptop' },
+      backends: { check: async () => (looked++, []) },
+    });
+    const e = await session
+      .request('backends.check', { backends: ['a2a-claude'], install: true })
+      .catch((x: unknown) => x);
+    expect((e as ControlRequestError).error.code).toBe('forbidden');
+    expect(looked).toBe(0);
+    await session.request('backends.check', { install: false });
+    expect(looked).toBe(1);
   });
 });

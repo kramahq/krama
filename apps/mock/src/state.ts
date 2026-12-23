@@ -2,6 +2,7 @@ import type {
   ActivityItem,
   Agent,
   AgentDefinition,
+  AgentHealth,
   Artifact,
   AuditEntry,
   BackendDescriptor,
@@ -24,6 +25,7 @@ import type {
   Step,
 } from '@kramahq/contract';
 import { fixture } from './fixtures.js';
+import { serverHealth } from './health.js';
 import { definitions, packs } from './seed/packs.js';
 import {
   agents,
@@ -75,6 +77,8 @@ export interface MockState {
   quotas: QuotaOverrides;
   /** The machines attached to the organisation, with the settings and enrolment tokens that go with them. */
   runners: RunnerSummary[];
+  /** What the server's own machine says about each agent; the check route changes it. */
+  health: AgentHealth[];
   runnerSettings: RunnerSettingsView;
   /** The deployment's rollout of runner versions (without `canEdit` and `versions`, which are worked out). */
   rollout: Omit<RunnerRolloutView, 'canEdit' | 'versions'>;
@@ -166,6 +170,7 @@ export function createState(): MockState {
     streamPaused: false,
     quotas: {},
     runners: [],
+    health: serverHealth(),
     runnerSettings: {
       enrolmentEnabled: false,
       attachRole: 'operator',

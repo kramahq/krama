@@ -1,5 +1,6 @@
 import type { Capabilities } from '@kramahq/contract';
 import {
+  Activity,
   Bot,
   CalendarClock,
   Cpu,
@@ -98,6 +99,7 @@ export const NAV: NavGroup[] = [
     label: 'Manage',
     items: [
       { to: '/runners', label: 'Machines', icon: Laptop, built: true, show: on(() => true) },
+      { to: '/health', label: 'System health', icon: Activity, built: true, show: on(() => true) },
       { to: '/fleet', label: 'Fleet', icon: Cpu, built: false, show: on(() => true) },
       {
         to: '/usage',

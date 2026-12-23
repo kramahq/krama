@@ -13,7 +13,7 @@ import {
   sha256Hex,
   workspacePath,
 } from './common.js';
-import { runnerCapabilities } from './handshake.js';
+import { runnerBackend, runnerCapabilities } from './handshake.js';
 import { workspaceChanges } from './changes.js';
 
 /**
@@ -410,6 +410,23 @@ export const SERVER_METHODS = {
       state: z.enum(['accepted', 'current', 'declined']),
       detail: humanMessage.optional(),
     }),
+  },
+  /**
+   * Feature `backends.check`: look at the backends of this machine again (all of them, or the named ones) and answer with
+   * what was found; `runner.capabilities` follows. It names backends the runner knows and nothing else: which programs
+   * are asked, and how, is the runner's own knowledge. `install` also puts the wrapper of a backend in place now and not
+   * at first use; a runner on a person's machine refuses that (`forbidden`).
+   */
+  'backends.check': {
+    params: z.object({
+      backends: z
+        .array(z.string().regex(/^[a-z][a-z0-9-]*$/))
+        .min(1)
+        .max(64)
+        .optional(),
+      install: z.boolean().default(false),
+    }),
+    result: z.object({ backends: z.array(runnerBackend) }),
   },
 } as const;
 

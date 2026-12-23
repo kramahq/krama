@@ -66,3 +66,24 @@ describe('a run that cannot be placed only because a runner is offline', () => {
     ).rejects.toMatchObject({ code: 'placement_refused' });
   });
 });
+
+describe('a run that cannot be placed only because nobody is signed in', () => {
+  const agents = { a: { agentId: 'a', where: { type: 'runner', runnerId: 'rnr_laptop' } } };
+  const signedOut = { ...offline, runnerOffline: false, ifSignedIn: agents };
+  const make = (trigger?: { type: 'schedule' | 'webhook' | 'event' }) => {
+    const { engine, p: ports } = setup();
+    ports.placement = planner(signedOut);
+    return engine.runs.create(
+      { packId: 'pack_demo', input: { text: 'notes' } },
+      priya,
+      trigger ? { trigger } : {},
+    );
+  };
+  it('is refused when a person starts it', async () => {
+    await expect(make()).rejects.toMatchObject({ code: 'placement_refused' });
+  });
+  it('is made, on the machine it belongs on, when nobody is there, so its schedule goes on', async () => {
+    for (const type of ['schedule', 'webhook', 'event'] as const)
+      expect((await make({ type })).placement?.agents).toEqual(agents);
+  });
+});

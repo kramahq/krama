@@ -74,6 +74,7 @@ COPY --from=runner-build /opt/krama/runner /opt/krama/runner
 COPY --from=wrappers /opt/wrappers /opt/wrappers
 
 ENV NODE_ENV=production \
+    KRAMA_WRAPPERS=path \
     HOME=/home/krama \
     PATH=/opt/wrappers/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     KRAMA_RUNNER_DATA=/workspace/.krama \
