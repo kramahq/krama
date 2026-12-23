@@ -158,7 +158,7 @@ A subscription sign-in is only ever used on the machine of the person it belongs
 
 - [krama-docs](https://github.com/kramahq/krama-docs): guides, concepts, reference and the [architecture decision records](https://github.com/kramahq/krama-docs/tree/main/adr). The `ADR-nnnn` numbers in this repository's code and docs refer to those records.
 - [krama-packs](https://github.com/kramahq/krama-packs): first-party packs, installed from git.
-- In this repository: [`docs/`](docs) (design notes and the [release checklist](docs/release-checklist.md)), [`deploy/`](deploy/README.md) (images, Helm chart, Kubernetes runbook) and [`runner/`](runner/README.md).
+- In this repository: [`docs/`](docs) (design notes and the [release checklist](docs/release-checklist.md)), [`deploy/`](deploy/README.md) (images, Kubernetes runbook), the [Helm chart](https://github.com/kramahq/krama-helm) and [`runner/`](runner/README.md).
 
 ## Repository layout
 
@@ -169,7 +169,7 @@ A subscription sign-in is only ever used on the machine of the person it belongs
 | `protocol/` | The runner protocol and its link, `runner-protocol`, `runner-link` and `runner-ws`.                                                                                                              |
 | `runner/`   | What runs on an agent's machine: the agent runtime, the runner core and CLI, identity, the container entry point and the install scripts. Imports only `protocol/`.                              |
 | `ee/`       | Reserved for source-available enterprise features. Empty today.                                                                                                                                  |
-| `deploy/`   | Container images, the Helm chart and the Kubernetes runbook.                                                                                                                                     |
+| `deploy/`   | Container images and the Kubernetes runbook.                                                                                                                                                     |
 | `docs/`     | Design notes and the release checklist.                                                                                                                                                          |
 
 Four of these packages are published to npm: `kramahq` (the command line, with the server and the web app inside), `@kramahq/sdk`, `@kramahq/contract` and `@kramahq/runner-cli`. The others are private: their code is bundled into `kramahq` and `@kramahq/runner-cli`.

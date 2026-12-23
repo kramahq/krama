@@ -1,12 +1,12 @@
 # deploy/
 
-Deployment assets for Krama (ADR-0037): the container images and the Helm chart for Kubernetes.
+Deployment assets for Krama (ADR-0037): the container images and the Kubernetes runbook. The Helm chart is in its own
+repository, [`kramahq/krama-helm`](https://github.com/kramahq/krama-helm).
 
 | Path                              | What it is                                                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `images/runner/`                  | The runner image: the runner program, the `a2a-claude` and `a2a-codex` wrappers and the CLIs they use.                           |
 | `images/server/`                  | The server image: the control plane and the web app.                                                                             |
-| `helm/krama/`                     | The Helm chart for the Krama server on Kubernetes, with the RBAC the sandbox provisioner needs (least privilege).                |
 | `kubernetes/RUNBOOK.md`           | Hosted sandboxes on Kubernetes: gVisor, loading the runner image, agent-sandbox (pinned), MicroK8s and k3s notes, the first run. |
 | `images/versions.json`            | Every pinned version: Node (with its image digest), pnpm and the wrappers.                                                       |
 | `images/scripts/build-images.mjs` | Builds the images for `linux/amd64` and `linux/arm64`. Plain Node: the release pipeline calls it.                                |
