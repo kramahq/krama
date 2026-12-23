@@ -20,9 +20,10 @@ import { isLoopback, type ServerConfig } from './config.js';
 import type { ApiContext, ApiReply, Handler, Handlers, StreamHandlers } from './context.js';
 import { STREAMED } from './context.js';
 import { eventStreams } from './events.js';
-import { OperationRegistry, operationHandlers } from './operations.js';
+import { OperationRegistry, operationHandlers, type Operations } from './operations.js';
+import { SharedRequests } from './shared-requests.js';
 import { etagOf, notModified, parseIfMatch, Versioned } from './helpers.js';
-import { IDEMPOTENCY_HEADER, IdempotencyStore } from './idempotency.js';
+import { IDEMPOTENCY_HEADER, IdempotencyStore, type StoredResponse } from './idempotency.js';
 import { Preferences, platformHandlers } from './platform.js';
 import { RawBody } from './raw.js';
 import { hasUi, serveUi } from './ui.js';
@@ -212,10 +213,12 @@ const hostOf = (header: string | undefined): string => {
  */
 export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   const { krama, config } = o;
-  const operations = new OperationRegistry(
-    (orgId) => krama.forOrg(orgId).ports.events,
-    krama.ports.ids,
-  );
+  const eventsOf = (orgId: OrgId) => krama.forOrg(orgId).ports.events;
+  // Servers that share a database answer for each other. Alone, a server keeps both in its memory.
+  const shared =
+    krama.requests &&
+    new SharedRequests({ ...krama.requests, events: eventsOf, ids: krama.ports.ids });
+  const operations: Operations = shared ?? new OperationRegistry(eventsOf, krama.ports.ids);
   const identity = o.identity ?? (await identityFromConfig(krama, config));
   const runnerAuth =
     'runnerAuth' in o ? o.runnerAuth : await runnerAuthFromConfig(krama, config, identity);
@@ -235,6 +238,30 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
   });
   const auth = new TokenAuth(config.token, o.principal);
   const idem = o.idempotency ?? new IdempotencyStore();
+  /** Takes an `Idempotency-Key` for a request: what was answered to it before, or what to do with the answer now. */
+  const takeKey = async (
+    orgId: OrgId,
+    caller: string,
+    key: string,
+    fp: string,
+  ): Promise<
+    | { replay: StoredResponse }
+    | { complete(r: StoredResponse): Promise<void>; abandon(): Promise<void> }
+  > => {
+    if (shared && !o.idempotency) {
+      const taken = await shared.take(orgId, caller, key, fp);
+      if ('replay' in taken) return taken;
+      const { claim } = taken;
+      return { complete: (r) => shared.complete(claim, r), abandon: () => shared.abandon(claim) };
+    }
+    const scope = `${orgId}:${caller}`;
+    const replay = idem.begin(scope, key, fp);
+    if (replay) return { replay };
+    return {
+      complete: async (r) => idem.complete(scope, key, r),
+      abandon: async () => idem.abandon(scope, key),
+    };
+  };
   const handlers: Handlers = {
     ...platformHandlers(
       new Preferences(config.home, krama.documents?.document(ORG_LOCAL, 'preferences.json')),
@@ -283,7 +310,10 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
     IDENTITY_SWEEP_MS,
   );
   sweeper.unref();
-  app.addHook('onClose', async () => clearInterval(sweeper));
+  app.addHook('onClose', async () => {
+    clearInterval(sweeper);
+    await shared?.close();
+  });
 
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-request-id', req.id);
@@ -631,21 +661,21 @@ export async function buildApi(o: ApiOptions): Promise<FastifyInstance> {
         if (key === undefined) return emit(await send());
 
         const fp = IdempotencyStore.fingerprint(r.method, req.url, body);
-        const stored = idem.begin(`${orgId}:${principal.id}`, key, fp);
-        if (stored) return emit(stored, true);
+        const taken = await takeKey(orgId, principal.id, key, fp);
+        if ('replay' in taken) return emit(taken.replay, true);
         try {
           const res = await send();
-          idem.complete(`${orgId}:${principal.id}`, key, res);
+          await taken.complete(res);
           return emit(res);
         } catch (e) {
           // A deliberate client error (4xx) is part of the answer to this key; anything else may be retried.
           if (e instanceof ApiProblem && e.problem.status < 500)
-            idem.complete(`${orgId}:${principal.id}`, key, {
+            await taken.complete({
               status: e.problem.status,
               body: e.problem,
               headers: { 'content-type': 'application/problem+json', ...e.headers },
             });
-          else idem.abandon(`${orgId}:${principal.id}`, key);
+          else await taken.abandon();
           throw e;
         }
       },

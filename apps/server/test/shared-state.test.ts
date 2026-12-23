@@ -56,6 +56,13 @@ interface Server {
   krama: Krama;
   /** A request, as an administrator of the organisation. */
   call<T>(method: string, path: string, body?: unknown, org?: OrgId): Promise<T>;
+  /** The same, with an `Idempotency-Key`, and whatever is answered. */
+  once(
+    key: string,
+    path: string,
+    body: object,
+    org?: OrgId,
+  ): Promise<{ status: number; replayed: boolean; body: { id: string; detail?: string } }>;
   stop(): Promise<void>;
 }
 
@@ -134,6 +141,21 @@ async function installation(o: { postgres?: boolean; bus?: boolean } = {}) {
           throw new Error(`${method} ${path}: ${res.statusCode} ${res.body.slice(0, 600)}`);
         return (res.body ? JSON.parse(res.body) : undefined) as T;
       },
+      once: async (key, path, body, org = ORG_LOCAL) => {
+        const res = await (
+          await app(org)
+        ).inject({
+          method: 'POST',
+          url: `${API_BASE_PATH}${path}`,
+          headers: { authorization: `Bearer ${TOKEN}`, 'idempotency-key': key },
+          payload: body,
+        });
+        return {
+          status: res.statusCode,
+          replayed: res.headers['idempotent-replayed'] === 'true',
+          body: res.json(),
+        };
+      },
       stop: async () => {
         servers.delete(server);
         for (const a of apps.values()) await a.close();
@@ -186,6 +208,27 @@ describe('servers with no disk in common', () => {
     expect(await names(b)).toEqual(['main']);
     expect(await names(b, B_ORG)).toEqual([]);
     expect(existsSync(join(orgStorePath(a.home, ORG_LOCAL, 'git-home'), 'home.json'))).toBe(false);
+  }, 120_000);
+
+  it('do a request with an Idempotency-Key once, whichever of them it reaches', async () => {
+    const { start } = await installation();
+    const [a, b] = [await start(), await start()];
+    const first = await a.once('k1', '/projects', { name: 'Site' });
+    expect(first).toMatchObject({ status: 201, replayed: false });
+    expect(await b.once('k1', '/projects', { name: 'Site' })).toEqual({ ...first, replayed: true });
+    expect((await b.once('k1', '/projects', { name: 'Other' })).status).toBe(409);
+    expect((await b.once('k1', '/projects', { name: 'Site' }, B_ORG)).replayed).toBe(false);
+
+    // Many at the same moment: one is made, and the rest are told to ask again or get its answer.
+    const all = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        (i % 2 ? a : b).once('k2', '/projects', { name: 'Shop' }),
+      ),
+    );
+    expect(all.filter((x) => x.status === 201 && !x.replayed)).toHaveLength(1);
+    expect(all.every((x) => x.status === 201 || x.status === 409)).toBe(true);
+    const names = (await a.call<{ items: { name: string }[] }>('GET', '/projects')).items;
+    expect(names.map((p) => p.name).sort()).toEqual(['Shop', 'Site']);
   }, 120_000);
 
   it('take in a change when they are told of it, without being asked', async () => {

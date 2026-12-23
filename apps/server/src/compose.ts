@@ -61,6 +61,9 @@ import {
   type TenantPorts,
   NO_DOCUMENT,
   type DocumentStorage,
+  type IdempotencyRecords,
+  type OperationRecords,
+  type ReplicaBus,
 } from '@kramahq/engine';
 import { PackSandboxService } from './packs/sandbox.js';
 import { SandboxService } from './sandboxes.js';
@@ -422,6 +425,16 @@ export interface Krama {
    * are files of this server's home.
    */
   documents: DocumentStorage | undefined;
+  /** What the API keeps of its operations and `Idempotency-Key`s, where servers answer for each other. Absent: in memory. */
+  requests:
+    | {
+        operations: OperationRecords;
+        keys: IdempotencyRecords;
+        bus?: ReplicaBus;
+        aliveMs?: number;
+        onError: (e: unknown) => void;
+      }
+    | undefined;
   /** This server among several (M13.6b): present when started with `replicas`. */
   replicas: Replicas | undefined;
   /**
@@ -1982,6 +1995,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     ticker,
     replicas,
     documents: shared,
+    requests: shared && {
+      operations: db.operations,
+      keys: db.idempotency,
+      ...(replicas ? { bus: replicas.bus } : {}),
+      ...(o.replicas?.leaseMs ? { aliveMs: o.replicas.leaseMs } : {}),
+      onError: (e) => o.onError?.(e, 'requests'),
+    },
     async readiness() {
       const checks: Record<string, string> = {};
       if (closed) checks['server'] = 'shutting down';

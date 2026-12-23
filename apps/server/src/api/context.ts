@@ -4,7 +4,7 @@ import type { Engine } from '@kramahq/engine';
 import type { Krama } from '../compose.js';
 import type { Principal } from './auth.js';
 import type { ServerConfig } from './config.js';
-import type { OperationRegistry } from './operations.js';
+import type { Operations } from './operations.js';
 import type { IdentityService } from '../identity/service.js';
 import type { RunnerAuth } from '../runner-auth/index.js';
 
@@ -15,7 +15,7 @@ export interface ApiContext {
   /** Reported as `engineVersion`. */
   version: string;
   /** Starts long-running work and answers `GET /operations/{id}`. */
-  operations: OperationRegistry;
+  operations: Operations;
   /** Sign-in with identity providers, sessions and provider connections. */
   identity: IdentityService;
   /** Runner identity: the authorization server, records and the connect verifier. Absent without a public URL. */

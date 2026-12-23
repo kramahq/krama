@@ -14,11 +14,25 @@ type Entry =
 export const IDEMPOTENCY_HEADER = 'idempotency-key';
 const MAX_KEY_LENGTH = 255;
 
+export function checkKey(key: string): void {
+  if (key.length === 0 || key.length > MAX_KEY_LENGTH)
+    throw new ApiProblem('validation_failed', 'The Idempotency-Key is not valid', {
+      errors: [{ field: 'Idempotency-Key', message: `1 to ${MAX_KEY_LENGTH} characters` }],
+    });
+}
+export const keyReused = () =>
+  new ApiProblem('conflict', 'This Idempotency-Key was already used for a different request');
+export const keyInUse = () =>
+  new ApiProblem('conflict', 'A request with this Idempotency-Key is still being processed', {
+    headers: { 'retry-after': '1' },
+  });
+
 /**
  * Replays the first response for a repeated `Idempotency-Key` on a `POST` create. A key is scoped to the caller,
  * the method and path; reusing it with a different body is a conflict, and so is repeating it while the first
  * call is still running. Failed (5xx) calls are forgotten so a retry can succeed. In memory, bounded, with a TTL:
- * a restart forgets keys, which only matters for a client retrying across a restart.
+ * a restart forgets keys, which only matters for a client retrying across a restart. Servers that share a database use
+ * `SharedRequests` instead.
  */
 export class IdempotencyStore {
   private readonly entries = new Map<string, Entry>();
@@ -40,27 +54,13 @@ export class IdempotencyStore {
    * must then `complete` or `abandon` it).
    */
   begin(principal: string, key: string, fingerprint: string): StoredResponse | undefined {
-    if (key.length === 0 || key.length > MAX_KEY_LENGTH)
-      throw new ApiProblem('validation_failed', 'The Idempotency-Key is not valid', {
-        errors: [{ field: 'Idempotency-Key', message: `1 to ${MAX_KEY_LENGTH} characters` }],
-      });
+    checkKey(key);
     this.expire();
     const id = `${principal}\n${key}`;
     const found = this.entries.get(id);
     if (found) {
-      if (found.fingerprint !== fingerprint)
-        throw new ApiProblem(
-          'conflict',
-          'This Idempotency-Key was already used for a different request',
-        );
-      if (found.state === 'pending')
-        throw new ApiProblem(
-          'conflict',
-          'A request with this Idempotency-Key is still being processed',
-          {
-            headers: { 'retry-after': '1' },
-          },
-        );
+      if (found.fingerprint !== fingerprint) throw keyReused();
+      if (found.state === 'pending') throw keyInUse();
       return found.response;
     }
     this.entries.set(id, { state: 'pending', fingerprint });
