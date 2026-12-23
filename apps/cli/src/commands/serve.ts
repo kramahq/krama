@@ -27,7 +27,7 @@ unchanged, so the server's own flags all work:
   --official-source <url|off>  where reviewed agents and official packs come from (or KRAMA_OFFICIAL_SOURCE;
                         default the kramahq/krama-packs repository); off lists no official packs
   --official-source-sha <sha>  the full commit it is pinned to (or KRAMA_OFFICIAL_SOURCE_SHA; default this release's)
-  --allowed-backends a,b  --cors <origin>  --external-hosts a,b  --delegation-mode <m>  --delegation-proxy <url>
+  --allowed-backends a,b  --cors <origin>  --external-hosts a,b  --delegation-mode <m>  --delegation-proxy on|off
 `;
 
 /** Starts the server, prints where it is, and resolves with the exit code once it has been stopped. */

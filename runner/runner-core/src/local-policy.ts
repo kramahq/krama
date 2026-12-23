@@ -187,7 +187,7 @@ export const POLICY_TEMPLATE = `# Krama runner policy (runner.yaml)
 version: 1
 
 # Which agent backends this machine may start. Leave out to allow any backend the runner knows.
-# backends: [a2a-claude-code, a2a-codex]
+# backends: [a2a-claude, a2a-codex]
 
 # Folders agents may work in. Leave out to allow anywhere.
 # workspaceRoots:

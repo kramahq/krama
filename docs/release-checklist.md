@@ -28,12 +28,4 @@ a change to a private package is a change to the published package that carries 
 
 ## After the release
 
-- [ ] Deprecate the old `@kramahq/agents` package on npm (#94), but only if it was ever published. `npm view @kramahq/agents` answered 404 when this was checked (nothing to deprecate). Its code is now private and ships inside `kramahq` and `@kramahq/runner-cli`, so if it ever answers with a version, point the message at those. It needs an npm login with publish rights on the `@kramahq` scope:
-
-  ```sh
-  npm deprecate @kramahq/agents "No longer published on its own: use kramahq, or @kramahq/runner-cli on a runner machine."
-  ```
-
-  Check with `npm view @kramahq/agents deprecated`.
-
 - [ ] Deploy the new image to the test environment and walk through the main flows once.

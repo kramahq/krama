@@ -77,12 +77,12 @@ describe('what a run says about its runner', () => {
 
   it('is calm while the runner is away, and says what happens next', () => {
     const n = runnerNotice(withRunner(runner()))!;
-    expect(n.title).toBe('Your laptop is offline');
+    expect(n.title).toBe('Your machine is offline');
     expect(n.detail).toBe(
       'This run continues when it reconnects. If that takes more than 15 minutes, the run pauses and waits for you.',
     );
     expect(runnerBadge(withRunner(runner()))).toEqual({
-      label: 'Waiting for your laptop',
+      label: 'Waiting for your machine',
       tone: 'warn',
     });
   });
@@ -90,12 +90,12 @@ describe('what a run says about its runner', () => {
   it('names the pause and what to do, whether the runner is still away or back', () => {
     const pause = { at: SINCE, options: ['resume' as const] };
     const gone = runnerNotice(withRunner(runner({ pause }), { status: 'paused' }))!;
-    expect(gone.title).toBe('Paused: your laptop was away for more than 15 minutes');
-    expect(gone.detail).toMatch(/resume the run once your laptop is back online/);
+    expect(gone.title).toBe('Paused: your machine was away for more than 15 minutes');
+    expect(gone.detail).toMatch(/resume the run once your machine is back online/);
     const back = runnerNotice(
       withRunner(runner({ pause, state: 'connected' }), { status: 'paused' }),
     )!;
-    expect(back.detail).toMatch(/Your laptop is back\. Resume the run/);
+    expect(back.detail).toMatch(/Your machine is back\. Resume the run/);
   });
 
   it('does not call another kind of runner a laptop, and writes long waits in hours', () => {
@@ -154,9 +154,9 @@ describe('the run page', () => {
   it('shows a calm line while the laptop is offline, with no alarm and the details tucked under Details', async () => {
     runs().get!.mockResolvedValue(withRunner(runner()));
     renderApp('/runs/run_1');
-    expect(await screen.findByText('Your laptop is offline')).toBeTruthy();
+    expect(await screen.findByText('Your machine is offline')).toBeTruthy();
     expect(screen.getByText(/This run continues when it reconnects/)).toBeTruthy();
-    expect(screen.getByText('Waiting for your laptop')).toBeTruthy();
+    expect(screen.getByText('Waiting for your machine')).toBeTruthy();
     const details = screen.getByRole('region', { name: 'Runner details' });
     expect(within(details).getByText('rnr_laptop')).toBeTruthy();
     // The banner leads to the machine.
@@ -170,7 +170,7 @@ describe('the run page', () => {
     runs().get!.mockResolvedValue(withRunner(runner({ pause }), { status: 'paused' }));
     const { unmount } = renderApp('/runs/run_1');
     expect(
-      await screen.findByText('Paused: your laptop was away for more than 15 minutes'),
+      await screen.findByText('Paused: your machine was away for more than 15 minutes'),
     ).toBeTruthy();
     const resume = screen.getByRole('button', { name: 'Resume' }) as HTMLButtonElement;
     expect(resume.disabled).toBe(true);
@@ -180,7 +180,7 @@ describe('the run page', () => {
       withRunner(runner({ pause, state: 'connected' }), { status: 'paused' }),
     );
     renderApp('/runs/run_1');
-    expect(await screen.findByText(/Your laptop is back/)).toBeTruthy();
+    expect(await screen.findByText(/Your machine is back/)).toBeTruthy();
     const ready = screen.getByRole('button', { name: 'Resume' }) as HTMLButtonElement;
     expect(ready.disabled).toBe(false);
     await user.click(ready);
@@ -197,7 +197,7 @@ describe('a run nobody started by hand', () => {
         target: { type: 'runner', runnerId: 'rnr_laptop' },
       }),
     );
-    expect(n?.detail).toMatch(/laptop sleeps or loses its network.*pauses.*Inbox/);
+    expect(n?.detail).toMatch(/machine sleeps or loses its network.*pauses.*Inbox/);
     expect(unattendedNote(run({ status: 'running', trigger: { type: 'manual' } }))).toBeUndefined();
     expect(
       unattendedNote(run({ status: 'completed', trigger: { type: 'schedule' } })),

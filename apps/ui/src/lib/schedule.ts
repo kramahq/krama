@@ -179,7 +179,7 @@ export const DEFAULT_WAIT_HOURS = 4;
 
 /** What a person is told next to "Run on" when they pick their own computer. */
 export const RUN_ON_EXPLANATION =
-  'Your laptop must be on and connected; it may sleep only if you allow keep-awake.';
+  'Your machine must be on and connected; it may sleep only if you allow keep-awake.';
 
 export const OFFLINE_LABEL: Record<OfflinePolicy, string> = {
   wait: 'Wait for it to come back',

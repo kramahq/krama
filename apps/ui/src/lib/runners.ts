@@ -93,10 +93,10 @@ export const STATE_TONE: Record<RunnerState, 'ok' | 'neutral' | 'bad' | 'warn'> 
   pending: 'warn',
 };
 
-/** What kind of machine it is, from the point of view of the person looking: "Your laptop", "Sam's machine". */
+/** What kind of machine it is, from the point of view of the person looking: "Your machine", "Sam's machine". */
 export function runnerKindText(r: RunnerView, meId: string | undefined): string {
   if (r.kind === 'hosted') return 'Cloud sandbox';
-  if (r.ownerId === meId) return 'Your laptop';
+  if (r.ownerId === meId) return 'Your machine';
   return r.ownerName ? `${r.ownerName}'s machine` : 'A colleague’s machine';
 }
 

@@ -137,7 +137,7 @@ export function RunnersPage() {
                 </Link>
               }
             >
-              Connect your laptop and your agents can work on your own files and tools, with your
+              Connect your machine and your agents can work on your own files and tools, with your
               approval.
             </EmptyState>
           </Card>

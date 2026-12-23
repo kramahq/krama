@@ -12,9 +12,9 @@ import { runnerKindText, runnerState } from '@/lib/runners';
 import { Button, Field } from './ui/primitives';
 
 const EXPLAIN: Record<RunOn, string> = {
-  auto: 'Krama picks the right place for each agent: your laptop for agents that sign in with your own subscription, a hosted sandbox for agents that use an organisation key.',
+  auto: 'Krama picks the right place for each agent: your own machine for agents that sign in with your own subscription, a hosted sandbox for agents that use an organisation key.',
   laptop:
-    'Every agent runs on your laptop, with your own sign-ins and files. Your laptop has to be online.',
+    'Every agent runs on your machine, with your own sign-ins and files. Your machine has to be online.',
   hosted:
     'Every agent runs in a Krama sandbox with your organisation’s keys. An agent that signs in with a personal subscription cannot run there.',
 };
@@ -24,7 +24,7 @@ const radioCard =
   'flex cursor-pointer items-start gap-3 rounded-control border border-line2 bg-raised p-3 transition-colors duration-150 hover:bg-hover has-[:checked]:border-ink has-[:checked]:bg-hover';
 
 /**
- * "Run on: Automatic / My laptop / Hosted" for the whole run, with a plain sentence for the choice. Shown when there is a
+ * "Run on: Automatic / My machine / Hosted" for the whole run, with a plain sentence for the choice. Shown when there is a
  * choice to make: a machine is attached, or hosted agents are available. Administrators can open "Choose per agent" to
  * place the orchestrator and each agent on their own; where each one went, and why, is on the run afterwards.
  */
@@ -56,7 +56,7 @@ export function RunTarget({
     onChange({ ...value, runOn, ...(runOn === 'laptop' ? { machineId } : {}) });
   const options: { id: RunOn; label: string; hint: string }[] = [
     { id: 'auto', label: 'Automatic', hint: 'Recommended' },
-    ...(mine.length > 0 ? [{ id: 'laptop' as const, label: 'My laptop', hint: '' }] : []),
+    ...(mine.length > 0 ? [{ id: 'laptop' as const, label: 'My machine', hint: '' }] : []),
     ...(hosted ? [{ id: 'hosted' as const, label: 'Hosted', hint: '' }] : []),
   ];
 

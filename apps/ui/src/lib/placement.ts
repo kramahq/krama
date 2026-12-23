@@ -13,7 +13,7 @@ export type AgentChoice = 'inherit' | 'hosted' | `runner:${string}`;
 
 export interface RunTargetState {
   runOn: RunOn;
-  /** The machine "My laptop" means, when the person has more than one. */
+  /** The machine "My machine" means, when the person has more than one. */
   machineId?: string | undefined;
   agents: Record<string, AgentChoice>;
 }

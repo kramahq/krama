@@ -120,7 +120,7 @@ describe('Machines', () => {
       '[aria-label]',
     ) as HTMLElement;
     expect(within(mine).getByText('Online')).toBeTruthy();
-    expect(within(mine).getByText(/Your laptop/)).toBeTruthy();
+    expect(within(mine).getByText(/Your machine/)).toBeTruthy();
     expect(screen.getByText(/Offline since 3 hr\. ago/)).toBeTruthy();
     expect(screen.getByText(/Revoked 2 days ago/)).toBeTruthy();
     expect(screen.getByText(/Sam's machine/)).toBeTruthy();
@@ -323,7 +323,7 @@ describe('Run on', () => {
     // Hosted is not offered where the server has no sandboxes.
     expect(screen.queryByRole('radio', { name: /Hosted/ })).toBeNull();
     expect(screen.getByLabelText('Where Automatic can place agents').textContent).toMatch(
-      /Priya’s MacBook · Your laptop · online/,
+      /Priya’s MacBook · Your machine · online/,
     );
   });
 
@@ -332,8 +332,8 @@ describe('Run on', () => {
     calls().listRunners!.mockResolvedValue(page([runner({ ownerId: 'u_priya' })]));
     renderApp('/runs/new');
     await screen.findByText('Run on');
-    await user.click(screen.getByRole('radio', { name: 'My laptop' }));
-    expect(screen.getByText(/Every agent runs on your laptop/)).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: 'My machine' }));
+    expect(screen.getByText(/Every agent runs on your machine/)).toBeTruthy();
     await user.type(screen.getByLabelText('What should the team do?'), 'Fix it');
     await user.click(screen.getByRole('button', { name: 'Start run' }));
     await waitFor(() =>
