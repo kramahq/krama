@@ -132,7 +132,12 @@ async function fetchInto(fetch: FetchArtifact, f: SpawnInput, dest: string): Pro
     await chmod(dest, 0o666).catch(() => undefined);
     await rename(part, dest);
   } catch (e) {
-    out.destroy();
+    // The file may still be being opened: removed before that, it would be made afterwards and stay.
+    if (!out.closed) {
+      const closed = new Promise<void>((resolve) => out.once('close', resolve));
+      out.destroy();
+      await closed;
+    }
     await rm(part, { force: true, maxRetries: 5, retryDelay: 50 });
     throw e;
   }
