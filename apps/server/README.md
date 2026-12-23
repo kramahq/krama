@@ -10,13 +10,9 @@ Contributors, and operators who build the container images. Everyone else instal
 
 ## Install
 
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
-
 This package is private: it is not published to npm on its own. Its code ships inside [`kramahq`](https://github.com/kramahq/krama/tree/main/apps/cli).
 
-Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
+To work on it, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
 
 ## Example
 
@@ -37,10 +33,6 @@ The same flags as `krama serve` (`--database-url`, `--no-ui`, `--provisioner` an
 ## Command line
 
 The package provides two commands in a checkout. `krama-server` is the server with the flags of `krama serve`; `krama-demo` runs a small team of built-in demo agents through a run in the terminal, with no real agent. From npm, the same are `krama serve` and `krama demo` of `kramahq`:
-
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
 
 ```sh
 npx kramahq serve --home ./krama-data --pack ./my-pack

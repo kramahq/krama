@@ -16,6 +16,7 @@
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/kramahq/krama" alt="Licence: Apache-2.0"></a>
     <a href="https://github.com/kramahq/krama/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kramahq/krama/ci.yml?branch=main&label=ci" alt="CI status"></a>
+    <a href="https://www.npmjs.com/package/kramahq"><img src="https://img.shields.io/npm/v/kramahq" alt="kramahq on npm"></a>
     <img src="https://img.shields.io/badge/status-early%20alpha-orange" alt="Status: early alpha">
     <img src="https://img.shields.io/badge/node-24%2B-brightgreen" alt="Node.js 24 or newer">
     <a href="https://github.com/kramahq/krama/stargazers"><img src="https://img.shields.io/github/stars/kramahq/krama" alt="GitHub stars"></a>
@@ -99,13 +100,9 @@ pnpm demo
 
 `pnpm demo` runs a small team of built-in demo agents through a run in the terminal, including a decision. It starts no real agent and spends nothing.
 
-Once the packages are on npm, `npx kramahq demo` runs the same demo with no checkout.
+With no checkout, `npx kramahq demo` runs the same demo.
 
 ### Run a real pack
-
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
 
 ```sh
 npx kramahq serve --pack ./my-pack
@@ -120,10 +117,6 @@ node apps/cli/dist/main.js serve --pack ../krama-packs/deck
 ```
 
 `serve` prints a sign-in link for the web app (on `http://127.0.0.1:4747` by default) and keeps the data in `~/.krama`. In a second terminal:
-
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
 
 ```sh
 npx kramahq run pack_deck --input "What to do" --watch

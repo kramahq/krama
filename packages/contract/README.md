@@ -10,15 +10,11 @@ Developers who build against the Krama API and want the types and runtime valida
 
 ## Install
 
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
-
 ```sh
 npm i @kramahq/contract
 ```
 
-Before then, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
+To work on it, clone the repository and build it: `git clone https://github.com/kramahq/krama.git && cd krama && pnpm install && pnpm build`.
 
 ## Example
 

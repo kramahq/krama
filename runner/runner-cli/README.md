@@ -10,10 +10,6 @@ People who want the agents of a Krama server to run on their own computer, with 
 
 ## Use
 
-<!-- NPM-PLACEHOLDER: not published yet; remove this note at first release -->
-
-> Not on npm yet. Until the first release, run from a checkout.
-
 ```sh
 npm i -g @kramahq/runner-cli
 krama-runner connect --server https://krama.example.com
