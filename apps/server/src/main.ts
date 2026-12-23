@@ -24,6 +24,7 @@ try {
     host: s.config.host,
     home: s.config.home,
     token: s.config.token,
+    tokenGiven: s.config.tokenGiven === true,
     uiServed: s.uiServed,
     uiOff: s.config.uiDir === undefined,
     isTTY: process.stdout.isTTY === true,

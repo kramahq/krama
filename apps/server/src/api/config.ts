@@ -37,6 +37,8 @@ export interface ServerConfig {
   token: string;
   /** `true` when the token was generated and written to `<home>/token` on this start. */
   tokenGenerated: boolean;
+  /** The token came from a flag or the environment, not from `<home>/token`. */
+  tokenGiven?: boolean;
   policy: ServerPolicy;
   /** Where the policy came from, for `/settings` and the startup line. */
   policySources: string[];
@@ -240,8 +242,13 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
   const tokenFile = join(home, 'token');
   let token = args.token ?? env['KRAMA_TOKEN'];
   let tokenGenerated = false;
+  const tokenGiven = Boolean(token);
   if (token === undefined && existsSync(tokenFile)) token = readFileSync(tokenFile, 'utf8').trim();
   if (!token) {
+    if (args.replicas === true || env['KRAMA_REPLICAS']?.trim() === '1')
+      throw new ConfigError(
+        'Several servers must accept the same access token, and each would make one of its own: set KRAMA_TOKEN (or --token) with --replicas',
+      );
     token = randomBytes(24).toString('base64url');
     mkdirSync(home, { recursive: true });
     writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
@@ -478,6 +485,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     port,
     token,
     tokenGenerated,
+    tokenGiven,
     recovery: rawRecovery,
     ...(databaseUrl ? { databaseUrl } : {}),
     policy: resolvePolicy(...layers),
