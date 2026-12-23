@@ -11,7 +11,8 @@ a change to a private package is a change to the published package that carries 
 ## Before the release
 
 - [ ] Every open pull request meant for the release is merged, and `main` is green.
-- [ ] Run the `ci` workflow by hand with **full** ticked (Linux, macOS and Windows on Node 24, the slow tests, hosted Postgres). Fast CI on pull requests does not cover these.
+- [ ] Run the `ci` workflow by hand with **full** ticked (Linux and Windows on Node 24, the slow tests, hosted Postgres). Fast CI on pull requests does not cover these.
+- [ ] On a Mac with Node 24, run `pnpm install`, `pnpm build` and `KRAMA_SLOW_TESTS=1 pnpm test`, then start Krama and do one run. CI does not test macOS for now.
 - [ ] Each of the four packages has the release workflow registered as a trusted publisher on npmjs.com (the shared release workflow publishes with provenance and no long-lived token): `kramahq`, `@kramahq/sdk`, `@kramahq/contract` and `@kramahq/runner-cli`, four trusted publishers in all. Private packages are not published.
 - [ ] Pack the four and try them away from the checkout: `pnpm build`, then `pnpm pack` in each of the four folders, install only those tarballs into an empty folder (npm `overrides` pointing the `@kramahq` names at the tarballs), and run `krama --help`, `krama demo --yes`, `krama serve` (the web app, `/api/v1/health`) and `krama-runner --help`.
 - [ ] Merge the "packages are on npm" pull requests (this repository first, because each package's README is published with it; then krama-docs, krama-packs and the organisation profile after the publish).
