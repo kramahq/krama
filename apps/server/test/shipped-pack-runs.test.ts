@@ -303,46 +303,49 @@ describe.skipIf(!available)('the shipped packs, run with fake agents', () => {
     expect(r.s.errors).toEqual([]);
   });
 
-  it('ai-dlc: the mob-elaboration points are decisions, each after its reviewer', async () => {
-    const r = await play('ai-dlc', [
+  it('aws-aidlc: every stage waits for a person, after its reviewer', async () => {
+    const r = await play('aws-aidlc', [
+      [{ ask: 'Confirm the workflow' }],
       [
-        { plan: phases(['ideation', 'inception', 'construction', 'operation']) },
-        { delegate: ['ideation', 'product', 'Capture the intent'] },
-        { delegate: ['ideation', 'delivery', 'Approval and hand-off'] },
-        ok('ideation'),
-        { delegate: ['inception', 'product', 'Requirements and user stories'] },
-        { delegate: ['inception', 'product-lead', 'Review the requirements and stories'] },
-        { ask: 'Validate the requirements and stories' },
-      ],
-      [
-        { delegate: ['inception', 'architect', 'Domain design and units'] },
-        { delegate: ['inception', 'architecture-reviewer', 'Review the design'] },
-        { ask: 'Validate the design and units' },
-      ],
-      [
-        { delegate: ['inception', 'delivery', 'Delivery plan'] },
-        { ask: 'Approve the delivery plan' },
+        { plan: phases(['inception', 'construction']) },
+        { delegate: ['inception', 'product', 'Stage 2.3 requirements-analysis'] },
+        { delegate: ['inception', 'product-lead', 'Review the requirements'] },
+        { ask: 'Approve requirements-analysis' },
       ],
       [
         ok('inception'),
-        { delegate: ['construction', 'developer', 'Unit 1: code generation'] },
-        { ask: 'Approve Unit 1' },
+        { delegate: ['construction', 'developer', 'Stage 3.5 plan only'] },
+        { ask: 'Approve the plan' },
       ],
       [
-        ok('construction'),
-        { delegate: ['operation', 'operations', 'Observability and feedback'] },
-        ok('operation'),
+        { delegate: ['construction', 'developer', 'Stage 3.5 code and tests'] },
+        { delegate: ['construction', 'architecture-reviewer', 'Review the code'] },
+        { ask: 'Approve code-generation' },
       ],
+      [
+        { delegate: ['construction', 'quality', 'Stage 3.6 build-and-test'] },
+        { ask: 'Approve build-and-test' },
+      ],
+      [ok('construction')],
     ]);
-    expect(r.asked.slice(0, 4)).toEqual([
-      'Validate the requirements and stories',
-      'Validate the design and units',
-      'Approve the delivery plan',
-      'Approve Unit 1',
+    expect(r.asked).toEqual([
+      'Confirm the workflow',
+      'Approve requirements-analysis',
+      'Approve the plan',
+      'Approve code-generation',
+      'Approve build-and-test',
+      // The platform's own gate at the end of a run.
+      'Final approval',
     ]);
-    // A reviewer is called before each validation, never after it.
-    expect(r.called.indexOf('product-lead')).toBeLessThan(r.called.indexOf('architect'));
-    expect(r.called.indexOf('architecture-reviewer')).toBeLessThan(r.called.indexOf('operations'));
+    // Each reviewer works on what was made, before the person is asked about it.
+    expect(r.called).toEqual([
+      'product',
+      'product-lead',
+      'developer',
+      'developer',
+      'architecture-reviewer',
+      'quality',
+    ]);
     expect(r.status).toBe('completed');
     expect(r.s.errors).toEqual([]);
   });

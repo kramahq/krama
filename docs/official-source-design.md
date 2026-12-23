@@ -47,7 +47,7 @@ Later layers win field by field, as every other policy setting does. Rules:
 
 A pack is **any top-level directory of the repository, at the pinned commit, that holds a `krama-pack.yaml`**. No index
 file: a directory listing cannot drift from what is there, needs no second review, and works at the commit already
-pinned. `agents/` holds no `krama-pack.yaml` and is not a pack. Today that is `ai-dlc`, `deck`, `sdlc` and `tech-debt`.
+pinned. `agents/` holds no `krama-pack.yaml` and is not a pack. Today that is `aws-aidlc`, `deck`, `sdlc` and `tech-debt`.
 
 The server reads the repository once per organisation (each has its own mirror, ADR-0036) the first time the catalogue
 is listed, from the mirror afterwards, and keeps the result for that commit. Listing a pack reads only its file and its
