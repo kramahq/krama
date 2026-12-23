@@ -11,6 +11,7 @@ import { PgEventLogs, type PgEventLogOptions } from './events.js';
 import { prepareRls, type RlsAccess } from './scope.js';
 import { PgMemories, PgTenantStore } from './store.js';
 import { PgDocuments, PgNamedLeases } from './documents.js';
+import { PgIdempotencyRecords, PgOperationRecords } from './requests.js';
 import { PgLeaderLeases, PgReplicaDirectory, PgRolloutStore, PgRunLeases } from './replicas.js';
 import { pgNotifier, pgliteNotifier, type ListenClient, type PgNotifier } from './replica-bus.js';
 
@@ -42,6 +43,9 @@ export interface OpenedStore {
   documents: PgDocuments;
   /** Named leases of an organisation: what one server at a time does for it. */
   orgLeases: PgNamedLeases;
+  /** Long-running operations, and the `Idempotency-Key`s used, for servers that answer for each other. */
+  operations: PgOperationRecords;
+  idempotency: PgIdempotencyRecords;
   /** Which replicas are alive, on the same database (M13.6b). */
   replicas: PgReplicaDirectory;
   /** Asks the database a trivial question: rejects when it does not answer (readiness). */
@@ -81,6 +85,8 @@ export async function openOn(
     rollout: new PgRolloutStore(db),
     documents: new PgDocuments(db, rls),
     orgLeases: new PgNamedLeases(db, rls),
+    operations: new PgOperationRecords(db, rls),
+    idempotency: new PgIdempotencyRecords(db, rls),
     replicas: new PgReplicaDirectory(db),
     notifier: () => {
       if (client instanceof pg.Pool) return pgNotifier(client);

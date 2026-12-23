@@ -368,5 +368,20 @@ export const MIGRATIONS: Migration[] = [
       "ALTER TABLE \"org_leases\" FORCE ROW LEVEL SECURITY;",
       "CREATE POLICY \"org_leases_org_isolation\" ON \"org_leases\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));"
     ]
+  },
+  {
+    "name": "0014_org_requests",
+    "statements": [
+      "CREATE TABLE \"org_idempotency_keys\" (\n\t\"org_id\" text NOT NULL,\n\t\"caller\" text NOT NULL,\n\t\"key\" text NOT NULL,\n\t\"claim\" text NOT NULL,\n\t\"fingerprint\" text NOT NULL,\n\t\"response\" json,\n\t\"alive_until\" timestamp with time zone NOT NULL,\n\t\"expires_at\" timestamp with time zone NOT NULL,\n\tCONSTRAINT \"org_idempotency_keys_org_id_caller_key_pk\" PRIMARY KEY(\"org_id\",\"caller\",\"key\")\n);",
+      "CREATE TABLE \"org_operations\" (\n\t\"org_id\" text NOT NULL,\n\t\"id\" text NOT NULL,\n\t\"owner\" text NOT NULL,\n\t\"open\" boolean NOT NULL,\n\t\"value\" json NOT NULL,\n\t\"alive_until\" timestamp with time zone NOT NULL,\n\t\"updated_at\" timestamp with time zone NOT NULL,\n\tCONSTRAINT \"org_operations_org_id_id_pk\" PRIMARY KEY(\"org_id\",\"id\")\n);",
+      "CREATE INDEX \"org_idempotency_keys_expiry_idx\" ON \"org_idempotency_keys\" USING btree (\"expires_at\");",
+      "CREATE INDEX \"org_operations_alive_idx\" ON \"org_operations\" USING btree (\"open\",\"alive_until\");",
+      "-- What the API has under way, for servers that share a database: long-running operations, and the Idempotency-Keys their\n-- callers used. Tenant data under forced row-level security like every tenant table. The sweep that ends what a server\n-- that is gone left open, and removes what is old, goes over every organisation in one statement: it sets app.all_orgs to\n-- the name of the one table it means, and only that table's policy honours it.\nALTER TABLE \"org_operations\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_operations\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_operations_org_isolation\" ON \"org_operations\" USING (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'org_operations') WITH CHECK (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'org_operations');",
+      "ALTER TABLE \"org_idempotency_keys\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_idempotency_keys\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_idempotency_keys_org_isolation\" ON \"org_idempotency_keys\" USING (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'org_idempotency_keys') WITH CHECK (\"org_id\" = current_setting('app.org_id', true) OR current_setting('app.all_orgs', true) = 'org_idempotency_keys');"
+    ]
   }
 ];

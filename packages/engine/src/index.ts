@@ -29,6 +29,7 @@ export * from './ports/runners.js';
 export * from './ports/org-secrets.js';
 export * from './ports/tool-catalogue.js';
 export * from './ports/documents.js';
+export * from './ports/requests.js';
 export * from './domain/tool-catalogue.js';
 export * from './domain/agent-catalogue.js';
 export * from './ports/replicas.js';

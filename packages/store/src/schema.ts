@@ -658,3 +658,48 @@ export const orgLeases = pgTable(
   },
   (t) => [primaryKey({ columns: [t.orgId, t.name] })],
 );
+
+/**
+ * The long-running operations of an organisation, for servers that share a database: any of them answers for one that
+ * another runs. An open one whose `alive_until` has passed was being run by a server that is gone.
+ */
+export const orgOperations = pgTable(
+  'org_operations',
+  {
+    orgId: orgId(),
+    id: text('id').notNull(),
+    /** Who asked for it: only they and an administrator of the organisation see it. */
+    owner: text('owner').notNull(),
+    open: boolean('open').notNull(),
+    value: json('value').notNull(),
+    aliveUntil: timestamp('alive_until', { withTimezone: true }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.orgId, t.id] }),
+    index('org_operations_alive_idx').on(t.open, t.aliveUntil),
+  ],
+);
+
+/**
+ * The `Idempotency-Key`s of an organisation's callers, and what was answered. The row is made before the work starts, so
+ * of two servers given the same request one does it. No answer and `alive_until` passed: the server that did it is gone.
+ */
+export const orgIdempotencyKeys = pgTable(
+  'org_idempotency_keys',
+  {
+    orgId: orgId(),
+    caller: text('caller').notNull(),
+    key: text('key').notNull(),
+    /** One use of the key: whoever made this row, and no later user of the same key, may answer it. */
+    claim: text('claim').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    response: json('response'),
+    aliveUntil: timestamp('alive_until', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.orgId, t.caller, t.key] }),
+    index('org_idempotency_keys_expiry_idx').on(t.expiresAt),
+  ],
+);
