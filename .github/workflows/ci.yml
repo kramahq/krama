@@ -13,6 +13,10 @@ on:
         description: Run every platform, the slow tests and Postgres
         type: boolean
         default: false
+      hosted:
+        description: Use GitHub's runners even when one of our own is idle (for when that one is broken)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full:
@@ -39,9 +43,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
           ORG: ${{ github.repository_owner }}
+          HOSTED: ${{ inputs.hosted }}
         run: |
           label=ubuntu-latest
-          if [ -z "$GH_TOKEN" ]; then
+          if [ "$HOSTED" = true ]; then
+            echo "Asked for GitHub's runners"
+          elif [ -z "$GH_TOKEN" ]; then
             echo "::warning::RUNNER_STATUS_TOKEN is not set, using ubuntu-latest"
           elif runners=$(gh api "orgs/$ORG/actions/runners?per_page=100"); then
             # In order of preference: saturn-1 (fast), then gh-runner-krama (km-build).
