@@ -12,7 +12,7 @@ ends, the sandbox and its token Secret are deleted.
 | Decision              | Start with                                             | Then                                             |
 | --------------------- | ------------------------------------------------------ | ------------------------------------------------ |
 | Mode (`--k8s-mode`)   | `pod`: nothing to install but the image                | `agent-sandbox` once the controller is installed |
-| Where the server runs | On the node, outside the cluster (fewest moving parts) | The Helm chart in `deploy/helm/krama`            |
+| Where the server runs | On the node, outside the cluster (fewest moving parts) | The Helm chart from `krama-helm` (3b)            |
 | Runtime class         | `gvisor` (check it, step 1)                            | `kata` where there is nested virtualisation      |
 | Egress                | Public internet on 443 only, never private ranges      | Named addresses and hosts only                   |
 
@@ -123,7 +123,8 @@ does. If you use `--kubeconfig` with a limited user, that user needs the rights 
 ### 3b. In the cluster, with Helm
 
 ```sh
-helm install krama deploy/helm/krama -n krama-system --create-namespace \
+git clone https://github.com/kramahq/krama-helm
+helm install krama krama-helm/charts/krama -n krama-system --create-namespace \
   --set provisioner.runnerImage=ghcr.io/kramahq/runner:dev \
   --set image.repository=ghcr.io/kramahq/server --set image.tag=dev \
   --set provisioner.runnerImagePullPolicy=IfNotPresent --set image.pullPolicy=IfNotPresent \
@@ -132,7 +133,7 @@ kubectl -n krama-system port-forward svc/krama 4747:4747
 ```
 
 The sandboxes dial `ws://krama.krama-system.svc:4747/...` and the policy allows exactly the server's pods. The chart has a
-`values.yaml` with every option commented. `helm lint deploy/helm/krama --set provisioner.runnerImage=x` passes for each mode
+`values.yaml` with every option commented. `helm lint krama-helm/charts/krama --set provisioner.runnerImage=x` passes for each mode
 (pod; agent-sandbox with the node pool, dense tier and metrics; several replicas with cluster-scope RBAC; provisioner off); it
 has not been installed on a cluster. The node pool, priority classes, autoscaler and dense tier are step 8 and 9.
 

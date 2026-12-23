@@ -16,7 +16,7 @@ To work on it, clone the repository and build it: `git clone https://github.com/
 
 ## Use it from the server
 
-You do not call it yourself: start the server with `--provisioner kubernetes`. The settings, the Helm chart, the RBAC and a first run on MicroK8s or k3s are in the [Kubernetes runbook](https://github.com/kramahq/krama/blob/main/deploy/kubernetes/RUNBOOK.md) and [`deploy/README.md`](https://github.com/kramahq/krama/blob/main/deploy/README.md).
+You do not call it yourself: start the server with `--provisioner kubernetes`. The [Helm chart](https://github.com/kramahq/krama-helm), the settings, the RBAC and a first run on MicroK8s or k3s are in the [Kubernetes runbook](https://github.com/kramahq/krama/blob/main/deploy/kubernetes/RUNBOOK.md) and [`deploy/README.md`](https://github.com/kramahq/krama/blob/main/deploy/README.md).
 
 ## Links
 

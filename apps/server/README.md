@@ -40,7 +40,7 @@ npx kramahq serve --home ./krama-data --pack ./my-pack
 
 From a checkout: `node apps/server/dist/main.js --home ./krama-data --pack ./my-pack` (after `pnpm install && pnpm build`).
 
-The images and Helm chart are in [`deploy/`](https://github.com/kramahq/krama/tree/main/deploy).
+The images are in [`deploy/`](https://github.com/kramahq/krama/tree/main/deploy), and the Helm chart is in [`krama-helm`](https://github.com/kramahq/krama-helm).
 
 ## Links
 
