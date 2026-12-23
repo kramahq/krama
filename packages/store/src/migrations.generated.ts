@@ -355,5 +355,18 @@ export const MIGRATIONS: Migration[] = [
       "DROP POLICY \"oauth_artifacts_lookup\" ON \"oauth_artifacts\";",
       "CREATE POLICY \"oauth_artifacts_lookup\" ON \"oauth_artifacts\" USING (\"id\" = current_setting('app.oauth_key', true) OR \"grant_id\" = current_setting('app.oauth_grant', true) OR \"uid\" = current_setting('app.oauth_uid', true) OR \"user_code\" = current_setting('app.oauth_user_code', true) OR \"expires_at\" <= NULLIF(current_setting('app.oauth_sweep', true), '')::bigint OR current_setting('app.key_rotation', true) = 'all') WITH CHECK (\"id\" = current_setting('app.oauth_key', true) OR current_setting('app.key_rotation', true) = 'all');"
     ]
+  },
+  {
+    "name": "0013_org_documents",
+    "statements": [
+      "CREATE TABLE \"org_documents\" (\n\t\"org_id\" text NOT NULL,\n\t\"key\" text NOT NULL,\n\t\"version\" bigint NOT NULL,\n\t\"value\" json,\n\t\"updated_at\" text NOT NULL,\n\tCONSTRAINT \"org_documents_org_id_key_pk\" PRIMARY KEY(\"org_id\",\"key\")\n);",
+      "CREATE TABLE \"org_leases\" (\n\t\"org_id\" text NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"holder\" text NOT NULL,\n\t\"token\" bigint NOT NULL,\n\t\"expires_at\" timestamp with time zone NOT NULL,\n\tCONSTRAINT \"org_leases_org_id_name_pk\" PRIMARY KEY(\"org_id\",\"name\")\n);",
+      "-- What an organisation has that is not a row of its own table (its installed packs and agents, its pins, its git home,\n-- its Studio packs), for servers that share no disk, and the leases that let one server at a time change it. Tenant data\n-- under forced row-level security like every tenant table.\nALTER TABLE \"org_documents\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_documents\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_documents_org_isolation\" ON \"org_documents\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));",
+      "ALTER TABLE \"org_leases\" ENABLE ROW LEVEL SECURITY;",
+      "ALTER TABLE \"org_leases\" FORCE ROW LEVEL SECURITY;",
+      "CREATE POLICY \"org_leases_org_isolation\" ON \"org_leases\" USING (\"org_id\" = current_setting('app.org_id', true)) WITH CHECK (\"org_id\" = current_setting('app.org_id', true));"
+    ]
   }
 ];

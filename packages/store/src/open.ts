@@ -10,6 +10,7 @@ import { PgAuditLedgers } from './audit.js';
 import { PgEventLogs, type PgEventLogOptions } from './events.js';
 import { prepareRls, type RlsAccess } from './scope.js';
 import { PgMemories, PgTenantStore } from './store.js';
+import { PgDocuments, PgNamedLeases } from './documents.js';
 import { PgLeaderLeases, PgReplicaDirectory, PgRolloutStore, PgRunLeases } from './replicas.js';
 import { pgNotifier, pgliteNotifier, type ListenClient, type PgNotifier } from './replica-bus.js';
 
@@ -37,6 +38,10 @@ export interface OpenedStore {
   leader: PgLeaderLeases;
   /** The runner-version rollout, one document for the deployment, on the same database (M13.6b). */
   rollout: PgRolloutStore;
+  /** Each organisation's JSON documents, for servers that share no disk. */
+  documents: PgDocuments;
+  /** Named leases of an organisation: what one server at a time does for it. */
+  orgLeases: PgNamedLeases;
   /** Which replicas are alive, on the same database (M13.6b). */
   replicas: PgReplicaDirectory;
   /** Asks the database a trivial question: rejects when it does not answer (readiness). */
@@ -74,6 +79,8 @@ export async function openOn(
     leases: new PgRunLeases(db, rls),
     leader: new PgLeaderLeases(db),
     rollout: new PgRolloutStore(db),
+    documents: new PgDocuments(db, rls),
+    orgLeases: new PgNamedLeases(db, rls),
     replicas: new PgReplicaDirectory(db),
     notifier: () => {
       if (client instanceof pg.Pool) return pgNotifier(client);

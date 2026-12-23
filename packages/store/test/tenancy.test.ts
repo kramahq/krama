@@ -293,6 +293,7 @@ describe('migration to organisations', () => {
       '0010_deployment_settings',
       '0011_tool_catalogue',
       '0012_key_rotation',
+      '0013_org_documents',
     ]);
     const local = o.store.forOrg(ORG_LOCAL);
     expect(await local.runs.get('run_old')).toMatchObject({

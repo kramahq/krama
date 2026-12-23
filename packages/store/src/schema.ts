@@ -5,10 +5,12 @@ import {
   foreignKey,
   index,
   integer,
+  json,
   jsonb,
   pgTable,
   primaryKey,
   text,
+  timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -624,3 +626,35 @@ export const deploymentSettings = pgTable('deployment_settings', {
   value: jsonb('value').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+/**
+ * An organisation's JSON documents (its installed packs and agents, its pins, its git home, what it makes in the Studio)
+ * when they are not files on one server's disk. `value` is `json` and not `jsonb`: the order of a pack's agents is part
+ * of what was installed, and `jsonb` does not keep it. No value of a secret is here, only names.
+ */
+export const orgDocuments = pgTable(
+  'org_documents',
+  {
+    orgId: orgId(),
+    key: text('key').notNull(),
+    /** Grows with every write. A write names the version it was made from. */
+    version: bigint('version', { mode: 'number' }).notNull(),
+    /** Absent once the document was removed; the row stays so the version never goes back. */
+    value: json('value'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.key] })],
+);
+
+/** What one server at a time does for an organisation, such as changing one of its repositories, until `expires_at`. */
+export const orgLeases = pgTable(
+  'org_leases',
+  {
+    orgId: orgId(),
+    name: text('name').notNull(),
+    holder: text('holder').notNull(),
+    token: bigint('token', { mode: 'number' }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.name] })],
+);
