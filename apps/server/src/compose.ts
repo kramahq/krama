@@ -113,7 +113,6 @@ import { recoverRuns, type RecoveryMode } from './recovery.js';
 import { OrgRegistry } from './orgs.js';
 import {
   migrateLocalStorage,
-  moveToObjectStorage,
   orgGitHomePath,
   orgSnapshotsPath,
   orgStorePath,
@@ -193,7 +192,7 @@ export interface KramaOptions {
   replicas?: ReplicaOptions;
   /**
    * Where artifacts, transcript bodies and snapshots are kept instead of under `home`. It is checked at start (a write, a
-   * read, a list and a delete), what `home` already holds is copied to it once, and `close()` closes it.
+   * read, a list and a delete), and `close()` closes it. What `home` already holds is not copied to it.
    */
   objectStorage?: ObjectStorage;
   /** Git sources: which remotes may be used, which are trusted, and whether they must be signed. */
@@ -494,7 +493,6 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const ids = new UlidIdGenerator();
   // What a server kept before organisations had places of their own is the built-in organisation's: move it there.
   await migrateLocalStorage(o.home);
-  await moveToObjectStorage(o.home, o.objectStorage);
   const orgs = new OrgRegistry(db.store.organizations);
   await orgs.load();
   const known = (orgId: OrgId): boolean => orgs.has(orgId);

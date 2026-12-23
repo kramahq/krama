@@ -2,7 +2,6 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -30,7 +29,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   MemoryObjectStorage,
   checkStorage,
-  copyFilesToStorage,
   objectStores,
   openObjectStorage,
   type ObjectStorage,
@@ -274,25 +272,5 @@ describe('object stores', () => {
     const storage = new MemoryObjectStorage();
     storage.put = () => Promise.reject(new Error('Access Denied'));
     await expect(checkStorage(storage)).rejects.toThrow(/memory:.*cannot be used: Access Denied/);
-  });
-
-  it('copies an installation’s files once, and picks up after a copy that stopped', async () => {
-    const home = fresh();
-    const h = sha(enc('kept'));
-    const at = join(home, 'orgs', 'org_local', 'artifacts', h.slice(0, 2), h.slice(2, 4));
-    mkdirSync(at, { recursive: true });
-    writeFileSync(join(at, h), 'kept');
-    mkdirSync(join(home, 'orgs', 'org_local', 'artifacts', 'tmp'));
-    writeFileSync(join(home, 'orgs', 'org_local', 'artifacts', 'tmp', 'upload.1.x'), 'half');
-    mkdirSync(join(home, 'orgs', 'org_local', 'packs'));
-    writeFileSync(join(home, 'orgs', 'org_local', 'packs', 'registry.json'), '{}');
-    const storage = new MemoryObjectStorage();
-    expect(await copyFilesToStorage(home, storage)).toEqual({ copied: 1, skipped: 0 });
-    expect(await copyFilesToStorage(home, storage)).toEqual({ copied: 0, skipped: 1 });
-    expect([...storage.objects.keys()]).toEqual([
-      `orgs/org_local/artifacts/${h.slice(0, 2)}/${h.slice(2, 4)}/${h}`,
-    ]);
-    expect(existsSync(join(at, h))).toBe(true);
-    expect(await copyFilesToStorage(fresh(), storage)).toEqual({ copied: 0, skipped: 0 });
   });
 });

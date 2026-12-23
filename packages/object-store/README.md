@@ -30,7 +30,7 @@ To work on it, clone the repository and build it: `git clone https://github.com/
 
 S3 credentials come from the usual AWS places: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, workload identity, or an instance role.
 
-The server checks at start that it can write, read, list and delete, and does not start if it cannot. The first start with object storage copies what is in the data folder and leaves the files there.
+The server checks at start that it can write, read, list and delete, and does not start if it cannot. Files already in the data folder are not copied: choose before you start using it.
 
 ## Test
 

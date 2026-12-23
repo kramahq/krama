@@ -28,7 +28,7 @@ import { removeAll, type ObjectBody, type ObjectStorage } from './storage.js';
 const SHA = /^[0-9a-f]{64}$/;
 const RUN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
-/** `<aa>/<bb>/<sha256>`: the same place under an organisation as on disk, so a plain copy moves an installation. */
+/** `<aa>/<bb>/<sha256>`: the same place under an organisation as on disk. */
 const addressed = (sha: string): string => `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`;
 
 /** The key prefix of one kind of an organisation's objects: the same path as under `<home>`. The id is checked. */

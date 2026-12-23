@@ -34,27 +34,21 @@ const file = (text: string) => ({
 });
 
 describe('a server that keeps its files in object storage', () => {
-  it('copies what it had on disk, and from then on writes only to object storage', async () => {
+  it('writes artifacts and transcript bodies there and not to its disk', async () => {
     const home = tmp();
-    const before = await start(home);
-    const old = await before.tenant.artifacts.forOrg(ORG_LOCAL).put(file('from the disk'));
-    await before.close();
-
     const storage = new MemoryObjectStorage();
     const krama = await start(home, storage);
     try {
       const artifacts = krama.tenant.artifacts.forOrg(ORG_LOCAL);
       const text = async (id: string) =>
         new TextDecoder().decode((await artifacts.read(id))?.bytes);
-      expect(await text(old.id)).toBe('from the disk');
-
       const { id, sha256 } = await artifacts.put(file('new'));
       const ref = await krama.tenant
         .auditBlobs!.forOrg(ORG_LOCAL)
         .put(new TextEncoder().encode('a transcript body'), 'text/plain');
       expect(await text(id)).toBe('new');
       const keys = [...storage.objects.keys()];
-      for (const hash of [old.sha256, sha256, ref.sha256])
+      for (const hash of [sha256, ref.sha256])
         expect(keys.filter((k) => k.endsWith(hash))).toHaveLength(1);
       for (const [store, hash] of [
         ['artifacts', sha256],

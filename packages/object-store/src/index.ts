@@ -4,7 +4,6 @@ export {
   readObjectStoreConfig,
   type ObjectStoreConfig,
 } from './config.js';
-export { copyFilesToStorage } from './copy.js';
 export { openObjectStorage } from './open.js';
 export { checkStorage, MemoryObjectStorage, removeAll } from './storage.js';
 export type { ByteSpan, ObjectBody, ObjectStorage } from './storage.js';

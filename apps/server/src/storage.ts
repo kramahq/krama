@@ -7,14 +7,11 @@ import {
   rename,
   rmdir,
   stat,
-  rm,
   unlink,
-  writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ORG_LOCAL, type OrgId } from '@kramahq/contract';
 import { requireOrgId } from '@kramahq/engine';
-import { copyFilesToStorage, type ObjectStorage } from '@kramahq/object-store';
 
 /**
  * Where an organisation's files live (ADR-0036): everything outside the database that belongs to an organisation is
@@ -209,32 +206,4 @@ export async function migrateLocalStorage(home: string): Promise<StorageMigratio
   const sources = orgStorePath(home, ORG_LOCAL, 'sources');
   if (await isDir(sources)) out.repaired = await repairWorktreeLinks(sources);
   return out;
-}
-
-/**
- * Copies what a server kept in files into the object storage it is now given, once: a note in the home says where it went,
- * so later starts do not look at every file again. The files stay. A start without object storage removes the note, since
- * files are written again from then on and would have to be copied too. Run after `migrateLocalStorage`.
- */
-export async function moveToObjectStorage(
-  home: string,
-  storage: ObjectStorage | undefined,
-): Promise<{ copied: number; skipped: number } | undefined> {
-  const note = join(home, 'object-storage.json');
-  if (!storage) {
-    await rm(note, { force: true });
-    return undefined;
-  }
-  const was = await readFile(note, 'utf8').then(
-    (t) => (JSON.parse(t) as { location?: string }).location,
-    (e: unknown) => {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw e;
-    },
-  );
-  if (was === storage.location) return undefined;
-  const done = await copyFilesToStorage(home, storage);
-  await mkdir(home, { recursive: true });
-  await writeFile(note, `${JSON.stringify({ location: storage.location, ...done }, null, 2)}\n`);
-  return done;
 }
