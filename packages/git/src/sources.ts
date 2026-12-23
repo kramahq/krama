@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { updateDocument, type JsonDocument } from '@kramahq/engine';
 import { Git, GitError, redactUrls } from './git.js';
 import type { FileChange } from './repo.js';
 
@@ -46,6 +47,11 @@ export type SourceEvent =
 export interface SourcesOptions {
   /** Where mirrors, work trees and `lock.json` live. */
   root: string;
+  /**
+   * Where the pins are kept instead of `lock.json`, for servers that share them. Mirrors and work trees are then only a
+   * cache: what is pinned is fetched again, to the same commit, by a server that does not have it.
+   */
+  lock?: JsonDocument<LockFile>;
   git?: Git;
   /**
    * Remotes that may be used, as patterns over `host/owner/repo` where `*` matches any run of characters
@@ -55,7 +61,7 @@ export interface SourcesOptions {
   /**
    * Directories of this installation whose repositories are its own (what people author here). A repository under one
    * is a source like any other, pinned and read the same way, but it is never refused by the allow-list or asked to be
-   * signed: it did not come from anywhere.
+   * signed: it did not come from anywhere. An entry that ends with `://` is a scheme: every address with it is one.
    */
   local?: readonly string[];
   /**
@@ -65,11 +71,22 @@ export interface SourcesOptions {
    * remote is needed to read it. It was chosen by an administrator, so it is not asked of the allow-list or to be signed.
    */
   origin?: (url: string) => string | undefined;
+  /**
+   * Reads from the clone `origin` names, where that clone is itself a copy of what is kept elsewhere: it is brought up to
+   * date before `read` runs and does not change under it. Absent: the clone is simply read.
+   */
+  hold?: <T>(url: string, read: () => Promise<T>) => Promise<T>;
   /** Every pinned commit (or tag) must pass `git verify-commit` or `verify-tag` with the person's own keyring. */
   requireSigned?: boolean;
   /** Told after each step, for the audit. A listener that throws never breaks the step. */
   onEvent?: (e: SourceEvent) => void;
   now?: () => Date;
+}
+
+/** What `lock.json` holds. */
+export interface LockFile {
+  version: 1;
+  sources: Record<string, LockEntry>;
 }
 
 const LOCK = 'lock.json';
@@ -103,8 +120,12 @@ export function remoteAllowed(url: string, allow: readonly string[] | undefined)
 }
 
 const sourceKey = (s: SourceRef): string => `${s.url}@${s.ref}${s.path ? `#${s.path}` : ''}`;
-const mirrorName = (url: string): string =>
-  `${createHash('sha256').update(normalizeRemote(url)).digest('hex').slice(0, 16)}.git`;
+const mirrorName = (url: string, own: boolean): string =>
+  `${createHash('sha256')
+    // An address of this installation's own scheme keeps the scheme, so no remote's name can come out the same.
+    .update(own ? url : normalizeRemote(url))
+    .digest('hex')
+    .slice(0, 16)}.git`;
 
 const locks = new Map<string, Promise<unknown>>();
 async function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -150,12 +171,18 @@ export class Sources {
     }
   }
 
-  private mirrorDir = (url: string): string => join(this.opts.root, 'mirrors', mirrorName(url));
+  /** Whether an address has a scheme that means a repository of this installation. */
+  private ownScheme(url: string): boolean {
+    return (this.opts.local ?? []).some((l) => l.endsWith('://') && url.startsWith(l));
+  }
+  private mirrorDir = (url: string): string =>
+    join(this.opts.root, 'mirrors', mirrorName(url, this.ownScheme(url)));
   private worktreeDir = (sha: string): string => join(this.opts.root, 'worktrees', sha);
 
   // ---- the lock file ------------------------------------------------------------------------------------------------
 
   async lockfile(): Promise<Record<string, LockEntry>> {
+    if (this.opts.lock) return (await this.opts.lock.get()).value?.sources ?? {};
     try {
       const raw = JSON.parse(await readFile(join(this.opts.root, LOCK), 'utf8')) as {
         sources?: Record<string, LockEntry>;
@@ -166,21 +193,35 @@ export class Sources {
     }
   }
 
-  private async writeLock(sources: Record<string, LockEntry>): Promise<void> {
+  /**
+   * Changes pins, starting from what is pinned now: another install (or another server's) may have added one since this
+   * one looked, and it stays.
+   */
+  private changeLock(change: (sources: Record<string, LockEntry>) => void): Promise<void> {
+    const next = (had: Record<string, LockEntry>): LockFile => {
+      const all = { ...had };
+      change(all);
+      const sources = Object.fromEntries(
+        Object.entries(all).sort(([a], [b]) => a.localeCompare(b)),
+      );
+      return { version: 1, sources };
+    };
+    const { lock } = this.opts;
+    if (lock) return updateDocument(lock, (v) => next(v?.sources ?? {}));
     const file = join(this.opts.root, LOCK);
-    const tmp = `${file}.${process.pid}.tmp`;
-    const ordered = Object.fromEntries(
-      Object.entries(sources).sort(([a], [b]) => a.localeCompare(b)),
-    );
-    await writeFile(tmp, `${JSON.stringify({ version: 1, sources: ordered }, null, 2)}\n`);
-    await rename(tmp, file);
+    return exclusive(`lock:${file}`, async () => {
+      const tmp = `${file}.${process.pid}.tmp`;
+      await writeFile(tmp, `${JSON.stringify(next(await this.lockfile()), null, 2)}\n`);
+      await rename(tmp, file);
+    });
   }
 
   // ---- policy -------------------------------------------------------------------------------------------------------
 
   /** Whether a source is a repository under one of this installation's own directories (`local`). */
   isLocal(url: string): boolean {
-    const roots = this.opts.local ?? [];
+    if (this.ownScheme(url)) return true;
+    const roots = (this.opts.local ?? []).filter((l) => !l.endsWith('://'));
     // An address with a scheme, or `user@host:path`, is somewhere else by definition.
     if (
       roots.length === 0 ||
@@ -202,8 +243,10 @@ export class Sources {
     }
   }
 
-  private allow(url: string): void {
+  private async allow(url: string): Promise<void> {
     if (this.isLocal(url) || this.kept(url) || remoteAllowed(url, this.opts.allow)) return;
+    // A clone this server has not got yet is still the one to read from.
+    if (this.opts.hold && (await this.opts.hold(url, async () => this.kept(url)))) return;
     const detail = `${normalizeRemote(url)} is not in the list of allowed sources`;
     this.emit({ type: 'source.refused', url: redactUrls(url), reason: 'not_allowed', detail });
     throw new GitError('refused', detail);
@@ -238,8 +281,16 @@ export class Sources {
    * to `refs/tags/` only when the mirror has not seen it before; one that differs from what was trusted is reported.
    */
   async fetch(url: string): Promise<{ moved: MovedTag[] }> {
-    this.allow(url);
-    return exclusive(`mirror:${mirrorName(url)}`, async () => {
+    await this.allow(url);
+    // The clone is held before the mirror: whoever reads the clone already may be waiting for the mirror.
+    const hold = this.opts.hold ?? ((_url, read) => read());
+    return hold(url, () => this.fetchInto(url));
+  }
+
+  private fetchInto(url: string): Promise<{ moved: MovedTag[] }> {
+    return exclusive(`mirror:${this.mirrorDir(url)}`, async () => {
+      if (this.ownScheme(url) && !this.kept(url))
+        throw new GitError('not_found', `${url} is not a repository of this installation any more`);
       const dir = await this.ensureMirror(url);
       const env = await this.remoteEnv();
       try {
@@ -376,22 +427,12 @@ export class Sources {
     src: SourceRef,
     o: { update?: boolean } = {},
   ): Promise<{ entry: LockEntry; dir: string; changed: boolean; moved: MovedTag[] }> {
-    this.allow(src.url);
+    await this.allow(src.url);
     const key = sourceKey(src);
     const locked = (await this.lockfile())[key];
 
     if (locked && !o.update) {
-      const mirror = await stat(join(this.mirrorDir(src.url), 'HEAD')).then(
-        () => true,
-        () => false,
-      );
-      if (
-        !mirror ||
-        !(await this.git
-          .ok(['cat-file', '-e', `${locked.sha}^{commit}`], { cwd: this.mirrorDir(src.url) })
-          .catch(() => false))
-      )
-        await this.fetch(src.url);
+      await this.ensureCommit(src.url, locked.sha);
       const dir = await this.ensureWorktree(src.url, locked.sha);
       return { entry: locked, dir: join(dir, src.path), changed: false, moved: [] };
     }
@@ -408,11 +449,10 @@ export class Sources {
     };
     const dir = await this.ensureWorktree(src.url, found.sha);
     const changed = locked?.sha !== found.sha;
-    const all = await this.lockfile();
-    all[key] = changed ? entry : { ...locked!, resolvedAt: entry.resolvedAt };
-    await this.writeLock(all);
-    this.emit({ type: 'source.pinned', entry: all[key]!, changed });
-    return { entry: all[key]!, dir: join(dir, src.path), changed, moved };
+    const pinned = changed ? entry : { ...locked!, resolvedAt: entry.resolvedAt };
+    await this.changeLock((all) => void (all[key] = pinned));
+    this.emit({ type: 'source.pinned', entry: pinned, changed });
+    return { entry: pinned, dir: join(dir, src.path), changed, moved };
   }
 
   /**
@@ -445,7 +485,7 @@ export class Sources {
   async peek(
     src: SourceRef,
   ): Promise<{ sha: string; refKind: RefKind; dir: string; moved: MovedTag[] }> {
-    this.allow(src.url);
+    await this.allow(src.url);
     const { found, moved } = await this.locate(src);
     const dir = await this.ensureWorktree(src.url, found.sha);
     return { sha: found.sha, refKind: found.kind, dir: join(dir, src.path), moved };
@@ -456,25 +496,53 @@ export class Sources {
    * fetched only if the mirror does not have it.
    */
   async at(src: { url: string; path: string }, sha: string): Promise<string> {
-    this.allow(src.url);
-    const mirror = this.mirrorDir(src.url);
-    const have = await stat(join(mirror, 'HEAD')).then(
-      () => true,
-      () => false,
-    );
-    if (!have || !(await this.git.ok(['cat-file', '-e', `${sha}^{commit}`], { cwd: mirror })))
-      await this.fetch(src.url);
+    await this.allow(src.url);
+    await this.ensureCommit(src.url, sha);
     return join(await this.ensureWorktree(src.url, sha), src.path);
   }
 
-  /** Every pin as it is now, to put back with `replaceLock` if what was pinned turns out not to be wanted. */
+  /**
+   * Makes a pinned commit available in the mirror, from the remote when the mirror lacks it. A remote that is gone, or
+   * that no longer has the commit, is said with what was being looked for: nothing else can stand in for it.
+   */
+  private async ensureCommit(url: string, sha: string): Promise<void> {
+    const mirror = this.mirrorDir(url);
+    const have = async (): Promise<boolean> =>
+      (await stat(join(mirror, 'HEAD')).then(
+        () => true,
+        () => false,
+      )) && this.git.ok(['cat-file', '-e', `${sha}^{commit}`], { cwd: mirror }).catch(() => false);
+    if (await have()) return;
+    const from = this.isLocal(url) ? redactUrls(url) : normalizeRemote(url);
+    const missing = `The pinned commit ${sha.slice(0, 12)} of ${from} is not on this server`;
+    try {
+      await this.fetch(url);
+    } catch (e) {
+      if (!(e instanceof GitError) || e.code === 'refused') throw e;
+      throw new GitError(e.code, `${missing}, and it could not be fetched: ${e.message}`, e.stderr);
+    }
+    if (await have()) return;
+    // A branch that was rewritten no longer leads to it, but many hosts still hand out a commit asked for by its id.
+    if (!this.isLocal(url) && !this.kept(url))
+      await this.git
+        .run(['fetch', '-q', '--no-tags', url, sha], { cwd: mirror, env: await this.remoteEnv() })
+        .catch(() => undefined);
+    if (!(await have()))
+      throw new GitError('not_found', `${missing}, and the repository does not have it any more`);
+  }
+
+  /** Every pin as it is now, to go back to with `undo` if what was pinned turns out not to be wanted. */
   snapshot(): Promise<Record<string, LockEntry>> {
     return this.lockfile();
   }
 
-  /** Puts the whole lock file back to a snapshot, dropping pins made since. */
-  async replaceLock(snapshot: Record<string, LockEntry>): Promise<void> {
-    await this.writeLock(snapshot);
+  /** Puts the pins of these sources back to a snapshot, dropping the ones made since. Every other pin is left as it is. */
+  async undo(snapshot: Record<string, LockEntry>, srcs: readonly SourceRef[]): Promise<void> {
+    await this.changeLock((all) => {
+      for (const key of srcs.map(sourceKey))
+        if (snapshot[key]) all[key] = snapshot[key];
+        else delete all[key];
+    });
   }
 
   /** The pins held for these sources, for keeping a snapshot to come back to. Sources that are not pinned are left out. */
@@ -490,19 +558,13 @@ export class Sources {
    */
   async restore(entries: readonly LockEntry[]): Promise<void> {
     for (const e of entries) {
-      this.allow(e.url);
-      const mirror = this.mirrorDir(e.url);
-      const have = await stat(join(mirror, 'HEAD')).then(
-        () => true,
-        () => false,
-      );
-      if (!have || !(await this.git.ok(['cat-file', '-e', `${e.sha}^{commit}`], { cwd: mirror })))
-        await this.fetch(e.url);
+      await this.allow(e.url);
+      await this.ensureCommit(e.url, e.sha);
       await this.ensureWorktree(e.url, e.sha);
     }
-    const all = await this.lockfile();
-    for (const e of entries) all[sourceKey(e)] = e;
-    await this.writeLock(all);
+    await this.changeLock((all) => {
+      for (const e of entries) all[sourceKey(e)] = e;
+    });
     for (const e of entries) this.emit({ type: 'source.pinned', entry: e, changed: true });
   }
 
@@ -510,7 +572,7 @@ export class Sources {
   async preview(
     src: SourceRef,
   ): Promise<{ from?: string; to: string; changes: FileChange[]; moved: MovedTag[] }> {
-    this.allow(src.url);
+    await this.allow(src.url);
     const from = (await this.lockfile())[sourceKey(src)]?.sha;
     const { moved } = await this.fetch(src.url);
     const mirror = this.mirrorDir(src.url);

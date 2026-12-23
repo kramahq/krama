@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DocumentConflictError, NO_DOCUMENT, type JsonDocument } from '@kramahq/engine';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   Git,
@@ -10,6 +11,7 @@ import {
   Sources,
   normalizeRemote,
   remoteAllowed,
+  type LockFile,
   type Person,
   type SourceEvent,
 } from '../src/index.js';
@@ -413,5 +415,77 @@ describe.skipIf(!hasGit)('pushing an authored repository', () => {
     expect(JSON.stringify(await repo.remotes())).not.toContain('topsecret-token');
     const err = (await repo.push(ann).catch((e: unknown) => e)) as GitError;
     expect(`${err.message} ${err.stderr}`).not.toContain('topsecret-token');
+  });
+});
+
+describe.skipIf(!hasGit)('servers that share their pins and not their disk', () => {
+  /** A document as a database keeps it, with a version. */
+  const shared = (): JsonDocument<LockFile> => {
+    let value: LockFile | undefined;
+    let n = 0;
+    const version = () => (n ? String(n) : NO_DOCUMENT);
+    return {
+      get: async () => ({ value: structuredClone(value), version: version() }),
+      changedSince: async (v) => (v === version() ? undefined : { value, version: version() }),
+      put: async (next, expected) => {
+        if (expected !== version()) throw new DocumentConflictError('lock.json');
+        value = structuredClone(next);
+        n++;
+        return version();
+      },
+      remove: async () => version(),
+    };
+  };
+
+  it('keep every pin made at the same time, and fetch what another pinned again, to the same commit', async () => {
+    const r = await remote({ 'a/f': '1', 'b/f': '1' });
+    const lock = shared();
+    const [a, b] = [await open({ lock }), await open({ lock })];
+    const src = (path: string) => ({ url: r.url, ref: 'main', path });
+    const [one] = await Promise.all([a.resolve(src('a')), b.resolve(src('b'))]);
+    expect(Object.keys(await a.lockfile())).toHaveLength(2);
+
+    // The branch is rewritten, so nothing leads to the commit any more: the remote still hands it out by its id.
+    await git.run(['config', 'uploadpack.allowAnySHA1InWant', 'true'], { cwd: r.url });
+    await git.run(['checkout', '-q', '--orphan', 'other'], { cwd: r.work });
+    await r.commit({ 'a/f': '2' }, 'rewritten');
+    await git.run(['push', '-q', '--force', r.url, 'other:main'], { cwd: r.work });
+    const again = await (await open({ lock })).resolve(src('a'));
+    expect(again.entry.sha).toBe(one.entry.sha);
+    expect(readFileSync(join(again.dir, 'f'), 'utf8')).toBe('1');
+
+    rmSync(r.url, { recursive: true, force: true });
+    const late = await open({ lock });
+    await expect(late.resolve(src('a'))).rejects.toThrow(
+      new RegExp(`${one.entry.sha.slice(0, 12)} of .* is not on this server, and it could not be`),
+    );
+    // The pin is still there for when the remote is back.
+    expect(Object.keys(await late.lockfile())).toHaveLength(2);
+  }, 60_000);
+
+  it('read a repository of the installation by its own scheme, brought up to date first', async () => {
+    const dir = join(tmp(), 'news');
+    let kept = false;
+    const held: string[] = [];
+    const sources = await open({
+      lock: shared(),
+      allow: ['github.com/*'],
+      local: ['own://'],
+      origin: (url) => (url === 'own://news' && kept ? dir : undefined),
+      hold: async (url, read) => {
+        held.push(url);
+        if (url === 'own://news' && !kept) {
+          await Repo.init(dir, ann, { git });
+          kept = true;
+        }
+        return read();
+      },
+    });
+    const { entry } = await sources.resolve({ url: 'own://news', ref: 'main', path: '' });
+    expect(entry.sha).toBe(await git.text(['rev-parse', 'main'], { cwd: dir }));
+    expect(held).toContain('own://news');
+    await expect(sources.resolve({ url: 'own://gone', ref: 'main', path: '' })).rejects.toThrow(
+      'own://gone is not a repository of this installation any more',
+    );
   });
 });
