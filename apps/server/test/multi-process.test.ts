@@ -309,7 +309,7 @@ describe.skipIf(!pgUrl || !s3Url || process.platform === 'win32')(
       const run = await b.call<{ id: string }>('POST', '/runs', body, 'run-1');
       const same = await a.ask<{ id: string }>('POST', '/runs', body, 'run-1');
       expect(same).toMatchObject({ status: 201, replayed: true, body: { id: run.id } });
-      const runs = await a.call<{ items: { id: string; packId: string }[] }>('GET', '/runs');
+      const runs = await a.call<{ items: { id: string }[] }>('GET', '/runs');
       expect(runs.items.map((r) => r.id)).toEqual([run.id]);
       await b.call('POST', `/runs/${run.id}/stop`, {}).catch(() => undefined);
     }, 120_000);
@@ -375,8 +375,8 @@ describe.skipIf(!pgUrl || !s3Url || process.platform === 'win32')(
       expect(readdirSync(c.home)).not.toContain('token');
       expect(await agentsOf(c)).toEqual(await agentsOf(b));
       expect(await c.call('GET', '/packs/pack_notes')).toMatchObject({ version: '0.1.0' });
-      const runs = await c.call<{ items: { packId: string }[] }>('GET', '/runs');
-      expect(runs.items.map((r) => r.packId)).toEqual(['pack_notes']);
+      const runs = await c.call<{ items: { pack: { id: string } }[] }>('GET', '/runs');
+      expect(runs.items.map((r) => r.pack.id)).toEqual(['pack_notes']);
       expect(await add(c, 'lost')).toMatchObject({ status: 200 });
       expect(await agentsOf(b)).toEqual(await agentsOf(c));
     }, 120_000);
