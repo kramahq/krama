@@ -428,7 +428,12 @@ async function download(
     if (offset !== part.sizeBytes || hash.digest('hex') !== part.sha256)
       throw new RunnerError('digest_mismatch', `${part.id} does not match its size and hash.`);
   } catch (e) {
-    out.destroy();
+    // The file may still be being opened: removed before that, it would be made afterwards and stay.
+    if (!out.closed) {
+      const closed = new Promise<void>((resolve) => out.once('close', resolve));
+      out.destroy();
+      await closed;
+    }
     await rm(file, { force: true, maxRetries: 5, retryDelay: 50 });
     throw e;
   }

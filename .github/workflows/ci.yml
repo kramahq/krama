@@ -17,6 +17,10 @@ on:
         description: Use GitHub's runners even when one of our own is idle (for when that one is broken)
         type: boolean
         default: false
+      chart-ref:
+        description: The branch or tag of kramahq/krama-helm the server is tested with
+        type: string
+        default: main
   workflow_call:
     inputs:
       full:
@@ -156,6 +160,36 @@ jobs:
           AWS_SECRET_ACCESS_KEY: test
       - if: always()
         run: docker rm -f $S3_CONTAINER || true
+  # The server of this commit in a cluster, installed with the Helm chart: two servers, Postgres, SeaweedFS and no volume. The
+  # image is built here and goes only into the throwaway cluster; nothing is pushed.
+  chart:
+    if: ${{ inputs.full || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SERVER_IMAGE: ghcr.io/kramahq/server:under-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: kramahq/krama-helm
+          ref: ${{ inputs.chart-ref || 'main' }}
+          path: krama-helm
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@v3
+      - run: node deploy/images/scripts/build-images.mjs --image server --tag under-test --platform linux/amd64 --load
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: krama-chart
+      - run: kind load docker-image "$SERVER_IMAGE" --name krama-chart
+      - run: bash krama-helm/tests/object-storage.sh
   # The same Store contract suite runs against hosted Postgres (PGlite is covered by the main job).
   store-postgres:
     needs: runner
