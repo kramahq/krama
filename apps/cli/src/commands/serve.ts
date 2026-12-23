@@ -58,6 +58,7 @@ export async function serveCommand(argv: string[], io: Io): Promise<number> {
     host: server.config.host,
     home: server.config.home,
     token: server.config.token,
+    tokenGiven: server.config.tokenGiven === true,
     uiServed: server.uiServed,
     uiOff: server.config.uiDir === undefined,
     isTTY: io.isTTY === true,

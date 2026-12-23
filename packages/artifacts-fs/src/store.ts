@@ -29,6 +29,7 @@ import {
   type PutArtifact,
   type PutArtifactStream,
 } from '@kramahq/engine';
+import { CatalogedArtifacts } from './catalog.js';
 
 // The error moved to the engine's port so every store throws the same one; it stays importable from here.
 export { ArtifactTooLargeError };
@@ -72,9 +73,10 @@ export async function renameWithRetry(from: string, to: string): Promise<void> {
  * Writes go to a temp file and are renamed into place, so a crash never leaves a half-written blob under its final name.
  * Reads of a byte range open the file and read only that slice, so a range of a huge file costs the range, not the file.
  */
-export class FsArtifactStore implements ArtifactStore {
+export class FsArtifactStore extends CatalogedArtifacts implements ArtifactStore {
   private readonly max: number;
   constructor(private readonly o: FsArtifactStoreOptions) {
+    super(o);
     this.max = o.maxBytes ?? 512 * 1024 * 1024;
     mkdirSync(join(o.dir, 'tmp'), { recursive: true });
   }
@@ -167,34 +169,7 @@ export class FsArtifactStore implements ArtifactStore {
       }
     }
 
-    const a: Artifact = {
-      id: this.o.ids.next('art'),
-      ...(i.runId ? { runId: i.runId as Artifact['runId'] } : {}),
-      ...(i.phaseId ? { phaseId: i.phaseId } : {}),
-      ...(i.stepId ? { stepId: i.stepId as Artifact['stepId'] } : {}),
-      name: i.name,
-      type: i.type,
-      mediaType: i.mediaType,
-      size,
-      sha256: sha,
-      version: (prev?.version ?? 0) + 1,
-      ...(prev ? { supersedes: prev.id } : {}),
-      status: 'draft',
-      producer: i.producer,
-      ...(i.summary ? { summary: i.summary } : {}),
-      ...(i.derivedFrom ? { derivedFrom: i.derivedFrom as Artifact['derivedFrom'] } : {}),
-      ...(i.meta ? { meta: i.meta } : {}),
-      renditions: [],
-      createdAt: this.o.clock.now().toISOString(),
-      links: {},
-    };
-    if (prev) await this.o.catalog.put({ ...prev, status: 'superseded' });
-    await this.o.catalog.put(a);
-    return a;
-  }
-
-  get(id: string): Promise<Artifact | undefined> {
-    return this.o.catalog.get(id);
+    return this.recordArtifact(i, sha, size, prev);
   }
 
   async read(id: string, range?: ByteRange): Promise<ArtifactContent | undefined> {
@@ -225,40 +200,6 @@ export class FsArtifactStore implements ArtifactStore {
     } finally {
       await fh.close();
     }
-  }
-
-  /** Version chain from oldest to newest. */
-  async versions(id: string): Promise<Artifact[]> {
-    let cur = await this.o.catalog.get(id);
-    if (!cur) return [];
-    while (cur.supersedes) {
-      const prev = await this.o.catalog.get(cur.supersedes);
-      if (!prev) break;
-      cur = prev;
-    }
-    const chain: Artifact[] = [];
-    for (
-      let next: Artifact | undefined = cur;
-      next;
-      next = await this.o.catalog.findSuperseding(next.id)
-    )
-      chain.push(next);
-    return chain;
-  }
-
-  listByRun(
-    runId: string,
-    filter?: { phaseId?: string; type?: string; status?: Artifact['status'] },
-  ): Promise<Artifact[]> {
-    return this.o.catalog.listByRun(runId, filter);
-  }
-
-  async setStatus(id: string, status: Artifact['status']): Promise<Artifact> {
-    const a = await this.o.catalog.get(id);
-    if (!a) throw new Error(`Artifact ${id} not found`);
-    const next = { ...a, status };
-    await this.o.catalog.put(next);
-    return next;
   }
 
   async materialize(id: string, destPath: string): Promise<'linked' | 'copied'> {

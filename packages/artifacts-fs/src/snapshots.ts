@@ -61,7 +61,12 @@ export class FsSnapshotBlobs implements SnapshotBlobs {
         throw new Error('A snapshot part does not match its size and hash');
       await renameWithRetry(tmp, dest);
     } catch (e) {
-      out.destroy();
+      // The file may still be being opened: removed before that, it would be made afterwards and stay.
+      if (!out.closed) {
+        const closed = new Promise<void>((resolve) => out.once('close', resolve));
+        out.destroy();
+        await closed;
+      }
       await rm(tmp, { force: true, maxRetries: 5, retryDelay: 50 });
       throw e;
     }

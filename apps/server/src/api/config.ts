@@ -4,6 +4,11 @@ import { homedir, hostname } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_MAX_ATTACHMENTS, type StoredConnection } from '@kramahq/engine';
+import {
+  ObjectStoreConfigError,
+  readObjectStoreConfig,
+  type ObjectStoreConfig,
+} from '@kramahq/object-store';
 import { SecretBox } from '@kramahq/store';
 import { IdentityFileError, readIdentityFile, type IdentityFile } from '../identity/directory.js';
 import { HostedConfigError, readHostedConfig, type HostedConfig } from '../agents/hosted-config.js';
@@ -32,6 +37,8 @@ export interface ServerConfig {
   token: string;
   /** `true` when the token was generated and written to `<home>/token` on this start. */
   tokenGenerated: boolean;
+  /** The token came from a flag or the environment, not from `<home>/token`. */
+  tokenGiven?: boolean;
   policy: ServerPolicy;
   /** Where the policy came from, for `/settings` and the startup line. */
   policySources: string[];
@@ -114,6 +121,11 @@ export interface ServerConfig {
    * it needs a bearer token (`KRAMA_METRICS_TOKEN`), because the figures name organisations.
    */
   metrics?: { token?: string };
+  /**
+   * Keeps artifacts, transcript bodies and snapshots in object storage (`KRAMA_OBJECT_STORE=s3` or `azure`, with the
+   * settings of `readObjectStoreConfig`). Absent (the default): files under `<home>`.
+   */
+  objectStore?: ObjectStoreConfig;
 }
 
 export type AttachmentDelivery = 'workspace' | 'reference' | 'both';
@@ -230,8 +242,13 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
   const tokenFile = join(home, 'token');
   let token = args.token ?? env['KRAMA_TOKEN'];
   let tokenGenerated = false;
+  const tokenGiven = Boolean(token);
   if (token === undefined && existsSync(tokenFile)) token = readFileSync(tokenFile, 'utf8').trim();
   if (!token) {
+    if (args.replicas === true || env['KRAMA_REPLICAS']?.trim() === '1')
+      throw new ConfigError(
+        'Several servers must accept the same access token, and each would make one of its own: set KRAMA_TOKEN (or --token) with --replicas',
+      );
     token = randomBytes(24).toString('base64url');
     mkdirSync(home, { recursive: true });
     writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
@@ -421,10 +438,24 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     metrics = mtoken ? { token: mtoken } : {};
   }
 
+  let objectStore: ObjectStoreConfig | undefined;
+  try {
+    objectStore = readObjectStoreConfig(env);
+  } catch (e) {
+    if (e instanceof ObjectStoreConfigError) throw new ConfigError(e.message);
+    throw e;
+  }
+  const link = args['attachments-link'] === true || env['KRAMA_ATTACHMENTS_LINK']?.trim() === '1';
+  if (link && objectStore)
+    throw new ConfigError(
+      'Files in object storage cannot be hard-linked into workspaces: leave out --attachments-link (KRAMA_ATTACHMENTS_LINK)',
+    );
+
   return {
     home,
     host,
     packs,
+    ...(objectStore ? { objectStore } : {}),
     ...(hosted ? { hosted } : {}),
     ...(metrics ? { metrics } : {}),
     ...(replicas ? { replicas } : {}),
@@ -444,7 +475,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
         'attachments limit',
       ),
       ...(rawDelivery ? { delivery: rawDelivery as AttachmentDelivery } : {}),
-      link: args['attachments-link'] === true || env['KRAMA_ATTACHMENTS_LINK']?.trim() === '1',
+      link,
     },
     ...(publicUrl ? { publicUrl } : {}),
     ...(runnerReleaseUrl ? { runnerReleaseUrl } : {}),
@@ -454,6 +485,7 @@ export function loadConfig(input: ConfigInput = {}): ServerConfig {
     port,
     token,
     tokenGenerated,
+    tokenGiven,
     recovery: rawRecovery,
     ...(databaseUrl ? { databaseUrl } : {}),
     policy: resolvePolicy(...layers),

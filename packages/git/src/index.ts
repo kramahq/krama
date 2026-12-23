@@ -7,6 +7,7 @@ export {
   normalizeRemote,
   remoteAllowed,
   type LockEntry,
+  type LockFile,
   type MovedTag,
   type RefKind,
   type SourceEvent,

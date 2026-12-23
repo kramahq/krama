@@ -9,8 +9,12 @@ export interface OrgSourcesOptions {
   localFor?: (orgId: OrgId) => readonly string[];
   /** The clones one organisation keeps of remotes it writes to itself (see `SourcesOptions.origin`). */
   originFor?: (orgId: OrgId) => (url: string) => string | undefined;
+  /** What holds one organisation's clones still while they are read (see `SourcesOptions.hold`). */
+  holdFor?: (orgId: OrgId) => SourcesOptions['hold'];
+  /** Where one organisation's pins are kept instead of a file (see `SourcesOptions.lock`). */
+  lockFor?: (orgId: OrgId) => SourcesOptions['lock'];
   /** What is the same for every organisation (the git runner, the allow-list, signing). `root` and `onEvent` are set per organisation. */
-  common?: Omit<SourcesOptions, 'root' | 'onEvent' | 'local' | 'origin'>;
+  common?: Omit<SourcesOptions, 'root' | 'onEvent' | 'local' | 'origin' | 'hold' | 'lock'>;
   /** Told what one organisation's sources did, with the organisation. */
   onEvent?: (orgId: OrgId, e: SourceEvent) => void;
   /** Refuses an organisation the server does not hold (`org_unavailable`), so no mirror is made for it. */
@@ -39,11 +43,15 @@ export class OrgSources {
           }),
         );
       const { onEvent } = this.o;
+      const hold = this.o.holdFor?.(orgId);
+      const lock = this.o.lockFor?.(orgId);
       sources = Sources.open({
         ...this.o.common,
         root: this.o.rootFor(orgId),
         ...(this.o.localFor ? { local: this.o.localFor(orgId) } : {}),
         ...(this.o.originFor ? { origin: this.o.originFor(orgId) } : {}),
+        ...(hold ? { hold } : {}),
+        ...(lock ? { lock } : {}),
         ...(onEvent ? { onEvent: (e: SourceEvent) => onEvent(orgId, e) } : {}),
       });
       sources.catch(() => this.opened.delete(orgId));

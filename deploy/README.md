@@ -171,12 +171,14 @@ Replicas share one Postgres database and nothing else is needed to tell them apa
   goes through the database's `LISTEN/NOTIFY` (the `ReplicaBus` port; NATS or Redis can replace it later).
 - **Probes.** `/healthz` (alive) and `/readyz` (the database answers, this replica has joined the others, it is not shutting
   down), with a PodDisruptionBudget and a rolling update with no unavailable pod.
-- **What it needs.** `databaseUrl`, one `identityKey` and a data volume every pod can write (`persistence.accessMode:
-ReadWriteMany`, or an `existingClaim`): artifacts, packs and git mirrors are still files under `/data`. The chart refuses to render
-  without them.
-- **Not yet shared.** In-memory operations (`GET /operations/{id}`) and idempotency keys belong to the replica that took the
-  request; use `service.sessionAffinity: ClientIP` if clients poll an operation. A runner that reconnects to another replica starts
-  a new session (its in-flight work is reconciled, as after any reset).
+- **Operations and idempotency keys.** `GET /operations/{id}` and a repeated `Idempotency-Key` are answered by any replica. When
+  the replica doing the work dies, its operation ends as failed (`Interrupted`) after about `leaseSeconds`, and a key it had not
+  answered is refused with 409 for a day, because the request may have been carried out: look, then use a new key.
+- **What it needs.** `databaseUrl`, one `identityKey`, one `KRAMA_TOKEN`, and a place for files that every replica reaches: object
+  storage (`KRAMA_OBJECT_STORE`), and then `/data` is each pod's own and may be empty, or a data volume every pod can write
+  (`ReadWriteMany`).
+- **Not shared.** A runner that reconnects to another replica starts a new session (its in-flight work is reconciled, as after any
+  reset).
 
 ### Tests
 

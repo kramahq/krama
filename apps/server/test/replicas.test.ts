@@ -753,6 +753,15 @@ describe('configuration', () => {
         },
       }),
     ).toThrow(/positive number of seconds/);
+    // Each server would make a token of its own, and refuse what the others gave out.
+    const home = mkdtempSync(join(tmpdir(), 'krama-cfg-'));
+    homes.push(home);
+    expect(() =>
+      loadConfig({
+        argv: ['--home', home],
+        env: { KRAMA_REPLICAS: '1', KRAMA_DATABASE_URL: 'postgres://db/k' },
+      }),
+    ).toThrow(/set KRAMA_TOKEN/);
   });
 });
 

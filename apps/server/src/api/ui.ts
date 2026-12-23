@@ -168,6 +168,8 @@ export interface AccessInput {
   home: string;
   token: string;
   uiServed: boolean;
+  /** The token was given to the server (a flag or `KRAMA_TOKEN`), so it is in no file of its home. */
+  tokenGiven?: boolean;
   /** The web app was turned off or no folder is set for it, so there is nothing to build or find. */
   uiOff?: boolean;
   /** Whether the output is a terminal. */
@@ -193,5 +195,8 @@ export function accessLines(a: AccessInput): string[] {
   const why = isLoopback(a.host)
     ? ''
     : ' The sign-in link is not printed because the server is reachable from other machines.';
-  return [`Open ${base}/ and sign in with the token in ${join(a.home, 'token')}.${why}`];
+  const where = a.tokenGiven
+    ? 'the access token this server was given (KRAMA_TOKEN or --token)'
+    : `the token in ${join(a.home, 'token')}`;
+  return [`Open ${base}/ and sign in with ${where}.${why}`];
 }

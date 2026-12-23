@@ -25,6 +25,8 @@ export {
 } from './identity-key.js';
 export { PgOrgSecretStore, secretContext } from './org-secrets.js';
 export { PgToolCatalogueStore } from './tool-catalogue.js';
+export { PgDocuments, PgNamedLeases } from './documents.js';
+export { PgIdempotencyRecords, PgOperationRecords } from './requests.js';
 export {
   PgIdentityDirectory,
   PgSessionStorage,

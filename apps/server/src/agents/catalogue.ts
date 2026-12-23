@@ -1,5 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type {
   ActorRef,
@@ -20,10 +19,13 @@ import {
   rankAgents,
   riskFromTools,
   TOOL_BACKENDS,
+  updateDocument,
+  type JsonDocument,
   type ToolPlaceFacts,
 } from '@kramahq/engine';
 import type { CatalogueAgentWrite } from '@kramahq/builder';
 import { parseGitSource } from '@kramahq/pack';
+import { fileDocument } from '../documents.js';
 import type { ReviewedAgent } from './shipped.js';
 
 /** Something asked of the agent catalogue that is refused, with the problem the API answers. */
@@ -66,43 +68,38 @@ export class MemoryAgentCatalogueState implements AgentCatalogueState {
   }
 }
 
+/** What the document of the decisions holds. */
+export interface AgentCatalogueDocument {
+  version: 1;
+  agents?: AgentCatalogueRow[];
+}
+
+/** One document for each organisation, read each time: whatever server decided last, every server answers from it. */
+export class DocumentAgentCatalogueState implements AgentCatalogueState {
+  constructor(private readonly of: (orgId: OrgId) => JsonDocument<AgentCatalogueDocument>) {}
+
+  async list(orgId: OrgId): Promise<AgentCatalogueRow[]> {
+    const { value } = await this.of(orgId).get();
+    return Array.isArray(value?.agents) ? value.agents : [];
+  }
+
+  put(orgId: OrgId, row: AgentCatalogueRow): Promise<void> {
+    return updateDocument(this.of(orgId), (had): AgentCatalogueDocument => ({
+      version: 1,
+      agents: [...(had?.agents ?? []).filter((r) => r.id !== row.id), row].sort((a, b) =>
+        a.id.localeCompare(b.id),
+      ),
+    }));
+  }
+}
+
 /**
  * Kept beside the organisation's agent pool, in the same directory as its registry: one small file per organisation, so
  * the decisions live and move with the pool they are about.
  */
-export class FileAgentCatalogueState implements AgentCatalogueState {
-  private tail: Promise<unknown> = Promise.resolve();
-  constructor(private readonly dirOf: (orgId: OrgId) => string) {}
-
-  async list(orgId: OrgId): Promise<AgentCatalogueRow[]> {
-    try {
-      const raw = JSON.parse(await readFile(join(this.dirOf(orgId), 'catalogue.json'), 'utf8')) as {
-        agents?: AgentCatalogueRow[];
-      };
-      return Array.isArray(raw.agents) ? raw.agents : [];
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-      throw e;
-    }
-  }
-
-  put(orgId: OrgId, row: AgentCatalogueRow): Promise<void> {
-    const work = async () => {
-      const dir = this.dirOf(orgId);
-      await mkdir(dir, { recursive: true });
-      const rows = (await this.list(orgId)).filter((r) => r.id !== row.id);
-      rows.push(row);
-      rows.sort((a, b) => a.id.localeCompare(b.id));
-      const file = join(dir, 'catalogue.json');
-      const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
-      await writeFile(temp, `${JSON.stringify({ version: 1, agents: rows }, null, 2)}\n`, {
-        mode: 0o600,
-      });
-      await rename(temp, file);
-    };
-    const run = this.tail.then(work, work);
-    this.tail = run.catch(() => undefined);
-    return run;
+export class FileAgentCatalogueState extends DocumentAgentCatalogueState {
+  constructor(dirOf: (orgId: OrgId) => string) {
+    super((orgId) => fileDocument(join(dirOf(orgId), 'catalogue.json'), { mode: 0o600 }));
   }
 }
 

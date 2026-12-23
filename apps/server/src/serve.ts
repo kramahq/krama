@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { openObjectStorage } from '@kramahq/object-store';
 import type { FastifyInstance } from 'fastify';
 import { buildApi, packageVersion } from './api/app.js';
 import { hasUi } from './api/ui.js';
@@ -81,6 +82,7 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     ...(config.identityKey ? { identityKey: config.identityKey } : {}),
     ...(config.identityKeyPrevious ? { identityKeyPrevious: config.identityKeyPrevious } : {}),
     ...(config.hosted ? { hosted: config.hosted } : {}),
+    ...(config.objectStore ? { objectStorage: await openObjectStorage(config.objectStore) } : {}),
     ...(config.replicas
       ? {
           replicas: {

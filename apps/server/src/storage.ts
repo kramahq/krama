@@ -28,6 +28,12 @@ import { requireOrgId } from '@kramahq/engine';
  *
  * What is not an organisation's own stays where it was: the database (`db/`, `audit-db/`) holds every organisation under
  * row-level security, and `agents-data/` is the agent runtime's.
+ *
+ * With object storage, nothing here has to last. The files of the first two kinds and the snapshots are objects; every
+ * JSON file above (`packs`, `agent-pool`, `git-home`, the lock file of `sources`, the notes of `studio`) is a document in
+ * the database (`documents.ts`); and the repositories of `studio` and `git-home` are kept as bundles (`repositories.ts`).
+ * What is left on disk is a cache that is made again. With replicas and no object storage the documents are in the
+ * database too, and the rest needs a disk the servers share.
  */
 export const ORG_STORES = ['artifacts', 'audit-blobs', 'packs', 'agent-pool', 'sources'] as const;
 export type OrgStore = (typeof ORG_STORES)[number];

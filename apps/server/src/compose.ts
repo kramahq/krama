@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { FsArtifactRoot, FsAuditBlobsRoot, FsSnapshotBlobsRoot } from '@kramahq/artifacts-fs';
+import { checkStorage, objectStores, type ObjectStorage } from '@kramahq/object-store';
 import { BackendRegistry, validateOptions, type RuntimeOptions } from '@kramahq/agent-runtime';
 import { A2AGateway, type ProxyConfig } from '@kramahq/gateway';
 import {
@@ -8,6 +9,7 @@ import {
   OrgSources,
   normalizeRemote,
   remoteAllowed,
+  type LockFile,
   type Sources,
   type SourceEvent,
 } from '@kramahq/git';
@@ -57,6 +59,11 @@ import {
   type SecretResolver,
   type TenantEngine,
   type TenantPorts,
+  NO_DOCUMENT,
+  type DocumentStorage,
+  type IdempotencyRecords,
+  type OperationRecords,
+  type ReplicaBus,
 } from '@kramahq/engine';
 import { PackSandboxService } from './packs/sandbox.js';
 import { SandboxService } from './sandboxes.js';
@@ -90,9 +97,17 @@ import { API_BASE_PATH } from '@kramahq/contract';
 import { TicketStore } from './api/tickets.js';
 import { createReplicas, type ReplicaOptions, type Replicas } from './replicas.js';
 import { localPrincipal, type Principal } from './api/auth.js';
-import { PackManager } from './packs/index.js';
-import { StudioService } from './studio/service.js';
-import { AgentPool } from './agents/pool.js';
+import { PackManager, type HeldPackPreview, type PackRegistry } from './packs/manager.js';
+import { StudioService, studioRepository, type StudioNote } from './studio/service.js';
+import { DOCUMENTS, PREVIEWS, SharedDocuments, SharedPreviews } from './documents.js';
+import { LeaseLocks, localLocks, type OrgLocks } from './org-locks.js';
+import {
+  DiskRepositories,
+  KeptRepositories,
+  STUDIO_SCHEME,
+  type Repositories,
+} from './repositories.js';
+import { AgentPool, type AgentRegistry, type HeldAgentPreview } from './agents/pool.js';
 import { liveAgentInOrg } from './agents/in-use.js';
 import { createAgentRunners, type AgentRunners } from './agents/runners.js';
 import { ServerPlacementPlanner, agentPlacer, sharedServerCheck } from './agents/placement.js';
@@ -119,7 +134,7 @@ import {
 } from './storage.js';
 import { existsSync } from 'node:fs';
 import { HomeAgents } from './git-home/agents.js';
-import { GitHome } from './git-home/service.js';
+import { GitHome, type GitHomeSettings } from './git-home/service.js';
 import { outlineAgent, type Obj } from '@kramahq/builder';
 import { KRAMA_VARS } from '@kramahq/pack';
 import { checkKey, openIdentity, type IdentityStorage } from './identity/storage.js';
@@ -130,7 +145,9 @@ import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
 import { shippedTools } from './tools/shipped.js';
 import {
   AgentCatalogueService,
+  DocumentAgentCatalogueState,
   FileAgentCatalogueState,
+  type AgentCatalogueDocument,
   type HomeAgent,
   type PackAgentEntry,
 } from './agents/catalogue.js';
@@ -189,6 +206,11 @@ export interface KramaOptions {
    * every local install): this server is alone and none of that runs.
    */
   replicas?: ReplicaOptions;
+  /**
+   * Where artifacts, transcript bodies and snapshots are kept instead of under `home`. It is checked at start (a write, a
+   * read, a list and a delete), and `close()` closes it. What `home` already holds is not copied to it.
+   */
+  objectStorage?: ObjectStorage;
   /** Git sources: which remotes may be used, which are trusted, and whether they must be signed. */
   sources?: {
     allow?: string[];
@@ -398,6 +420,21 @@ export interface Krama {
   downloads: { tickets: TicketStore; baseUrl: string | undefined };
   /** The timer loop behind schedules, sleeping runs and decision deadlines. Already started; tests may call `tick()`. */
   ticker: Ticker | undefined;
+  /**
+   * Each organisation's JSON documents, where they are in the database: with object storage or with replicas. Absent, they
+   * are files of this server's home.
+   */
+  documents: DocumentStorage | undefined;
+  /** What the API keeps of its operations and `Idempotency-Key`s, where servers answer for each other. Absent: in memory. */
+  requests:
+    | {
+        operations: OperationRecords;
+        keys: IdempotencyRecords;
+        bus?: ReplicaBus;
+        aliveMs?: number;
+        onError: (e: unknown) => void;
+      }
+    | undefined;
   /** This server among several (M13.6b): present when started with `replicas`. */
   replicas: Replicas | undefined;
   /**
@@ -421,6 +458,10 @@ export interface Krama {
  */
 export async function createKrama(o: KramaOptions): Promise<Krama> {
   const backends = o.backends ?? BackendRegistry.withBuiltins();
+  // Before anything is opened: a wrong bucket or permission is said at once, and nothing has to be closed again.
+  const objectsEncrypted = o.objectStorage
+    ? (await checkStorage(o.objectStorage)).encrypted
+    : false;
   const db: OpenedStore =
     o.store ??
     (o.databaseUrl ? await openPostgres(o.databaseUrl) : await openPglite(join(o.home, 'db')));
@@ -480,6 +521,22 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       }),
     );
   }
+  // What an organisation has that is a file on a single server is a document in the database when that disk is not the only
+  // one, or does not last. A write is announced so the others are quick to take it in; they are right without that.
+  const shared =
+    o.objectStorage || replicas
+      ? new SharedDocuments(db.documents, (orgId, key) => {
+          replicas?.bus
+            .publish('documents', { orgId, key })
+            .catch((e: unknown) => o.onError?.(e, 'documents'));
+        })
+      : undefined;
+  const locks: OrgLocks = shared
+    ? new LeaseLocks(db.orgLeases, {
+        ...(o.replicas?.leaseMs ? { ttlMs: o.replicas.leaseMs } : {}),
+        onError: (e) => o.onError?.(e, 'locks'),
+      })
+    : localLocks;
   const ids = new UlidIdGenerator();
   // What a server kept before organisations had places of their own is the built-in organisation's: move it there.
   await migrateLocalStorage(o.home);
@@ -504,10 +561,23 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // The audit ledger keeps each organisation's chains apart, and so do the blob store and the transcript: a run is
   // recorded in the ledger and blobs of the organisation it belongs to.
   const ledgers = (auditDb ?? db).ledger;
-  const auditBlobs = new FsAuditBlobsRoot({
-    dirFor: (orgId) => orgStorePath(o.home, orgId, 'audit-blobs'),
-    known,
-  });
+  const objects =
+    o.objectStorage &&
+    objectStores({
+      storage: o.objectStorage,
+      encrypted: objectsEncrypted,
+      tmpDir: join(o.home, 'tmp', 'uploads'),
+      catalogFor: (orgId) => db.store.forOrg(orgId).artifacts,
+      ids,
+      clock,
+      known,
+    });
+  const auditBlobs =
+    objects?.auditBlobs ??
+    new FsAuditBlobsRoot({
+      dirFor: (orgId) => orgStorePath(o.home, orgId, 'audit-blobs'),
+      known,
+    });
   const transcripts = new OrgTranscripts({
     ledger: ledgers,
     blobs: auditBlobs,
@@ -578,10 +648,10 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   );
   const runnerUpdates = new RunnerUpdateService({
     runners: identity.runners,
-    // One document for the deployment: in the database when several servers share it, else a file in the home.
+    // One document for the deployment: in the database when several servers share it or the home does not last, else a file.
     rollout:
       o.rolloutStore ??
-      (replicas ? db.rollout : new FileRolloutStore(join(o.home, 'runner-rollout.json'))),
+      (shared ? db.rollout : new FileRolloutStore(join(o.home, 'runner-rollout.json'))),
     audit: (orgId, kind, actor, subject, detail) => controlFor(orgId)(kind, actor, subject, detail),
     versions: (orgId) =>
       hubOf.current
@@ -1008,11 +1078,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // Every agent of every pack an organisation has, as the Studio reads it. Reading each pack takes a while and the
   // catalogue asks on every list, so the answer is kept for a moment and dropped whenever the organisation's record gets
   // a new entry (a save, an install, a publish).
-  const packAgentsKept = new Map<OrgId, { at: number; value: Promise<PackAgentEntry[]> }>();
+  const packAgentsKept = new Map<
+    OrgId,
+    { at: number; stamp?: string | undefined; value: Promise<PackAgentEntry[]> }
+  >();
   const forgetPackAgents = (orgId: OrgId): void => void packAgentsKept.delete(orgId);
-  const packAgents = (orgId: OrgId): Promise<PackAgentEntry[]> => {
+  const packAgents = async (orgId: OrgId): Promise<PackAgentEntry[]> => {
+    // Another server may have changed something: this says at which versions the organisation is.
+    if (shared) await homeOf(orgId);
+    const stamp = stamps.get(orgId);
     const kept = packAgentsKept.get(orgId);
-    if (kept && Date.now() - kept.at < 30_000) return kept.value;
+    if (kept && kept.stamp === stamp && Date.now() - kept.at < 30_000) return kept.value;
     const value = (async () => {
       const home = await homeOf(orgId);
       const out: PackAgentEntry[] = [];
@@ -1055,7 +1131,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           await read('installed', p.name, home.studio.installedDocument(p.id));
       return out;
     })();
-    packAgentsKept.set(orgId, { at: Date.now(), value });
+    packAgentsKept.set(orgId, { at: Date.now(), stamp, value });
     value.catch(() => forgetPackAgents(orgId));
     return value;
   };
@@ -1063,7 +1139,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // organisation installed from git. Choosing one writes it into a pack; a run reads the pack and never this.
   const agentCatalogue: AgentCatalogueService = new AgentCatalogueService({
     shipped: reviewedAgents(o.officialSource ?? DEFAULT_OFFICIAL_SOURCE),
-    state: new FileAgentCatalogueState((orgId) => orgStorePath(o.home, orgId, 'agent-pool')),
+    state: shared
+      ? new DocumentAgentCatalogueState((orgId) =>
+          shared.document<AgentCatalogueDocument>(orgId, DOCUMENTS.agentCatalogue),
+        )
+      : new FileAgentCatalogueState((orgId) => orgStorePath(o.home, orgId, 'agent-pool')),
     installed: async (orgId) => {
       const pool = (await homeOf(orgId)).agentPool;
       return pool.installed().map((definition) => ({
@@ -1144,13 +1224,61 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       ? [...(o.sources?.trusted ?? []), ...(officialPattern ? [officialPattern] : [])]
       : undefined;
   const readOnly = (url: string): boolean => isReadOnlySource(url, o.officialSource);
+  // The repositories Krama writes. With object storage the copy that counts is there and the disk is a cache; on a disk that
+  // servers share they are changed by one server at a time.
+  const repositories = new Map<OrgId, Repositories>();
+  const repositoriesFor = (orgId: OrgId): Repositories => {
+    let r = repositories.get(orgId);
+    if (!r) {
+      r =
+        shared && o.objectStorage
+          ? new KeptRepositories({
+              orgId,
+              storage: o.objectStorage,
+              documents: shared,
+              locks,
+              git: o.sources?.git ?? new Git(),
+              ...(o.onError ? { onError: o.onError } : {}),
+            })
+          : shared
+            ? new DiskRepositories((own, work) =>
+                locks.run(orgId, `repository/${own.kind}/${own.name}`, work),
+              )
+            : new DiskRepositories();
+      repositories.set(orgId, r);
+    }
+    return r;
+  };
+  /** The Studio repository an address of this installation's own scheme names. */
+  const studioAt = (orgId: OrgId, url: string) =>
+    shared && url.startsWith(STUDIO_SCHEME)
+      ? studioRepository(orgStudioPath(o.home, orgId), url.slice(STUDIO_SCHEME.length))
+      : undefined;
   const orgSources = new OrgSources({
     rootFor: (orgId) => orgStorePath(o.home, orgId, 'sources'),
     // What an organisation's people make in the Studio is a source of its own, read and pinned like any other.
-    localFor: (orgId) => [orgStudioPath(o.home, orgId)],
+    localFor: (orgId) => [shared ? STUDIO_SCHEME : orgStudioPath(o.home, orgId)],
     // A repository of the organisation's git home is read from the clone Krama keeps of it, so what was committed here
     // can be used before it is pushed and reading it needs no credential.
-    originFor: (orgId) => (url) => gitHomes.get(orgId)?.cloneOf(url),
+    originFor: (orgId) => (url) => {
+      const own = studioAt(orgId, url);
+      if (own) return existsSync(join(own.dir, '.git')) ? own.dir : undefined;
+      return gitHomes.get(orgId)?.cloneOf(url);
+    },
+    ...(shared
+      ? {
+          holdFor: (orgId) => async (url, read) => {
+            const own = studioAt(orgId, url);
+            if (own) {
+              await repositoriesFor(orgId).fresh(own);
+              return read();
+            }
+            const home = gitHomes.get(orgId);
+            return home ? home.hold(url, read) : read();
+          },
+          lockFor: (orgId) => shared.document<LockFile>(orgId, DOCUMENTS.sources),
+        }
+      : {}),
     common: {
       ...(o.sources?.git ? { git: o.sources.git } : {}),
       ...(allowList ? { allow: allowList } : {}),
@@ -1189,13 +1317,58 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   // what an organisation installs is its own.
   const homes = new Map<OrgId, Promise<OrgHome>>();
   const opened = new Map<OrgId, OrgHome>();
-  const homeOf = (orgId: OrgId): Promise<OrgHome> => {
+  /** At which versions an organisation's documents were when this server last looked. */
+  const stamps = new Map<OrgId, string>();
+  /** Takes in what other servers changed since: one question to the database, and the documents that are newer. */
+  const upToDate = async (docs: DocumentStorage, orgId: OrgId, home: OrgHome): Promise<void> => {
+    const now = await docs.versions(orgId);
+    const moved = (key: string, version: string) =>
+      (now.get(key)?.version ?? NO_DOCUMENT) !== version;
+    if (moved(DOCUMENTS.gitHome, home.gitHome.version)) await home.gitHome.refresh();
+    if (moved(DOCUMENTS.packs, home.packs.version)) await home.packs.refresh();
+    if (moved(DOCUMENTS.agentPool, home.agentPool.version) || home.agentPool.incomplete)
+      await home.agentPool.refresh();
+    stamps.set(
+      orgId,
+      [...now]
+        .filter(([key]) => !key.startsWith(PREVIEWS))
+        .map(([key, v]) => `${key}@${v.version}`)
+        .sort()
+        .join('\n'),
+    );
+  };
+  if (shared && replicas) {
+    const look = (orgIds: Iterable<OrgId>): void => {
+      for (const orgId of orgIds) {
+        const home = opened.get(orgId);
+        if (closed || !home) continue;
+        const t: Promise<void> = upToDate(shared, orgId, home)
+          .catch((e: unknown) => o.onError?.(e, 'documents'))
+          .finally(() => remoteReads.delete(t));
+        remoteReads.add(t);
+      }
+    };
+    stopHearing.push(
+      replicas.bus.subscribe('documents', (m) => look([(m as { orgId: OrgId }).orgId])),
+      replicas.bus.onResync(() => look(opened.keys())),
+    );
+  }
+  const homeOf = async (orgId: OrgId): Promise<OrgHome> => {
+    const home = await openHome(orgId);
+    if (shared) await upToDate(shared, orgId, home);
+    return home;
+  };
+  const openHome = (orgId: OrgId): Promise<OrgHome> => {
     let home = homes.get(orgId);
     if (!home) {
       home = (async (): Promise<OrgHome> => {
         const control = controlFor(orgId);
         const gitHome = await GitHome.open({
           dir: orgGitHomePath(o.home, orgId),
+          repositories: repositoriesFor(orgId),
+          ...(shared
+            ? { settings: shared.document<GitHomeSettings>(orgId, DOCUMENTS.gitHome) }
+            : {}),
           ...(o.sources?.git ? { git: o.sources.git } : {}),
           secret: async (name) => late.secretStore?.(orgId, name),
           secretNames: async () => (await orgSecrets.list(orgId)).map((x) => x.name),
@@ -1224,8 +1397,22 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           forgetPackAgents(orgId);
           return control(...a);
         };
+        const installs = <T>(work: () => Promise<T>): Promise<T> =>
+          locks.run(orgId, 'packages', work);
         const packs = await PackManager.open({
           dir: orgStorePath(o.home, orgId, 'packs'),
+          ...(shared
+            ? {
+                registry: shared.document<PackRegistry>(orgId, DOCUMENTS.packs),
+                previews: new SharedPreviews<HeldPackPreview>(shared, orgId),
+                exclusive: installs,
+              }
+            : {}),
+          onUnreadable: (id, e) =>
+            o.onError?.(
+              new Error(`${id} is installed but cannot be read: ${(e as Error).message}`),
+              'pack',
+            ),
           sources,
           backends,
           secrets,
@@ -1251,6 +1438,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         });
         const agentPool = await AgentPool.open({
           dir: orgStorePath(o.home, orgId, 'agent-pool'),
+          ...(shared
+            ? {
+                registry: shared.document<AgentRegistry>(orgId, DOCUMENTS.agentPool),
+                previews: new SharedPreviews<HeldAgentPreview>(shared, orgId),
+                exclusive: installs,
+                keepUnreadable: true,
+              }
+            : {}),
           sources,
           backends,
           secrets,
@@ -1267,6 +1462,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
         });
         const studio = new StudioService({
           dir: orgStudioPath(o.home, orgId),
+          repositories: repositoriesFor(orgId),
+          ...(shared
+            ? {
+                notes: (name: string) => shared.document<StudioNote>(orgId, DOCUMENTS.studio(name)),
+              }
+            : {}),
           readOnly,
           ...(o.sources?.git ? { git: o.sources.git } : {}),
           sources,
@@ -1413,15 +1614,17 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
     store: auditDb ? db.store.withoutLedger() : db.store,
     events: db.events,
-    artifacts: new FsArtifactRoot({
-      dirFor: (orgId) => orgStorePath(o.home, orgId, 'artifacts'),
-      catalogFor: (orgId) => db.store.forOrg(orgId).artifacts,
-      ids,
-      clock,
-      // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
-      materializeMode: o.attachments?.link ? 'link' : 'copy',
-      known,
-    }),
+    artifacts:
+      objects?.artifacts ??
+      new FsArtifactRoot({
+        dirFor: (orgId) => orgStorePath(o.home, orgId, 'artifacts'),
+        catalogFor: (orgId) => db.store.forOrg(orgId).artifacts,
+        ids,
+        clock,
+        // A hard link shares the stored bytes with the agent's file, so it is only used when asked for.
+        materializeMode: o.attachments?.link ? 'link' : 'copy',
+        known,
+      }),
     packs: perOrg(packRepository, { known }),
     clock,
     ids,
@@ -1451,10 +1654,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
             hub: runners.hub,
             runtime: runners.runtime,
             leases: runners.hosted,
-            blobs: new FsSnapshotBlobsRoot({
-              dirFor: (orgId) => orgSnapshotsPath(o.home, orgId),
-              known,
-            }),
+            blobs:
+              objects?.snapshots ??
+              new FsSnapshotBlobsRoot({
+                dirFor: (orgId) => orgSnapshotsPath(o.home, orgId),
+                known,
+              }),
             restorable: (backend) => {
               const d = backends.get(backend);
               return (
@@ -1752,7 +1957,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   void (async () => {
     for (const orgId of orgs.list()) {
       if (closed) return;
-      if (!existsSync(join(orgGitHomePath(o.home, orgId), 'home.json'))) continue;
+      const has = shared
+        ? await shared.versions(orgId).then(
+            (v) => v.get(DOCUMENTS.gitHome)?.exists === true,
+            () => false,
+          )
+        : existsSync(join(orgGitHomePath(o.home, orgId), 'home.json'));
+      if (!has || closed) continue;
       await homeOf(orgId).catch((e: unknown) => o.onError?.(e, 'git-home'));
     }
   })();
@@ -1783,6 +1994,14 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     tools,
     ticker,
     replicas,
+    documents: shared,
+    requests: shared && {
+      operations: db.operations,
+      keys: db.idempotency,
+      ...(replicas ? { bus: replicas.bus } : {}),
+      ...(o.replicas?.leaseMs ? { aliveMs: o.replicas.leaseMs } : {}),
+      onError: (e) => o.onError?.(e, 'requests'),
+    },
     async readiness() {
       const checks: Record<string, string> = {};
       if (closed) checks['server'] = 'shutting down';
@@ -1853,9 +2072,12 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       }
       // Nothing is pushed by itself any more; what was committed stays, and the next start tries it again.
       for (const g of gitHomes.values()) g.close();
+      await Promise.all([...gitHomes.values()].map((g) => g.settled()));
+      for (const r of repositories.values()) if (r instanceof KeptRepositories) await r.settled();
       await transcripts.closeAll(); // whatever a run's record is missing is written down before the database closes
       if (!o.store) await db.close();
       await auditDb?.close();
+      o.objectStorage?.close();
     },
   };
 }

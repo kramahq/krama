@@ -1,0 +1,52 @@
+{
+  "name": "@kramahq/object-store",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Object storage for Krama run artifacts, audit blobs and run snapshots: S3 and S3-compatible stores, and Azure Blob Storage.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kramahq/krama.git",
+    "directory": "packages/object-store"
+  },
+  "homepage": "https://github.com/kramahq/krama/tree/main/packages/object-store#readme",
+  "bugs": {
+    "url": "https://github.com/kramahq/krama/issues"
+  },
+  "keywords": [
+    "krama",
+    "object-storage",
+    "s3",
+    "azure-blob"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint .",
+    "prepack": "node ../../scripts/check-pack-files.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/lib-storage": "^3.1196.0",
+    "@azure/identity": "^4.14.1",
+    "@azure/storage-blob": "^12.34.0",
+    "@kramahq/artifacts-fs": "workspace:*",
+    "@kramahq/contract": "workspace:*",
+    "@kramahq/engine": "workspace:*"
+  }
+}

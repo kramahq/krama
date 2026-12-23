@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  utimesSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -255,6 +263,8 @@ describe('what a turn changed in a folder that is not a repository', () => {
   it('shows the change of a file that was only read at the start of the turn', async () => {
     const dir = tmp();
     put(dir, 'edit.txt', 'x\ny\n');
+    // A change is seen by size and time. Written in the same tick of a coarse clock (Windows), both would be the same.
+    utimesSync(join(dir, 'edit.txt'), new Date(0), new Date(0));
     const capture = new ChangeCapture();
     const baseline = await capture.begin(dir);
     put(dir, 'edit.txt', 'x\nz\n');

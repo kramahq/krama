@@ -21,6 +21,7 @@ export {
 } from './auth.js';
 export { isPlatformAdmin } from './quotas.js';
 export { IdempotencyStore } from './idempotency.js';
+export { SharedRequests, type SharedRequestsOptions } from './shared-requests.js';
 export type { ApiContext, ApiRequest, ApiReply, Handler, Handlers } from './context.js';
 export * from './helpers.js';
 export { buildCapabilities, buildHealth } from './platform.js';

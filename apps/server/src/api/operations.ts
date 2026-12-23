@@ -27,14 +27,71 @@ interface Record_ {
   controller: AbortController;
 }
 
+/** Runs long work and answers for it. */
+export interface Operations {
+  start(
+    o: StartOperation,
+    run: (c: OperationContext) => Promise<Record<string, unknown> | void>,
+  ): Operation | Promise<Operation>;
+  /** The operation, if `principal` may see it in `orgId`. One of another organisation is not found. */
+  get(id: string, principal: Principal, orgId?: OrgId): Operation | Promise<Operation>;
+  /** Asks the work to stop. A finished operation cannot be canceled; canceling twice is harmless. */
+  cancel(id: string, principal: Principal, orgId?: OrgId): Promise<Operation>;
+}
+
+export const queuedOperation = (ids: IdGenerator, o: StartOperation): Operation => {
+  const id = ids.next('op');
+  return {
+    id,
+    type: o.type,
+    status: 'queued',
+    progress: 0,
+    ...(o.message ? { message: o.message } : {}),
+    links: { self: { href: `/api/v1/operations/${id}` } },
+  };
+};
+
+/** What a caller is told of work that threw: a problem meant for them, and nothing of any other error. */
+export const operationProblem = (e: unknown): NonNullable<Operation['error']> =>
+  e instanceof ApiProblem
+    ? e.problem
+    : {
+        type: 'https://kramahq.dev/problems/internal',
+        title: 'Operation failed',
+        status: 500,
+        code: 'internal',
+        detail: 'The operation failed',
+      };
+
+/** Only in the organisation it was made in: the same person acting in another organisation does not see it there. */
+export const seesOperation = (
+  rec: { owner: string; orgId: OrgId },
+  p: Principal,
+  orgId: OrgId,
+): boolean =>
+  rec.orgId === orgId && (rec.owner === p.id || rolesIn(p, rec.orgId).includes('admin'));
+
+export async function publishOperation(log: EventLog, type: string, op: Operation): Promise<void> {
+  try {
+    await log.append({
+      type,
+      subject: { type: 'operation', id: op.id },
+      data: { operation: structuredClone(op) },
+    });
+  } catch {
+    // Publishing is best effort: the status route still answers truthfully.
+  }
+}
+
 const KEPT = 500;
 
 /**
  * Long-running work behind `202 Accepted`: a pack install, a test run, an export. The registry runs it, keeps its
  * status for `GET /operations/{id}`, and publishes `operation.*` events on the `operations:{id}` topic. It lives in
- * memory, so a restart forgets finished operations; work that must survive a restart records its own state.
+ * memory, so a restart forgets finished operations; work that must survive a restart records its own state. Servers that
+ * share a database use `SharedRequests` instead.
  */
-export class OperationRegistry {
+export class OperationRegistry implements Operations {
   private readonly ops = new Map<string, Record_>();
 
   constructor(
@@ -48,18 +105,10 @@ export class OperationRegistry {
     o: StartOperation,
     run: (c: OperationContext) => Promise<Record<string, unknown> | void>,
   ): Operation {
-    const id = this.ids.next('op');
     const controller = new AbortController();
-    const op: Operation = {
-      id,
-      type: o.type,
-      status: 'queued',
-      progress: 0,
-      ...(o.message ? { message: o.message } : {}),
-      links: { self: { href: `/api/v1/operations/${id}` } },
-    };
+    const op = queuedOperation(this.ids, o);
     const rec: Record_ = { op, owner: o.owner, orgId: o.orgId ?? ORG_LOCAL, controller };
-    this.ops.set(id, rec);
+    this.ops.set(op.id, rec);
     this.evict();
     void this.execute(rec, run);
     return structuredClone(op);
@@ -98,16 +147,7 @@ export class OperationRegistry {
       if (op.status !== 'running') return;
       op.status = 'failed';
       op.endedAt = this.now().toISOString();
-      op.error =
-        e instanceof ApiProblem
-          ? e.problem
-          : {
-              type: 'https://kramahq.dev/problems/internal',
-              title: 'Operation failed',
-              status: 500,
-              code: 'internal',
-              detail: 'The operation failed',
-            };
+      op.error = operationProblem(e);
       await this.publish('operation.failed', rec);
     }
   }
@@ -115,14 +155,14 @@ export class OperationRegistry {
   /** The operation, if `principal` may see it in `orgId` (its owner, or an admin there). One of another organisation is not found. */
   get(id: string, principal: Principal, orgId: OrgId = ORG_LOCAL): Operation {
     const rec = this.ops.get(id);
-    if (!rec || !this.canSee(rec, principal, orgId)) throw notFound('Operation', id);
+    if (!rec || !seesOperation(rec, principal, orgId)) throw notFound('Operation', id);
     return structuredClone(rec.op);
   }
 
   /** Asks the work to stop. A finished operation cannot be canceled; canceling twice is harmless. */
   async cancel(id: string, principal: Principal, orgId: OrgId = ORG_LOCAL): Promise<Operation> {
     const rec = this.ops.get(id);
-    if (!rec || !this.canSee(rec, principal, orgId)) throw notFound('Operation', id);
+    if (!rec || !seesOperation(rec, principal, orgId)) throw notFound('Operation', id);
     const { op } = rec;
     if (op.status === 'canceled') return structuredClone(op);
     if (op.status === 'succeeded' || op.status === 'failed')
@@ -135,22 +175,12 @@ export class OperationRegistry {
     return structuredClone(op);
   }
 
-  /** Only in the organisation it was made in: the same person acting in another organisation does not see it there. */
-  private canSee(rec: Record_, p: Principal, orgId: OrgId): boolean {
-    return rec.orgId === orgId && (rec.owner === p.id || rolesIn(p, rec.orgId).includes('admin'));
-  }
-
   private async publish(type: string, rec: Record_): Promise<void> {
-    try {
-      const log = typeof this.events === 'function' ? this.events(rec.orgId) : this.events;
-      await log.append({
-        type,
-        subject: { type: 'operation', id: rec.op.id },
-        data: { operation: structuredClone(rec.op) },
-      });
-    } catch {
-      // Publishing is best effort: the status route still answers truthfully.
-    }
+    await publishOperation(
+      typeof this.events === 'function' ? this.events(rec.orgId) : this.events,
+      type,
+      rec.op,
+    );
   }
 
   private evict(): void {

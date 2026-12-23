@@ -30,6 +30,10 @@ export const TENANT_TABLES = [
   'org_secret_settings',
   'run_leases',
   'tool_catalogue',
+  'org_documents',
+  'org_leases',
+  'org_operations',
+  'org_idempotency_keys',
 ] as const;
 
 /**
@@ -166,12 +170,13 @@ export function acrossOrgJobs<T>(root: Db, access: RlsAccess, fn: (db: Db) => Pr
 
 /**
  * A transaction that sees one table's rows of every organisation: `app.all_orgs` names the table, and only that table's
- * policy honours it (`jobs` for the timer loop, `run_leases` for the takeover scan).
+ * policy honours it (`jobs` for the timer loop, `run_leases` for the takeover scan, the other two
+ * for what a server that is gone left open).
  */
 export function acrossOrgs<T>(
   root: Db,
   access: RlsAccess,
-  table: 'jobs' | 'run_leases',
+  table: 'jobs' | 'run_leases' | 'org_operations' | 'org_idempotency_keys',
   fn: (db: Db) => Promise<T>,
 ) {
   return root.transaction(async (t) => {
