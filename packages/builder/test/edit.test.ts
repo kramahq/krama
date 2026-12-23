@@ -252,7 +252,7 @@ function leaves(v: Json, path: EditPath = []): { path: EditPath; value: Json }[]
 const packs = process.env.KRAMA_PACKS_DIR ?? resolve(__dirname, '../../../../krama-packs');
 
 describe.runIf(existsSync(packs))('the example packs', () => {
-  for (const name of ['deck', 'tech-debt', 'sdlc', 'ai-dlc']) {
+  for (const name of ['deck', 'tech-debt', 'sdlc', 'aws-aidlc']) {
     const text = existsSync(join(packs, name, 'krama-pack.yaml'))
       ? readFileSync(join(packs, name, 'krama-pack.yaml'), 'utf8')
       : '';
