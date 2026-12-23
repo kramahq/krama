@@ -95,7 +95,13 @@ const drivers: {
 
 for (const driver of drivers)
   describe.runIf(driver.on)(`object storage: ${driver.name}`, () => {
-    beforeAll(async () => driver.prepare?.());
+    // A server that has just started answers before it can store: SeaweedFS holds the first write until it has a volume.
+    beforeAll(async () => {
+      await driver.prepare?.();
+      const s = await driver.open();
+      await checkStorage(s);
+      s.close();
+    }, 60_000);
 
     const stores = (storage: ObjectStorage, tmpDir = fresh(), maxBytes?: number) => {
       const tenants = new InMemoryTenantStore();
@@ -170,7 +176,7 @@ for (const driver of drivers)
       await store.materialize!(a.id, dest);
       expect(sha(readFileSync(dest))).toBe(a.sha256);
       expect(readdirSync(join(dest, '..'))).toEqual(['f.bin']);
-    });
+    }, 30_000);
 
     it('keeps the parts of a run’s snapshot, refuses a wrong one, and removes only that run’s', async () => {
       const tmpDir = fresh();
