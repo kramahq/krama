@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/memory",
   "version": "0.0.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Plain-file memory for Krama agents: records with a header, levels by project and agent, and a brief for the next run.",
   "repository": {

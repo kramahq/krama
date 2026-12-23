@@ -1,6 +1,6 @@
 ---
-'@kramahq/contract': minor
 '@kramahq/sdk': minor
+'@kramahq/contract': minor
 ---
 
 Add the official source: one repository and one pinned commit (by default `kramahq/krama-packs` at the commit the

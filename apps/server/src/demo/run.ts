@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -343,9 +342,3 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
   });
   process.exit(r.status === 'completed' ? 0 : 1);
 }
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1])
-  main().catch((e: unknown) => {
-    console.error(e);
-    process.exit(1);
-  });

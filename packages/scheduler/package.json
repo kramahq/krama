@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/scheduler",
   "version": "0.0.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Fire times for cron, interval and one-off schedules, and a ticker that runs due jobs, for Krama.",
   "repository": {

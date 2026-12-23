@@ -1,8 +1,7 @@
 ---
-'@kramahq/gateway': minor
-'@kramahq/agent-runtime': minor
-'@kramahq/engine': minor
+'kramahq': minor
 '@kramahq/contract': minor
+'@kramahq/runner-cli': minor
 ---
 
 Agents can ask a person. A permission prompt or question raised by a wrapper (`interactions.mode: ask`) becomes a Decision in the inbox when Krama calls the agent itself; the answer is sent back as a structured reply and the step continues. A request that nobody answers is declined shortly before the wrapper's own time limit. In native delegation the calling agent receives the request and may answer it or pass it to a person.

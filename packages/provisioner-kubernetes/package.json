@@ -1,10 +1,8 @@
 {
   "name": "@kramahq/provisioner-kubernetes",
   "version": "0.0.0",
+  "private": true,
   "description": "Creates one sandbox per run on Kubernetes (agent-sandbox, or a plain Pod) behind the engine's RunnerProvisioner port (ADR-0035).",
-  "publishConfig": {
-    "access": "public"
-  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

@@ -2,7 +2,11 @@
   "name": "kramahq",
   "version": "0.0.1",
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "bin": {
+      "krama": "./bundle/main.js",
+      "kramahq": "./bundle/main.js"
+    }
   },
   "license": "Apache-2.0",
   "description": "The Krama command line: start the server, run packs, answer the Inbox, check packs and audit bundles.",
@@ -25,20 +29,12 @@
     "orchestration"
   ],
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
   "files": [
-    "dist",
+    "bundle",
     "ui"
   ],
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node scripts/bundle.mjs",
     "test": "vitest run --passWithNoTests",
     "lint": "eslint .",
     "prepack": "node scripts/copy-ui.mjs && node ../../scripts/check-pack-files.mjs",
@@ -49,12 +45,38 @@
     "kramahq": "./dist/main.js"
   },
   "dependencies": {
+    "@a2a-js/sdk": "^1.3.0",
+    "@electric-sql/pglite": "^0.5.8",
+    "@fastify/cors": "^11.3.0",
+    "@fastify/websocket": "^11.3.8",
+    "@kramahq/contract": "workspace:*",
+    "@kramahq/sdk": "workspace:*",
+    "@kubernetes/client-node": "2.0.3",
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "croner": "^11.1.0",
+    "cross-spawn": "^7.0.6",
+    "drizzle-orm": "^0.45.3",
+    "fastify": "^5.12.5",
+    "https-proxy-agent": "^7.0.6",
+    "jose": "^6.3.1",
+    "oidc-provider": "^9.16.1",
+    "openid-client": "^6.9.1",
+    "pg": "^8.23.1",
+    "semver": "^7.8.5",
+    "undici": "^8.11.2",
+    "ws": "^8.23.2",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
     "@kramahq/agent-runtime": "workspace:*",
     "@kramahq/git": "workspace:*",
     "@kramahq/pack": "workspace:*",
     "@kramahq/runner-cli": "workspace:*",
-    "@kramahq/sdk": "workspace:*",
-    "@kramahq/server": "workspace:*"
+    "@kramahq/server": "workspace:*",
+    "esbuild": "^0.28.2"
   },
   "engines": {
     "node": ">=24"

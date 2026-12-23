@@ -179,6 +179,8 @@ A subscription sign-in is only ever used on the machine of the person it belongs
 | `deploy/`   | Container images, the Helm chart and the Kubernetes runbook.                                                                                                                                     |
 | `docs/`     | Design notes and the release checklist.                                                                                                                                                          |
 
+Four of these packages are published to npm: `kramahq` (the command line, with the server and the web app inside), `@kramahq/sdk`, `@kramahq/contract` and `@kramahq/runner-cli`. The others are private: their code is bundled into `kramahq` and `@kramahq/runner-cli`.
+
 The dependency rules between these zones are enforced by `pnpm lint`.
 
 ## Development

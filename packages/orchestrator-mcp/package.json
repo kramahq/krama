@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/orchestrator-mcp",
   "version": "0.2.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "The MCP server and prompts an orchestrator agent uses to run sub-agents, phases and decisions in Krama.",
   "repository": {

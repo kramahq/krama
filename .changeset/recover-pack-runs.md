@@ -1,5 +1,5 @@
 ---
-'@kramahq/server': patch
+'kramahq': patch
 ---
 
 Packs given with `--pack` are loaded before interrupted runs are recovered, so a run of one is no longer blocked with

@@ -1,11 +1,7 @@
 ---
-'@kramahq/engine': minor
-'@kramahq/store': minor
-'@kramahq/provisioner-kubernetes': minor
-'@kramahq/runner-hub': minor
-'@kramahq/contract': minor
+'kramahq': minor
 '@kramahq/sdk': minor
-'@kramahq/server': minor
+'@kramahq/contract': minor
 ---
 
 Autoscaling of the sandbox pool. A pool controller sizes each organisation's warm pool from its recent sandbox starts, the runs waiting and its concurrent-runs quota (held to a cap per organisation and one for the platform), grows at once and shrinks to nothing only after demand stayed low. It runs on one replica at a time (a named leader lease on the database) and each round is idempotent. Sandbox pods carry the organisation's class resources, a priority class (the pods of a warm pool give way first), tolerations and a node selector for a dedicated sandbox node pool, and annotations the cluster autoscaler and Karpenter read, so nodes scale without Krama owning them; a run takes a sandbox of its own when a pool has nothing warm yet. Metrics at `GET /metrics` (`KRAMA_METRICS=1`, a bearer token beyond loopback): queue length, warm, active and pending sandboxes per organisation, and the time to a sandbox.

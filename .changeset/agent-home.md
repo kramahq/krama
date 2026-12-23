@@ -1,8 +1,7 @@
 ---
-'@kramahq/contract': minor
-'@kramahq/builder': minor
-'@kramahq/git': minor
+'kramahq': minor
 '@kramahq/sdk': minor
+'@kramahq/contract': minor
 ---
 
 Every agent is in the agent catalogue, as one of two kinds. An `independent` agent has a place of its own (a directory

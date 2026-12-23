@@ -1,14 +1,8 @@
 ---
-'@kramahq/agent-runtime': minor
-'@kramahq/contract': minor
-'@kramahq/engine': minor
-'@kramahq/runner-protocol': minor
-'@kramahq/runner-core': minor
-'@kramahq/runner-hub': minor
-'@kramahq/runner-cli': minor
-'@kramahq/server': minor
-'@kramahq/sdk': minor
 'kramahq': minor
+'@kramahq/sdk': minor
+'@kramahq/contract': minor
+'@kramahq/runner-cli': minor
 ---
 
 Each pack has a sandbox setting: `auto` (default), `on` or `off`, kept by Krama per organisation and changed by an

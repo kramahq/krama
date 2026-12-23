@@ -1,6 +1,5 @@
 ---
-'@kramahq/engine': patch
-'@kramahq/orchestrator-mcp': patch
+'kramahq': patch
 ---
 
 Enforce a run's budget cap. A cost report that reaches the cap opens one budget decision whatever the run is doing

@@ -1,10 +1,8 @@
 {
   "name": "@kramahq/agent-runtime",
   "version": "0.3.1",
+  "private": true,
   "description": "The Krama agent runtime: starts and supervises A2A wrapper agents on one machine, for every runner placement (ADR-0035, ADR-0037).",
-  "publishConfig": {
-    "access": "public"
-  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

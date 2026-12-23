@@ -1,10 +1,6 @@
 ---
-'@kramahq/runner-protocol': minor
-'@kramahq/runner-link': minor
-'@kramahq/runner-core': minor
-'@kramahq/runner-hub': minor
-'@kramahq/engine': minor
-'@kramahq/server': minor
+'kramahq': minor
+'@kramahq/runner-cli': minor
 ---
 
 Agents on different runners can call each other directly (native delegation across placements). An orchestrator in a hosted sandbox can call coding agents on a person's machine: the caller's runner gives it a loopback address for the other agent, and the control plane relays the call to the runner that holds it.

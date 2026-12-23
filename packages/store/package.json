@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/store",
   "version": "0.2.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Krama persistence on Postgres or the embedded PGlite: migrations, repositories, audit and event log, row-level isolation.",
   "repository": {

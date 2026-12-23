@@ -1,5 +1,6 @@
 ---
-'@kramahq/agent-runtime': minor
+'kramahq': minor
+'@kramahq/runner-cli': minor
 ---
 
 Agents write only inside their run workspace by default, on every backend, whatever their pack's config asks for: Claude

@@ -1,10 +1,7 @@
 ---
-'@kramahq/contract': minor
-'@kramahq/engine': minor
-'@kramahq/store': minor
-'@kramahq/builder': minor
+'kramahq': minor
 '@kramahq/sdk': minor
-'@kramahq/orchestrator-mcp': patch
+'@kramahq/contract': minor
 ---
 
 Add the tool catalogue: one place where an organisation describes the tools (MCP servers) its agents may be given.

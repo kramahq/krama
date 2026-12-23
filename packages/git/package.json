@@ -1,9 +1,7 @@
 {
   "name": "@kramahq/git",
   "version": "0.1.0",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "Apache-2.0",
   "description": "Git operations for Krama: pack and agent sources, pinned refs, remote checks and secret scanning.",
   "repository": {

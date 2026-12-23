@@ -1,7 +1,5 @@
 ---
-'@kramahq/store': minor
-'@kramahq/engine': minor
-'@kramahq/server': minor
+'kramahq': minor
 ---
 
 Identity lives in the database. People, organisation memberships, provider connections, sign-in sessions and sign-in attempts are stored by the store (migration `0005_identity`), so a restart keeps everyone signed in and several server replicas can share one database: a sign-in begun on one replica is finished on another, and signing out on one ends the session on all. The engine gains `SessionStorage` and `SignInAttemptStorage` ports with contract suites; the store adds `PgIdentityDirectory`, `PgSessionStorage` and `PgSignInAttemptStorage`, which the server uses by default, with `identity.json` synchronised in at start as a seed for self-hosted installs.

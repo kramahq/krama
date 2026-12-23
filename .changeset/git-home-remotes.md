@@ -1,5 +1,5 @@
 ---
-'@kramahq/server': patch
+'kramahq': patch
 ---
 
 The git home over real https and ssh remotes. An ssh command the operator configured with `core.sshCommand` (for a key

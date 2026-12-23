@@ -1,8 +1,7 @@
 ---
-'@kramahq/contract': minor
-'@kramahq/engine': minor
-'@kramahq/builder': minor
+'kramahq': minor
 '@kramahq/sdk': minor
+'@kramahq/contract': minor
 ---
 
 Add the agent catalogue: the agent pool found by what an agent is for. `GET /agent-catalogue` searches in plain words
