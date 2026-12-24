@@ -87,7 +87,7 @@ A pack decides what the team does. The `sdlc` pack takes a Jira story from analy
 You need:
 
 - Node.js 24 or newer, git, and pnpm 10 (`corepack enable` provides it).
-- For a real run, one or more agent wrappers and their sign-in. Krama talks to each coding agent through an [a2a-wrapper](https://github.com/shashikanth-gs/a2a-wrapper) command-line tool. Each backend's page in the [backend reference](https://github.com/kramahq/krama-docs/blob/main/docs/reference/backends/index.md) gives its install command and sign-in steps.
+- For a real run, a sign-in or an API key for at least one coding agent. Krama brings the rest by itself: see [What each agent needs](#what-each-agent-needs).
 
 ### See it run, with no agent and no sign-in
 
@@ -130,6 +130,8 @@ node apps/cli/dist/main.js run pack_deck --input "What to do" --watch
 node apps/cli/dist/main.js inbox
 ```
 
+The web app's **System health** page shows which agents this machine can run, and what to do about one that is not ready.
+
 `krama --help` lists every command. [Getting started](https://github.com/kramahq/krama-docs/blob/main/docs/guides/getting-started.md) walks through the same steps with more detail, and the [command line reference](https://github.com/kramahq/krama-docs/blob/main/docs/guides/cli.md) covers every flag. The server uses an embedded database by default; pass `--database-url` to use Postgres.
 
 ### About subscription sign-ins
@@ -142,15 +144,19 @@ An agent wrapper can sign in with a subscription or with an API key. Providers d
 
 A subscription sign-in is only ever used on the machine of the person it belongs to: never in a hosted sandbox, on someone else's shared runner, or by the server itself when several people use it (sign-in is set up, or it holds more than one organisation). There, agents sign in with an API key or a cloud credential. Your provider's terms are the authority; check them before you rely on a subscription.
 
-## The five backends
+## What each agent needs
 
-| Backend            | Wrapper           | Notes                            |
-| ------------------ | ----------------- | -------------------------------- |
-| Claude Code        | `a2a-claude`      | Can orchestrate.                 |
-| OpenAI Codex       | `a2a-codex`       | Can orchestrate.                 |
-| GitHub Copilot     | `a2a-copilot`     | Reports cost itself.             |
-| OpenCode           | `a2a-opencode`    | Through its local server.        |
-| Google Antigravity | `a2a-antigravity` | Through a managed Python bridge. |
+Krama talks to each coding agent through an [a2a-wrapper](https://github.com/shashikanth-gs/a2a-wrapper). You do not install it: Krama fetches the version it was tested with from npm the first time an agent needs it, puts it in `~/.krama/wrappers`, and leaves your global packages alone. A machine you connect does the same.
+
+| Agent              | Comes by itself                             | What you do                                                            |
+| ------------------ | ------------------------------------------- | ---------------------------------------------------------------------- |
+| Claude Code        | `a2a-claude`, with its own Claude Code      | Sign in, or add an API key. Can orchestrate.                           |
+| OpenAI Codex       | `a2a-codex`, with its own Codex             | Sign in, or add an API key. Can orchestrate.                           |
+| GitHub Copilot     | `a2a-copilot`, with its own Copilot runtime | Sign in, or add a token. Reports cost itself.                          |
+| OpenCode           | `a2a-opencode`                              | Install OpenCode, choose its model provider, and run `opencode serve`. |
+| Google Antigravity | `a2a-antigravity`, with its Python packages | Install Python 3.10 or newer, and add a Gemini API key.                |
+
+The first download needs the npm registry and can take a minute or so for each agent. Claude's is the largest, close to 500 MB. To use wrappers you installed yourself, set `KRAMA_WRAPPERS=path`; without a way to the registry, Krama also falls back to the ones on your PATH.
 
 [Adding a backend](https://github.com/kramahq/krama-docs/blob/main/docs/guides/adding-a-backend.md) explains how to support another one.
 

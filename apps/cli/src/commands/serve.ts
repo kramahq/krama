@@ -43,6 +43,8 @@ export async function serveCommand(argv: string[], io: Io): Promise<number> {
       argv,
       ...(io.env ? { env: io.env } : {}),
       ...(defaultUiDir ? { defaultUiDir } : {}),
+      prefetchAgents: true,
+      onNotice: (line) => io.out(`${line}\n`),
     });
   } catch (e) {
     if (e instanceof ConfigError || e instanceof PolicyError) {

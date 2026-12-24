@@ -97,6 +97,43 @@ describe('credential rule', () => {
   });
 });
 
+describe('a machine whose agent tools are not there yet', () => {
+  const at = (b: Partial<PlacementRunner['backends'][number]>) =>
+    runner('laptop', {
+      backends: [{ id: 'a2a-claude', installed: false, signedIn: 'unknown', ...b }],
+    });
+
+  it('is used when Krama installs them at first use, and says that this start takes longer', () => {
+    const p = placed({ runners: [at({ onDemand: true })] });
+    expect(p.where).toMatchObject({ type: 'runner', runnerId: 'laptop' });
+    expect(p.warnings?.join(' ')).toContain('the first time an agent needs it');
+  });
+  it('is refused when nothing would install them', () => {
+    expect(refused({ runners: [at({})] })[0]!.message).toContain('is not installed on');
+  });
+  it('is refused when nobody is signed in there, unless the agent brings its own credential', () => {
+    const out = at({ installed: true, signedIn: false });
+    expect(refused({ runners: [out] })[0]!.message).toMatch(/not signed in.*System health/);
+    expect(
+      placed({ runners: [out], agents: [agent('a', { ownCredential: true })] }).where,
+    ).toMatchObject({ runnerId: 'laptop' });
+  });
+});
+
+describe('a refusal that a sign-in would lift', () => {
+  const at = (signedIn: boolean, installed = true) =>
+    runner('laptop', { backends: [{ id: 'a2a-claude', installed, signedIn }] });
+  const then = (r: PlacementRunner) => {
+    const o = decidePlacement(input({ runners: [r] }));
+    return o.ok ? 'placed' : o.ifSignedIn?.['a']?.where;
+  };
+  it('says where the agents would run then, and nothing when something else is in the way too', () => {
+    expect(then(at(true))).toBe('placed');
+    expect(then(at(false))).toMatchObject({ type: 'runner', runnerId: 'laptop' });
+    expect(then(at(false, false))).toBeUndefined();
+  });
+});
+
 describe('runner checks', () => {
   it('refuses hosted when the organisation does not allow it, with the reason', () => {
     const [r] = refused({

@@ -18,6 +18,7 @@ import {
   type RunnerRescueOptions,
 } from '@kramahq/runner-link';
 import {
+  BACKENDS_CHECK_FEATURE,
   OVERLAY_ALLOW_ALL,
   RELAY_AGENT_FEATURE,
   RUN_SNAPSHOT_FEATURE,
@@ -261,6 +262,16 @@ export interface UpdateHooks {
   }) => Promise<{ state: 'accepted' | 'current' | 'declined'; detail?: string }>;
 }
 
+type BackendCapability = RunnerLinkOptions['capabilities']['backends'][number];
+
+/**
+ * What the program around a runner knows about the machine's backends. `ids` absent: all of them. `install` is passed on
+ * only by a runner that is not on a person's machine.
+ */
+export interface BackendHooks {
+  check: (ids: string[] | undefined, o: { install: boolean }) => Promise<BackendCapability[]>;
+}
+
 export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'> {
   connect: Connector;
   runner: RunnerLinkOptions['runner'];
@@ -287,6 +298,8 @@ export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'>
   keepAwake?: KeepAwake | false;
   /** Self-update (M13.3i). */
   updates?: UpdateHooks;
+  /** Looks at the backends of this machine. Given, the runner offers `backends.check` and answers it with this. */
+  backends?: BackendHooks;
   /**
    * The rescue channel (feature `rescue`): how to poll the control plane when the WebSocket cannot be established or
    * kept. An `update` directive goes to `updates.available` unless `onUpdate` is given.
@@ -345,6 +358,7 @@ export class LinkedRunner {
   private readonly awake: KeepAwake | undefined;
   private awakeTimer: ReturnType<typeof setInterval> | undefined;
   private readonly updates: UpdateHooks | undefined;
+  private readonly backendHooks: BackendHooks | undefined;
   private draining = false;
   private localPolicyOf: PolicyFile | undefined;
   private localPolicy: LocalPolicy = {};
@@ -355,6 +369,7 @@ export class LinkedRunner {
     this.onError = o.onError;
     this.local = o.local;
     this.updates = o.updates;
+    this.backendHooks = o.backends;
     if (o.local)
       this.consentGate = new ConsentGate({
         policy: o.local.policy,
@@ -454,6 +469,7 @@ export class LinkedRunner {
         SPAWN_INPUTS_FEATURE,
         RELAY_AGENT_FEATURE,
         ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
+        ...(o.backends ? [BACKENDS_CHECK_FEATURE] : []),
         ...(this.core.changeLimits ? [WORKSPACE_CHANGES_FEATURE] : []),
         ...(this.hosted ? [RUN_SNAPSHOT_FEATURE] : []),
       ],
@@ -790,6 +806,10 @@ export class LinkedRunner {
             return { state: 'declined', detail: 'This runner does not update itself' };
           return await this.updates.available(p);
         }
+        case 'backends.check': {
+          const p = params as { backends?: string[]; install: boolean };
+          return { backends: await this.checkBackends(p.backends, p.install) };
+        }
         default:
           throw new ControlFailure({
             code: 'method_not_found',
@@ -800,6 +820,29 @@ export class LinkedRunner {
     } catch (e) {
       throw asFailure(e);
     }
+  }
+
+  /**
+   * Looks at the named backends again (all of them without names) and tells the control plane what changed. On a
+   * person's machine nothing is installed because the control plane says so.
+   */
+  async checkBackends(ids?: string[], install = false): Promise<BackendCapability[]> {
+    if (!this.backendHooks)
+      throw new RunnerError('conflict', 'This runner cannot look at its backends again.');
+    if (install && this.local)
+      throw new RunnerError(
+        'forbidden',
+        'Krama installs what an agent needs on this machine when an agent its owner approved starts here, not from afar.',
+      );
+    const found = await this.backendHooks.check(ids, { install });
+    await this.updateCapabilities((c) => ({
+      ...c,
+      backends: [
+        ...c.backends.map((b) => found.find((f) => f.id === b.id) ?? b),
+        ...found.filter((f) => !c.backends.some((b) => b.id === f.id)),
+      ],
+    }));
+    return found;
   }
 
   /** A run is saved and put back only on a sandbox the service runs. */
@@ -1209,6 +1252,8 @@ function asFailure(e: unknown): unknown {
   const code = (e as { code?: unknown }).code;
   if (code === 'backend_unknown')
     return new ControlFailure({ code: 'backend_unavailable', message, retryable: false });
+  if (code === 'signed_out')
+    return new ControlFailure({ code: 'backend_signed_out', message, retryable: false });
   return new ControlFailure({
     code: (typeof code === 'string' && CODES.has(code) ? code : 'internal') as ControlErrorCode,
     message,

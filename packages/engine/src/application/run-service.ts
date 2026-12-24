@@ -288,13 +288,13 @@ export class RunService {
     });
     // A run a schedule, a webhook or an event starts is not refused because a runner is away: its agents wait for the runner
     // as they always did (a schedule that targets a machine is held before it gets here, ADR-0035).
-    if (
-      !outcome.ok &&
-      outcome.runnerOffline &&
-      opts.trigger &&
-      ['schedule', 'webhook', 'event'].includes(opts.trigger.type)
-    )
-      return undefined;
+    const unattended =
+      !!opts.trigger && ['schedule', 'webhook', 'event'].includes(opts.trigger.type);
+    if (!outcome.ok && outcome.runnerOffline && unattended) return undefined;
+    // Nor because a login ran out: refusing it would stop its schedule for good. The run is made, and says what to do
+    // when its first agent cannot start.
+    if (!outcome.ok && outcome.ifSignedIn && unattended)
+      return { request, agents: outcome.ifSignedIn, decidedAt: nowIso(c) };
     if (!outcome.ok)
       throw new DomainError('placement_refused', outcome.refusals.map((r) => r.message).join(' '), {
         refusals: outcome.refusals,

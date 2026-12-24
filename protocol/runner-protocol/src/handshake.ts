@@ -28,11 +28,36 @@ import {
 export const backendAuthMode = z.enum(['apiKey', 'cloudCredential', 'subscriptionLogin']);
 export type BackendAuthMode = z.infer<typeof backendAuthMode>;
 
+/**
+ * One thing the runner looked at to say whether a backend can run there, for a person to read. `pending`: nothing to do,
+ * the runner sees to it (or cannot look yet). `unknown`: it could not tell. Never a value of a key, and a path under
+ * the account's home directory is written with `$HOME`.
+ */
+export const runnerBackendCheck = z.object({
+  /** `wrapper`, `program`, `sign-in`, or the id of a prerequisite of the backend. */
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  label: z.string().min(1).max(200),
+  state: z.enum(['ok', 'problem', 'pending', 'unknown']),
+  detail: z.string().max(500).optional(),
+  /** What a person does about it. */
+  fix: z.string().max(500).optional(),
+  /** The command that does it, to copy into a terminal on that machine. */
+  command: z.string().max(1000).optional(),
+});
+export type RunnerBackendCheck = z.infer<typeof runnerBackendCheck>;
+
 /** One wrapper as the runner found it on its machine. */
 export const runnerBackend = z.object({
   /** Backend id from the registry, e.g. `a2a-codex`. */
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
   installed: z.boolean(),
+  /**
+   * With `installed: false`: the runner installs the wrapper by itself the first time an agent needs it, so the backend
+   * can be placed there. The first `agent.spawn` of it then takes as long as the download.
+   */
+  onDemand: z.boolean().optional(),
+  /** Being installed right now. */
+  installing: z.boolean().optional(),
   /** Version of the wrapper package, when installed. */
   version: z.string().max(64).optional(),
   /** `unknown`: the runner could not tell (the backend has no check). */
@@ -53,6 +78,9 @@ export const runnerBackend = z.object({
       minimum: z.string().max(64).optional(),
     })
     .optional(),
+  /** What was looked at, when the runner looked. Behind nothing: an old control plane ignores it. */
+  checks: z.array(runnerBackendCheck).max(16).optional(),
+  checkedAt: iso.optional(),
 });
 export type RunnerBackend = z.infer<typeof runnerBackend>;
 

@@ -8,7 +8,7 @@ import { ALL_PROJECTS, useProject } from '@/app/project';
 import { TeamPanel } from '@/components/team-panel';
 import { PackInputs } from '@/components/pack-inputs';
 import { AttachFiles } from '@/components/attach-files';
-import { BackendSetup } from '@/components/backend-setup';
+import { AgentReadiness, ReadinessWarning, useReadiness } from '@/components/agent-readiness';
 import { EmptyFigure } from '@/components/figures';
 import { RunTarget } from '@/components/run-target';
 import {
@@ -84,6 +84,7 @@ export function NewRunPage() {
   // Until you choose, the pack is the one the link named, or else the suggestion: the project's default.
   const chosenId = packId ?? linkedId ?? suggestedId;
   const pack = installed.find((p) => p.id === chosenId);
+  const agentsReady = useReadiness(pack, target);
   const graph = !!pack?.orchestrator && !!pack.agents;
   const effectiveDelegation = graph ? 'native' : delegation;
   const inputKey = pack ? `${pack.id}@${pack.version}` : '';
@@ -380,6 +381,8 @@ export function NewRunPage() {
             </div>
           </Disclosure>
 
+          <ReadinessWarning items={agentsReady} />
+
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
             <Button
               type="submit"
@@ -416,7 +419,7 @@ export function NewRunPage() {
                 </div>
               )}
             </Card>
-            <BackendSetup pack={pack} />
+            <AgentReadiness items={agentsReady} />
           </aside>
         )}
       </div>

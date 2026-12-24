@@ -13,7 +13,17 @@
   },
   "providerCli": {
     "name": "Codex",
-    "bin": "codex"
+    "bin": "codex",
+    "shipped": ["@openai/codex/bin/codex.js"]
+  },
+  "signIn": {
+    "check": {
+      "args": ["login", "status"],
+      "signedIn": "^Logged in",
+      "signedOut": "^Not logged in"
+    },
+    "login": ["login"],
+    "help": "Sign in to Codex on this machine, or add an OPENAI_API_KEY under Credentials."
   },
   "launch": {
     "defaultPort": 3020,

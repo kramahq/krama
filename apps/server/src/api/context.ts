@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { OrgId } from '@kramahq/contract';
+import type { OrgId, Pack } from '@kramahq/contract';
 import type { Engine } from '@kramahq/engine';
 import type { Krama } from '../compose.js';
 import type { Principal } from './auth.js';
@@ -20,6 +20,8 @@ export interface ApiContext {
   identity: IdentityService;
   /** Runner identity: the authorization server, records and the connect verifier. Absent without a public URL. */
   runnerAuth?: RunnerAuth | undefined;
+  /** Told after a pack is installed or updated. Never waited for. */
+  onPackInstalled?: ((orgId: OrgId, pack: Pack) => void) | undefined;
 }
 
 export interface ApiRequest<Q = unknown, B = unknown> {

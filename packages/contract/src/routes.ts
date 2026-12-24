@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { API_BASE_PATH, jsonSchema, page } from './schemas/common.js';
 import { auditBundleVerifyResult, auditRecord, auditVerifyResult } from './schemas/audit.js';
 import { runChangeSet } from './schemas/changes.js';
+import { checkMachine, machineHealth, systemHealth } from './schemas/system-health.js';
 import { backendCheckResult, backendDescriptor } from './schemas/backends.js';
 import {
   activityItem,
@@ -225,6 +226,17 @@ const asyncOp: Opts = { status: 202, response: operation };
     { response: capabilities },
   );
   d('GET', '/health', 'getHealth', 'Liveness and component status', 'public', { response: health });
+  d('GET', '/system-health', 'getSystemHealth', 'Which agents each machine can run', 'operator', {
+    response: systemHealth,
+    description:
+      'The machine the server runs on and the machines connected to it, with each agent backend: whether it is ready, installs itself at first use, needs a sign-in or has a problem, and what to do about it. An administrator sees every machine and every detail; anyone else the machines they connected, and of the server only whether each agent is ready.',
+  });
+  d('POST', '/system-health/check', 'checkSystemHealth', 'Look at a machine again', 'operator', {
+    body: checkMachine,
+    response: machineHealth,
+    description:
+      "Looks again at one machine's agents (or at one agent) and answers with what was found. With `install` the agent's wrapper is installed now and not at first use: an administrator only, and only on the server's own machine.",
+  });
   d('GET', '/me', 'getMe', 'Identity, roles, permissions, preferences', 'any', {
     response: me,
     headers: [

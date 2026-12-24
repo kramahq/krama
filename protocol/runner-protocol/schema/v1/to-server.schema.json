@@ -97,6 +97,12 @@
                   "installed": {
                     "type": "boolean"
                   },
+                  "onDemand": {
+                    "type": "boolean"
+                  },
+                  "installing": {
+                    "type": "boolean"
+                  },
                   "version": {
                     "type": "string",
                     "maxLength": 64
@@ -148,6 +154,55 @@
                     "required": [
                       "name"
                     ]
+                  },
+                  "checks": {
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "ok",
+                            "problem",
+                            "pending",
+                            "unknown"
+                          ]
+                        },
+                        "detail": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "fix": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "command": {
+                          "type": "string",
+                          "maxLength": 1000
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "state"
+                      ]
+                    }
+                  },
+                  "checkedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                   }
                 },
                 "required": [
@@ -1827,6 +1882,176 @@
             "method",
             "result"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "res"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "number",
+              "const": 0
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "method": {
+              "type": "string",
+              "const": "backends.check"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "backends": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]*$"
+                      },
+                      "installed": {
+                        "type": "boolean"
+                      },
+                      "onDemand": {
+                        "type": "boolean"
+                      },
+                      "installing": {
+                        "type": "boolean"
+                      },
+                      "version": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "signedIn": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "string",
+                            "const": "unknown"
+                          }
+                        ]
+                      },
+                      "authModes": {
+                        "default": [],
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "apiKey",
+                            "cloudCredential",
+                            "subscriptionLogin"
+                          ]
+                        }
+                      },
+                      "detail": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "cli": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "version": {
+                            "type": "string",
+                            "maxLength": 64
+                          },
+                          "minimum": {
+                            "type": "string",
+                            "maxLength": 64
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ]
+                      },
+                      "checks": {
+                        "maxItems": 16,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "ok",
+                                "problem",
+                                "pending",
+                                "unknown"
+                              ]
+                            },
+                            "detail": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "fix": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "command": {
+                              "type": "string",
+                              "maxLength": 1000
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "state"
+                          ]
+                        }
+                      },
+                      "checkedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "installed",
+                      "signedIn"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "backends"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "seq",
+            "stream",
+            "id",
+            "method",
+            "result"
+          ]
         }
       ]
     },
@@ -2230,6 +2455,12 @@
                           "installed": {
                             "type": "boolean"
                           },
+                          "onDemand": {
+                            "type": "boolean"
+                          },
+                          "installing": {
+                            "type": "boolean"
+                          },
                           "version": {
                             "type": "string",
                             "maxLength": 64
@@ -2281,6 +2512,55 @@
                             "required": [
                               "name"
                             ]
+                          },
+                          "checks": {
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                                },
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ok",
+                                    "problem",
+                                    "pending",
+                                    "unknown"
+                                  ]
+                                },
+                                "detail": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
+                                "fix": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
+                                "command": {
+                                  "type": "string",
+                                  "maxLength": 1000
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "label",
+                                "state"
+                              ]
+                            }
+                          },
+                          "checkedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                           }
                         },
                         "required": [

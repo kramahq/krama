@@ -344,9 +344,28 @@ export interface PlacementSubject {
   backend: string;
   /** The sign-in mode its definition or pack states. */
   mode?: BackendAuthMode;
+  /** It brings a key or a token of its own (a bound secret, a provider option), so a machine's login is not needed. */
+  ownCredential?: boolean;
   isOrchestrator: boolean;
   /** The agents it calls from its own process (`native` delegation); relayed calls through Krama are not listed. */
   calls: string[];
+}
+
+/** Whether an agent's definition or config names a credential one of its backend's sign-in modes takes. */
+function bringsCredential(
+  env: Pick<GraphEnv, 'ports' | 'directory'>,
+  definition: AgentDefinition,
+  config = env.directory.definitionConfig?.(definition)?.json,
+): boolean {
+  const descriptor = env.ports.backends?.get(definition.backend.wrapper);
+  const modes = descriptor?.auth?.modes ?? [];
+  const secrets = definition.backend.secrets ?? {};
+  if (modes.some((m) => m.env.some((name) => name in secrets))) return true;
+  const section = {
+    ...(descriptor && config ? asJson(config[descriptor.providerKey]) : undefined),
+    ...(definition.backend.options ?? {}),
+  };
+  return modes.some((m) => m.options.some((key) => section[key.split('.')[0]!] !== undefined));
 }
 
 /**
@@ -368,10 +387,11 @@ export function placementSubjects(
     for (const id of graph.order) {
       if (plan.agents[id]!.external) continue;
       if (!native && id !== graph.orchestrator && !direct.has(id)) continue;
-      const { definition } = managed(env, pack, plan, id);
+      const { definition, baseConfig } = managed(env, pack, plan, id);
       out.push({
         id,
         backend: definition.backend.wrapper,
+        ...(bringsCredential(env, definition, baseConfig?.json) ? { ownCredential: true } : {}),
         ...(definition.backend.authMode ? { mode: definition.backend.authMode } : {}),
         isOrchestrator: id === graph.orchestrator,
         calls: native
@@ -398,6 +418,7 @@ export function placementSubjects(
     id: subAgentName(r.role),
     backend: r.backend,
     ...(r.definition.backend.authMode ? { mode: r.definition.backend.authMode } : {}),
+    ...(bringsCredential(env, r.definition) ? { ownCredential: true } : {}),
     isOrchestrator: false,
     calls: [] as string[],
   }));
@@ -406,6 +427,7 @@ export function placementSubjects(
       id: ORCHESTRATOR_ID,
       backend: orchestrator.backend,
       ...(head?.backend.authMode ? { mode: head.backend.authMode } : {}),
+      ...(head && bringsCredential(env, head) ? { ownCredential: true } : {}),
       isOrchestrator: true,
       calls: native ? workers.map((w) => w.id) : [],
     },

@@ -91,6 +91,8 @@ export function resetApi(): void {
       getOperation: vi.fn(),
       listRunChanges: vi.fn().mockResolvedValue(page([])),
       listSteps: vi.fn().mockResolvedValue(page([])),
+      getSystemHealth: vi.fn().mockResolvedValue({ machines: [] }),
+      checkSystemHealth: vi.fn(),
       listRunners: vi.fn().mockResolvedValue(page([])),
       revokeRunner: vi.fn().mockResolvedValue({}),
       updateRunner: vi.fn().mockResolvedValue({}),

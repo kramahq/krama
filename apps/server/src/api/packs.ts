@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
-import type { ActorRef, PackPreview, SetPackSandbox } from '@kramahq/contract';
+import type { ActorRef, Pack, PackPreview, SetPackSandbox } from '@kramahq/contract';
 import type { PackVersion } from '../packs/manager.js';
 import { PackError } from '../packs/manager.js';
 import type { ApiRequest, Handlers } from './context.js';
@@ -55,6 +55,10 @@ async function inside(root: string, rel: string): Promise<string> {
 export function packHandlers(): Handlers {
   const manager = (req: ApiRequest) => req.ctx.krama.packsFor(req.orgId);
   const actor = (req: ApiRequest): ActorRef => actorOf(req.principal, req.orgId);
+  const tell = (req: ApiRequest, pack: Pack): Pack => {
+    req.ctx.onPackInstalled?.(req.orgId, pack);
+    return pack;
+  };
   const packOf = async (req: ApiRequest) => {
     const id = req.params['id']!;
     const pack = await (await manager(req)).get(id);
@@ -121,9 +125,13 @@ export function packHandlers(): Handlers {
         },
       );
     },
-    installPack: async (req) => (await manager(req)).install(req.body as Review, actor(req)),
+    installPack: async (req) =>
+      tell(req, await (await manager(req)).install(req.body as Review, actor(req))),
     updatePack: async (req) =>
-      (await manager(req)).update(req.params['id']!, req.body as Review, actor(req)),
+      tell(
+        req,
+        await (await manager(req)).update(req.params['id']!, req.body as Review, actor(req)),
+      ),
     rollbackPack: async (req) =>
       (await manager(req)).rollback(
         req.params['id']!,

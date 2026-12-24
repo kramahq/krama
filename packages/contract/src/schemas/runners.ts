@@ -82,6 +82,8 @@ export type RunnerUpdateState = z.infer<typeof runnerUpdateState>;
 export const runnerBackendView = z.object({
   id: z.string(),
   installed: z.boolean(),
+  /** Not installed yet: the runner installs it by itself the first time an agent needs it. */
+  onDemand: z.boolean().optional(),
   /** The version of the wrapper the runner installed or found. */
   version: z.string().optional(),
   signedIn: z.union([z.boolean(), z.literal('unknown')]),

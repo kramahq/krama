@@ -224,6 +224,9 @@ const CLASSIFIED: Record<string, Entry> = {
   getRunner: S(),
   updateRunner: S({ body: () => ({ name: 'Renamed machine' }) }),
   revokeRunner: S({ own: [200] }),
+  getSystemHealth: LIST,
+  // The machine is registered and not connected, which is the answer for its own organisation: 409, and nothing is asked.
+  checkSystemHealth: S({ body: (i) => ({ machineId: i.runner }), own: [409] }),
   getRunnerSettings: LIST,
   getRunnerRollout: ORGLESS(
     'the deployment`s rollout is one for the whole server; the only organisation data in it is the count of its own runners by version',

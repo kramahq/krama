@@ -45,6 +45,7 @@
     "prepack": "node ../../scripts/check-pack-files.mjs"
   },
   "dependencies": {
+    "@kramahq/runner-protocol": "workspace:*",
     "cross-spawn": "^7.0.6",
     "zod": "^4.6.5"
   },

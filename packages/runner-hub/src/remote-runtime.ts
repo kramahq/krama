@@ -188,6 +188,9 @@ export class RemoteAgentError extends Error {
   }
 }
 
+/** What installing a wrapper and running its setup may take on a runner (each has five minutes there). */
+const FIRST_USE_MS = 10 * 60_000;
+
 const STATUS_EVENT: Record<Agent['status'], string> = {
   starting: 'agent.spawned',
   idle: 'agent.idle',
@@ -366,9 +369,12 @@ export class RemoteAgentRuntime implements AgentRuntime {
     let result;
     try {
       const params = { ...mapped.params, bundle: { ...mapped.params.bundle, digest } };
+      // The first agent of a backend waits for its wrapper to be downloaded there, which the start itself never does.
+      const b = placed?.capabilities.backends.find((x) => x.id === spec.definition.backend.wrapper);
+      const firstUse = b && !b.installed && b.onDemand ? FIRST_USE_MS : 0;
       const send = () =>
         hub.request(runnerId, 'agent.spawn', params, {
-          deadlineMs: this.o.spawnTimeoutMs ?? 120_000,
+          deadlineMs: (this.o.spawnTimeoutMs ?? 120_000) + firstUse,
         });
       try {
         result = await send();

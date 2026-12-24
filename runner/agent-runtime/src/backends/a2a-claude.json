@@ -13,7 +13,20 @@
   },
   "providerCli": {
     "name": "Claude Code",
-    "bin": "claude"
+    "bin": "claude",
+    "shipped": [
+      "@anthropic-ai/claude-agent-sdk-{platform}-{arch}/claude{exe}",
+      "@anthropic-ai/claude-agent-sdk-{platform}-{arch}-musl/claude{exe}"
+    ]
+  },
+  "signIn": {
+    "check": {
+      "args": ["auth", "status"],
+      "signedIn": "\"loggedIn\":\\s*true",
+      "signedOut": "\"loggedIn\":\\s*false"
+    },
+    "login": ["auth", "login"],
+    "help": "Sign in to Claude Code on this machine, or add an ANTHROPIC_API_KEY under Credentials."
   },
   "launch": {
     "defaultPort": 3030,

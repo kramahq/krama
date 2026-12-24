@@ -653,6 +653,9 @@ importers:
 
   runner/agent-runtime:
     dependencies:
+      '@kramahq/runner-protocol':
+        specifier: workspace:*
+        version: link:../../protocol/runner-protocol
       cross-spawn:
         specifier: ^7.0.6
         version: 7.0.6

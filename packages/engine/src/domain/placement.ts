@@ -23,6 +23,8 @@ export interface PlacementAgent {
   backend: { id: string; auth?: BackendAuth | undefined };
   /** The sign-in mode its definition or pack states. Absent: whatever the backend's own login provides. */
   mode?: BackendAuthMode | undefined;
+  /** It brings a key or a token of its own, so whether the machine is signed in does not matter. */
+  ownCredential?: boolean | undefined;
   /** What was asked for after the run's, the pack's and the server's wishes were put together. */
   target: PlacementTarget;
   /**
@@ -45,7 +47,13 @@ export interface PlacementRunner {
   connected: boolean;
   /** Connected but taking no new work: older than the minimum version, or restarting to update (M13.3i). */
   updating?: boolean | undefined;
-  backends: readonly { id: string; installed: boolean; signedIn: boolean | 'unknown' }[];
+  backends: readonly {
+    id: string;
+    installed: boolean;
+    /** Not there yet, and the runner installs it by itself when the first agent needs it. */
+    onDemand?: boolean;
+    signedIn: boolean | 'unknown';
+  }[];
   labels: readonly string[];
   /** The one run it exists for (a sandbox). Another run never uses it. */
   runId?: string | undefined;
@@ -117,6 +125,11 @@ export type PlacementOutcome =
        * them (up to its own deadline) instead of failing; a person starting a run by hand is told now.
        */
       runnerOffline: boolean;
+      /**
+       * Where the agents would run if somebody signed in, when a missing sign-in is all that is in the way. A run nobody
+       * started by hand is placed there: it stops at its first agent with what to do, and its schedule goes on.
+       */
+      ifSignedIn?: Record<string, AgentPlacement>;
     };
 
 // ---- What was asked ----------------------------------------------------------------------------------------------
@@ -274,17 +287,21 @@ function check(
     };
   }
   const b = r.backends.find((x) => x.id === a.backend.id);
-  if (!b || !b.installed)
+  if (!b || !(b.installed || b.onDemand))
     return { ok: false, why: `${a.backend.id} is not installed on ${p.label}.` };
   const warnings: string[] = [];
   // An agent that signs in with a key or a cloud credential does not need the machine's own login.
   const mode = effectiveMode(a);
-  const needsLogin = mode === undefined || mode === 'subscriptionLogin';
+  const needsLogin = !a.ownCredential && (mode === undefined || mode === 'subscriptionLogin');
   if (needsLogin && b.signedIn === false)
     return {
       ok: false,
-      why: `${a.backend.id} is not signed in on ${p.label}. Sign in there, then try again.`,
+      why: `${a.backend.id} is not signed in on ${p.label}. Sign in there, then try again. The System health page says how.`,
     };
+  if (!b.installed)
+    warnings.push(
+      `${p.label} installs ${a.backend.id} the first time an agent needs it, so the first start takes longer.`,
+    );
   if (needsLogin && b.signedIn === 'unknown')
     warnings.push(
       `${p.label} could not say whether ${a.backend.id} is signed in; it was not checked.`,
@@ -482,6 +499,16 @@ function groups(agents: readonly PlacementAgent[]): string[][] {
 export function decidePlacement(input: PlacementInput): PlacementOutcome {
   const r = decideNow(input);
   if (r.ok) return r;
+  if (input.runners.some((x) => x.backends.some((b) => b.signedIn === false))) {
+    const then = decideNow({
+      ...input,
+      runners: input.runners.map((x) => ({
+        ...x,
+        backends: x.backends.map((b) => (b.signedIn === false ? { ...b, signedIn: true } : b)),
+      })),
+    });
+    if (then.ok) return { ...r, ifSignedIn: then.agents };
+  }
   // Would it work with every runner that is away back? Then the only thing in the way is that they are offline.
   const away = input.runners.some((x) => !x.connected && x.kind !== 'hosted');
   if (!away) return r;

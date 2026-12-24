@@ -3,6 +3,7 @@ export * from './schemas/common.js';
 export * from './schemas/organization.js';
 export * from './schemas/identity.js';
 export * from './schemas/runners.js';
+export * from './schemas/system-health.js';
 export * from './schemas/secrets.js';
 export * from './schemas/placement.js';
 export * from './schemas/work.js';
