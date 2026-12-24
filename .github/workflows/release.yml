@@ -1,77 +1,49 @@
 name: release
-# Manual only until we are ready to release. To release on merge again, add back `push: { branches: [main] }`.
+# Push a tag and the four packages go to npm at that version: v0.3.0 as "latest", v0.3.0-beta.1 as "next".
+# Run by hand, it only rehearses: it builds and packs, and publishes nothing.
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      dry-run:
-        description: Rehearse the release without publishing
-        type: boolean
-        default: true
 
 permissions:
-  contents: write
-  pull-requests: write
-  id-token: write
+  contents: read
 
 jobs:
-  # Picks where the job runs: the first online, idle self-hosted runner out of fast, then km-build, otherwise
-  # ubuntu-latest. Needs the secret RUNNER_STATUS_TOKEN (read access to the organization's self-hosted runners).
-  runner:
+  # It runs the quick tests, not the slow ones: run the ci workflow with "full" ticked for those. It stays on a GitHub
+  # runner because npm accepts provenance only from one, and in this file because npm trusts this workflow by its name.
+  publish:
     runs-on: ubuntu-latest
-    outputs:
-      label: ${{ steps.pick.outputs.label }}
-    steps:
-      - id: pick
-        env:
-          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-          ORG: ${{ github.repository_owner }}
-        run: |
-          label=ubuntu-latest
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::RUNNER_STATUS_TOKEN is not set, using ubuntu-latest"
-          elif runners=$(gh api "orgs/$ORG/actions/runners?per_page=100"); then
-            # In order of preference: saturn-1 (fast), then gh-runner-krama (km-build).
-            for want in fast km-build; do
-              idle=$(jq --arg want "$want" '[.runners[] | select(.status == "online" and .busy == false and any(.labels[]; .name == $want))] | length' <<<"$runners")
-              if [ "$idle" -gt 0 ]; then label=$want; break; fi
-            done
-          else
-            echo "::warning::Could not list the organization's runners, using ubuntu-latest"
-          fi
-          echo "Jobs run on: $label"
-          echo "label=$label" >> "$GITHUB_OUTPUT"
-  # With changesets pending, the release job only opens or updates the version PR. With none left (the version PR was
-  # merged) it publishes to npm, so that push runs the full CI first.
-  plan:
-    needs: runner
-    runs-on: ${{ needs.runner.outputs.label }}
-    outputs:
-      publish: ${{ steps.check.outputs.publish }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: check
-        env:
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
-        run: |
-          pending=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l)
-          if [ "$pending" -eq 0 ] && [ "$DRY_RUN" != "true" ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          fi
-  full-ci:
-    needs: plan
-    if: needs.plan.outputs.publish == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
-    secrets: inherit
-    with:
-      full: true
-  # Publishing stays on GitHub-hosted ubuntu-latest: npm provenance and trusted publishing need a GitHub-hosted runner.
-  release:
-    needs: [plan, full-ci]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.full-ci.result == 'success' || (needs.full-ci.result == 'skipped' && needs.plan.outputs.publish == 'false')) }}
-    uses: kramahq/.github/.github/workflows/release.yml@main
-    with:
-      dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag must be on main
+        if: github.event_name == 'push'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - name: Take the version from the tag
+        id: tag
+        if: github.event_name == 'push'
+        run: node scripts/tag-version.mjs "$GITHUB_REF_NAME"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@^11.5.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - name: Rehearse
+        if: github.event_name != 'push'
+        run: pnpm -r publish --dry-run --no-git-checks --access public
+      - name: Publish to npm
+        if: github.event_name == 'push'
+        run: pnpm -r publish --tag "$CHANNEL" --no-git-checks --access public
+        env:
+          CHANNEL: ${{ steps.tag.outputs.channel }}
+          NPM_CONFIG_PROVENANCE: 'true'

@@ -1,12 +1,13 @@
 # During development (pull requests, pushes to main) CI is one job: build, lint and the fast tests on Linux with
-# Node 24. The full set (every OS, the slow tests, hosted Postgres) runs when a tag is pushed, before
-# a release is published (release.yml calls this workflow), and by hand (Actions > ci > Run workflow, tick "full").
+# Node 24. The full set (every OS, the slow tests, hosted Postgres) runs by hand (Actions > ci > Run workflow, tick
+# "full") and on tags other than v*.
 name: ci
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ['**']
+    # Not v*: release.yml builds, tests and publishes those.
+    tags: ['**', '!v*']
   workflow_dispatch:
     inputs:
       full:
