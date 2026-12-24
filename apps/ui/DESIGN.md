@@ -17,7 +17,7 @@ When you add a control, ask which of the two needs it. If only the second, it go
 
 ## 2. Look
 
-One wallpaper behind the whole app, with panes of frosted glass on it. What a person reads lies on a pane, and the controls that float over the page are the kit's own liquid glass.
+One wallpaper behind the whole app, with panes of frosted glass on it. The ground is Apple's neutral greys in both themes: white and light grey, or black and dark grey, with no hue of its own. So the only colours on a screen are the ones in this table. In dark, what lies on top is brighter than what is under it. Do not tint the wallpaper: the glass takes its colour and the whole app turns with it. What a person reads lies on a pane, and the controls that float over the page are the kit's own liquid glass.
 
 | Colour | Token                                  | Means                                                                                                  |
 | ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |

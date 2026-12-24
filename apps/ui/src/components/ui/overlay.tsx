@@ -16,7 +16,7 @@ import {
 } from '@/components/liquid-glass/glass-menu';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/cn';
-import { PANE } from './base/surface';
+import { DIALOG, PANE } from './base/surface';
 import { IconButton } from './primitives';
 
 /** What had focus, or the button of the menu it was in: a menu item is gone by the time the layer closes. */
@@ -88,6 +88,7 @@ export function Dialog({
   return (
     <GlassDialog open={open} onOpenChange={closes(onClose)}>
       <GlassDialogContent
+        optics={DIALOG}
         {...layer}
         role={role}
         // A form is read and typed into: a heavier pane than an alert's, so the page behind stays out of it.
@@ -153,7 +154,7 @@ export function ConfirmDialog({
   const layer = useLayer();
   return (
     <GlassDialog alert open={open} onOpenChange={(v) => !v && onCancel()}>
-      <GlassDialogContent {...layer} className="w-[min(23rem,calc(100%-2rem))]!">
+      <GlassDialogContent optics={DIALOG} {...layer} className="w-[min(23rem,calc(100%-2rem))]!">
         <GlassDialogTitle className="m-0">{title}</GlassDialogTitle>
         {children && (
           <div className="scroll-thin -mt-2.5 min-h-0 overflow-y-auto leading-5 text-pretty opacity-75">
