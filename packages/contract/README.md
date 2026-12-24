@@ -40,3 +40,7 @@ console.log(API_VERSION, body.packId); // v1 pack_deck
 - [Report a problem](https://github.com/kramahq/krama/issues)
 
 Part of [Krama](https://github.com/kramahq/krama), an open-source control plane for coding agents. Licensed under [Apache-2.0](https://github.com/kramahq/krama/blob/main/LICENSE).
+
+## Author
+
+Krama is made by [Shashi Kanth G S](https://www.allsrc.dev/). Find me on [allsrc.dev](https://www.allsrc.dev/), [GitHub](https://github.com/shashikanth-gs), [LinkedIn](https://www.linkedin.com/in/shashikanthgs/).

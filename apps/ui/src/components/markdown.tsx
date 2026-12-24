@@ -1,3 +1,11 @@
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '@/components/ui/base/table';
 import { Fragment, type ReactNode } from 'react';
 
 /**
@@ -80,7 +88,7 @@ export function Markdown({ text }: { text: string }) {
       out.push(
         <pre
           key={key++}
-          className="measured scroll-thin my-3 overflow-x-auto rounded-control bg-sunk p-3 text-xs leading-5"
+          className="measured scroll-thin my-3 overflow-x-auto well p-3 text-xs leading-5"
         >
           {body.join('\n')}
         </pre>,
@@ -103,31 +111,28 @@ export function Markdown({ text }: { text: string }) {
       for (i += 2; i < lines.length && lines[i]!.includes('|'); i++) rows.push(cells(lines[i]!));
       out.push(
         <div key={key++} className="my-3 overflow-x-auto">
-          <table className="border-collapse text-sm">
-            <thead>
-              <tr>
+          <Table>
+            <TableHeader>
+              <TableRow>
                 {head.map((c, x) => (
-                  <th
-                    key={x}
-                    className="border border-line bg-panel px-2 py-1 text-left font-medium"
-                  >
+                  <TableHead key={x} className="whitespace-normal px-2 py-1 text-left font-medium">
                     {inline(c)}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((r, y) => (
-                <tr key={y}>
+                <TableRow key={y}>
                   {r.map((c, x) => (
-                    <td key={x} className="border border-line px-2 py-1 align-top">
+                    <TableCell key={x} className="whitespace-normal px-2 py-1 align-top">
                       {inline(c)}
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>,
       );
     } else if ((m = ITEM.exec(line))) {

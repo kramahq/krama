@@ -131,12 +131,7 @@ export function TeamPanel({
   if (pack?.orchestrator) visit(pack.orchestrator);
   const shared = new Set([...incoming].filter(([, n]) => n > 1).map(([id]) => id));
   return (
-    <div
-      className={cn(
-        'flex flex-col gap-3',
-        !flat && 'rounded-card border border-line bg-raised p-4',
-      )}
-    >
+    <div className={cn('flex flex-col gap-3', !flat && 'panel p-4')}>
       <div className="flex min-h-8 items-center justify-between gap-2">
         <div className="label flex items-center gap-2">
           <Bot className="size-3.5" aria-hidden /> Team

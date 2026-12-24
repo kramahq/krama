@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router';
 import type { Schedule } from '@kramahq/contract';
 import { Pencil, Pause, Play, Rocket, Trash2 } from 'lucide-react';
 import { useMe, useScheduleAction } from '@/api/queries';
-import { Badge, Button, Notice, buttonStyle } from '@/components/ui/primitives';
+import { Badge, Button, Notice, LinkButton } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { hideForUndo, releaseHidden } from '@/lib/pending-removals';
 import { canOperate } from '@/lib/roles';
@@ -30,9 +30,9 @@ export function ProposedNote() {
     <Notice
       tone="warn"
       action={
-        <Link to="/inbox" className={buttonStyle({ size: 'sm' })}>
-          Open the Inbox
-        </Link>
+        <LinkButton size="sm">
+          <Link to="/inbox">Open the Inbox</Link>
+        </LinkButton>
       }
     >
       Waiting for your confirmation in the Inbox.
@@ -117,14 +117,15 @@ export function ScheduleActions({
   return (
     <div className="flex flex-wrap items-center gap-1">
       {edit && (
-        <Link
-          to="/schedules/$scheduleId/edit"
-          params={{ scheduleId: s.id }}
-          aria-label={`Edit: ${s.name}`}
-          className={buttonStyle({ size: 'sm', variant: 'ghost' })}
-        >
-          <Pencil className="size-3.5" aria-hidden /> Edit
-        </Link>
+        <LinkButton size="sm" variant="ghost">
+          <Link
+            to="/schedules/$scheduleId/edit"
+            params={{ scheduleId: s.id }}
+            aria-label={`Edit: ${s.name}`}
+          >
+            <Pencil className="size-3.5" aria-hidden /> Edit
+          </Link>
+        </LinkButton>
       )}
       {s.status === 'active' && (
         <Button

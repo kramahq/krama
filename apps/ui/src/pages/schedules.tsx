@@ -30,9 +30,9 @@ import {
   Page,
   PageHeader,
   Section,
-  Segmented,
+  Filters,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { formatMoney, pluralise, relativeTime } from '@/lib/format';
 import { useHidden } from '@/lib/pending-removals';
@@ -195,9 +195,11 @@ export function SchedulesPage() {
       }
     >
       {operator && (
-        <Link to="/schedules/new" className={buttonStyle({ variant: 'primary' })}>
-          <Plus className="size-4" aria-hidden /> New schedule
-        </Link>
+        <LinkButton variant="primary">
+          <Link to="/schedules/new">
+            <Plus className="size-4" aria-hidden /> New schedule
+          </Link>
+        </LinkButton>
       )}
     </PageHeader>
   );
@@ -220,8 +222,8 @@ export function SchedulesPage() {
       )}
 
       {all.length > 0 && (
-        <div className="mb-4 flex min-w-0">
-          <Segmented<View>
+        <div className="mb-4 min-w-0">
+          <Filters<View>
             label="Show"
             value={view}
             onChange={setView}
@@ -505,7 +507,7 @@ export function ScheduleDetailPage() {
                 <p className="m-0 text-ink3">No instructions were written</p>
               )}
               {extra && (
-                <pre className="measured m-0 overflow-x-auto rounded-control bg-panel p-3 text-xs">
+                <pre className="measured m-0 overflow-x-auto well p-3 text-xs">
                   {JSON.stringify(otherInput, null, 2)}
                 </pre>
               )}

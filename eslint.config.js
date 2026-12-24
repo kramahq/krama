@@ -14,6 +14,8 @@ export default tseslint.config(
       '**/test/fixtures/**/*.mjs',
       // The web app copied into the CLI package while it is packed.
       'apps/cli/ui/**',
+      // Liquid Glass UI, kept exactly as it ships.
+      'apps/ui/src/components/liquid-glass/**',
     ],
   },
   js.configs.recommended,

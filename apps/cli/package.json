@@ -15,6 +15,10 @@
     "url": "git+https://github.com/kramahq/krama.git",
     "directory": "apps/cli"
   },
+  "author": {
+    "name": "Shashi Kanth G S",
+    "url": "https://www.allsrc.dev/"
+  },
   "homepage": "https://github.com/kramahq/krama/tree/main/apps/cli#readme",
   "bugs": {
     "url": "https://github.com/kramahq/krama/issues"

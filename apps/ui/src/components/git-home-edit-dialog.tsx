@@ -1,3 +1,5 @@
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import { ApiError } from '@kramahq/sdk';
 import type { EditGitHomeAgent, GitHomeAgent, GitHomeAgentChangeResult } from '@kramahq/contract';
 import { Check } from 'lucide-react';
@@ -253,7 +255,7 @@ export function GitHomeEditDialog({
           />
         </Field>
         <Field label="Model" htmlFor={`${id}-model`} hint="Leave it as it is unless you know why.">
-          <input
+          <Input
             id={`${id}-model`}
             value={model}
             onChange={(e) => setModel(e.target.value)}
@@ -283,7 +285,7 @@ export function GitHomeEditDialog({
               hint="Leave it empty and Krama writes one."
               optional
             >
-              <input
+              <Input
                 id={`${id}-message`}
                 value={message}
                 maxLength={500}
@@ -298,7 +300,7 @@ export function GitHomeEditDialog({
               hint="The whole file. It replaces what is there."
               error={configProblem}
             >
-              <textarea
+              <Textarea
                 id={`${id}-config`}
                 value={configText}
                 rows={10}

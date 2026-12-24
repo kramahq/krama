@@ -158,7 +158,7 @@ function GitState({ runId, wid }: { runId: string; wid: string }) {
           )}
           {diff.isError && <p className="m-0 text-[13px] text-bad">{diff.error.message}</p>}
           {diff.data?.diff && (
-            <pre className="measured scroll-thin m-0 max-h-96 overflow-auto rounded-control bg-sunk p-3 text-xs leading-5">
+            <pre className="measured scroll-thin m-0 max-h-96 overflow-auto well p-3 text-xs leading-5">
               {diff.data.diff}
             </pre>
           )}

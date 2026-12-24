@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/base/input';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import type { AgentDefinition, Pack } from '@kramahq/contract';
@@ -34,9 +35,9 @@ import {
   PageHeader,
   RoleChip,
   Section,
-  Segmented,
+  Filters,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
@@ -63,7 +64,7 @@ const statusOf = (s: string) => STATUS[s] ?? { label: s, tone: 'neutral' as Tone
 const INSTALLED = ['installed', 'update_available', 'disabled', 'git'];
 
 const cardLink =
-  'group flex flex-col gap-3 rounded-card border border-line bg-raised p-4 text-inherit no-underline transition-colors duration-150 hover:border-line2 hover:bg-hover';
+  'group flex flex-col gap-3 panel panel-link p-4 text-inherit no-underline hover:bg-hover';
 
 interface LibraryRow {
   id: string;
@@ -180,10 +181,12 @@ function LibraryList({
       }
     >
       {kind === 'agent' && !adding && (
-        <Link to="/agent-catalogue" className={buttonStyle({ variant: 'ghost' })}>
-          <Search className="size-4" aria-hidden />
-          Find an agent
-        </Link>
+        <LinkButton variant="ghost">
+          <Link to="/agent-catalogue">
+            <Search className="size-4" aria-hidden />
+            Find an agent
+          </Link>
+        </LinkButton>
       )}
       {!adding && (
         <IconButton label={`Refresh ${noun}`} onClick={retry} disabled={refreshing}>
@@ -224,8 +227,8 @@ function LibraryList({
       ) : (
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="order-2 -mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 lg:order-1">
-              <Segmented
+            <div className="order-2 min-w-0 lg:order-1">
+              <Filters
                 label={`Show ${noun}`}
                 value={filter}
                 onChange={(f) => setSearch({ ...(q ? { q } : {}), filter: f })}
@@ -241,17 +244,11 @@ function LibraryList({
             </div>
             <label className="relative order-1 w-full lg:order-2 lg:w-72">
               <span className="sr-only">Search {noun}</span>
-              <Search
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3"
-                aria-hidden
-              />
-              <input
+              <Input
                 type="search"
                 value={q}
                 onChange={(e) => setSearch({ q: e.target.value || undefined, filter })}
                 placeholder={`Search ${noun}`}
-                // Room for the search mark; the rest of the field is styled globally.
-                className="w-full pl-9"
               />
             </label>
           </div>
@@ -643,13 +640,11 @@ export function PackDetailPage() {
         }
       >
         {usable && (
-          <Link
-            to="/runs/new"
-            search={{ pack: pack.id }}
-            className={buttonStyle({ variant: 'primary' })}
-          >
-            Start a run
-          </Link>
+          <LinkButton variant="primary">
+            <Link to="/runs/new" search={{ pack: pack.id }}>
+              Start a run
+            </Link>
+          </LinkButton>
         )}
         {notInstalled &&
           review !== 'install' &&

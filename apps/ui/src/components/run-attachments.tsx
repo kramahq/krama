@@ -1,10 +1,9 @@
 import type { Artifact } from '@kramahq/contract';
 import { Download, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useArtifact } from '@/api/queries';
 import { KIND_ICON } from '@/components/attach-files';
-import { useModal } from '@/components/ui/overlay';
+import { Pane } from '@/components/ui/overlay';
 import { Button, Card, IconButton, Skeleton } from '@/components/ui/primitives';
 import {
   THUMBNAIL_MAX_BYTES,
@@ -54,29 +53,22 @@ function download(art: Artifact, toast: ReturnType<typeof useToast>) {
 
 /** One image over the page. Escape closes it, Tab stays inside, and focus goes back to the thumbnail that opened it. */
 function Lightbox({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
-  const panel = useModal<HTMLDivElement>(true, onClose);
-  return createPortal(
-    <div className="fixed inset-0 z-50 grid place-items-center p-4 sm:p-6">
-      <div className="absolute inset-0 animate-fade bg-scrim" onClick={onClose} aria-hidden />
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={name}
-        tabIndex={-1}
-        className="relative flex max-h-full max-w-full animate-pop flex-col items-end gap-2 outline-none"
-      >
-        <IconButton label="Close preview" variant="secondary" onClick={onClose} data-autofocus>
+  return (
+    <Pane
+      title={name}
+      onClose={onClose}
+      className="w-fit! max-w-[calc(100%-2rem)] gap-3 p-3 sm:max-w-[calc(100%-3rem)]"
+    >
+      <div className="flex items-center gap-2">
+        <span className="m-0 min-w-0 flex-1 truncate text-sm pl-2 font-semibold" aria-hidden>
+          {name}
+        </span>
+        <IconButton label="Close preview" onClick={onClose} data-autofocus>
           <X />
         </IconButton>
-        <img
-          src={url}
-          alt={name}
-          className="max-h-[80vh] max-w-full rounded-card border border-line bg-raised object-contain"
-        />
       </div>
-    </div>,
-    document.body,
+      <img src={url} alt={name} className="max-h-[80vh] max-w-full rounded-2xl object-contain" />
+    </Pane>
   );
 }
 

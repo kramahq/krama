@@ -19,7 +19,7 @@ import {
   PageHeader,
   Section,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { AGENT_RISK, COST, WRITES } from '@/lib/agent-words';
@@ -78,9 +78,9 @@ export function AgentCatalogueDetailPage() {
             icon={<SearchX aria-hidden />}
             title="There is no such agent"
             action={
-              <Link to="/agent-catalogue" className={buttonStyle()}>
-                Find an agent
-              </Link>
+              <LinkButton>
+                <Link to="/agent-catalogue">Find an agent</Link>
+              </LinkButton>
             }
           >
             The link may be old, or the agent may have been removed.
@@ -263,12 +263,13 @@ function AgentView({ agent, admin }: { agent: CatalogueAgentDetail; admin: boole
         <div className="flex flex-col gap-3">
           <p className="m-0 text-sm text-ink2">{WRITES[agent.source.kind]}</p>
           {!part && agent.status === 'allowed' && (
-            <Link
-              to="/studio"
-              className={`${buttonStyle({ variant: adminAsked ? 'secondary' : 'primary', size: 'lg' })} w-full sm:w-auto sm:self-start`}
+            <LinkButton
+              variant={adminAsked ? 'secondary' : 'primary'}
+              size="lg"
+              className="w-full sm:w-auto sm:self-start"
             >
-              Add it to a team in the Studio
-            </Link>
+              <Link to="/studio">Add it to a team in the Studio</Link>
+            </LinkButton>
           )}
         </div>
 
@@ -304,13 +305,11 @@ function PartOfPackNotice({ agent }: { agent: CatalogueAgentDetail }) {
         </p>
       )}
       {of?.where === 'studio' && (
-        <Link
-          to="/studio/p/$name"
-          params={{ name: of.pack }}
-          className={`${buttonStyle({ variant: 'secondary' })} mt-3 max-w-full`}
-        >
-          <span className="truncate">Open {of.pack}</span>
-        </Link>
+        <LinkButton variant="secondary" className="mt-3 max-w-full">
+          <Link to="/studio/p/$name" params={{ name: of.pack }}>
+            <span className="truncate">Open {of.pack}</span>
+          </Link>
+        </LinkButton>
       )}
     </Notice>
   );
@@ -553,19 +552,17 @@ function AdminPart({ agent }: { agent: CatalogueAgentDetail }) {
             {agent.source.kind === 'git' && (
               <p className="measured m-0 text-xs break-all text-ink">{agent.source.git}</p>
             )}
-            <Link
-              to="/agents/$definitionId"
-              params={{ definitionId: agent.id }}
-              className={`${buttonStyle({ variant: 'secondary', size: 'lg' })} w-full sm:w-auto sm:self-start`}
-            >
-              Versions, update and roll back
-            </Link>
+            <LinkButton variant="secondary" size="lg" className="w-full sm:w-auto sm:self-start">
+              <Link to="/agents/$definitionId" params={{ definitionId: agent.id }}>
+                Versions, update and roll back
+              </Link>
+            </LinkButton>
           </div>
         </Section>
       ) : (
         agent.instructions && (
           <Disclosure title="Its instructions" summary={`Version ${agent.version}`}>
-            <pre className="measured m-0 rounded-control border border-line bg-panel p-3 text-xs break-words whitespace-pre-wrap text-ink">
+            <pre className="measured m-0 well p-3 text-xs break-words whitespace-pre-wrap text-ink">
               {agent.instructions}
             </pre>
           </Disclosure>

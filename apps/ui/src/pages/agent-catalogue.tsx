@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/base/input';
 import type { CatalogueAgent, ToolStatus } from '@kramahq/contract';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Bot, Search } from 'lucide-react';
@@ -8,12 +9,13 @@ import {
   Button,
   Card,
   Chip,
+  ChipRow,
   EmptyState,
   Notice,
   Page,
   PageHeader,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { AGENT_KIND, AGENT_ORIGIN, AGENT_RISK, COST } from '@/lib/agent-words';
 import { STATUS } from '@/lib/tool-words';
@@ -71,7 +73,7 @@ export function CatalogueAgentBadges({ agent }: { agent: CatalogueAgent }) {
       {!part && <Badge tone={status.tone}>{status.label}</Badge>}
       {!part && <Badge>{AGENT_ORIGIN[agent.origin]}</Badge>}
       {agent.cost.level !== 'unknown' && <Badge>{COST[agent.cost.level]}</Badge>}
-      {agent.update && <Badge tone="warn">Update to review</Badge>}
+      {agent.update && <Badge tone="you">Update to review</Badge>}
     </div>
   );
 }
@@ -129,9 +131,9 @@ export function AgentCataloguePage() {
   return (
     <Page>
       <PageHeader title="Find an agent" sub="By what it does">
-        <Link to="/agents" className={buttonStyle({ variant: 'ghost' })}>
-          Installed agents
-        </Link>
+        <LinkButton variant="ghost">
+          <Link to="/agents">Installed agents</Link>
+        </LinkButton>
       </PageHeader>
       <div className="flex flex-col gap-4">
         <p className="m-0 text-sm text-ink2">
@@ -141,11 +143,7 @@ export function AgentCataloguePage() {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <label className="relative w-full lg:order-2 lg:w-96">
             <span className="sr-only">Describe the work</span>
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3"
-              aria-hidden
-            />
-            <input
+            <Input
               type="search"
               value={text}
               onChange={(e) => {
@@ -155,32 +153,23 @@ export function AgentCataloguePage() {
               placeholder="For example: review a contract"
               autoCapitalize="none"
               autoCorrect="off"
-              className="w-full pl-9"
             />
           </label>
-          <div
-            role="group"
-            aria-label="Show agents"
-            className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 lg:order-1"
-          >
+          <ChipRow label="Show agents" value={status} className="lg:order-1">
             {FILTERS.map((f) => (
               <Chip key={f.label} active={status === f.value} onClick={() => setStatus(f.value)}>
                 {f.label}
               </Chip>
             ))}
-          </div>
+          </ChipRow>
         </div>
-        <div
-          role="group"
-          aria-label="Kind of agent"
-          className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0"
-        >
+        <ChipRow label="Kind of agent" value={kind}>
           {KINDS.map((f) => (
             <Chip key={f.label} active={kind === f.value} onClick={() => setKind(f.value)}>
               {f.label}
             </Chip>
           ))}
-        </div>
+        </ChipRow>
 
         {agents.isPending ? (
           <Card className="divide-y divide-line overflow-hidden" aria-busy>

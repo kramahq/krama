@@ -1,6 +1,6 @@
+import { Input } from '@/components/ui/base/input';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { Run } from '@kramahq/contract';
-import { Search } from 'lucide-react';
 import { useMemo } from 'react';
 import { usePacks, useRuns } from '@/api/queries';
 import { ALL_PROJECTS, useProject } from '@/app/project';
@@ -13,9 +13,9 @@ import {
   Gauge,
   Page,
   PageHeader,
-  Segmented,
+  Filters,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { formatSpend, percentUsed, relativeTime } from '@/lib/format';
 import { RUN_STATUS } from '@/lib/status';
@@ -50,7 +50,7 @@ function RunRow({ run, pack, project }: { run: Run; pack: string; project: strin
         <div className="flex min-w-0 items-baseline gap-x-2 gap-y-0.5 max-lg:flex-wrap">
           <span className="truncate font-medium">{run.title}</span>
           {run.workItem?.ref && (
-            <span className="measured shrink-0 rounded-md border border-line bg-panel px-1.5 text-xs text-ink2">
+            <span className="measured shrink-0 rounded-md bg-current/7 px-1.5 text-xs text-ink2">
               {run.workItem.ref}
             </span>
           )}
@@ -137,8 +137,8 @@ export function RunsPage() {
 
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="order-2 -mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 lg:order-1">
-            <Segmented<View>
+          <div className="order-2 min-w-0 lg:order-1">
+            <Filters<View>
               label="Show"
               value={view}
               onChange={(v) =>
@@ -155,11 +155,7 @@ export function RunsPage() {
           </div>
           <label className="relative order-1 w-full lg:order-2 lg:w-72">
             <span className="sr-only">Search runs</span>
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3"
-              aria-hidden
-            />
-            <input
+            <Input
               type="search"
               value={q ?? ''}
               onChange={(e) =>
@@ -169,8 +165,6 @@ export function RunsPage() {
                 })
               }
               placeholder="Search title or ticket"
-              // Room for the search mark; the rest of the field is styled globally.
-              className="w-full pl-9"
             />
           </label>
         </div>
@@ -187,9 +181,9 @@ export function RunsPage() {
               art={<EmptyFigure name="idle" />}
               title="No runs yet"
               action={
-                <Link to="/runs/new" className={buttonStyle({ variant: 'primary' })}>
-                  Start your first run
-                </Link>
+                <LinkButton variant="primary">
+                  <Link to="/runs/new">Start your first run</Link>
+                </LinkButton>
               }
             >
               A run is a piece of work you hand to a team of agents

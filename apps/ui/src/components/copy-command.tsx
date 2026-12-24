@@ -18,7 +18,7 @@ export function CopyCommand({ command, label }: { command: string; label: string
     <div className="flex items-stretch gap-2">
       <code
         aria-label={label}
-        className="measured scroll-thin min-w-0 flex-1 overflow-x-auto rounded-control bg-sunk px-3 py-2.5 text-[13px] whitespace-nowrap select-all"
+        className="measured scroll-thin min-w-0 flex-1 overflow-x-auto well px-3 py-2.5 text-[13px] whitespace-nowrap select-all"
       >
         {command}
       </code>

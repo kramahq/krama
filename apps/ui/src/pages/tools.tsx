@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/base/input';
 import type { Tool, ToolStatus } from '@kramahq/contract';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Plus, Search, Wrench } from 'lucide-react';
@@ -9,12 +10,13 @@ import {
   Button,
   Card,
   Chip,
+  ChipRow,
   EmptyState,
   Notice,
   Page,
   PageHeader,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { isAdmin } from '@/lib/roles';
 import { ORIGIN, RISK, STATUS } from '@/lib/tool-words';
@@ -47,7 +49,7 @@ export function ToolBadges({ tool }: { tool: Tool }) {
       <Badge tone={risk.tone}>{risk.label}</Badge>
       <Badge tone={status.tone}>{status.label}</Badge>
       <Badge>{ORIGIN[tool.origin]}</Badge>
-      {tool.update && <Badge tone="warn">Update to review</Badge>}
+      {tool.update && <Badge tone="you">Update to review</Badge>}
     </div>
   );
 }
@@ -86,10 +88,12 @@ export function ToolsPage() {
     });
 
   const addButton = (variant: 'primary' | 'secondary') => (
-    <Link to="/tools/new" className={buttonStyle({ variant })}>
-      <Plus className="size-4" aria-hidden />
-      Add a tool
-    </Link>
+    <LinkButton variant={variant}>
+      <Link to="/tools/new">
+        <Plus className="size-4" aria-hidden />
+        Add a tool
+      </Link>
+    </LinkButton>
   );
   const addLink = addButton('primary');
   // The header holds the screen's one amber action; an empty state repeats it quietly.
@@ -105,11 +109,7 @@ export function ToolsPage() {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <label className="relative w-full lg:order-2 lg:w-80">
             <span className="sr-only">Search by what you need</span>
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3"
-              aria-hidden
-            />
-            <input
+            <Input
               type="search"
               value={text}
               onChange={(e) => {
@@ -119,20 +119,15 @@ export function ToolsPage() {
               placeholder="Search, for example web search"
               autoCapitalize="none"
               autoCorrect="off"
-              className="w-full pl-9"
             />
           </label>
-          <div
-            role="group"
-            aria-label="Show tools"
-            className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 lg:order-1"
-          >
+          <ChipRow label="Show tools" value={status} className="lg:order-1">
             {FILTERS.map((f) => (
               <Chip key={f.label} active={status === f.value} onClick={() => setStatus(f.value)}>
                 {f.label}
               </Chip>
             ))}
-          </div>
+          </ChipRow>
         </div>
 
         {tools.isPending ? (

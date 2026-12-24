@@ -1,11 +1,9 @@
 import type { Decision } from '@kramahq/contract';
-import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { ActivityFeed } from '@/components/activity-feed';
 import { DecisionCard } from '@/components/decision-card';
-import { useModal } from '@/components/ui/overlay';
-import { Badge, Card, Fact, IconButton } from '@/components/ui/primitives';
+import { SidePanel } from '@/components/ui/overlay';
+import { Badge, Card, Fact } from '@/components/ui/primitives';
 import { RichText } from '@/components/text';
 import { relativeTime } from '@/lib/format';
 import {
@@ -20,7 +18,7 @@ import {
 const TONE = {
   idle: 'neutral',
   working: 'info',
-  waiting: 'warn',
+  waiting: 'you',
   sleeping: 'neutral',
   failed: 'bad',
   done: 'ok',
@@ -40,32 +38,10 @@ function Sheet({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const panel = useModal<HTMLDivElement>(true, onClose);
-  return createPortal(
-    <div className="fixed inset-0 z-50">
-      <div className="absolute inset-0 animate-fade bg-scrim" onClick={onClose} aria-hidden />
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        className="live-panel absolute inset-x-0 bottom-0 flex max-h-[85dvh] animate-sheet flex-col rounded-t-2xl border-t border-line2 bg-raised pb-[var(--safe-b)] outline-none md:inset-x-auto md:inset-y-0 md:right-0 md:max-h-none md:w-[28rem] md:rounded-none md:border-t-0 md:border-l md:border-line md:pb-0"
-      >
-        <div
-          className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line2 md:hidden"
-          aria-hidden
-        />
-        <div className="flex shrink-0 items-center gap-2 border-b border-line py-2 pr-2 pl-4">
-          <h2 className="m-0 min-w-0 flex-1 truncate text-base font-medium">{title}</h2>
-          <IconButton label="Close" onClick={onClose} data-autofocus>
-            <X />
-          </IconButton>
-        </div>
-        {children}
-      </div>
-    </div>,
-    document.body,
+  return (
+    <SidePanel title={title} onClose={onClose} className="data-[side=right]:sm:max-w-md">
+      {children}
+    </SidePanel>
   );
 }
 

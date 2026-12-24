@@ -1,3 +1,5 @@
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link } from '@tanstack/react-router';
 import type { Decision } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
@@ -6,7 +8,7 @@ import { useState } from 'react';
 import { useMe, useResolveDecision } from '@/api/queries';
 import { answerBody } from '@/lib/decision-answer';
 import { cn } from '@/lib/cn';
-import { Button, Card, buttonStyle } from './ui/primitives';
+import { Button, Card, LinkButton } from './ui/primitives';
 import { useToast } from './ui/toast';
 import { RunDeliverables } from './run-deliverables';
 import { RichText } from './text';
@@ -57,10 +59,10 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
     <Card
       role="group"
       aria-label="A question for you"
-      className="flex flex-col gap-3 border-accent/60 bg-accent/10 p-4"
+      className="flex flex-col gap-3 p-4 ring-2 ring-accent/45"
     >
       <div className="flex items-center gap-2 font-medium">
-        <CircleDot className="size-4 shrink-0 text-warn" aria-hidden />
+        <CircleDot className="size-4 shrink-0 text-accent" aria-hidden />
         {d.title}
       </div>
       {/* The whole question: it is what the person is about to approve, so none of it is clipped. */}
@@ -97,15 +99,17 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
               </div>
             ))}
             <SnoozeButton decision={d} />
-            <Link to="/inbox" search={{ id: d.id }} className={buttonStyle({ variant: 'ghost' })}>
-              Open in Inbox
-            </Link>
+            <LinkButton variant="ghost">
+              <Link to="/inbox" search={{ id: d.id }}>
+                Open in Inbox
+              </Link>
+            </LinkButton>
           </div>
           {option && (
-            <div className="flex flex-col gap-3 border-t border-accent/40 pt-3">
+            <div className="flex flex-col gap-3 border-t border-line pt-3">
               {option.input &&
                 (option.input.kind === 'choice' && option.input.choices ? (
-                  <select
+                  <Select
                     aria-label={option.input.label}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
@@ -115,14 +119,14 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
                     {option.input.choices.map((c) => (
                       <option key={c}>{c}</option>
                     ))}
-                  </select>
+                  </Select>
                 ) : (
                   <label className="flex flex-col gap-1.5">
                     <span className="text-[13px] font-medium">
                       {option.input.label}
                       {option.input.required && <span className="text-bad"> *</span>}
                     </span>
-                    <textarea
+                    <Textarea
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       rows={2}

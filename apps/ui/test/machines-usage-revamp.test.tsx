@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, resetApi } from './api-mock';
 import { renderApp } from './render';
 import { fieldToLimit, limitToField } from '@/lib/quotas';
+import { choose, chosen } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -55,14 +56,12 @@ describe('Keep on one version', () => {
       });
     renderApp('/runners');
     await user.click(await screen.findByRole('button', { name: 'Updates and rollout' }));
-    await user.selectOptions(await screen.findByLabelText('How machines update'), 'pinned');
+    await choose(user, await screen.findByLabelText('How machines update'), 'pinned');
     expect(calls().updateRunnerSettings).toHaveBeenCalledWith({ body: { updatePolicy: 'pinned' } });
     // The refusal is expected: the version field is there at once and says what it needs, with no error toast.
     const input = await screen.findByLabelText('Version to keep');
     expect(screen.queryByText('Could not save the setting')).toBeNull();
-    expect((screen.getByLabelText('How machines update') as HTMLSelectElement).value).toBe(
-      'pinned',
-    );
+    expect(chosen(screen.getByLabelText('How machines update'))).toBe('pinned');
     const keep = screen.getByRole('button', { name: 'Keep on this version' }) as HTMLButtonElement;
     expect(keep.disabled).toBe(true);
     await user.type(input, '1.4');

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PackSandbox, PackSandboxSetting } from '@kramahq/contract';
 import { useState } from 'react';
+import { ChoiceList } from '@/components/ui/choice-list';
 import { api } from '@/api/client';
 import { Button, Card, Notice } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
@@ -69,34 +70,14 @@ export function PackSandboxCard({ packId }: { packId: string }) {
   return (
     <Card aria-label="Sandbox" className="flex flex-col gap-3 p-4">
       <h2 className="label m-0">Sandbox</h2>
-      <fieldset
-        className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
+      <ChoiceList
+        full
+        label="Sandbox for this pack’s agents"
+        value={asking ? 'off' : s.setting}
+        onChange={choose}
         disabled={!s.canChange || save.isPending}
-        aria-label="Sandbox for this pack’s agents"
-      >
-        {OPTIONS.map((o) => (
-          <label
-            key={o.value}
-            className="flex cursor-pointer items-start gap-3 rounded-control border border-line2 p-3 transition-colors duration-150 hover:bg-hover has-[:checked]:border-ink has-[:checked]:bg-hover has-[:disabled]:cursor-default"
-          >
-            <input
-              type="radio"
-              name={`sandbox-${packId}`}
-              className="mt-0.5 shrink-0"
-              value={o.value}
-              checked={(asking ? 'off' : s.setting) === o.value}
-              onChange={() => choose(o.value)}
-              aria-describedby={`sandbox-${packId}-${o.value}`}
-            />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium">{o.label}</span>
-              <span id={`sandbox-${packId}-${o.value}`} className="text-[13px] text-ink2">
-                {o.text}
-              </span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
+        options={OPTIONS.map((o) => ({ value: o.value, title: o.label, help: o.text }))}
+      />
       {asking && (
         <div className="flex flex-col gap-3 rounded-card border border-bad/35 bg-bad/8 p-3">
           <p className="m-0 text-[13px] text-ink" role="alert">

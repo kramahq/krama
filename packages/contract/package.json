@@ -11,6 +11,10 @@
     "url": "git+https://github.com/kramahq/krama.git",
     "directory": "packages/contract"
   },
+  "author": {
+    "name": "Shashi Kanth G S",
+    "url": "https://www.allsrc.dev/"
+  },
   "homepage": "https://github.com/kramahq/krama/tree/main/packages/contract#readme",
   "bugs": {
     "url": "https://github.com/kramahq/krama/issues"

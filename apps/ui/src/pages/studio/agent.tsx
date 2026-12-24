@@ -1,3 +1,6 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link, useNavigate, useParams, useRouterState } from '@tanstack/react-router';
 import type {
   StudioChange,
@@ -40,7 +43,7 @@ import {
   Section,
   Segmented,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { SaveState } from '@/components/ui/save-state';
 import { useToast } from '@/components/ui/toast';
@@ -171,7 +174,7 @@ function WhatItDoes({ agent, changes }: Part) {
           leftRole && !role.value.trim() ? 'Give it a name, for example Fact checker' : undefined
         }
       >
-        <input
+        <Input
           id={`${id}-role`}
           value={role.value}
           maxLength={80}
@@ -190,7 +193,7 @@ function WhatItDoes({ agent, changes }: Part) {
         htmlFor={`${id}-what`}
         hint="Shown to the agents that call it, and wherever the team is listed."
       >
-        <textarea
+        <Textarea
           id={`${id}-what`}
           rows={2}
           maxLength={500}
@@ -342,13 +345,11 @@ function HomeNotices({ name, agent, changes }: Part) {
           This agent is kept in your git home. Change it there; this pack keeps the version it uses
           until you update it.
         </p>
-        <Link
-          to="/agent-catalogue/$id"
-          params={{ id: home.agent }}
-          className={`${buttonStyle({ variant: 'secondary', size: 'sm' })} mt-2 w-full sm:w-auto`}
-        >
-          Change it
-        </Link>
+        <LinkButton variant="secondary" size="sm" className="mt-2 w-full sm:w-auto">
+          <Link to="/agent-catalogue/$id" params={{ id: home.agent }}>
+            Change it
+          </Link>
+        </LinkButton>
       </Notice>
       {updating && (
         <GitHomeUpdateDialog
@@ -383,7 +384,7 @@ function Instructions(part: Part) {
         </Notice>
         {agent.kind === 'git' && (agent.instructions?.text || agent.playbookText) && (
           <Disclosure title="Read its instructions">
-            <pre className="scroll-thin m-0 max-h-96 overflow-auto rounded-control border border-line bg-panel p-3 font-sans text-[13px] leading-5 break-words whitespace-pre-wrap text-ink">
+            <pre className="scroll-thin m-0 max-h-96 overflow-auto well p-3 font-sans text-[13px] leading-5 break-words whitespace-pre-wrap text-ink">
               {agent.instructions?.text ?? agent.playbookText}
             </pre>
           </Disclosure>
@@ -457,7 +458,7 @@ function ModelInput({
     change: (t) => (t.trim() ? { op: 'setModel', agent: agent.id, model: t.trim() } : undefined),
   });
   return (
-    <input
+    <Input
       id={id}
       value={model.value}
       placeholder="claude-opus-5-5"
@@ -554,7 +555,7 @@ function RunsOn({ agent, options, changes }: Part) {
         htmlFor={`${id}-backend`}
         hint={agent.lead ? 'The lead can run only on what can lead a team.' : undefined}
       >
-        <select
+        <Select
           id={`${id}-backend`}
           value={backendId}
           onChange={(e) => e.target.value !== backendId && setAsking(e.target.value)}
@@ -574,11 +575,11 @@ function RunsOn({ agent, options, changes }: Part) {
               </option>
             );
           })}
-        </select>
+        </Select>
       </Field>
       <Field label="Model" htmlFor={`${id}-model`}>
         {models.length > 0 && (
-          <select
+          <Select
             id={showInput ? `${id}-model-list` : `${id}-model`}
             aria-label={showInput ? 'Model' : undefined}
             value={showInput ? OTHER : model}
@@ -592,7 +593,7 @@ function RunsOn({ agent, options, changes }: Part) {
               </option>
             ))}
             <option value={OTHER}>Another model…</option>
-          </select>
+          </Select>
         )}
         {showInput && <ModelInput agent={agent} changes={changes} id={`${id}-model`} />}
       </Field>
@@ -889,7 +890,7 @@ function ToolDialog({
         publish.
       </p>
       <Field label="Name" htmlFor={`${id}-name`} error={problem('name')}>
-        <input
+        <Input
           id={`${id}-name`}
           value={toolName}
           data-autofocus
@@ -913,7 +914,7 @@ function ToolDialog({
       {at === 'url' ? (
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
           <Field label="Address" htmlFor={`${id}-url`} error={problem('url')}>
-            <input
+            <Input
               id={`${id}-url`}
               type="url"
               inputMode="url"
@@ -928,7 +929,7 @@ function ToolDialog({
             />
           </Field>
           <Field label="Kind" htmlFor={`${id}-type`}>
-            <select
+            <Select
               id={`${id}-type`}
               value={type}
               onChange={(e) => setType(e.target.value as 'http' | 'sse')}
@@ -936,13 +937,13 @@ function ToolDialog({
             >
               <option value="http">http</option>
               <option value="sse">sse</option>
-            </select>
+            </Select>
           </Field>
         </div>
       ) : (
         <>
           <Field label="Command" htmlFor={`${id}-cmd`} error={problem('command')}>
-            <input
+            <Input
               id={`${id}-cmd`}
               value={command}
               placeholder="npx"
@@ -955,7 +956,7 @@ function ToolDialog({
             />
           </Field>
           <Field label="Arguments" htmlFor={`${id}-args`} hint="One per line." optional>
-            <textarea
+            <Textarea
               id={`${id}-args`}
               rows={3}
               value={args}
@@ -1017,7 +1018,7 @@ function SkillDialog({
       error={send.errors.other}
     >
       <Field label="Name" htmlFor={`${id}-name`} error={problem('name')}>
-        <input
+        <Input
           id={`${id}-name`}
           value={skill}
           data-autofocus
@@ -1031,7 +1032,7 @@ function SkillDialog({
         />
       </Field>
       <Field label="When to use it" htmlFor={`${id}-when`} error={problem('description')}>
-        <input
+        <Input
           id={`${id}-when`}
           value={when}
           maxLength={1000}
@@ -1046,7 +1047,7 @@ function SkillDialog({
         hint="Markdown is fine."
         error={send.errors.fields.body}
       >
-        <textarea
+        <Textarea
           id={`${id}-body`}
           rows={10}
           value={body}
@@ -1114,7 +1115,7 @@ function SecretDialog({
         error={problem('secret')}
       >
         {known.length > 0 && (
-          <select
+          <Select
             id={`${id}-secret`}
             value={picked}
             onChange={(e) => setPicked(e.target.value)}
@@ -1126,10 +1127,10 @@ function SecretDialog({
               </option>
             ))}
             <option value={OTHER}>Another name…</option>
-          </select>
+          </Select>
         )}
         {picked === OTHER && (
-          <input
+          <Input
             id={`${id}-typed`}
             aria-label={known.length > 0 ? 'The secret’s name' : undefined}
             value={typed}
@@ -1150,7 +1151,7 @@ function SecretDialog({
         hint="The name the agent reads it by."
         error={problem('variable')}
       >
-        <input
+        <Input
           id={`${id}-var`}
           value={variable}
           autoCapitalize="characters"
@@ -1207,7 +1208,7 @@ function RenameDialog({ name, agent, document, changes, onClose }: Part & { onCl
         hint="It is renamed everywhere it is called. Start with a letter; use lowercase letters, digits and hyphens."
         error={problem}
       >
-        <input
+        <Input
           id={`${id}-to`}
           value={to}
           data-autofocus
@@ -1696,9 +1697,11 @@ export function StudioAgentPage() {
           <EmptyState
             title="This agent is not in the pack"
             action={
-              <Link to="/studio/p/$name" params={{ name }} className={buttonStyle()}>
-                Back to the team
-              </Link>
+              <LinkButton>
+                <Link to="/studio/p/$name" params={{ name }}>
+                  Back to the team
+                </Link>
+              </LinkButton>
             }
           >
             It may have been renamed or removed. The team shows who is in the pack now.
@@ -1724,7 +1727,7 @@ export function StudioAgentPage() {
           <div className="flex flex-col gap-2">
             <span className="flex flex-wrap items-center gap-2">
               <RoleChip role={agentId} />
-              {agent?.lead && <Badge tone="warn">Lead</Badge>}
+              {agent?.lead && <Badge>Lead</Badge>}
               {agent?.kind === 'git' && <Badge>From git</Badge>}
               {agent?.kind === 'external' && <Badge>Run by someone else</Badge>}
             </span>

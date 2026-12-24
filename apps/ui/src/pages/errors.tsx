@@ -1,7 +1,7 @@
 import { Link, type ErrorComponentProps } from '@tanstack/react-router';
 import { ApiError } from '@kramahq/sdk';
 import { CloudOff, SearchX, TriangleAlert } from 'lucide-react';
-import { Button, EmptyState, Page, buttonStyle } from '@/components/ui/primitives';
+import { Button, EmptyState, Page, LinkButton } from '@/components/ui/primitives';
 
 export function NotFound() {
   return (
@@ -11,12 +11,12 @@ export function NotFound() {
         title="That page does not exist"
         action={
           <>
-            <Link to="/" className={buttonStyle({ variant: 'primary' })}>
-              Go to Home
-            </Link>
-            <Link to="/runs" className={buttonStyle()}>
-              See runs
-            </Link>
+            <LinkButton variant="primary">
+              <Link to="/">Go to Home</Link>
+            </LinkButton>
+            <LinkButton>
+              <Link to="/runs">See runs</Link>
+            </LinkButton>
           </>
         }
       >

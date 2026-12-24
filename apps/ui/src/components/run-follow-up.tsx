@@ -1,3 +1,4 @@
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link } from '@tanstack/react-router';
 import type { Run } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
@@ -77,7 +78,7 @@ export function FollowUpComposer({ run, className }: { run: Run; className?: str
       <label htmlFor={`${id}-text`} className="label">
         Anything to change?
       </label>
-      <textarea
+      <Textarea
         id={`${id}-text`}
         value={text}
         onChange={(e) => {

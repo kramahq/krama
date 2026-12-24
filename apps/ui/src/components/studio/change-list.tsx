@@ -125,7 +125,7 @@ export function ChangeList({
                   This is the exact change to the pack&apos;s files.
                   {diff.patchTruncated && ' It is too long to show whole; the end is cut.'}
                 </p>
-                <pre className="measured scroll-thin m-0 max-h-96 overflow-auto rounded-control border border-line bg-panel p-3 text-xs leading-5">
+                <pre className="measured scroll-thin m-0 max-h-96 overflow-auto well p-3 text-xs leading-5">
                   {diff.patch}
                 </pre>
               </div>

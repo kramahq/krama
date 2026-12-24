@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/base/input';
 import type { StudioOptions, StudioPack } from '@kramahq/contract';
 import { useId, useState } from 'react';
 import { usePushStudioPack, useSetStudioRemote, type StudioPushResult } from '@/api/studio';
@@ -85,7 +86,7 @@ function OpenPushDialog({ open, onClose, name, pack }: PushDialogProps) {
           hint="An https or ssh address this instance can write to. It uses the git credentials of the machine Krama runs on."
           error={left && missing ? 'Type the address of the repository' : undefined}
         >
-          <input
+          <Input
             id={`${id}-url`}
             className="measured w-full"
             value={url}

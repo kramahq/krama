@@ -1,3 +1,4 @@
+import { Textarea } from '@/components/ui/base/textarea';
 import type { StudioDocument, StudioIssue } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
 import { useQueryClient } from '@tanstack/react-query';
@@ -124,7 +125,7 @@ function FileIssues({ issues }: { issues: StudioIssue[] }) {
 }
 
 const blockClass =
-  'measured scroll-thin m-0 max-h-[70dvh] min-h-48 w-full min-w-0 overflow-auto rounded-card border border-line bg-raised p-4 text-xs leading-5 whitespace-pre';
+  'measured scroll-thin m-0 max-h-[70dvh] min-h-48 w-full min-w-0 overflow-auto panel p-4 text-xs leading-5 whitespace-pre';
 
 function FileContent({
   name,
@@ -215,7 +216,7 @@ function FileContent({
         <label htmlFor={`${id}-text`} className="sr-only">
           {path}
         </label>
-        <textarea
+        <Textarea
           id={`${id}-text`}
           className={cn(blockClass, 'h-[70dvh] resize-y')}
           wrap="off"

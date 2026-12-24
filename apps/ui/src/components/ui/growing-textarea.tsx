@@ -1,8 +1,9 @@
+import { Textarea } from '@/components/ui/base/textarea';
 import { useLayoutEffect, useRef, type Ref, type TextareaHTMLAttributes } from 'react';
 import { cn } from '@/lib/cn';
 
 /**
- * A `<textarea>` as tall as its text, never shorter than `minRows`. It is styled like every other control (styles.css);
+ * A `<Textarea>` as tall as its text, never shorter than `minRows`. It is styled like every other control (styles.css);
  * its height is measured from `scrollHeight` whenever the text changes, and it never animates.
  */
 export function GrowingTextarea({
@@ -42,7 +43,7 @@ export function GrowingTextarea({
     return () => ro.disconnect();
   }, []);
   return (
-    <textarea
+    <Textarea
       ref={(el) => {
         own.current = el;
         if (typeof ref === 'function') ref(el);

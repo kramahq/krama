@@ -10,13 +10,12 @@ import type {
 import { agentSetup } from './agent-setup';
 import type { RunTargetState } from './placement';
 import { asObject } from './pack-inputs';
+import type { Tone } from './status';
 
 /**
  * How the web app talks about which agents a machine can run. The server says what was looked at and what is wrong; the
  * words for a state, and what a state means for a run about to start, are here.
  */
-
-type Tone = 'neutral' | 'ok' | 'warn' | 'bad' | 'info';
 
 /** The badge of an agent. */
 export function healthBadge(a: Pick<AgentHealth, 'state' | 'installing'>): {
@@ -31,7 +30,7 @@ export function healthBadge(a: Pick<AgentHealth, 'state' | 'installing'>): {
 const STATE: Record<AgentHealthState, { label: string; tone: Tone }> = {
   ready: { label: 'Ready', tone: 'ok' },
   first_use: { label: 'Installs when needed', tone: 'neutral' },
-  needs_sign_in: { label: 'Needs sign-in', tone: 'warn' },
+  needs_sign_in: { label: 'Needs sign-in', tone: 'you' },
   problem: { label: 'Not working', tone: 'bad' },
   unknown: { label: 'Not sure', tone: 'neutral' },
 };

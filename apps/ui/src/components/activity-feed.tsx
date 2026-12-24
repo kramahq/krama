@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Select } from '@/components/ui/select';
 import { useActivity } from '@/api/live';
 import { useRun } from '@/api/queries';
 import {
@@ -62,11 +63,11 @@ function Block({ detail }: { detail: Detail }) {
     <div className="flex min-w-0 flex-col gap-1">
       <div className="text-xs text-ink3">{detail.label}</div>
       {detail.mono ? (
-        <pre className="measured m-0 max-h-72 overflow-auto rounded-control bg-sunk p-3 text-xs leading-5 break-words whitespace-pre-wrap text-ink2 scroll-thin">
+        <pre className="measured m-0 max-h-72 overflow-auto well p-3 text-xs leading-5 break-words whitespace-pre-wrap text-ink2 scroll-thin">
           {detail.text}
         </pre>
       ) : (
-        <div className="max-h-72 overflow-auto rounded-control bg-sunk p-3 text-[13px] break-words text-ink2 scroll-thin">
+        <div className="max-h-72 overflow-auto well p-3 text-[13px] break-words text-ink2 scroll-thin">
           <RichText text={detail.text} />
         </div>
       )}
@@ -306,7 +307,7 @@ export function ActivityFeed({
         </div>
         <div className="ml-auto flex items-center gap-2">
           {!agentRole && agents.length > 1 && (
-            <select
+            <Select
               aria-label="Agent"
               value={agent}
               onChange={(e) => setAgent(e.target.value)}
@@ -316,7 +317,7 @@ export function ActivityFeed({
               {agents.map((a) => (
                 <option key={a}>{a}</option>
               ))}
-            </select>
+            </Select>
           )}
           <Button
             size="sm"

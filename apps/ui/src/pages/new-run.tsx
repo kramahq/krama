@@ -1,3 +1,7 @@
+import { ChoiceList } from '@/components/ui/choice-list';
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { DelegationMode, Pack } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
@@ -23,7 +27,7 @@ import {
   PageHeader,
   Segmented,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { formatSpend } from '@/lib/format';
@@ -37,10 +41,6 @@ function typical(p: Pack): string | undefined {
   if (!s || s.runs === 0 || s.avgCost === null || s.avgCost === undefined) return undefined;
   return `${formatSpend(s.avgCost)} per run, across ${s.runs} ${s.runs === 1 ? 'run' : 'runs'}`;
 }
-
-// A choice that is a whole card: the card is the target, and the chosen one has an ink edge.
-const radioCard =
-  'flex cursor-pointer items-start gap-3 rounded-control border border-line2 bg-raised p-3 transition-colors duration-150 hover:bg-hover has-[:checked]:border-ink has-[:checked]:bg-hover';
 
 export function NewRunPage() {
   const id = useId();
@@ -203,10 +203,10 @@ export function NewRunPage() {
         title="New run"
         sub="Say what you want done. A team of agents plans it, and you stay in the loop"
       />
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
-        <form onSubmit={submit} className="flex min-w-0 flex-col gap-6" noValidate>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
+        <form onSubmit={submit} className="panel flex min-w-0 flex-col gap-6 p-4 md:p-6" noValidate>
           <Field label="What should the team do?" htmlFor={`${id}-text`}>
-            <textarea
+            <Textarea
               id={`${id}-text`}
               autoFocus
               value={text}
@@ -249,37 +249,33 @@ export function NewRunPage() {
                   art={<EmptyFigure name="packs" />}
                   title="No packs are installed yet"
                   action={
-                    <Link to="/packs" className={buttonStyle()}>
-                      Go to packs
-                    </Link>
+                    <LinkButton>
+                      <Link to="/packs">Go to packs</Link>
+                    </LinkButton>
                   }
                 >
                   A pack is the team that does the work. Install one to start a run
                 </EmptyState>
               </Card>
             ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {installed.map((p) => (
-                  <label key={p.id} className={radioCard}>
-                    <input
-                      type="radio"
-                      name="pack"
-                      checked={p.id === chosenId}
-                      onChange={() => setPackId(p.id)}
-                      className="mt-1"
-                    />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="flex flex-wrap items-baseline gap-x-2">
-                        <span className="font-medium">{p.name}</span>
-                        <span className="measured text-[13px] text-ink3">{p.version}</span>
+              <ChoiceList
+                label="Pack"
+                className="sm:grid-cols-2"
+                value={chosenId}
+                onChange={setPackId}
+                options={installed.map((p) => ({
+                  value: p.id,
+                  title: (
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <span>{p.name}</span>
+                      <span className="measured text-[13px] font-normal text-ink3">
+                        {p.version}
                       </span>
-                      {p.description && (
-                        <span className="line-clamp-2 text-[13px] text-ink2">{p.description}</span>
-                      )}
                     </span>
-                  </label>
-                ))}
-              </div>
+                  ),
+                  help: p.description || undefined,
+                }))}
+              />
             )}
           </fieldset>
 
@@ -302,7 +298,7 @@ export function NewRunPage() {
           <Disclosure title="More options" summary={summary}>
             <div className="flex flex-col gap-5">
               <Field label="Project" htmlFor={`${id}-project`}>
-                <select
+                <Select
                   id={`${id}-project`}
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
@@ -314,7 +310,7 @@ export function NewRunPage() {
                       {p.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
 
               <div className="flex flex-col items-start gap-1.5">
@@ -343,7 +339,7 @@ export function NewRunPage() {
                 hint="Leave empty to use the pack's default"
                 error={budgetLeft && !budgetOk ? 'Enter an amount above 0' : undefined}
               >
-                <input
+                <Input
                   id={`${id}-budget`}
                   inputMode="decimal"
                   value={budget}

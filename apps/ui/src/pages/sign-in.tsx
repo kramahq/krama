@@ -1,3 +1,6 @@
+import logo from '@/assets/logo.svg';
+import { Credit } from '@/components/credit';
+import { Input } from '@/components/ui/base/input';
 import { ApiError } from '@kramahq/sdk';
 import { useState, type FormEvent } from 'react';
 import { trySignIn } from '@/api/auth';
@@ -45,7 +48,7 @@ function returnAddress(): string {
   return `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`;
 }
 
-const CARD = 'flex flex-col gap-4 rounded-card border border-line bg-raised p-5';
+const CARD = 'flex flex-col gap-4 panel p-5';
 
 /** Signing in with the organisation's identity provider: the browser goes there and comes back with a session cookie. */
 function ProviderSignIn({ failed }: { failed: string | undefined }) {
@@ -61,7 +64,7 @@ function ProviderSignIn({ failed }: { failed: string | undefined }) {
       <h2 className="m-0 text-base font-medium">Sign in with your organisation</h2>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         <Field label="Work email" htmlFor="sign-in-email" error={failed}>
-          <input
+          <Input
             id="sign-in-email"
             type="email"
             value={email}
@@ -124,26 +127,11 @@ export function SignInPage({
   }
 
   return (
-    <main className="min-h-dvh bg-bg text-ink">
+    <main className="min-h-dvh text-ink">
       <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-4 py-10">
         <div className="flex flex-col gap-5">
           <div className="flex items-center gap-2.5">
-            <span
-              className="grid size-7 shrink-0 place-items-center rounded-lg bg-ink text-bg"
-              aria-hidden
-            >
-              <svg
-                viewBox="0 0 32 32"
-                className="size-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M10 8v16M10 16l9-8M10 16l9 8" />
-              </svg>
-            </span>
+            <img src={logo} alt="" className="size-10 shrink-0" />
             <span className="text-[17px] font-semibold tracking-[-0.02em]">Krama</span>
           </div>
           <h1 className="m-0 text-2xl leading-8 font-medium tracking-[-0.02em]">Sign in</h1>
@@ -165,7 +153,7 @@ export function SignInPage({
           </p>
           <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4" noValidate>
             <Field label="Access token" htmlFor="sign-in-token" error={error}>
-              <input
+              <Input
                 id="sign-in-token"
                 type="password"
                 value={token}
@@ -195,6 +183,7 @@ export function SignInPage({
             )}
           </form>
         </section>
+        <Credit className="items-center text-ink2" />
       </div>
     </main>
   );

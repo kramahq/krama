@@ -1,5 +1,7 @@
 import { ApiError } from '@kramahq/sdk';
 import { Boxes } from 'lucide-react';
+import { Table, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/base/table';
+import { Select } from '@/components/ui/select';
 import { useOrgSandboxes, useSetSandboxes } from '@/api/queries';
 import { Button, Card, Field } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
@@ -115,23 +117,28 @@ function SandboxDetails({ s, onClass }: { s: OrgSandboxes; onClass: (c: string |
   if (s.sandboxClass) rows.push(['Sandbox class', s.sandboxClass]);
   return (
     <div className="flex animate-fade flex-col gap-3 border-t border-line pt-3">
-      <table className="w-full text-left text-sm">
-        <tbody>
+      <Table>
+        <TableBody>
           {rows.map(([k, v]) => (
-            <tr key={k} className="border-t border-line align-top first:border-t-0">
-              <th scope="row" className="w-2/5 py-2 pr-3 text-[13px] font-normal text-ink3">
+            <TableRow key={k} className="align-top">
+              <TableHead
+                scope="row"
+                className="whitespace-normal w-2/5 py-2 pr-3 text-[13px] font-normal text-ink3"
+              >
                 {k}
-              </th>
-              <td className={/^\d+$/.test(v) ? 'measured py-2 text-[13px]' : 'py-2 text-[13px]'}>
+              </TableHead>
+              <TableCell
+                className={/^\d+$/.test(v) ? 'measured py-2 text-[13px]' : 'py-2 text-[13px]'}
+              >
                 {v}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       {s.canEditClass && (
         <Field label="Sandbox class" htmlFor="sandbox-class">
-          <select
+          <Select
             id="sandbox-class"
             value={s.sandboxClass ?? ''}
             onChange={(e) => onClass(e.target.value || null)}
@@ -143,7 +150,7 @@ function SandboxDetails({ s, onClass }: { s: OrgSandboxes; onClass: (c: string |
                 {c}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
       )}
       {s.updatedAt && (

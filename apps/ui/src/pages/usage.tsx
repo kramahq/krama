@@ -1,3 +1,13 @@
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '@/components/ui/base/table';
+import { Input } from '@/components/ui/base/input';
+import { Checkbox } from '@/components/ui/primitives';
 import { ApiError } from '@kramahq/sdk';
 import type { QuotaKey, QuotaOverrides } from '@kramahq/contract';
 import { Gauge as GaugeIcon } from 'lucide-react';
@@ -36,7 +46,7 @@ export function UsagePage() {
   return (
     <Page>
       {/* The details table needs more than a narrow page, and the rest reads better than full width. */}
-      <div className="flex w-full max-w-3xl flex-col">
+      <div className="flex w-full flex-col">
         <PageHeader
           title="Usage & limits"
           sub="What your organisation is using, and the limits that apply"
@@ -136,24 +146,30 @@ function Details({ usage }: { usage: OrgUsage }) {
   return (
     <Card className="flex animate-fade flex-col gap-3 p-4">
       <h2 className="m-0 text-base font-medium">Details</h2>
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr>
-            <th className="label py-1.5 pr-3 font-medium">Quota</th>
-            <th className="label py-1.5 pr-3 font-medium">Limit</th>
-            <th className="label py-1.5 font-medium">Comes from</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="whitespace-normal label py-1.5 pr-3 font-medium">Quota</TableHead>
+            <TableHead className="whitespace-normal label py-1.5 pr-3 font-medium">Limit</TableHead>
+            <TableHead className="whitespace-normal label py-1.5 font-medium">Comes from</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {QUOTA_ROWS.map((r) => (
-            <tr key={r.key} className="border-t border-line align-top">
-              <td className="measured py-2 pr-3 text-[13px] break-all">{r.key}</td>
-              <td className="measured py-2 pr-3 text-[13px]">{usage.limits[r.key] ?? 'none'}</td>
-              <td className="py-2 text-[13px] text-ink2">{sourceOf(usage, r.key)}</td>
-            </tr>
+            <TableRow key={r.key} className="align-top">
+              <TableCell className="whitespace-normal measured py-2 pr-3 text-[13px] break-all">
+                {r.key}
+              </TableCell>
+              <TableCell className="whitespace-normal measured py-2 pr-3 text-[13px]">
+                {usage.limits[r.key] ?? 'none'}
+              </TableCell>
+              <TableCell className="whitespace-normal py-2 text-[13px] text-ink2">
+                {sourceOf(usage, r.key)}
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       <p className="m-0 text-[13px] text-ink3">
         Counted for {usage.period.day} (day) and {usage.period.month} (month), in UTC. Storage
         covers {usage.storageCovers.join(', ')} only.
@@ -262,7 +278,7 @@ function LimitsForm({ usage }: { usage: OrgUsage }) {
                 {r.label}
               </label>
               <span className="flex min-w-0 items-center gap-2">
-                <input
+                <Input
                   id={id}
                   inputMode={r.unit === 'bytes' ? 'decimal' : 'numeric'}
                   disabled={draft[r.key].unlimited}
@@ -279,8 +295,7 @@ function LimitsForm({ usage }: { usage: OrgUsage }) {
                 <span className="text-[13px] text-ink3">{r.unitWord}</span>
               </span>
               <label className="flex h-9 items-center gap-2 text-sm text-ink2 pointer-coarse:h-11">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={draft[r.key].unlimited}
                   onChange={(e) =>
                     setDraft({

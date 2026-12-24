@@ -1,3 +1,5 @@
+import { Select } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/primitives';
 import type { RenderedTool, ToolDetail } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
@@ -196,7 +198,7 @@ function ToolView({ tool, admin, author }: { tool: ToolDetail; admin: boolean; a
 
         {/* The one thing an administrator is asked here. On a phone it waits at the bottom of the screen. */}
         {primary && (
-          <div className="sticky bottom-0 z-10 order-last -mx-4 flex flex-col gap-2 border-t border-line bg-bg px-4 py-3 md:-mx-6 md:px-6 lg:static lg:order-none lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0">
+          <div className="sticky bottom-0 z-10 order-last -mx-4 flex flex-col gap-2 dock px-4 py-3 md:-mx-6 md:px-6 lg:static lg:order-none lg:mx-0 lg:border-0 lg:bg-transparent lg:[backdrop-filter:none] lg:p-0">
             <Button
               variant="primary"
               className="w-full sm:w-auto sm:self-start"
@@ -559,7 +561,7 @@ function RenderFor({ toolId }: { toolId: string }) {
         <label htmlFor={id} className="text-[13px] font-medium text-ink">
           Backend
         </label>
-        <select
+        <Select
           id={id}
           value={backend}
           onChange={(e) => {
@@ -574,11 +576,10 @@ function RenderFor({ toolId }: { toolId: string }) {
               {b.label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
       <label className="flex min-h-11 items-center gap-2.5 text-sm sm:min-h-0">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={windows}
           onChange={(e) => {
             setWindows(e.target.checked);
@@ -602,7 +603,7 @@ function RenderFor({ toolId }: { toolId: string }) {
       )}
       {out && !render.isPending && (
         <div className="flex flex-col gap-2">
-          <pre className="measured m-0 rounded-control border border-line bg-panel p-3 text-xs break-all whitespace-pre-wrap text-ink">
+          <pre className="measured m-0 well p-3 text-xs break-all whitespace-pre-wrap text-ink">
             {JSON.stringify({ [out.name]: out.entry }, null, 2)}
           </pre>
           {out.secrets.length > 0 && (

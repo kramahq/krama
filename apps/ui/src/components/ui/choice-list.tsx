@@ -1,5 +1,5 @@
-import { Check } from 'lucide-react';
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
+import { RadioGroup } from 'radix-ui';
 import { cn } from '@/lib/cn';
 
 export interface Choice<T extends string> {
@@ -13,14 +13,15 @@ export interface Choice<T extends string> {
 }
 
 /**
- * A radio group drawn as large rows a finger can hit: a title, one line of help, and a check on the chosen one.
- * Arrow keys move between rows, Space or Enter chooses; one row is in the tab order (the chosen one).
+ * A radio group with each choice a row a finger can hit: a title and one line of help. The chosen row is blue. Arrow keys move the choice; the group is one stop in the tab order.
  */
 export function ChoiceList<T extends string>({
   value,
   onChange,
   options,
   label,
+  disabled,
+  full,
   className,
 }: {
   value: T | undefined;
@@ -28,77 +29,63 @@ export function ChoiceList<T extends string>({
   options: readonly Choice<T>[];
   /** The group's name for a screen reader, when no visible legend names it. */
   label?: string;
+  disabled?: boolean;
+  /** Show all of the help, for a choice that must be read whole before it is made. */
+  full?: boolean;
   className?: string;
 }) {
-  const list = useRef<HTMLDivElement>(null);
-  const enabled = options.filter((o) => !o.disabled);
-  const [focus, setFocus] = useState<T | undefined>(undefined);
-  const tabbable = enabled.some((o) => o.value === value) ? value : enabled[0]?.value;
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step =
-      e.key === 'ArrowDown' || e.key === 'ArrowRight'
-        ? 1
-        : e.key === 'ArrowUp' || e.key === 'ArrowLeft'
-          ? -1
-          : 0;
-    if (step === 0 || enabled.length === 0) return;
-    e.preventDefault();
-    const at = Math.max(
-      0,
-      enabled.findIndex((o) => o.value === (focus ?? value)),
-    );
-    const next = enabled[(at + step + enabled.length) % enabled.length]!;
-    setFocus(next.value);
-    list.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(next.value)}"]`)?.focus();
-  };
+  const id = useId();
   return (
-    <div
-      ref={list}
-      role="radiogroup"
+    <RadioGroup.Root
+      value={value ?? ''}
+      onValueChange={(v) => onChange(v as T)}
       aria-label={label}
-      onKeyDown={onKey}
-      className={cn('flex flex-col gap-2', className)}
+      disabled={disabled ?? false}
+      className={cn('grid gap-2.5', className)}
     >
-      {options.map((o) => {
+      {options.map((o, n) => {
         const on = o.value === value;
+        const off = disabled || o.disabled;
         return (
-          <button
+          <label
             key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            data-value={o.value}
-            disabled={o.disabled}
-            tabIndex={o.value === tabbable ? 0 : -1}
-            onFocus={() => setFocus(o.value)}
-            onClick={() => onChange(o.value)}
             className={cn(
-              'flex min-h-14 w-full gap-3 rounded-control border px-3 py-2.5 text-left transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50',
+              'flex min-h-14 w-full min-w-0 gap-3 px-4 py-3 rounded-card border text-left transition-colors duration-150',
               o.help ? 'items-start' : 'items-center',
-              on ? 'border-ink bg-hover' : 'border-line2 bg-raised hover:bg-hover',
+              on ? 'border-accent bg-accent/12' : 'border-(--rim) bg-raised hover:bg-solid/70',
+              off ? 'cursor-default opacity-50' : 'cursor-pointer',
             )}
           >
+            <RadioGroup.Item
+              className="mt-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-full border border-field bg-solid outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 data-[state=checked]:border-transparent data-[state=checked]:bg-[#007AFF] dark:data-[state=checked]:bg-[#0A84FF]"
+              value={o.value}
+              disabled={o.disabled ?? false}
+              aria-labelledby={`${id}-${n}`}
+              {...(o.help ? { 'aria-describedby': `${id}-${n}-help` } : {})}
+            >
+              <RadioGroup.Indicator className="size-2 animate-pop rounded-full bg-white" />
+            </RadioGroup.Item>
             {o.icon && (
               <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-ink2 [&_svg]:size-4">
                 {o.icon}
               </span>
             )}
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-sm font-medium text-ink">{o.title}</span>
-              {o.help && <span className="line-clamp-2 text-[13px] text-ink2">{o.help}</span>}
-            </span>
-            <span
-              aria-hidden
-              className={cn(
-                'mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border transition-colors duration-150',
-                on ? 'border-ink bg-ink text-bg' : 'border-line2 text-transparent',
+              <span id={`${id}-${n}`} className="text-sm font-medium text-ink">
+                {o.title}
+              </span>
+              {o.help && (
+                <span
+                  id={`${id}-${n}-help`}
+                  className={cn('text-[13px] text-ink2', !full && 'line-clamp-2')}
+                >
+                  {o.help}
+                </span>
               )}
-            >
-              <Check className="size-3" strokeWidth={3} />
             </span>
-          </button>
+          </label>
         );
       })}
-    </div>
+    </RadioGroup.Root>
   );
 }

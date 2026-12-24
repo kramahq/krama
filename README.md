@@ -216,6 +216,10 @@ Contributions are welcome. Read the [contributing guide](https://github.com/kram
 
 Please do not open a public issue for a vulnerability. Report it privately as described in the [security policy](https://github.com/kramahq/.github/blob/main/SECURITY.md).
 
+## Author
+
+Krama is made by [Shashi Kanth G S](https://www.allsrc.dev/). Find me on [allsrc.dev](https://www.allsrc.dev/), [GitHub](https://github.com/shashikanth-gs), [LinkedIn](https://www.linkedin.com/in/shashikanthgs/).
+
 ## Licence
 
 The core is licensed under [Apache-2.0](LICENSE). The `ee/` directory has its own, separate licence (see [`ee/LICENSE`](ee/LICENSE)).

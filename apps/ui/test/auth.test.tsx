@@ -98,6 +98,7 @@ describe('sign-in', () => {
   it('signs out from the shell and shows the sign-in screen', async () => {
     const user = userEvent.setup();
     renderApp('/runs');
+    await user.click(await screen.findByRole('button', { name: 'Your account' }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy();
     expect(localStorage.getItem('krama.token')).toBeNull();

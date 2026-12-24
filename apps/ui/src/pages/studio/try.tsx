@@ -1,3 +1,5 @@
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import type { Pack, PermissionRequest } from '@kramahq/contract';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -21,10 +23,9 @@ import {
   Section,
   Segmented,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { inputModel, readInputs, type InputDraft } from '@/lib/pack-inputs';
-import { cn } from '@/lib/cn';
 import { LoadError } from '../errors';
 
 /** Try the work in progress on a real task (UI-SPEC 6.3). */
@@ -153,19 +154,16 @@ export function StudioTryPage() {
               : `${errors} things need fixing before this pack can be tried`
           }
           action={
-            <Link
-              to="/studio/p/$name"
-              params={{ name }}
-              search={{ tab: 'check' }}
-              className={cn(buttonStyle({ size: 'sm' }), 'pointer-coarse:h-11')}
-            >
-              Show them
-            </Link>
+            <LinkButton size="sm" className="pointer-coarse:h-11">
+              <Link to="/studio/p/$name" params={{ name }} search={{ tab: 'check' }}>
+                Show them
+              </Link>
+            </LinkButton>
           }
         />
       ) : (
         <form
-          className="flex flex-col gap-6"
+          className="panel flex flex-col gap-6 p-4 md:p-6"
           onSubmit={(e) => {
             e.preventDefault();
             void start();
@@ -177,7 +175,7 @@ export function StudioTryPage() {
             hint="Write it as a person who uses this pack would."
             error={textLeft && textMissing ? 'Write a task to try it on' : undefined}
           >
-            <textarea
+            <Textarea
               id={`${id}-task`}
               rows={4}
               className="w-full"
@@ -206,7 +204,7 @@ export function StudioTryPage() {
                 optional
                 error={budgetLeft && !budgetOk ? 'Enter an amount above 0' : undefined}
               >
-                <input
+                <Input
                   id={`${id}-budget`}
                   inputMode="decimal"
                   className="measured w-40"
@@ -256,7 +254,7 @@ export function StudioTryPage() {
             </Notice>
           )}
 
-          <div className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-2 border-t border-line bg-bg px-4 py-3 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8">
+          <div className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-2 dock -mb-4 rounded-b-[23px] px-4 py-3 md:-mx-6 md:-mb-6 md:px-6">
             {(waiting || (!sent && tryIt.isIdle)) && (
               <p className="m-0 text-[13px] text-ink2">Sending your last changes</p>
             )}

@@ -10,7 +10,7 @@ import {
   readiness,
   type Readiness,
 } from '@/lib/system-health';
-import { Badge, Card, Notice, buttonStyle } from './ui/primitives';
+import { Badge, Card, LinkButton, Notice } from './ui/primitives';
 
 /** Whether the agents a pack needs can run where this run would go. Empty while it is not known. */
 export function useReadiness(pack: Pack | undefined, target: RunTargetState): Readiness[] {
@@ -43,13 +43,11 @@ export function ReadinessWarning({ items }: { items: readonly Readiness[] }) {
       tone="warn"
       title={`${names} ${blocked.length === 1 ? 'is' : 'are'} not ready, so this run would stop`}
       action={
-        <Link
-          to="/health"
-          search={{ agent: blocked[0]!.backend }}
-          className={buttonStyle({ size: 'sm' })}
-        >
-          See what is missing
-        </Link>
+        <LinkButton size="sm">
+          <Link to="/health" search={{ agent: blocked[0]!.backend }}>
+            See what is missing
+          </Link>
+        </LinkButton>
       }
     >
       {blocked.map((r) => (

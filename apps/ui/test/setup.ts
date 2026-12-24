@@ -21,3 +21,19 @@ Object.defineProperty(window, 'matchMedia', {
   }),
 });
 window.HTMLElement.prototype.scrollIntoView = () => undefined;
+// What the menus, selects and command list ask of a browser.
+window.HTMLElement.prototype.hasPointerCapture = () => false;
+window.HTMLElement.prototype.setPointerCapture = () => undefined;
+window.HTMLElement.prototype.releasePointerCapture = () => undefined;
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+// The kit waits for a layer's animations before it takes the layer away; jsdom has none.
+window.Element.prototype.getAnimations ??= () => [];
+// jsdom hides every element with a `popover` attribute and has no way to open one. The kit only mounts a layer while it
+// is open, so in tests a mounted layer is a visible one.
+const popovers = document.createElement('style');
+popovers.textContent = '[popover] { display: block !important; }';
+document.head.append(popovers);

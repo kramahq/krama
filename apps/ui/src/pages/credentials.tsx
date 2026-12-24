@@ -1,3 +1,5 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
 import { ApiError } from '@kramahq/sdk';
 import type { BackendDescriptor, OrgSecretView } from '@kramahq/contract';
 import { KeyRound, Plus } from 'lucide-react';
@@ -58,7 +60,7 @@ export function CredentialsPage() {
 
   return (
     <Page>
-      <div className="flex w-full max-w-3xl flex-col">
+      <div className="flex w-full flex-col">
         <PageHeader
           title="Credentials"
           sub="The keys your hosted agents sign in with. They are stored encrypted and can never be read back"
@@ -219,7 +221,7 @@ function KeyRow({ row, details, admin }: { row: CredentialRow; details: boolean;
                   ? { hint: 'The old value is gone once you save' }
                   : {})}
               >
-                <input
+                <Input
                   id={id}
                   type="password"
                   autoComplete="off"
@@ -251,7 +253,7 @@ function KeyRow({ row, details, admin }: { row: CredentialRow; details: boolean;
       {details &&
         row.secrets.map((s) => (
           <div key={s.name} className="flex flex-col items-start gap-2">
-            <dl className="m-0 grid w-full grid-cols-2 gap-x-6 gap-y-3 rounded-control bg-panel p-3 lg:grid-cols-5">
+            <dl className="m-0 grid w-full grid-cols-2 gap-x-6 gap-y-3 well p-3 lg:grid-cols-5">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <dt className="label">Name</dt>
                 <dd className="measured m-0 text-[13px] break-all">{s.name}</dd>
@@ -359,7 +361,7 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
       <h2 className="m-0 text-base font-medium">Add a key</h2>
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
         <Field label="What is it for?" htmlFor="key-for">
-          <select
+          <Select
             id="key-for"
             value={choice}
             onChange={(e) => {
@@ -374,7 +376,7 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
               </option>
             ))}
             <option value={OTHER}>Something else</option>
-          </select>
+          </Select>
         </Field>
         {!option && (
           <Field
@@ -382,7 +384,7 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
             htmlFor="key-name"
             hint="What a pack refers to it by. Letters, digits, dots, dashes and underscores"
           >
-            <input
+            <Input
               id="key-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -404,7 +406,7 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
                 ? { hint: 'It is stored encrypted and cannot be read back, only replaced' }
                 : {})}
             >
-              <input
+              <Input
                 id={id}
                 type="password"
                 autoComplete="off"
@@ -417,7 +419,7 @@ function AddKey({ options, onClose }: { options: CredentialOption[]; onClose: ()
           );
         })}
         <Field label="Note" htmlFor="key-note" optional>
-          <input
+          <Input
             id="key-note"
             value={note}
             onChange={(e) => setNote(e.target.value)}
@@ -520,7 +522,7 @@ function WhereKept() {
           className="flex flex-col gap-4 border-t border-line pt-4"
         >
           <Field label="Vault address" htmlFor="vault-address">
-            <input
+            <Input
               id="vault-address"
               value={f.address}
               placeholder={s.vault?.address ?? 'https://vault.example.com'}
@@ -530,7 +532,7 @@ function WhereKept() {
           </Field>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Mount" htmlFor="vault-mount">
-              <input
+              <Input
                 id="vault-mount"
                 value={f.mount}
                 placeholder={s.vault?.mount ?? 'secret'}
@@ -539,7 +541,7 @@ function WhereKept() {
               />
             </Field>
             <Field label="Path" htmlFor="vault-path">
-              <input
+              <Input
                 id="vault-path"
                 value={f.pathPrefix}
                 placeholder={s.vault?.pathPrefix ?? 'krama/<organisation>'}
@@ -548,7 +550,7 @@ function WhereKept() {
               />
             </Field>
             <Field label="Namespace" htmlFor="vault-namespace" optional>
-              <input
+              <Input
                 id="vault-namespace"
                 value={f.namespace}
                 onChange={(e) => setF({ ...f, namespace: e.target.value })}
@@ -565,7 +567,7 @@ function WhereKept() {
                 : 'Keys already stored stay where they are until they are replaced. Vault must be reachable from Krama over https'
             }
           >
-            <input
+            <Input
               id="vault-token"
               type="password"
               autoComplete="off"

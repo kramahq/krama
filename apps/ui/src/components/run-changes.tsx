@@ -64,7 +64,7 @@ function DiffView({ text }: { text: string }) {
   if (lines.length === 0) return <p className="m-0 text-sm text-ink3">Nothing to show.</p>;
   return (
     <pre
-      className="measured scroll-thin m-0 max-h-96 overflow-x-auto overflow-y-auto rounded-control bg-sunk py-3 text-xs leading-5"
+      className="measured scroll-thin m-0 max-h-96 overflow-x-auto overflow-y-auto well py-3 text-xs leading-5"
       aria-label="Changes in this file"
     >
       {lines.map((l, i) => (
@@ -285,7 +285,7 @@ function TurnChanges({
             </p>
           )}
           {admin && (
-            <dl className={cn(FACTS, 'mt-3 rounded-control bg-sunk p-3')}>
+            <dl className={cn(FACTS, 'mt-3 well p-3')}>
               <dt className="label">Turn</dt>
               <dd className="measured m-0 break-all">{set.turn.turnId}</dd>
               <dt className="label">Ran</dt>

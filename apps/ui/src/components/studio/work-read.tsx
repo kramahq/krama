@@ -29,7 +29,7 @@ export function WorkRead({ outline }: { outline: StudioOutline }) {
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <RichText text={s.text} className="text-sm break-words" />
                     {s.asks && (
-                      <Badge tone="warn" className="self-start">
+                      <Badge tone="info" className="self-start">
                         Asks a person
                       </Badge>
                     )}

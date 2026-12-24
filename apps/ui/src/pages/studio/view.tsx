@@ -15,7 +15,7 @@ import {
   PageHeader,
   Skeleton,
   Tabs,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { LoadError } from '../errors';
 
@@ -65,7 +65,7 @@ function PackFileRead({ document }: { document: StudioDocument }) {
           </div>
         )}
       </nav>
-      <pre className="measured scroll-thin order-1 m-0 max-h-[70dvh] min-w-0 overflow-auto rounded-card border border-line bg-raised p-4 text-xs leading-5 whitespace-pre lg:order-2">
+      <pre className="measured scroll-thin order-1 m-0 max-h-[70dvh] min-w-0 overflow-auto panel p-4 text-xs leading-5 whitespace-pre lg:order-2">
         {document.text}
       </pre>
     </div>
@@ -123,16 +123,16 @@ export function StudioViewPage() {
           </div>
         }
       >
-        <Link to="/runs/new" search={{ pack: packId }} className={buttonStyle()}>
-          Start a run
-        </Link>
-        <Link
-          to="/studio/new"
-          search={{ from: packId }}
-          className={buttonStyle({ variant: 'primary' })}
-        >
-          Make my own copy
-        </Link>
+        <LinkButton>
+          <Link to="/runs/new" search={{ pack: packId }}>
+            Start a run
+          </Link>
+        </LinkButton>
+        <LinkButton variant="primary">
+          <Link to="/studio/new" search={{ from: packId }}>
+            Make my own copy
+          </Link>
+        </LinkButton>
       </PageHeader>
       <Tabs
         label="Parts of the pack"

@@ -2,6 +2,7 @@ import { ApiError } from '@kramahq/sdk';
 import type { OrgMember } from '@kramahq/contract';
 import { Users } from 'lucide-react';
 import { useState } from 'react';
+import { Select } from '@/components/ui/select';
 import { useMe, useMembers, useUpdateMember } from '@/api/queries';
 import { Dialog } from '@/components/ui/overlay';
 import {
@@ -39,7 +40,7 @@ export function PeoplePage() {
 
   return (
     <Page>
-      <div className="flex w-full max-w-3xl flex-col">
+      <div className="flex w-full flex-col">
         <PageHeader title="People" sub="Who is in your organisation and what each person may do">
           {admin && members.data && items.length > 0 && (
             <Button variant="ghost" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
@@ -119,13 +120,13 @@ function PersonRow({
           </span>
           {m.email && <span className="truncate text-[13px] text-ink3">{m.email}</span>}
         </div>
-        <Badge tone={m.role === 'admin' ? 'warn' : 'neutral'}>{roleWord(m.role)}</Badge>
+        <Badge tone={m.role === 'admin' ? 'info' : 'neutral'}>{roleWord(m.role)}</Badge>
         <Button size="sm" onClick={onChange} aria-label={`Change role of ${m.name}`}>
           Change role
         </Button>
       </div>
       {details && (
-        <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-3 rounded-control bg-panel p-3 sm:grid-cols-3">
+        <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-3 well p-3 sm:grid-cols-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <dt className="label">Person id</dt>
             <dd className="measured m-0 text-[13px] break-all">{m.userId}</dd>
@@ -215,7 +216,7 @@ function ChangeRole({
     >
       <div className="flex flex-col gap-4 pb-2">
         <Field label="Role" htmlFor="member-role">
-          <select
+          <Select
             id="member-role"
             value={role}
             onChange={(e) => setRole(e.target.value as RoleName)}
@@ -226,7 +227,7 @@ function ChangeRole({
                 {roleWord(r)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <div aria-live="polite" className="flex flex-col gap-2 text-[13px]">
           {same && <p className="m-0 text-ink3">Pick a different role to see what changes</p>}

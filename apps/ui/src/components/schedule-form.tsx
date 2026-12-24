@@ -1,3 +1,6 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { Schedule } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
@@ -24,7 +27,7 @@ import {
   PageHeader,
   Segmented,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { relativeTime } from '@/lib/format';
@@ -433,7 +436,7 @@ export function ScheduleForm({
         }
       />
       <form
-        className="flex flex-col gap-6"
+        className="panel flex flex-col gap-6 p-4 md:p-6"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -441,7 +444,7 @@ export function ScheduleForm({
         noValidate
       >
         <Field label="Name" htmlFor="sch-name" error={errors.name || undefined}>
-          <input
+          <Input
             id="sch-name"
             value={name}
             onChange={(e) => {
@@ -456,7 +459,7 @@ export function ScheduleForm({
         </Field>
 
         <Field label="What should the team do?" htmlFor="sch-text" error={errors.text || undefined}>
-          <textarea
+          <Textarea
             id="sch-text"
             value={text}
             onChange={(e) => {
@@ -479,7 +482,7 @@ export function ScheduleForm({
           {packs.isLoading ? (
             <Skeleton className="h-9 sm:max-w-sm" />
           ) : (
-            <select
+            <Select
               id="sch-pack"
               value={pack?.id ?? ''}
               onChange={(e) => {
@@ -500,7 +503,7 @@ export function ScheduleForm({
                   {p.name} {p.version}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
         </Field>
 
@@ -539,7 +542,7 @@ export function ScheduleForm({
                   error={errors.expression || undefined}
                   hint={words ? `In words: ${words}` : CRON_HINT}
                 >
-                  <input
+                  <Input
                     id="sch-cron"
                     value={expression}
                     onChange={(e) => {
@@ -554,7 +557,7 @@ export function ScheduleForm({
                   />
                 </Field>
                 <Field label="Time zone" htmlFor="sch-zone" error={errors.zone || undefined}>
-                  <input
+                  <Input
                     id="sch-zone"
                     value={zone}
                     onChange={(e) => {
@@ -572,7 +575,7 @@ export function ScheduleForm({
           {kind === 'interval' && (
             <div className="grid grid-cols-2 gap-4 sm:max-w-sm">
               <Field label="Every" htmlFor="sch-every" error={errors.every || undefined}>
-                <input
+                <Input
                   id="sch-every"
                   inputMode="numeric"
                   value={every}
@@ -585,7 +588,7 @@ export function ScheduleForm({
                 />
               </Field>
               <Field label="Unit" htmlFor="sch-unit">
-                <select
+                <Select
                   id="sch-unit"
                   value={unit}
                   onChange={(e) => setUnit(e.target.value as Unit)}
@@ -594,7 +597,7 @@ export function ScheduleForm({
                   <option value="min">minutes</option>
                   <option value="hr">hours</option>
                   <option value="day">days</option>
-                </select>
+                </Select>
               </Field>
             </div>
           )}
@@ -606,7 +609,7 @@ export function ScheduleForm({
               hint="In your time zone. A schedule that runs once pauses itself afterwards"
               className="sm:max-w-xs"
             >
-              <input
+              <Input
                 id="sch-at"
                 type="datetime-local"
                 value={at}
@@ -627,7 +630,7 @@ export function ScheduleForm({
               hint="The name of a secret held by the server. Senders sign each request with its value"
               className="sm:max-w-sm"
             >
-              <input
+              <Input
                 id="sch-secret"
                 value={secret}
                 onChange={(e) => {
@@ -645,13 +648,11 @@ export function ScheduleForm({
             <Notice
               title="Consider turning the sandbox on"
               action={
-                <Link
-                  to="/packs/$packId"
-                  params={{ packId: pack.id }}
-                  className={buttonStyle({ size: 'sm' })}
-                >
-                  Open the pack
-                </Link>
+                <LinkButton size="sm">
+                  <Link to="/packs/$packId" params={{ packId: pack.id }}>
+                    Open the pack
+                  </Link>
+                </LinkButton>
               }
             >
               A webhook run starts from text sent by another system, which someone you do not
@@ -671,7 +672,7 @@ export function ScheduleForm({
           error={budgetError}
           hint="Each run pauses when the spend reported for it reaches this cap"
         >
-          <input
+          <Input
             id="sch-budget"
             inputMode="decimal"
             value={budget}
@@ -690,7 +691,7 @@ export function ScheduleForm({
             <div className="flex flex-col gap-6 pb-2">
               {!editing && (
                 <Field label="Project" htmlFor="sch-project" error={errors.project || undefined}>
-                  <select
+                  <Select
                     id="sch-project"
                     value={projectId}
                     onChange={(e) => setProjectId(e.target.value)}
@@ -703,7 +704,7 @@ export function ScheduleForm({
                         {p.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
               )}
               <div className="grid gap-4 sm:grid-cols-2">
@@ -712,7 +713,7 @@ export function ScheduleForm({
                   htmlFor="sch-overlap"
                   error={errors.overlap || undefined}
                 >
-                  <select
+                  <Select
                     id="sch-overlap"
                     value={overlap}
                     onChange={(e) => {
@@ -730,14 +731,14 @@ export function ScheduleForm({
                     {!OVERLAPS.some((o) => o.value === overlap) && (
                       <option value={overlap}>{OVERLAP_LABEL[overlap]}</option>
                     )}
-                  </select>
+                  </Select>
                 </Field>
                 <Field
                   label="If fires were missed"
                   htmlFor="sch-missed"
                   error={errors.missed || undefined}
                 >
-                  <select
+                  <Select
                     id="sch-missed"
                     value={missed}
                     onChange={(e) => {
@@ -752,7 +753,7 @@ export function ScheduleForm({
                         {MISSED_LABEL[m]}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
               </div>
               {editing ? (
@@ -807,13 +808,14 @@ export function ScheduleForm({
           >
             {editing ? 'Save changes' : 'Create schedule'}
           </Button>
-          <Link
-            to={editing ? '/schedules/$scheduleId' : '/schedules'}
-            {...(editing ? { params: { scheduleId: editing.id } } : {})}
-            className={buttonStyle({ variant: 'ghost', size: 'lg' })}
-          >
-            Cancel
-          </Link>
+          <LinkButton variant="ghost" size="lg">
+            <Link
+              to={editing ? '/schedules/$scheduleId' : '/schedules'}
+              {...(editing ? { params: { scheduleId: editing.id } } : {})}
+            >
+              Cancel
+            </Link>
+          </LinkButton>
           {missing.length > 0 ? (
             <p id="sch-missing" className="m-0 text-[13px] text-ink2 sm:basis-full">
               To {editing ? 'save the schedule' : 'create the schedule'}, add{' '}

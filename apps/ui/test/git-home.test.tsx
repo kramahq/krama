@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, resetApi } from './api-mock';
 import { me } from './fixtures';
 import { renderApp } from './render';
+import { choose } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -181,10 +182,7 @@ describe('Settings → Git home', () => {
     await userEvent.type(within(dialog).getByLabelText('Name'), 'second');
     await userEvent.clear(within(dialog).getByLabelText('Branch'));
     await userEvent.type(within(dialog).getByLabelText('Branch'), 'develop');
-    await userEvent.selectOptions(
-      within(dialog).getByLabelText('Secret to push with'),
-      'GIT_TOKEN',
-    );
+    await choose(userEvent, within(dialog).getByLabelText('Secret to push with'), 'GIT_TOKEN');
     await userEvent.click(within(dialog).getByLabelText('Use as the default'));
     expect(within(dialog).getByRole('link', { name: 'Credentials' })).toBeTruthy();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));

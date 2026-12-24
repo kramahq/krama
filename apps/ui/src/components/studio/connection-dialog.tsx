@@ -1,3 +1,5 @@
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/base/textarea';
 import type { StudioDocument } from '@kramahq/contract';
 import { useId, useState } from 'react';
 import type { StudioChanges } from '@/api/studio';
@@ -158,7 +160,7 @@ function Body({
                   hint="Only agents that would not end up calling themselves are listed."
                   error={callerError}
                 >
-                  <select
+                  <Select
                     id={`${id}-caller`}
                     value={chosen}
                     onChange={(e) => setChosen(e.target.value)}
@@ -170,7 +172,7 @@ function Body({
                         {a.lead ? ' (lead)' : ''}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
               )}
               <Field
@@ -190,7 +192,7 @@ function Body({
                 }
                 error={hintError}
               >
-                <textarea
+                <Textarea
                   id={`${id}-hint`}
                   rows={4}
                   maxLength={HINT_MAX}

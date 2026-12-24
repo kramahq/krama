@@ -1,3 +1,5 @@
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import type { AddTool, ToolRisk } from '@kramahq/contract';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
@@ -14,7 +16,7 @@ import {
   PageHeader,
   Segmented,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { isAdmin } from '@/lib/roles';
@@ -266,14 +268,14 @@ function AddToolForm() {
         sub="It is listed here, not allowed yet. An administrator allows it after reading what it can do."
         back={back}
       />
-      <form noValidate onSubmit={submit} className="flex flex-col gap-6">
+      <form noValidate onSubmit={submit} className="panel flex flex-col gap-6 p-4 md:p-6">
         {server.other && (
           <Notice tone="bad" title="The tool was not added">
             {server.other}
           </Notice>
         )}
         <Field label="Name" htmlFor="tool-name" error={problem('name')}>
-          <input
+          <Input
             id="tool-name"
             value={name}
             placeholder="Web search"
@@ -289,7 +291,7 @@ function AddToolForm() {
           hint="One sentence. People find the tool by it"
           error={problem('purpose')}
         >
-          <input
+          <Input
             id="tool-purpose"
             value={purpose}
             placeholder="Searches the web and reads the pages it finds"
@@ -317,7 +319,7 @@ function AddToolForm() {
           {where === 'package' ? (
             <div className="flex flex-col gap-4">
               <Field label="Package name" htmlFor="tool-package" error={problem('package')}>
-                <input
+                <Input
                   id="tool-package"
                   value={pkg}
                   placeholder="@scope/name"
@@ -336,7 +338,7 @@ function AddToolForm() {
                 hint="An exact version. Krama never picks up a newer one by itself."
                 error={problem('version')}
               >
-                <input
+                <Input
                   id="tool-version"
                   value={version}
                   placeholder="1.4.2"
@@ -354,7 +356,7 @@ function AddToolForm() {
           ) : (
             <div className="flex flex-col gap-4">
               <Field label="Address" htmlFor="tool-url" error={problem('url')}>
-                <input
+                <Input
                   id="tool-url"
                   type="url"
                   inputMode="url"
@@ -375,7 +377,7 @@ function AddToolForm() {
                 hint="A date or a number, like 2026-12-01"
                 error={problem('serverVersion')}
               >
-                <input
+                <Input
                   id="tool-server-version"
                   value={serverVersion}
                   autoCapitalize="none"
@@ -394,7 +396,7 @@ function AddToolForm() {
                 hint="The name only, like MY_SERVICE_TOKEN. Never the token."
                 error={problem('tokenVariable')}
               >
-                <input
+                <Input
                   id="tool-token"
                   value={tokenVariable}
                   autoCapitalize="none"
@@ -441,7 +443,7 @@ function AddToolForm() {
           hint="One per line, like api.example.com. Leave it empty if it reaches nothing"
           error={problem('hosts')}
         >
-          <textarea
+          <Textarea
             id="tool-hosts"
             rows={3}
             value={hosts}
@@ -461,7 +463,7 @@ function AddToolForm() {
           hint="One variable name per line, like MY_SERVICE_TOKEN. Names only, never a value"
           error={problem('secrets')}
         >
-          <textarea
+          <Textarea
             id="tool-secrets"
             rows={2}
             value={secrets}
@@ -488,7 +490,7 @@ function AddToolForm() {
               hint="Made from the name. Agents know the tool by it"
               error={problem('id')}
             >
-              <input
+              <Input
                 id="tool-id"
                 value={id}
                 autoCapitalize="none"
@@ -501,7 +503,7 @@ function AddToolForm() {
               />
             </Field>
             <Field label="Longer description" htmlFor="tool-description" optional>
-              <textarea
+              <Textarea
                 id="tool-description"
                 rows={4}
                 value={description}
@@ -515,7 +517,7 @@ function AddToolForm() {
               optional
               hint="Separated by commas, like search, web, browser"
             >
-              <input
+              <Input
                 id="tool-words"
                 value={words}
                 onChange={(e) => setWords(e.target.value)}
@@ -530,7 +532,7 @@ function AddToolForm() {
                 optional
                 hint="One per line, given to it when it starts"
               >
-                <textarea
+                <Textarea
                   id="tool-args"
                   rows={3}
                   value={args}
@@ -544,7 +546,7 @@ function AddToolForm() {
               </Field>
             )}
             <Field label="Home page" htmlFor="tool-homepage" optional error={problem('homepage')}>
-              <input
+              <Input
                 id="tool-homepage"
                 type="url"
                 inputMode="url"
@@ -562,7 +564,7 @@ function AddToolForm() {
           </div>
         </Disclosure>
 
-        <div className="sticky bottom-0 z-10 -mx-4 flex items-center gap-2 border-t border-line bg-bg px-4 py-3 md:static md:mx-0 md:border-0 md:bg-transparent md:p-0">
+        <div className="sticky bottom-0 z-10 -mx-4 flex items-center gap-2 dock -mb-4 rounded-b-[23px] px-4 py-3 md:static md:mx-0 md:mb-0 md:border-0 md:bg-transparent md:[backdrop-filter:none] md:p-0">
           <Button
             type="submit"
             variant="primary"
@@ -571,9 +573,9 @@ function AddToolForm() {
           >
             Add tool
           </Button>
-          <Link to="/tools" className={buttonStyle({ variant: 'ghost' })}>
-            Cancel
-          </Link>
+          <LinkButton variant="ghost">
+            <Link to="/tools">Cancel</Link>
+          </LinkButton>
         </div>
       </form>
     </Page>

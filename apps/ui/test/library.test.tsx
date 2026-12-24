@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, resetApi } from './api-mock';
 import { me, packs } from './fixtures';
 import { renderApp } from './render';
+import { choose, chosen, isOn, optionsOf } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -212,7 +213,7 @@ describe('Packs library', () => {
     await user.click(screen.getByRole('button', { name: 'Preview again' }));
     await user.click(screen.getByRole('button', { name: 'Preview pack' }));
     expect(await screen.findByRole('checkbox')).toBeTruthy();
-    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+    expect(isOn(screen.getByRole('checkbox'))).toBe(false);
   });
   it('shows new permissions in update review and applies only after they are allowed', async () => {
     calls().previewPackUpdate!.mockResolvedValue(
@@ -379,17 +380,15 @@ describe('Adding an agent: picking stored keys', () => {
     calls().previewAgentDefinition!.mockResolvedValue(operation(apreview()));
     const user = userEvent.setup();
     await openBinding(user);
-    const picker = (await screen.findByRole('combobox', {
-      name: 'Secret reference 1',
-    })) as HTMLSelectElement;
-    expect([...picker.options].map((o) => o.text)).toEqual([
+    const picker = await screen.findByRole('combobox', { name: 'Secret reference 1' });
+    expect(await optionsOf(user, picker)).toEqual([
       'None',
       'ANTHROPIC_API_KEY (a2a-claude)',
       'github-token',
       'Type a reference by hand…',
     ]);
-    expect(picker.value).toBe('');
-    await user.selectOptions(picker, 'ANTHROPIC_API_KEY');
+    expect(chosen(picker)).toBe('');
+    await choose(user, picker, 'ANTHROPIC_API_KEY');
     expect(screen.getByLabelText('Variable 1')).toHaveProperty('value', 'ANTHROPIC_API_KEY');
     await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/agents.git');
     await user.type(screen.getByLabelText('Agent ID'), 'reviewer/default');
@@ -407,7 +406,8 @@ describe('Adding an agent: picking stored keys', () => {
     calls().listOrgSecrets!.mockResolvedValue({ items: [stored('github-token')] });
     const user = userEvent.setup();
     await openBinding(user);
-    await user.selectOptions(
+    await choose(
+      user,
       await screen.findByRole('combobox', { name: 'Secret reference 1' }),
       'Type a reference by hand…',
     );

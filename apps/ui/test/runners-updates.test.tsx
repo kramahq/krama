@@ -5,6 +5,7 @@ import { apiMock, resetApi } from './api-mock';
 import { me } from './fixtures';
 import { renderApp } from './render';
 import { cliWarnings, updateLine } from '@/lib/runners';
+import { choose } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -144,9 +145,9 @@ describe('Machines: updates', () => {
     expect(calls().updateRunnerSettings).toHaveBeenCalledWith({
       body: { approvedVersion: '1.4.0' },
     });
-    await user.selectOptions(screen.getByLabelText('How machines update'), 'pinned');
+    await choose(user, screen.getByLabelText('How machines update'), 'pinned');
     expect(calls().updateRunnerSettings).toHaveBeenCalledWith({ body: { updatePolicy: 'pinned' } });
-    await user.selectOptions(screen.getByLabelText('Channel'), 'beta');
+    await choose(user, screen.getByLabelText('Channel'), 'beta');
     expect(calls().updateRunnerSettings).toHaveBeenLastCalledWith({ body: { channel: 'beta' } });
   });
 

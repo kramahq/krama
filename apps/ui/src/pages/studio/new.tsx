@@ -1,3 +1,7 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Checkbox } from '@/components/ui/primitives';
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { CreateStudioPack } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
@@ -14,7 +18,7 @@ import {
   Page,
   PageHeader,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { PACK_NAME_MAX, nameFromDescription, packNameProblem } from '@/lib/studio';
@@ -103,14 +107,14 @@ export function StudioNewPage() {
           </BackLink>
         }
       />
-      <form onSubmit={submit} noValidate className="flex flex-col gap-6">
+      <form onSubmit={submit} noValidate className="panel flex flex-col gap-6 p-4 md:p-6">
         <Field
           label="What is this team for?"
           htmlFor={`${id}-description`}
           hint="One or two sentences. It is shown wherever the pack is listed."
           error={descriptionLeft ? descriptionProblem : undefined}
         >
-          <textarea
+          <Textarea
             id={`${id}-description`}
             rows={3}
             required
@@ -130,7 +134,7 @@ export function StudioNewPage() {
           hint="Lowercase letters, digits and hyphens. It cannot be changed later."
           error={nameLeft || serverNameError ? nameProblem : undefined}
         >
-          <input
+          <Input
             id={`${id}-name`}
             value={name}
             maxLength={PACK_NAME_MAX}
@@ -195,8 +199,7 @@ export function StudioNewPage() {
             <Disclosure title="More options">
               <div className="flex flex-col gap-4 pt-2">
                 <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={keepInHome}
                     onChange={(e) => setKeepInHome(e.target.checked)}
                   />
@@ -204,7 +207,7 @@ export function StudioNewPage() {
                 </label>
                 {repositories.length > 1 && keepInHome && (
                   <Field label="Repository" htmlFor={`${id}-repository`}>
-                    <select
+                    <Select
                       id={`${id}-repository`}
                       value={repository}
                       onChange={(e) => setRepositoryChosen(e.target.value)}
@@ -215,7 +218,7 @@ export function StudioNewPage() {
                           {r.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </Field>
                 )}
               </div>
@@ -229,7 +232,7 @@ export function StudioNewPage() {
           </Notice>
         )}
 
-        <div className="sticky bottom-0 z-10 -mx-4 flex items-center gap-2 border-t border-line bg-bg px-4 py-3 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8">
+        <div className="sticky bottom-0 z-10 -mx-4 flex items-center gap-2 dock -mb-4 rounded-b-[23px] px-4 py-3 md:-mx-6 md:-mb-6 md:px-6">
           <Button
             type="submit"
             variant="primary"
@@ -239,9 +242,9 @@ export function StudioNewPage() {
           >
             Create pack
           </Button>
-          <Link to="/studio" className={buttonStyle({ variant: 'ghost', size: 'lg' })}>
-            Cancel
-          </Link>
+          <LinkButton variant="ghost" size="lg">
+            <Link to="/studio">Cancel</Link>
+          </LinkButton>
         </div>
       </form>
     </Page>

@@ -43,7 +43,7 @@ export function AgentDetailsDialog({
         <div className="flex flex-col gap-5 pb-2 text-ink">
           <div className="flex flex-wrap items-center gap-2">
             <RoleChip role={agent.id} />
-            {agent.lead && <Badge tone="warn">Lead</Badge>}
+            {agent.lead && <Badge>Lead</Badge>}
             {agent.kind === 'git' && <Badge>From git</Badge>}
             {agent.kind === 'external' && <Badge>Run by someone else</Badge>}
           </div>
@@ -62,7 +62,7 @@ export function AgentDetailsDialog({
           </dl>
           <Block title="Instructions">
             {instructions ? (
-              <pre className="scroll-thin m-0 max-h-72 overflow-auto rounded-control border border-line bg-panel p-3 font-sans text-[13px] leading-5 break-words whitespace-pre-wrap text-ink">
+              <pre className="scroll-thin m-0 max-h-72 overflow-auto well p-3 font-sans text-[13px] leading-5 break-words whitespace-pre-wrap text-ink">
                 {instructions}
               </pre>
             ) : agent.playbook ? (

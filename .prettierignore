@@ -12,3 +12,5 @@ packages/contract/openapi.json
 apps/cli/ui
 # The npm bundles of the published packages (scripts/bundle-package.mjs)
 bundle
+# Liquid Glass UI, kept exactly as it ships
+apps/ui/src/components/liquid-glass

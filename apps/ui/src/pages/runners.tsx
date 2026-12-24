@@ -1,3 +1,6 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Checkbox } from '@/components/ui/primitives';
 import { Link, useSearch } from '@tanstack/react-router';
 import { ORG_ROLES, type OrgRole } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
@@ -30,7 +33,7 @@ import {
   PageHeader,
   Segmented,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
@@ -108,10 +111,12 @@ export function RunnersPage() {
         }
       >
         {runners.data && !unavailable && items.length > 0 && (
-          <Link to="/runners/connect" className={buttonStyle({ variant: 'primary' })}>
-            <Plus className="size-4" aria-hidden />
-            Connect a machine
-          </Link>
+          <LinkButton variant="primary">
+            <Link to="/runners/connect">
+              <Plus className="size-4" aria-hidden />
+              Connect a machine
+            </Link>
+          </LinkButton>
         )}
       </PageHeader>
       <div className="flex flex-col gap-8">
@@ -132,9 +137,9 @@ export function RunnersPage() {
               art={<EmptyFigure name="machines" />}
               title="No machines yet"
               action={
-                <Link to="/runners/connect" className={buttonStyle({ variant: 'primary' })}>
-                  Connect a machine
-                </Link>
+                <LinkButton variant="primary">
+                  <Link to="/runners/connect">Connect a machine</Link>
+                </LinkButton>
               }
             >
               Connect your machine and your agents can work on your own files and tools, with your
@@ -332,7 +337,7 @@ function RenameForm({ runner: r, onDone }: { runner: RunnerView; onDone: () => v
       className="flex animate-fade flex-col gap-2 border-t border-line pt-3"
     >
       <Field label="Machine name" htmlFor={id} {...(error ? { error } : {})}>
-        <input
+        <Input
           id={id}
           value={name}
           maxLength={64}
@@ -385,15 +390,15 @@ function FreshMachine({ runner: r }: { runner: RunnerView }) {
         ]
       : state === 'pending'
         ? [
-            <Clock key="i" className="size-5 shrink-0 text-warn" aria-hidden />,
+            <Clock key="i" className="size-5 shrink-0 text-ink2" aria-hidden />,
             ' is waiting for approval. Approve it in the browser window that opened on that machine',
-            'border-warn/35 bg-warn/8',
+            'border-line2 bg-panel',
           ]
         : state === 'fallback'
           ? [
-              <CircleAlert key="i" className="size-5 shrink-0 text-warn" aria-hidden />,
+              <CircleAlert key="i" className="size-5 shrink-0 text-ink2" aria-hidden />,
               ` is on, but its connection to Krama is blocked. ${r.fallback?.hint ?? ''}`.trimEnd(),
-              'border-warn/35 bg-warn/8',
+              'border-line2 bg-panel',
             ]
           : [
               <CircleDashed key="i" className="size-5 shrink-0 text-ink3" aria-hidden />,
@@ -498,12 +503,14 @@ export function ConnectRunnerPage() {
               </ul>
               {freshOnline && (
                 <div className="flex flex-wrap gap-2">
-                  <Link to="/runs/new" className={buttonStyle({ variant: 'primary' })}>
-                    Start a run
-                  </Link>
-                  <Link to="/runners" search={{ runner: freshOnline.id }} className={buttonStyle()}>
-                    See it under Machines
-                  </Link>
+                  <LinkButton variant="primary">
+                    <Link to="/runs/new">Start a run</Link>
+                  </LinkButton>
+                  <LinkButton>
+                    <Link to="/runners" search={{ runner: freshOnline.id }}>
+                      See it under Machines
+                    </Link>
+                  </LinkButton>
                 </div>
               )}
             </>
@@ -582,7 +589,7 @@ function SettingsCard() {
     <Card className="flex flex-col gap-4 p-4">
       <h3 className="m-0 text-base font-medium">Who can connect machines</h3>
       <Field label="Lowest role that may approve a machine" htmlFor="attach-role">
-        <select
+        <Select
           id="attach-role"
           value={s.attachRole}
           disabled={update.isPending}
@@ -599,11 +606,10 @@ function SettingsCard() {
               {roleName(r)}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
       <label className="flex items-start gap-2.5 text-sm">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={s.enrolmentEnabled}
           disabled={update.isPending}
           onChange={(e) =>
@@ -612,7 +618,6 @@ function SettingsCard() {
               { onSuccess: saved, onError: fail },
             )
           }
-          className="mt-0.5"
         />
         <span className="flex flex-col gap-0.5">
           <span className="font-medium">Allow enrolment tokens</span>
@@ -686,7 +691,7 @@ function EnrolmentCard({ origin, os }: { origin: string; os: RunnerOs }) {
       </div>
       <Field label="Note" htmlFor="enrol-note" optional>
         <div className="flex flex-wrap items-center gap-2">
-          <input
+          <Input
             id="enrol-note"
             value={label}
             maxLength={64}
@@ -702,7 +707,7 @@ function EnrolmentCard({ origin, os }: { origin: string; os: RunnerOs }) {
       {made && (
         <div
           role="status"
-          className="flex flex-col gap-2 rounded-control border border-warn/35 bg-warn/8 p-3"
+          className="flex flex-col gap-2 rounded-control border border-line2 bg-panel p-3"
         >
           <p className="m-0 text-sm">
             Copy this now. It is shown only once{made.label ? ` (${made.label})` : ''}.

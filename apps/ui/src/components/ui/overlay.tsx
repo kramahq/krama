@@ -1,72 +1,66 @@
+import { Dialog as Layer, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog';
 import { MoreHorizontal, X } from 'lucide-react';
+import { useRef, type ReactNode } from 'react';
+import { GlassCard } from '@/components/liquid-glass';
 import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
-import { createPortal } from 'react-dom';
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from '@/components/liquid-glass/glass-dialog';
+import { Menu as MenuRoot } from '@ui-sdk/react/menu';
+import { GlassMenuItem } from '@/components/liquid-glass/glass-menu';
+import { MenuButton, MenuPane } from './popup';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/cn';
-import { Button, IconButton } from './primitives';
+import { DIALOG, PANE } from './base/surface';
+import { IconButton } from './primitives';
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/**
- * What every layer over the page does: focus goes into it and stays there, Escape closes it, and when it closes focus
- * returns to what opened it. Put the returned ref on the panel.
- */
-export function useModal<T extends HTMLElement>(
-  open: boolean,
-  onClose: () => void,
-): RefObject<T | null> {
-  const panel = useRef<T>(null);
-  const close = useEffectEvent(onClose);
-  useEffect(() => {
-    if (!open) return;
-    const before = document.activeElement as HTMLElement | null;
-    const root = panel.current;
-    const first =
-      root?.querySelector<HTMLElement>('[data-autofocus]') ??
-      root?.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? root)?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        close();
-        return;
-      }
-      if (e.key !== 'Tab' || !root) return;
-      const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (el) => !el.closest('[inert]'),
-      );
-      if (items.length === 0) return;
-      const head = items[0]!;
-      const tail = items[items.length - 1]!;
-      const at = document.activeElement;
-      if (e.shiftKey && (at === head || !root.contains(at))) {
-        e.preventDefault();
-        tail.focus();
-      } else if (!e.shiftKey && (at === tail || !root.contains(at))) {
-        e.preventDefault();
-        head.focus();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      if (before?.isConnected) before.focus();
-    };
-  }, [open]);
-  return panel;
+/** What had focus, or the button of the menu it was in: a menu item is gone by the time the layer closes. */
+function opener(): HTMLElement | null {
+  const at = document.activeElement as HTMLElement | null;
+  const by = at?.closest('[role="menu"]')?.getAttribute('aria-labelledby');
+  return by ? document.getElementById(by) : at;
 }
 
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+
 /**
- * A question or a short task over the page. A sheet from the bottom on a phone, a centred panel on anything wider.
- * Use it for what must be answered before going on; anything longer is a page.
+ * What every layer over the page does beyond what the kit gives it. The layers here are opened by state, not by a
+ * trigger, so focus is handed back to whatever had it, and `data-autofocus` names what gets it first.
+ */
+export function useLayer() {
+  const before = useRef<HTMLElement | null>(null);
+  const pane = useRef<HTMLDivElement | null>(null);
+  return {
+    ref: pane,
+    initialFocus: () => {
+      const root = pane.current;
+      if (!root?.contains(document.activeElement)) before.current = opener();
+      return (
+        root?.querySelector<HTMLElement>('[data-autofocus]') ??
+        root?.querySelector<HTMLElement>(FOCUSABLE) ??
+        root
+      );
+    },
+    finalFocus: () => (before.current?.isConnected ? before.current : null),
+  };
+}
+
+/** Closes a layer, unless what was pressed is a toast: that is not a press outside. */
+const closes =
+  (onClose: () => void) =>
+  (open: boolean, details?: { event?: unknown }): void => {
+    const target = (details?.event as Event | undefined)?.target;
+    if (open || (target instanceof Element && target.closest('[data-toasts]'))) return;
+    onClose();
+  };
+
+const DIM = 'fixed inset-0 m-0 size-auto animate-fade border-0 bg-black/30 p-0';
+
+/**
+ * A question or a short task over the page. Use it for what must be answered before going on; anything longer is a page.
  */
 export function Dialog({
   open,
@@ -87,50 +81,51 @@ export function Dialog({
   /** `alertdialog` for a question that must be answered, so a screen reader reads it out at once. */
   role?: 'dialog' | 'alertdialog';
 }) {
-  const id = useId();
-  const panel = useModal<HTMLDivElement>(open, onClose);
-  if (!open) return null;
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
-      <div className="absolute inset-0 animate-fade bg-scrim" onClick={onClose} aria-hidden />
-      <div
-        ref={panel}
+  const layer = useLayer();
+  return (
+    <GlassDialog open={open} onOpenChange={closes(onClose)}>
+      <GlassDialogContent
+        optics={DIALOG}
+        {...layer}
         role={role}
-        aria-modal="true"
-        aria-labelledby={id}
-        tabIndex={-1}
+        // A form is read and typed into: a heavier pane than an alert's, so the page behind stays out of it.
+        tint={0.82}
         className={cn(
-          'dialog-panel relative flex max-h-[min(92dvh,48rem)] w-full flex-col rounded-t-2xl border border-line2 bg-raised shadow-pop outline-none sm:rounded-card',
-          width === 'sm' ? 'sm:max-w-sm' : width === 'lg' ? 'sm:max-w-2xl' : 'sm:max-w-md',
+          'max-h-[min(calc(100dvh-2rem),48rem)]! text-sm!',
+          width === 'sm' && 'w-[min(24rem,calc(100%-2rem))]!',
+          width === 'lg' && 'w-[min(42rem,calc(100%-2rem))]!',
         )}
       >
-        <div className="flex items-start gap-3 px-5 pt-5 pb-1">
-          <h2 id={id} className="m-0 flex-1 text-base font-medium">
-            {title}
-          </h2>
-          <IconButton label="Close" onClick={onClose} className="-mt-1 -mr-2">
-            <X />
-          </IconButton>
-        </div>
+        <GlassDialogTitle className="m-0">{title}</GlassDialogTitle>
         {children && (
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-2 text-ink2">
+          // The negative margin gives the focus rings inside room.
+          <div className="scroll-thin -mx-[22px] min-h-0 flex-1 overflow-y-auto px-[22px] py-1 text-ink2">
             {children}
           </div>
         )}
         {footer && (
-          <div className="flex flex-col-reverse gap-2 px-5 pt-3 pb-[calc(1.25rem+var(--safe-b))] sm:flex-row sm:justify-end sm:pb-5">
+          <div className="mt-1 mb-2 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
             {footer}
           </div>
         )}
-      </div>
-    </div>,
-    document.body,
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }
 
+/** The capsules of the kit's alert. */
+const ANSWER =
+  'inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold outline-none transition-[background-color,scale] duration-150 select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:active:scale-100';
+const ANSWER_TONE = {
+  danger:
+    'bg-neutral-900/10 text-[#d70015] hover:bg-neutral-900/15 group-data-[glass-tone=dark]/glass:bg-white/10 group-data-[glass-tone=dark]/glass:text-[#ff6961] group-data-[glass-tone=dark]/glass:hover:bg-white/15',
+  primary:
+    'bg-[#0088ff] text-white hover:brightness-95 group-data-[glass-tone=dark]/glass:bg-[#0091ff]',
+};
+
 /**
  * The one way the app asks "are you sure". The title names the thing, the body says what happens, and the button
- * repeats the verb ("Remove credential"), never "OK" or "Yes".
+ * repeats the verb ("Remove credential"), never "OK" or "Yes". Focus starts on Cancel. It is the kit's alert.
  */
 export function ConfirmDialog({
   open,
@@ -153,75 +148,131 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const layer = useLayer();
   return (
-    <Dialog
-      open={open}
-      onClose={onCancel}
-      title={title}
-      width="sm"
-      role="alertdialog"
-      footer={
-        <>
-          <Button onClick={onCancel} data-autofocus>
+    <GlassDialog alert open={open} onOpenChange={(v) => !v && onCancel()}>
+      <GlassDialogContent optics={DIALOG} {...layer} className="w-[min(23rem,calc(100%-2rem))]!">
+        <GlassDialogTitle className="m-0">{title}</GlassDialogTitle>
+        {children && (
+          <div className="scroll-thin -mt-2.5 min-h-0 overflow-y-auto leading-5 text-pretty opacity-75">
+            {children}
+          </div>
+        )}
+        <GlassDialogFooter>
+          <button
+            type="button"
+            data-autofocus
+            data-glass-pick=""
+            onClick={onCancel}
+            className={cn(ANSWER, 'bg-current/10 hover:bg-current/15')}
+          >
             {cancelLabel}
-          </Button>
-          <Button variant={tone} busy={busy} onClick={onConfirm}>
+          </button>
+          <button
+            type="button"
+            data-glass-pick=""
+            disabled={busy}
+            aria-busy={busy || undefined}
+            onClick={onConfirm}
+            className={cn(ANSWER, ANSWER_TONE[tone])}
+          >
             {confirmLabel}
-          </Button>
-        </>
-      }
-    >
-      {children}
-    </Dialog>
+          </button>
+        </GlassDialogFooter>
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }
 
-/** A button that opens a panel; closes on Escape and on a click outside. */
-export function usePopover() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-  return { open, setOpen, ref };
+/** A pane of glass over the page that is not shaped like a dialog: the jump pane, the preview of a picture. */
+export function Pane({
+  title,
+  onClose,
+  className,
+  children,
+}: {
+  /** Said, not shown. */
+  title: string;
+  onClose: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const layer = useLayer();
+  return (
+    <Layer open onOpenChange={closes(onClose)}>
+      <DialogBackdrop data-glass-skip="" className={DIM} />
+      <DialogContent
+        {...layer}
+        data-glass-skip=""
+        render={
+          <GlassCard
+            {...PANE}
+            className={cn(
+              'group/glass fixed inset-0 m-auto flex h-fit max-h-[calc(100dvh-2rem)] w-[min(36rem,calc(100%-2rem))] animate-pop flex-col overflow-visible! rounded-[28px] outline-none',
+              className,
+            )}
+          />
+        }
+      >
+        <DialogTitle className="sr-only">{title}</DialogTitle>
+        {children}
+      </DialogContent>
+    </Layer>
+  );
 }
 
-/** The panel a popover opens. It rises from the button that opened it. */
-export function PopoverPanel({
-  children,
+/**
+ * A panel beside the page: from the bottom on a phone, from the side on anything wider. It holds a screen's worth of
+ * reading, so it is a plain panel and not glass; it floats off the edge of the window, as the sidebar does.
+ */
+export function SidePanel({
+  title,
+  onClose,
+  side = 'right',
+  bare,
   className,
-  align = 'start',
-  side = 'bottom',
+  children,
 }: {
-  children: ReactNode;
+  title: string;
+  onClose: () => void;
+  side?: 'left' | 'right';
+  /** The title is only said, not shown, because the content has its own head. */
+  bare?: boolean;
   className?: string;
-  align?: 'start' | 'end';
-  side?: 'bottom' | 'top';
+  children: ReactNode;
 }) {
+  const layer = useLayer();
+  const phone = useIsMobile();
   return (
-    <div
-      className={cn(
-        'absolute z-40 w-max max-w-[min(20rem,calc(100vw-2rem))] min-w-full animate-pop rounded-card border border-line2 bg-raised p-1 shadow-pop',
-        side === 'bottom' ? 'top-full mt-1.5 origin-top' : 'bottom-full mb-1.5 origin-bottom',
-        align === 'end' ? 'right-0' : 'left-0',
-        className,
-      )}
-      role="menu"
-    >
-      {children}
-    </div>
+    <Layer open onOpenChange={closes(onClose)}>
+      <DialogBackdrop data-glass-skip="" className={DIM} />
+      <DialogContent
+        {...layer}
+        className={cn(
+          'fixed m-0 flex flex-col overflow-hidden border border-line bg-solid/72 p-0 text-ink shadow-pop backdrop-blur-2xl backdrop-saturate-150 outline-none',
+          phone
+            ? 'inset-x-2 top-auto bottom-2 max-h-[88dvh] w-auto max-w-none animate-sheet rounded-[32px] pb-[var(--safe-b)]'
+            : 'inset-y-2 h-auto max-h-none w-[calc(100%-1rem)] max-w-sm rounded-[28px]',
+          !phone && side === 'right' && 'right-2 left-auto animate-panel',
+          !phone && side === 'left' && 'right-auto left-2 animate-drawer',
+          className,
+        )}
+      >
+        {bare ? (
+          <DialogTitle className="sr-only">{title}</DialogTitle>
+        ) : (
+          <div className="flex shrink-0 items-center gap-2 border-b border-line py-2.5 pr-2.5 pl-5">
+            <DialogTitle className="m-0 min-w-0 flex-1 truncate text-base font-semibold">
+              {title}
+            </DialogTitle>
+            <IconButton label="Close" onClick={onClose} data-autofocus>
+              <X />
+            </IconButton>
+          </div>
+        )}
+        {children}
+      </DialogContent>
+    </Layer>
   );
 }
 
@@ -244,41 +295,27 @@ export function Menu({
   items: readonly MenuItem[];
   align?: 'start' | 'end';
 }) {
-  const { open, setOpen, ref } = usePopover();
   if (items.length === 0) return null;
   return (
-    <div ref={ref} className="relative">
-      <IconButton
-        label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <MoreHorizontal />
-      </IconButton>
-      {open && (
-        <PopoverPanel align={align} className="min-w-44">
-          {items.map((i) => (
-            <button
-              key={i.label}
-              type="button"
-              role="menuitem"
-              disabled={i.disabled}
-              onClick={() => {
-                setOpen(false);
-                i.onSelect();
-              }}
-              className={cn(
-                'flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors duration-150 hover:bg-hover disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0',
-                i.danger ? 'text-bad' : 'text-ink',
-              )}
-            >
-              {i.icon}
-              {i.label}
-            </button>
-          ))}
-        </PopoverPanel>
-      )}
-    </div>
+    // Not modal: an item often opens a dialog, and two modal layers would fight over the page.
+    <MenuRoot modal={false}>
+      <MenuButton aria-label={label} title={label} className="size-9 px-0 pointer-coarse:size-11">
+        <MoreHorizontal aria-hidden />
+      </MenuButton>
+      <MenuPane align={align}>
+        {items.map((i) => (
+          <GlassMenuItem
+            key={i.label}
+            destructive={i.danger ?? false}
+            disabled={i.disabled ?? false}
+            onSelect={() => i.onSelect()}
+            className="data-[destructive]:text-bad! pointer-coarse:h-11!"
+          >
+            {i.icon}
+            {i.label}
+          </GlassMenuItem>
+        ))}
+      </MenuPane>
+    </MenuRoot>
   );
 }
