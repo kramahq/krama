@@ -14,18 +14,18 @@
  * at work, green is done, red is failed, and yellow is kept for a real warning.
  */
 :root {
-  --bg: #f2f2f7;
+  --bg: #eaf0fa;
   --solid: #ffffff;
-  --raised: rgb(255 255 255 / 0.66);
-  --panel: rgb(242 242 247 / 0.7);
-  --sunk: rgb(242 242 247 / 0.7);
-  --hover: rgb(0 0 0 / 0.045);
-  --ink: #0b0b0c;
-  --ink2: #3a3a3c;
-  --ink3: #4e4e53;
-  --line: rgb(0 0 0 / 0.09);
-  --line2: rgb(0 0 0 / 0.2);
-  --field: rgb(0 0 0 / 0.14);
+  --raised: rgb(255 255 255 / 0.6);
+  --panel: rgb(255 255 255 / 0.42);
+  --sunk: rgb(255 255 255 / 0.42);
+  --hover: rgb(24 28 72 / 0.055);
+  --ink: #0b0b12;
+  --ink2: #32333f;
+  --ink3: #484a56;
+  --line: rgb(24 28 72 / 0.1);
+  --line2: rgb(24 28 72 / 0.22);
+  --field: rgb(24 28 72 / 0.16);
   --accent: #0068e0;
   --accent-hover: #005cc7;
   --accent-ink: #ffffff;
@@ -34,23 +34,23 @@
   --ok: #14692b;
   --bad: #c4001a;
   --focus: #3291ff;
-  --scrim: rgb(0 0 0 / 0.28);
-  --rim: rgb(255 255 255 / 0.8);
-  --shine: rgb(255 255 255 / 0.95);
-  --shadow-pop: 0 16px 36px rgb(0 0 0 / 0.1), 0 28px 70px rgb(0 0 0 / 0.14);
-  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px rgb(0 0 0 / 0.07);
+  --scrim: rgb(16 18 48 / 0.3);
+  --rim: rgb(255 255 255 / 0.7);
+  --shine: rgb(255 255 255 / 0.9);
+  --shadow-pop: 0 16px 36px rgb(20 24 80 / 0.12), 0 28px 70px rgb(20 24 80 / 0.16);
+  --shadow-panel: 0 1px 2px rgb(20 24 80 / 0.05), 0 14px 36px rgb(20 24 80 / 0.1);
   --wallpaper:
-    radial-gradient(60vmax 46vmax at 106% -10%, #ffffff 0, transparent 78%),
-    radial-gradient(56vmax 44vmax at 88% 112%, #d1d1d6 0, transparent 80%),
-    radial-gradient(60vmax 50vmax at -10% 110%, #c7c7cc 0, transparent 80%),
-    radial-gradient(54vmax 40vmax at 46% 30%, #f7f7fa 0, transparent 84%),
-    linear-gradient(160deg, #dcdce1, #e8e8ed 50%, #e2e2e7);
+    radial-gradient(60vmax 46vmax at 106% -10%, #e6e2fb 0 44%, transparent 80%),
+    radial-gradient(56vmax 44vmax at 88% 112%, #a6caf8 0 40%, transparent 80%),
+    radial-gradient(60vmax 50vmax at -10% 110%, #9dc2f5 0 44%, transparent 80%),
+    radial-gradient(54vmax 40vmax at 46% 40%, #dfeafa 0 34%, transparent 84%),
+    linear-gradient(160deg, #a9cdf6, #c9dcf7 45%, #cfd6f6);
   color-scheme: light;
 }
-/* Dark is black and Apple's neutral greys (28 28 30, 44 44 46, 58 58 60, 72 72 74), as light is white and its light ones
-   (242 242 247, 229 229 234, 209 209 214). Neither has a hue of its own, so the only colours on a screen are the ones
-   that mean something. The wallpaper is soft light on the ground, which is what the glass has to frost. In dark, what
-   lies on top is brighter than what is under it. */
+/* Dark is black and Apple's neutral greys (28 28 30, 44 44 46, 58 58 60, 72 72 74), with no hue of its own: a coloured
+   wallpaper turned the whole app with it. The wallpaper is soft grey light on black, which is what the glass has to
+   frost, and what lies on top is brighter than what is under it. Light keeps its blue wallpaper: white panes on a grey
+   one have nothing to frost, and look like plain cards. */
 [data-theme='dark'] {
   --bg: #000000;
   --solid: #1c1c1e;
@@ -272,7 +272,7 @@
     background: var(--raised);
     box-shadow:
       inset 0 1px 0 var(--shine),
-      0 2px 6px rgb(0 0 0 / 0.08);
+      0 2px 6px rgb(20 24 80 / 0.08);
     color: var(--ink2);
   }
   /* A row of actions that stays in reach while the page scrolls under it. */
