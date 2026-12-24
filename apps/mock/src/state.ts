@@ -124,11 +124,11 @@ export function createState(): MockState {
   const capabilities = fixture<Capabilities>('capabilities.json');
   const template = fixture<BackendDescriptor>('backend-descriptor.json');
   const versions: Record<string, string> = {
-    'a2a-claude': '1.2.0',
-    'a2a-codex': '2.2.0',
-    'a2a-copilot': '3.1.0',
-    'a2a-opencode': '2.2.0',
-    'a2a-antigravity': '1.2.0',
+    'a2a-claude': '1.3.0',
+    'a2a-codex': '2.2.3',
+    'a2a-copilot': '3.1.3',
+    'a2a-opencode': '2.2.3',
+    'a2a-antigravity': '1.2.3',
   };
   const backends = capabilities.backends.map((b): BackendDescriptor => ({
     ...template,

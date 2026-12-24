@@ -6,10 +6,10 @@
   "package": {
     "name": "a2a-claude",
     "bin": "a2a-claude",
-    "install": "npm i -g a2a-claude@1.2.0",
+    "install": "npm i -g a2a-claude@1.3.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "version": "1.2.0",
-    "minVersion": "1.2.0"
+    "version": "1.3.0",
+    "minVersion": "1.3.0"
   },
   "providerCli": {
     "name": "Claude Code",
@@ -193,10 +193,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-claude", "--version"],
-        "expect": "^1\\.2\\.0$"
+        "expect": "^1\\.3\\.0$"
       },
       "install": {
-        "any": "npm i -g a2a-claude@1.2.0"
+        "any": "npm i -g a2a-claude@1.3.0"
       }
     },
     {

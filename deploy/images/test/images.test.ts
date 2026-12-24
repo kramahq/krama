@@ -121,7 +121,7 @@ describe('the build script', () => {
       parseArgs(['--image', 'runner', '--extra-wrappers', 'a2a-copilot,a2a-opencode']),
       versions,
     )[0].args;
-    expect(args).toContain('EXTRA_WRAPPERS=a2a-copilot@3.1.0 a2a-opencode@2.2.0');
+    expect(args).toContain('EXTRA_WRAPPERS=a2a-copilot@3.1.3 a2a-opencode@2.2.3');
     expect(() =>
       planBuild(parseArgs(['--image', 'runner', '--extra-wrappers', 'evil']), versions),
     ).toThrow(/not an optional wrapper/);

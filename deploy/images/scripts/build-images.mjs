@@ -116,7 +116,7 @@ export function parseArgs(argv) {
   return o;
 }
 
-/** The pins a wrapper name is given in versions.json ("a2a-copilot" -> "a2a-copilot@3.1.0"). */
+/** The pins a wrapper name is given in versions.json ("a2a-copilot" -> "a2a-copilot@3.1.3"). */
 function extraPins(names, versions) {
   return names.map((n) => {
     const v = versions.optionalWrappers?.[n];
