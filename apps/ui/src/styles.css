@@ -275,10 +275,11 @@
       0 2px 6px rgb(20 24 80 / 0.08);
     color: var(--ink2);
   }
-  /* A row of actions that stays in reach while the page scrolls under it. */
+  /* A row of actions that stays in reach while the page scrolls under it. It lies on a pane, and a blur inside a pane
+     does not reach the text of that pane, so the row itself hides what passes under it. */
   .dock {
     border-top: 1px solid var(--line);
-    background: color-mix(in srgb, var(--solid) 68%, transparent);
+    background: color-mix(in srgb, var(--solid) 96%, transparent);
     backdrop-filter: blur(24px) saturate(1.6);
   }
 }
