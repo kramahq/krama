@@ -181,7 +181,11 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
       void runner.checkBackends().catch(() => undefined);
       return r;
     },
-    shutdown: () => runner.shutdown(),
+    shutdown: async () => {
+      await runner.shutdown();
+      // After the link: a start that ends because this runner does is not reported as one that failed.
+      await tools.close();
+    },
     drain: (windowMs) => runner.drain(windowMs),
     reportUpdate: (r) => void runner.reportUpdate(r),
   };

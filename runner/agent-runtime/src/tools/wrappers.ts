@@ -135,6 +135,11 @@ export class Wrappers {
     return job;
   }
 
+  /** Resolves when no install is under way any more, however each ended. */
+  async settled(): Promise<void> {
+    await Promise.allSettled([...this.installing.values()]);
+  }
+
   private async install(p: PinnedWrapper): Promise<void> {
     if (!this.present(p)) await this.fetch(p);
     if (p.setup && !this.installedSync(p)) await this.setUp(p, p.setup);
@@ -150,6 +155,7 @@ export class Wrappers {
     );
     const r = await this.o.run(cmd.command, cmd.args, {
       env,
+      ownGroup: true,
       timeoutMs: this.o.timeoutMs ?? 300_000,
     });
     if (r.code !== 0)
@@ -187,6 +193,7 @@ export class Wrappers {
           : ['npm', args];
       const r = await this.o.run(command, argv, {
         cwd: tmp,
+        ownGroup: true,
         timeoutMs: this.o.timeoutMs ?? 300_000,
       });
       if (r.code === 127)
@@ -222,7 +229,10 @@ export class Wrappers {
         await rm(tmp, { recursive: true, force: true });
       }
     } catch (e) {
-      await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+      // Windows lets go of the files of a program that was ended only a moment after.
+      await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
+        () => undefined,
+      );
       throw e;
     }
     await this.prune(p.name).catch(() => undefined);

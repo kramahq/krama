@@ -2,7 +2,15 @@
  * System health: which agents each machine can run, who may see what of it, and the thing it exists for: a first run on a
  * machine where nothing was installed by hand.
  */
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -341,7 +349,7 @@ describe.skipIf(process.platform === 'win32')('a first run where nothing was ins
     chmodSync(path, 0o755);
   };
   /** A machine with node and that npm, and nothing else. */
-  const start = async (signedIn: boolean) => {
+  const start = async (signedIn: boolean, npm: string[] = []) => {
     home = mkdtempSync(join(tmpdir(), 'krama-first-'));
     const bin = join(home, 'bin');
     const status = `{"loggedIn": ${signedIn}}`;
@@ -351,6 +359,7 @@ describe.skipIf(process.platform === 'win32')('a first run where nothing was ins
       [
         'if [ "$1" = "--version" ]; then echo 11.0.0; exit 0; fi',
         `echo "$@" >> "${home}/npm.log"`,
+        ...npm,
         'mkdir -p node_modules/.bin node_modules/demo-program',
         `printf '#!/bin/sh\\nexec node "${AGENT}" "$@"\\n' > node_modules/.bin/krama-demo-agent`,
         `printf '#!/bin/sh\\necho ${JSON.stringify(status)}\\n' > node_modules/demo-program/demo`,
@@ -413,6 +422,28 @@ describe.skipIf(process.platform === 'win32')('a first run where nothing was ins
     );
     expect(claudeOn(await k.machineHealth.view(ORG, admin))).toMatchObject({ state: 'ready' });
     await k.engine.runs.stop(id, { type: 'user', id: 'usr_me', name: 'Me' });
+  }, 60_000);
+
+  it('closes at once while a tool is downloading, and the run is there to go on with at the next start', async () => {
+    const { krama: k } = await start(true, ['sleep 120']);
+    const { id } = await run(k);
+    await k.startRun((await k.ports.store.runs.get(id))!.value.run);
+    await vi.waitFor(() => expect(existsSync(join(home, 'npm.log'))).toBe(true), {
+      timeout: 20_000,
+    });
+    const from = Date.now();
+    await k.close();
+    expect(Date.now() - from).toBeLessThan(15_000);
+    expect(readdirSync(join(home, 'wrappers'))).toEqual([]);
+
+    // Not blocked: the machine did nothing wrong, it was only switched off.
+    krama = await createKrama({
+      home,
+      packs: [DEMO_PACK],
+      definitions: DEMO_DEFINITIONS,
+      recovery: 'manual',
+    });
+    expect((await krama.ports.store.runs.get(id))!.value.run.status).toBe('interrupted');
   }, 60_000);
 
   it('refuses the run with the reason and the way out when nobody is signed in', async () => {

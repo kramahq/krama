@@ -88,6 +88,8 @@ await c.stop().catch(() => undefined);
 process.exit(0);
 `;
 
+const CLOSING = 'Krama is closing, so nothing is installed any more';
+
 export interface AgentToolsOptions {
   /** `<root>/wrappers`: where the wrappers Krama installs for itself live. Absent: the ones on this machine's PATH are used. */
   root?: string;
@@ -125,11 +127,14 @@ export class AgentTools {
   /** Why the last install of a backend's wrapper failed, until one succeeds. */
   private readonly failed = new Map<string, string>();
   private readonly signedInUntil = new Map<string, number>();
+  private readonly closing = new AbortController();
 
   constructor(private readonly o: AgentToolsOptions = {}) {
     this.env = o.env ?? process.env;
     this.platform = o.platform ?? process.platform;
-    this.run = o.run ?? runCommand;
+    const run = o.run ?? runCommand;
+    this.run = (command, args, options) =>
+      run(command, args, { ...options, signal: this.closing.signal });
     // `KRAMA_WRAPPERS=path`: the wrappers are the ones on this machine's PATH (an image that carries them, no npm, a developer).
     this.wrappers =
       o.root && this.env['KRAMA_WRAPPERS'] !== 'path'
@@ -143,6 +148,15 @@ export class AgentTools {
         : undefined;
   }
 
+  /**
+   * Ends what is under way: an install can take minutes, and closing Krama must not wait for it. What was half installed is
+   * removed; the next start begins it again.
+   */
+  async close(): Promise<void> {
+    this.closing.abort();
+    await this.wrappers?.settled();
+  }
+
   private pinned(d: BackendDescriptor): PinnedWrapper | undefined {
     return this.wrappers ? pinnedWrapper(d) : undefined;
   }
@@ -154,10 +168,12 @@ export class AgentTools {
   async prepare(d: BackendDescriptor): Promise<void> {
     const p = this.pinned(d);
     if (!p || this.wrappers!.installedSync(p)) return;
+    if (this.closing.signal.aborted) throw new Error(CLOSING);
     try {
       await this.wrappers!.ensure(p);
       this.failed.delete(d.id);
     } catch (e) {
+      if (this.closing.signal.aborted) throw new Error(CLOSING, { cause: e });
       const why = (e as Error).message;
       this.failed.set(d.id, why);
       if (!this.onPath(d.package.bin)) {

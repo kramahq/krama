@@ -2121,7 +2121,11 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
       await ticker?.stop(); // first: nothing new may start while the rest shuts down
       await replicas?.quiesce(); // nor a run taken over from a server that just left
       await Promise.allSettled([...starting]);
-      await runner.shutdown();
+      const driven = runner.shutdown();
+      // Only once every drive knows it is ending: an agent that waits for its tool to be downloaded then fails to start, and a
+      // drive that did not know would block its run for it.
+      await agentTools?.close();
+      await driven;
       // After the drives end and before the database goes: unfinished runs are handed to the other servers at once.
       await replicas?.close();
       for (const stop of stopHearing) stop();

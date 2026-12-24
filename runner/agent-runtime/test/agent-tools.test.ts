@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   AgentStartError,
   AgentTools,
@@ -141,7 +141,7 @@ type Say = { code?: number; out?: string; err?: string };
  */
 function machineOf(
   o: {
-    npm?: 'missing' | 'offline' | (() => Promise<void>);
+    npm?: 'missing' | 'offline' | 'hangs' | (() => Promise<void>);
     says?: (command: string, args: readonly string[]) => Say | undefined;
     onPath?: string[];
     env?: NodeJS.ProcessEnv;
@@ -160,10 +160,15 @@ function machineOf(
   const run: CommandRunner = async (command, args, options) => {
     const answer = (r: Say) => ({ code: r.code ?? 0, stdout: r.out ?? '', stderr: r.err ?? '' });
     if (command === 'npm') {
+      if (options?.signal?.aborted) return answer({ code: 125, err: 'stopped' });
       if (npm === 'missing') return answer({ code: 127 });
       if (args[0] === '--version') return answer({ out: '11.0.0' });
       installs.push(args.at(-1)!);
       if (typeof npm === 'function') await npm();
+      if (npm === 'hangs') {
+        await new Promise((r) => options!.signal!.addEventListener('abort', r, { once: true }));
+        return answer({ code: 125, err: 'stopped' });
+      }
       if (npm === 'offline') return answer({ code: 1, err: 'ENOTFOUND registry.npmjs.org' });
       const spec = args.at(-1)!;
       const name = spec.slice(0, spec.lastIndexOf('@'));
@@ -296,6 +301,19 @@ describe('the agent tools of a machine: nothing is installed by hand', () => {
     finish();
     await job;
     expect((await m.tools.report([claude]))[0]!.installing).toBeUndefined();
+  });
+
+  it('stops an install when Krama closes, leaves nothing half done, and does not turn to the PATH', async () => {
+    const m = machineOf({ npm: 'hangs', onPath: ['a2a-claude'] });
+    const job = m.tools.prepare(claude);
+    const said = expect(job).rejects.toThrow(/Krama is closing/);
+    await vi.waitFor(() => expect(m.installs).toHaveLength(1));
+    await m.tools.close();
+    await said;
+    expect(readdirSync(m.root)).toEqual([]);
+    expect(m.changed).toEqual([]);
+    await expect(m.tools.prepare(claude)).rejects.toThrow(/Krama is closing/);
+    expect(m.installs).toHaveLength(1);
   });
 
   it('keeps a wrapper whose setup failed, and runs only the setup again', async () => {
