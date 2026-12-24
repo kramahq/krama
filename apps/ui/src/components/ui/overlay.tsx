@@ -8,12 +8,9 @@ import {
   GlassDialogFooter,
   GlassDialogTitle,
 } from '@/components/liquid-glass/glass-dialog';
-import {
-  GlassMenu,
-  GlassMenuContent,
-  GlassMenuItem,
-  GlassMenuTrigger,
-} from '@/components/liquid-glass/glass-menu';
+import { Menu as MenuRoot } from '@ui-sdk/react/menu';
+import { GlassMenuItem } from '@/components/liquid-glass/glass-menu';
+import { MenuButton, MenuPane } from './popup';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/cn';
 import { DIALOG, PANE } from './base/surface';
@@ -301,28 +298,24 @@ export function Menu({
   if (items.length === 0) return null;
   return (
     // Not modal: an item often opens a dialog, and two modal layers would fight over the page.
-    <GlassMenu modal={false}>
-      <GlassMenuTrigger
-        aria-label={label}
-        title={label}
-        className="size-9! px-0! pointer-coarse:size-11!"
-      >
+    <MenuRoot modal={false}>
+      <MenuButton aria-label={label} title={label} className="size-9 px-0 pointer-coarse:size-11">
         <MoreHorizontal aria-hidden />
-      </GlassMenuTrigger>
-      <GlassMenuContent align={align}>
+      </MenuButton>
+      <MenuPane align={align}>
         {items.map((i) => (
           <GlassMenuItem
             key={i.label}
             destructive={i.danger ?? false}
             disabled={i.disabled ?? false}
             onSelect={() => i.onSelect()}
-            className="pointer-coarse:h-11!"
+            className="data-[destructive]:text-bad! pointer-coarse:h-11!"
           >
             {i.icon}
             {i.label}
           </GlassMenuItem>
         ))}
-      </GlassMenuContent>
-    </GlassMenu>
+      </MenuPane>
+    </MenuRoot>
   );
 }

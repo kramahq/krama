@@ -511,8 +511,8 @@ export function Tabs<T extends string>({
             : 'relative isolate inline-flex items-center gap-1 rounded-full bg-white/70 p-1 backdrop-blur-md dark:bg-neutral-800/70'
         }
       >
-        {!phone && <GlassLayer surface="hybrid" swell={false} optics={TRACK} />}
-        {!phone && <GlassLens value={value} surface="hybrid" />}
+        {!phone && <GlassLayer surface="liquid" swell={false} optics={TRACK} />}
+        {!phone && <GlassLens value={value} surface="liquid" />}
         {options.map((o) => (
           <TabParts.Trigger
             key={o.value}

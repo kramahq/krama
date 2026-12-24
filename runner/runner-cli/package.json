@@ -23,6 +23,10 @@
     "url": "git+https://github.com/kramahq/krama.git",
     "directory": "runner/runner-cli"
   },
+  "author": {
+    "name": "Shashi Kanth G S",
+    "url": "https://www.allsrc.dev/"
+  },
   "homepage": "https://github.com/kramahq/krama/tree/main/runner/runner-cli#readme",
   "bugs": {
     "url": "https://github.com/kramahq/krama/issues"

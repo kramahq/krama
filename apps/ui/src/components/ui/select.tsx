@@ -16,12 +16,9 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import {
-  GlassPopupAnchor,
-  GlassPopupSurface,
-  useGlassPopup,
-} from '@/components/liquid-glass/glass-popup';
+import { GlassLayer } from '@/components/liquid-glass';
 import { cn } from '@/lib/cn';
+import { POPUP } from './popup';
 
 interface OptionProps {
   value?: string;
@@ -72,7 +69,6 @@ export function Select({
   className?: string;
   disabled?: boolean | undefined;
 }) {
-  const popup = useGlassPopup({ matchWidth: true });
   const value = given ?? '';
   const items = read(children);
   const chosen = items.find((i) => i.value === value);
@@ -93,7 +89,7 @@ export function Select({
         )}
         {...rest}
       >
-        <GlassPopupAnchor popup={popup} />
+        <GlassLayer />
         <SelectValue className="min-w-0 truncate">{chosen?.label ?? ''}</SelectValue>
         <svg
           aria-hidden
@@ -109,12 +105,10 @@ export function Select({
         </svg>
       </SelectTrigger>
       <SelectContent
-        data-glass-popup=""
         data-glass-skip=""
-        sideOffset={12}
-        className="rounded-3xl p-1.5 text-sm text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
+        sideOffset={8}
+        className={cn(POPUP, 'min-w-(--anchor-width)')}
       >
-        <GlassPopupSurface popup={popup} />
         <SelectList className="scroll-thin max-h-72 overflow-y-auto rounded-[18px] outline-none">
           {items.map((i, n) => (
             <SelectItem

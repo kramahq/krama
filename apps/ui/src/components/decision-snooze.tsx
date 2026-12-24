@@ -7,12 +7,9 @@ import { useState } from 'react';
 import { useDeferDecision, useReassignDecision } from '@/api/queries';
 import { cn } from '@/lib/cn';
 import { isSnoozed, shortLocal, snoozePresets } from '@/lib/snooze';
-import {
-  GlassDropdownMenu,
-  GlassDropdownMenuContent,
-  GlassDropdownMenuItem,
-  GlassDropdownMenuTrigger,
-} from './liquid-glass/glass-dropdown-menu';
+import { Menu } from '@ui-sdk/react/menu';
+import { GlassMenuItem } from './liquid-glass/glass-menu';
+import { MenuButton, MenuPane } from './ui/popup';
 import { Button, Disclosure, Field } from './ui/primitives';
 import { useToast } from './ui/toast';
 
@@ -70,22 +67,22 @@ export function SnoozeButton({
   }
 
   return (
-    <GlassDropdownMenu modal={false}>
-      <GlassDropdownMenuTrigger
+    <Menu modal={false}>
+      <MenuButton
         disabled={defer.isPending}
         className={
           size === 'lg'
-            ? 'h-12!'
+            ? 'h-12 px-5 text-[15px]'
             : size === 'sm'
-              ? 'h-8! px-4! text-[13px]!'
-              : 'pointer-coarse:h-11!'
+              ? 'h-8 px-3.5 text-[13px]'
+              : 'pointer-coarse:h-11'
         }
       >
         <Clock className="size-4" aria-hidden /> Snooze
-      </GlassDropdownMenuTrigger>
-      <GlassDropdownMenuContent align="start" side={side} className="min-w-56">
+      </MenuButton>
+      <MenuPane align="start" side={side} className="min-w-56">
         {presets.map((p) => (
-          <GlassDropdownMenuItem
+          <GlassMenuItem
             key={p.id}
             onSelect={() => pick(p.until)}
             className="justify-between gap-4 pointer-coarse:h-11!"
@@ -94,10 +91,10 @@ export function SnoozeButton({
             <span className="text-xs font-normal opacity-60">
               {shortLocal(p.until.toISOString())}
             </span>
-          </GlassDropdownMenuItem>
+          </GlassMenuItem>
         ))}
-      </GlassDropdownMenuContent>
-    </GlassDropdownMenu>
+      </MenuPane>
+    </Menu>
   );
 }
 

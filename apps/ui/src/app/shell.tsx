@@ -21,19 +21,11 @@ import { useLiveStatus } from '@/api/live';
 import { useCapabilities, useDecisions, useMe } from '@/api/queries';
 import { RadioGroup } from 'radix-ui';
 import { GlassLayer } from '@/components/liquid-glass';
-import {
-  GlassMenu,
-  GlassMenuContent,
-  GlassMenuRadioGroup,
-  GlassMenuRadioItem,
-  GlassMenuTrigger,
-} from '@/components/liquid-glass/glass-menu';
-import {
-  GlassPopover,
-  GlassPopoverContent,
-  GlassPopoverTitle,
-  GlassPopoverTrigger,
-} from '@/components/liquid-glass/glass-popover';
+import { Menu } from '@ui-sdk/react/menu';
+import { Popover, PopoverTitle } from '@ui-sdk/react/popover';
+import { GlassMenuRadioGroup, GlassMenuRadioItem } from '@/components/liquid-glass/glass-menu';
+import { MenuButton, MenuPane, PopoverButton, PopoverPane } from '@/components/ui/popup';
+import { Credit } from '@/components/credit';
 import { SidePanel } from '@/components/ui/overlay';
 import { Button, IconButton, Kbd, LinkButton } from '@/components/ui/primitives';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -69,19 +61,19 @@ function ProjectSwitcher() {
   if (!enabled) return null;
   return (
     <div className="nav-project">
-      <GlassMenu modal={false}>
-        <GlassMenuTrigger
+      <Menu modal={false}>
+        <MenuButton
           aria-label="Switch project"
           title="Switch project"
-          className="h-10! w-full px-3.5! text-sm! [&>span]:w-full"
+          className="w-full justify-start px-3.5"
         >
           <FolderKanban className="opacity-60" aria-hidden />
           <span className="nav-label min-w-0 flex-1 truncate text-left">
             {project?.name ?? 'All projects'}
           </span>
           <ChevronsUpDown className="nav-label opacity-60" aria-hidden />
-        </GlassMenuTrigger>
-        <GlassMenuContent align="start" className="min-w-60">
+        </MenuButton>
+        <MenuPane align="start" className="min-w-60">
           <GlassMenuRadioGroup value={selected} onValueChange={(v) => select(String(v))}>
             {[
               { id: ALL_PROJECTS, name: 'All projects', description: 'Everything you can see' },
@@ -104,8 +96,8 @@ function ProjectSwitcher() {
               </GlassMenuRadioItem>
             ))}
           </GlassMenuRadioGroup>
-        </GlassMenuContent>
-      </GlassMenu>
+        </MenuPane>
+      </Menu>
     </div>
   );
 }
@@ -282,6 +274,7 @@ function AccountPanel() {
           </RadioGroup.Item>
         ))}
       </RadioGroup.Root>
+      <Credit className="border-t border-current/10 px-1 pt-3" />
     </div>
   );
 }
@@ -320,19 +313,19 @@ function Toolbar({ onJump }: { onJump: () => void }) {
         </Link>
       </LinkButton>
       <div className="max-md:hidden">
-        <GlassPopover from="top">
-          <GlassPopoverTrigger
+        <Popover>
+          <PopoverButton
             aria-label="Your account"
             title="Your account"
-            className="size-10! px-0! text-sm! font-semibold! pointer-coarse:size-11!"
+            className="size-10 px-0 pointer-coarse:size-11"
           >
             {initial(me.data?.name)}
-          </GlassPopoverTrigger>
-          <GlassPopoverContent align="end" sideOffset={26} className="w-80">
-            <GlassPopoverTitle className="sr-only">Your account</GlassPopoverTitle>
+          </PopoverButton>
+          <PopoverPane align="end" className="w-80">
+            <PopoverTitle className="sr-only">Your account</PopoverTitle>
             <AccountPanel />
-          </GlassPopoverContent>
-        </GlassPopover>
+          </PopoverPane>
+        </Popover>
       </div>
     </div>
   );
@@ -454,7 +447,7 @@ export function Shell() {
         {...(phone ? { 'data-glass-host': '' } : {})}
       >
         {/* On a phone the bar is the kit's tab bar: glass, with the page running under it. */}
-        {phone && <GlassLayer surface="hybrid" floating swell={false} optics={BAR} />}
+        {phone && <GlassLayer surface="liquid" floating swell={false} optics={BAR} />}
         <Sidebar frame onMenu={() => setMenuFor(path)} onJump={openJump} />
       </aside>
 

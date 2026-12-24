@@ -9,6 +9,7 @@ import { AuthGate } from '@/app/auth-gate';
 import { ProjectProvider } from '@/app/project';
 import { createAppRouter } from '@/app/router';
 import { initTheme } from '@/app/theme';
+import { GlassSurfaceProvider } from '@/components/liquid-glass';
 import { ToastProvider } from '@/components/ui/toast';
 import './styles.css';
 
@@ -32,16 +33,20 @@ const router = createAppRouter(queryClient);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <AuthGate>
-          <LiveProvider>
-            <ProjectProvider>
-              <RouterProvider router={router} />
-            </ProjectProvider>
-          </LiveProvider>
-        </AuthGate>
-      </ToastProvider>
-    </QueryClientProvider>
+    {/* `liquid` and not the kit's default `hybrid`: on Windows the browser needs some 25 seconds to prepare that one
+        on a first visit, with the page frozen, and 2 for this one. */}
+    <GlassSurfaceProvider surface="liquid">
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <AuthGate>
+            <LiveProvider>
+              <ProjectProvider>
+                <RouterProvider router={router} />
+              </ProjectProvider>
+            </LiveProvider>
+          </AuthGate>
+        </ToastProvider>
+      </QueryClientProvider>
+    </GlassSurfaceProvider>
   </StrictMode>,
 );
