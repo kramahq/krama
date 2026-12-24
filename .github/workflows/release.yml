@@ -3,7 +3,7 @@ name: release
 on:
   # A test version: push a tag like v0.2.0-beta.1 and the four packages go to npm under the "next" tag.
   push:
-    tags: ["v*"]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       dry-run:
@@ -46,7 +46,7 @@ jobs:
       - run: pnpm test
       - run: pnpm -r publish --tag next --no-git-checks --access public
         env:
-          NPM_CONFIG_PROVENANCE: "true"
+          NPM_CONFIG_PROVENANCE: 'true'
 
   # Picks where the job runs: the first online, idle self-hosted runner out of fast, then km-build, otherwise
   # ubuntu-latest. Needs the secret RUNNER_STATUS_TOKEN (read access to the organization's self-hosted runners).
