@@ -17,7 +17,7 @@ export interface OfficialSource {
 /** The upstream repository. */
 export const OFFICIAL_SOURCE_URL = 'https://github.com/kramahq/krama-packs.git';
 /** The commit of it this release was built against. Moving it is how the owner ships new reviewed agents and packs. */
-export const OFFICIAL_SOURCE_SHA = 'e046be698391425e7d3d7b48f92fa3ffcca9ee61';
+export const OFFICIAL_SOURCE_SHA = '67aad267eaddac96dcc07e1fc41771294601c8c9';
 
 export const DEFAULT_OFFICIAL_SOURCE: OfficialSource = {
   url: OFFICIAL_SOURCE_URL,
