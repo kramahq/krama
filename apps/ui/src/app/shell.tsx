@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import logo from '@/assets/logo.svg';
 import { Select } from '@/components/ui/select';
 import { chooseOrg, signOut } from '@/api/auth';
 import { endSession } from '@/api/session';
@@ -55,22 +56,7 @@ function Brand() {
       to="/"
       className="nav-brand flex items-center gap-2.5 rounded-control px-1.5 py-1 no-underline"
     >
-      <span
-        className="grid size-7 shrink-0 place-items-center rounded-[9px] bg-ink text-bg"
-        aria-hidden
-      >
-        <svg
-          viewBox="0 0 32 32"
-          className="size-4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M10 8v16M10 16l9-8M10 16l9 8" />
-        </svg>
-      </span>
+      <img src={logo} alt="" className="size-8 shrink-0" />
       <span className="nav-wordmark text-[17px] font-semibold tracking-[-0.02em] text-ink">
         Krama
       </span>

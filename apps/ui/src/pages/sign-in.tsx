@@ -1,3 +1,4 @@
+import logo from '@/assets/logo.svg';
 import { Input } from '@/components/ui/base/input';
 import { ApiError } from '@kramahq/sdk';
 import { useState, type FormEvent } from 'react';
@@ -129,22 +130,7 @@ export function SignInPage({
       <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-4 py-10">
         <div className="flex flex-col gap-5">
           <div className="flex items-center gap-2.5">
-            <span
-              className="grid size-7 shrink-0 place-items-center rounded-lg bg-ink text-bg"
-              aria-hidden
-            >
-              <svg
-                viewBox="0 0 32 32"
-                className="size-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M10 8v16M10 16l9-8M10 16l9 8" />
-              </svg>
-            </span>
+            <img src={logo} alt="" className="size-10 shrink-0" />
             <span className="text-[17px] font-semibold tracking-[-0.02em]">Krama</span>
           </div>
           <h1 className="m-0 text-2xl leading-8 font-medium tracking-[-0.02em]">Sign in</h1>
