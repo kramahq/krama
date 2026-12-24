@@ -4,19 +4,11 @@ import { runnerBadge } from '@/lib/runner-status';
 import { RUN_STATUS } from '@/lib/status';
 import { Badge } from './ui/primitives';
 
-// The states in which a run waits for a person. Amber is the app's mark for "this is yours", so they all wear it.
-const WAITS_FOR_A_PERSON: readonly Run['status'][] = [
-  'awaiting_decision',
-  'blocked',
-  'interrupted',
-];
-
 export function RunStatusBadge({ status, run }: { status: Run['status']; run?: Run }) {
   // While the runner is away the run says it is waiting for it, instead of looking stuck on "Running".
   const s = (run && runnerBadge(run)) ?? RUN_STATUS[status];
-  const tone = WAITS_FOR_A_PERSON.includes(status) && !(run && runnerBadge(run)) ? 'warn' : s.tone;
   return (
-    <Badge tone={tone} dot>
+    <Badge tone={s.tone} dot>
       {s.label}
     </Badge>
   );
@@ -26,7 +18,7 @@ const PHASE_FILL: Record<Phase['status'], string> = {
   completed: 'bg-ok',
   active: 'bg-info',
   looping: 'bg-info',
-  awaiting_decision: 'bg-warn',
+  awaiting_decision: 'bg-accent',
   failed: 'bg-bad',
   pending: 'bg-line2',
   skipped: 'bg-line',

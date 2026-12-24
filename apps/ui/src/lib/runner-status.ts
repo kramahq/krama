@@ -83,11 +83,11 @@ export function runnerNotice(run: Run): RunnerNotice | undefined {
 /** What the status badge says instead of "Running" while the runner is away. */
 export function runnerBadge(run: Run): { label: string; tone: Tone } | undefined {
   if (run.consent && (run.status === 'running' || run.status === 'planning'))
-    return { label: 'Waiting for your approval', tone: 'warn' };
+    return { label: 'Waiting for your approval', tone: 'you' };
   if (run.status === 'running' && run.runner?.state === 'disconnected')
-    return { label: `Waiting for ${runnerName(run.runner.kind).subject}`, tone: 'warn' };
+    return { label: `Waiting for ${runnerName(run.runner.kind).subject}`, tone: 'neutral' };
   if (run.status === 'paused' && run.runner?.pause)
-    return { label: 'Paused: runner away', tone: 'warn' };
+    return { label: 'Paused: runner away', tone: 'neutral' };
   return undefined;
 }
 

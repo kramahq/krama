@@ -1,3 +1,5 @@
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import type { Decision } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
 import { Clock } from 'lucide-react';
@@ -5,7 +7,12 @@ import { useState } from 'react';
 import { useDeferDecision, useReassignDecision } from '@/api/queries';
 import { cn } from '@/lib/cn';
 import { isSnoozed, shortLocal, snoozePresets } from '@/lib/snooze';
-import { PopoverPanel, usePopover } from './ui/overlay';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from './liquid-glass/glass-dropdown-menu';
 import { Button, Disclosure, Field } from './ui/primitives';
 import { useToast } from './ui/toast';
 
@@ -44,13 +51,11 @@ export function SnoozeButton({
 }) {
   const defer = useDeferDecision();
   const toast = useToast();
-  const { open, setOpen, ref } = usePopover();
   if (!d.links?.defer || d.status !== 'pending') return null;
   const presets = snoozePresets(new Date(), d.deadline);
   if (presets.length === 0) return null;
 
   function pick(until: Date) {
-    setOpen(false);
     defer.mutate(
       { id: d.id, until: until.toISOString() },
       {
@@ -65,34 +70,34 @@ export function SnoozeButton({
   }
 
   return (
-    <div ref={ref} className="relative">
-      <Button
-        variant="secondary"
-        size={size}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        busy={defer.isPending}
-        onClick={() => setOpen(!open)}
+    <GlassDropdownMenu modal={false}>
+      <GlassDropdownMenuTrigger
+        disabled={defer.isPending}
+        className={
+          size === 'lg'
+            ? 'h-12!'
+            : size === 'sm'
+              ? 'h-8! px-4! text-[13px]!'
+              : 'pointer-coarse:h-11!'
+        }
       >
         <Clock className="size-4" aria-hidden /> Snooze
-      </Button>
-      {open && (
-        <PopoverPanel side={side} className="min-w-52">
-          {presets.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              role="menuitem"
-              onClick={() => pick(p.until)}
-              className="flex min-h-9 w-full items-center justify-between gap-4 rounded-md px-2.5 text-left text-sm text-ink transition-colors duration-150 hover:bg-hover pointer-coarse:min-h-11"
-            >
-              {p.label}
-              <span className="text-xs text-ink3">{shortLocal(p.until.toISOString())}</span>
-            </button>
-          ))}
-        </PopoverPanel>
-      )}
-    </div>
+      </GlassDropdownMenuTrigger>
+      <GlassDropdownMenuContent align="start" side={side} className="min-w-56">
+        {presets.map((p) => (
+          <GlassDropdownMenuItem
+            key={p.id}
+            onSelect={() => pick(p.until)}
+            className="justify-between gap-4 pointer-coarse:h-11!"
+          >
+            {p.label}
+            <span className="text-xs font-normal opacity-60">
+              {shortLocal(p.until.toISOString())}
+            </span>
+          </GlassDropdownMenuItem>
+        ))}
+      </GlassDropdownMenuContent>
+    </GlassDropdownMenu>
   );
 }
 
@@ -162,7 +167,7 @@ export function HandOver({ decision: d }: { decision: Decision }) {
           hint="User ids, separated by commas"
           optional
         >
-          <input
+          <Input
             id={`${d.id}-users`}
             value={users}
             onChange={(e) => setUsers(e.target.value)}
@@ -170,7 +175,7 @@ export function HandOver({ decision: d }: { decision: Decision }) {
           />
         </Field>
         <Field label="Roles" htmlFor={`${d.id}-roles`} hint="Separated by commas" optional>
-          <input
+          <Input
             id={`${d.id}-roles`}
             value={roles}
             onChange={(e) => setRoles(e.target.value)}
@@ -178,7 +183,7 @@ export function HandOver({ decision: d }: { decision: Decision }) {
           />
         </Field>
         <Field label="Note" htmlFor={`${d.id}-note`} optional>
-          <textarea
+          <Textarea
             id={`${d.id}-note`}
             rows={2}
             value={note}

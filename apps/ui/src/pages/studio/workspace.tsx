@@ -1,3 +1,4 @@
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import type { StudioOptions, StudioPack } from '@kramahq/contract';
 import { useId, useState } from 'react';
@@ -30,7 +31,7 @@ import {
   PageHeader,
   Skeleton,
   Tabs,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { SaveState } from '@/components/ui/save-state';
 import { useToast } from '@/components/ui/toast';
@@ -127,7 +128,7 @@ function DescribeForm({
           hint="One or two sentences. It is shown wherever the pack is listed."
           error={error ?? (tried && empty ? 'Say in a sentence what the team is for' : undefined)}
         >
-          <textarea
+          <Textarea
             id={`${id}-d`}
             rows={3}
             maxLength={2000}
@@ -340,13 +341,11 @@ export function StudioWorkspacePage() {
   const actions = (phone: boolean) =>
     pack.data ? (
       <>
-        <Link
-          to="/studio/p/$name/try"
-          params={{ name }}
-          className={buttonStyle({ size: phone ? 'lg' : 'md', className: cn(phone && 'flex-1') })}
-        >
-          Try it
-        </Link>
+        <LinkButton size={phone ? 'lg' : 'md'} className={cn(phone && 'flex-1')}>
+          <Link to="/studio/p/$name/try" params={{ name }}>
+            Try it
+          </Link>
+        </LinkButton>
         {idle ? (
           <Button
             size={phone ? 'lg' : 'md'}
@@ -357,17 +356,15 @@ export function StudioWorkspacePage() {
             Publish
           </Button>
         ) : (
-          <Link
-            to="/studio/p/$name/publish"
-            params={{ name }}
-            className={buttonStyle({
-              variant: 'primary',
-              size: phone ? 'lg' : 'md',
-              className: cn(phone && 'flex-1'),
-            })}
+          <LinkButton
+            variant="primary"
+            size={phone ? 'lg' : 'md'}
+            className={cn(phone && 'flex-1')}
           >
-            Publish
-          </Link>
+            <Link to="/studio/p/$name/publish" params={{ name }}>
+              Publish
+            </Link>
+          </LinkButton>
         )}
       </>
     ) : null;
@@ -447,13 +444,11 @@ export function StudioWorkspacePage() {
             <Notice
               tone="warn"
               action={
-                <Link
-                  to="/studio/p/$name/publish"
-                  params={{ name }}
-                  className={buttonStyle({ size: 'sm' })}
-                >
-                  Review and allow
-                </Link>
+                <LinkButton size="sm">
+                  <Link to="/studio/p/$name/publish" params={{ name }}>
+                    Review and allow
+                  </Link>
+                </LinkButton>
               }
             >
               Version {waiting.version} is published but not in use yet. It asks for access nobody
@@ -512,7 +507,7 @@ export function StudioWorkspacePage() {
       </div>
 
       {pack.data && (
-        <div className="sticky bottom-0 z-10 -mx-4 mt-8 flex flex-col gap-2 border-t border-line bg-bg px-4 py-3 md:hidden">
+        <div className="sticky bottom-0 z-10 -mx-4 mt-8 flex flex-col gap-2 dock px-4 py-3 md:hidden">
           {/* A disabled Publish says why, beside it. */}
           {idle && (
             <p id="studio-publish-why-phone" className="m-0 text-[13px] text-ink3">

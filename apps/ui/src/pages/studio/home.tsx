@@ -15,7 +15,7 @@ import {
   PageHeader,
   Section,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { pluralise, relativeTime } from '@/lib/format';
@@ -115,9 +115,9 @@ function YourPacks() {
             art={<EmptyFigure name="packs" />}
             title="No packs of your own yet"
             action={
-              <Link to="/studio/new" className={buttonStyle()}>
-                New pack
-              </Link>
+              <LinkButton>
+                <Link to="/studio/new">New pack</Link>
+              </LinkButton>
             }
           >
             Start one from nothing, or copy a pack that is already here and change it.
@@ -226,17 +226,15 @@ function StartFrom() {
                     aria-hidden
                   />
                 </Link>
-                <Link
-                  to="/studio/new"
-                  search={{ from: p.packId }}
-                  className={buttonStyle({
-                    size: 'sm',
-                    className: 'mx-3 self-start sm:mx-0 sm:self-center',
-                  })}
-                  aria-label={`Make a copy of ${p.name}`}
-                >
-                  Make a copy
-                </Link>
+                <LinkButton size="sm" className="mx-3 self-start sm:mx-0 sm:self-center">
+                  <Link
+                    to="/studio/new"
+                    search={{ from: p.packId }}
+                    aria-label={`Make a copy of ${p.name}`}
+                  >
+                    Make a copy
+                  </Link>
+                </LinkButton>
               </li>
             ))}
           </ul>
@@ -251,10 +249,12 @@ export function StudioHomePage() {
   return (
     <Page>
       <PageHeader title="Studio" sub="Make a team of agents, try it, and put it to work">
-        <Link to="/studio/new" className={buttonStyle({ variant: 'primary' })}>
-          <Plus className="size-4" aria-hidden />
-          New pack
-        </Link>
+        <LinkButton variant="primary">
+          <Link to="/studio/new">
+            <Plus className="size-4" aria-hidden />
+            New pack
+          </Link>
+        </LinkButton>
       </PageHeader>
       <div className="flex flex-col gap-10">
         <YourPacks />

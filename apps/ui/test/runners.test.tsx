@@ -5,6 +5,7 @@ import { apiMock, resetApi } from './api-mock';
 import { capabilities, me, run } from './fixtures';
 import { ApiError } from '@kramahq/sdk';
 import { renderApp } from './render';
+import { choose, isOn } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -316,9 +317,7 @@ describe('Run on', () => {
     calls().listRunners!.mockResolvedValue(page([runner()]));
     renderApp('/runs/new');
     expect(await screen.findByText('Run on')).toBeTruthy();
-    expect((screen.getByRole('radio', { name: /Automatic/ }) as HTMLInputElement).checked).toBe(
-      true,
-    );
+    expect(isOn(screen.getByRole('radio', { name: /Automatic/ }))).toBe(true);
     expect(screen.getByText(/Krama picks the right place for each agent/)).toBeTruthy();
     // Hosted is not offered where the server has no sandboxes.
     expect(screen.queryByRole('radio', { name: /Hosted/ })).toBeNull();
@@ -382,7 +381,7 @@ describe('Run on', () => {
     await screen.findByText('Run on');
     await user.click(screen.getByRole('button', { name: 'Choose per agent' }));
     const group = screen.getByRole('group', { name: 'Placement per agent' });
-    await user.selectOptions(within(group).getByLabelText('Where orchestrator runs'), 'hosted');
+    await choose(user, within(group).getByLabelText('Where orchestrator runs'), 'hosted');
     await user.type(screen.getByLabelText('What should the team do?'), 'Fix it');
     await user.click(screen.getByRole('button', { name: 'Start run' }));
     await waitFor(() =>

@@ -1,3 +1,4 @@
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import type { Decision, Phase, Run } from '@kramahq/contract';
 import {
@@ -94,7 +95,7 @@ const PHASE_ICON: Record<Phase['status'], { icon: typeof Circle; cls: string; la
   completed: { icon: CheckCircle2, cls: 'text-ok', label: 'Done' },
   active: { icon: Loader2, cls: 'text-info animate-spin', label: 'Working' },
   looping: { icon: RefreshCw, cls: 'text-info', label: 'Another round' },
-  awaiting_decision: { icon: CircleDot, cls: 'text-warn', label: 'Waiting for you' },
+  awaiting_decision: { icon: CircleDot, cls: 'text-accent', label: 'Waiting for you' },
   failed: { icon: XCircle, cls: 'text-bad', label: 'Failed' },
   pending: { icon: Circle, cls: 'text-ink3', label: 'Not started' },
   skipped: { icon: MinusCircle, cls: 'text-ink3', label: 'Skipped' },
@@ -126,7 +127,7 @@ function PhaseList({
           working && stalled
             ? {
                 icon: PauseCircle,
-                cls: 'text-warn',
+                cls: 'text-ink2',
                 label:
                   runStatus === 'interrupted'
                     ? 'Interrupted here'
@@ -161,7 +162,7 @@ function PhaseList({
               <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-2">
                 {waiting && (
                   <div className="flex items-center gap-1.5 text-[13px] text-ink2">
-                    <Clock className="size-3.5 shrink-0 text-warn" aria-hidden />
+                    <Clock className="size-3.5 shrink-0 text-ink3" aria-hidden />
                     <span>Of that, {formatElapsed(timing.waitingMs)} was waiting for you</span>
                   </div>
                 )}
@@ -375,7 +376,7 @@ function ResumeNote({
       }}
     >
       <Field label="Note for the lead" htmlFor={id} optional>
-        <textarea
+        <Textarea
           id={id}
           rows={3}
           maxLength={20000}
@@ -485,7 +486,7 @@ function Overview({ run }: { run: Run }) {
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
       <div className="flex min-w-0 flex-col gap-6">
         {ds.length > 0 && (
-          <Card className="flex flex-col gap-2 border-accent/60 bg-accent/10 p-4">
+          <Card className="flex flex-col gap-2 p-4 ring-2 ring-accent/45">
             <div className="font-medium">
               {ds.length === 1
                 ? 'This run is waiting for you'
@@ -653,7 +654,7 @@ function Banners({ run: r }: { run: Run }) {
       )}
       {r.status === 'failed' && (
         // Not tone="bad": that is an alert, and this is a state the page reports, not a failure of the page.
-        <Notice tone="warn" title="This run failed" className="border-bad/35 bg-bad/8">
+        <Notice tone="warn" title="This run failed" className="border-bad/35">
           {sentence(r.statusReason ?? 'No reason was recorded')}
         </Notice>
       )}
@@ -681,7 +682,7 @@ export function RunDetailPage() {
   if (run.isLoading)
     return (
       <Page width="full">
-        <div className="flex flex-col gap-3 pt-6 pb-5 md:pt-8" aria-busy="true">
+        <div className="flex flex-col gap-3 pt-5 pb-5 md:pt-4" aria-busy="true">
           {back}
           <Skeleton className="h-8 w-full max-w-md" />
           <Skeleton className="h-5 w-40" />
@@ -697,7 +698,7 @@ export function RunDetailPage() {
   if (run.isError)
     return (
       <Page width="full">
-        <div className="pt-6 md:pt-8">{back}</div>
+        <div className="pt-5 md:pt-4">{back}</div>
         <LoadError error={run.error} retry={() => void run.refetch()} />
       </Page>
     );
@@ -709,12 +710,12 @@ export function RunDetailPage() {
 
   return (
     <Page width="full">
-      <div className="flex flex-col gap-3 pt-6 pb-6 md:pt-8">
+      <div className="flex flex-col gap-3 pt-5 pb-6 md:pt-4">
         {back}
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between lg:gap-10">
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <h1 className="m-0 text-2xl leading-8 font-medium tracking-[-0.01em]">{r.title}</h1>
+              <h1 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.03em]">{r.title}</h1>
               <div className="flex flex-wrap items-center gap-2">
                 <RunStatusBadge status={r.status} run={r} />
                 <Badge>{r.mode === 'review' ? 'Review mode' : 'Autopilot'}</Badge>
@@ -735,7 +736,7 @@ export function RunDetailPage() {
             <Segmented
               label="View"
               value={view}
-              className="w-full md:w-fit [&>button]:flex-1 [&>button]:justify-center md:[&>button]:flex-none"
+              className="w-fit"
               onChange={(v) => {
                 chooseView(v);
                 if (v === 'live' && tabParam)
@@ -784,7 +785,6 @@ export function RunDetailPage() {
             label="Run"
             value={tab}
             options={TABS}
-            className="-mx-4 px-4 md:mx-0 md:px-0"
             onChange={(t) =>
               void navigate({
                 search: { tab: t === 'overview' ? undefined : t },

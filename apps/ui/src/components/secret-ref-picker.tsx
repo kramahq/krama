@@ -1,3 +1,5 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
 import { Link } from '@tanstack/react-router';
 import type { OrgSecretView } from '@kramahq/contract';
 import { useState } from 'react';
@@ -87,7 +89,7 @@ export function SecretRefPicker({
   return (
     <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       {pick ? (
-        <select
+        <Select
           aria-label={label}
           value={value}
           disabled={disabled}
@@ -112,9 +114,9 @@ export function SecretRefPicker({
             </option>
           ))}
           <option value={TYPE}>Type a reference by hand…</option>
-        </select>
+        </Select>
       ) : (
-        <input
+        <Input
           aria-label={label}
           value={value}
           disabled={disabled}

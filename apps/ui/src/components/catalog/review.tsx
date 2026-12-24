@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/base/input';
 import { ApiError } from '@kramahq/sdk';
 import type { Pack } from '@kramahq/contract';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -214,7 +215,7 @@ export function GitReview({
         >
           {!updateId && (
             <Field label="Repository URL" htmlFor="review-url">
-              <input
+              <Input
                 id="review-url"
                 autoFocus={!autoPreview}
                 required
@@ -232,7 +233,7 @@ export function GitReview({
               htmlFor="review-agent-id"
               hint="A role and variant, such as reviewer/default"
             >
-              <input
+              <Input
                 id="review-agent-id"
                 required
                 value={draft.id}
@@ -246,7 +247,7 @@ export function GitReview({
           )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Git ref" htmlFor="review-ref">
-              <input
+              <Input
                 id="review-ref"
                 value={draft.ref}
                 disabled={busy}
@@ -261,7 +262,7 @@ export function GitReview({
               optional={!updateId}
               {...(updateId ? { hint: 'An update keeps the installed path' } : {})}
             >
-              <input
+              <Input
                 id="review-path"
                 value={draft.path}
                 disabled={busy || !!updateId}
@@ -286,7 +287,7 @@ export function GitReview({
                   className="grid items-start gap-2 rounded-control border border-line p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:border-0 sm:p-0"
                   key={i}
                 >
-                  <input
+                  <Input
                     aria-label={`Variable ${i + 1}`}
                     value={row.name}
                     disabled={busy}

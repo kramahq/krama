@@ -1,72 +1,138 @@
-import { cva, type VariantProps } from 'class-variance-authority';
-import { ArrowLeft, ChevronDown, CircleAlert, Info, Loader2, TriangleAlert } from 'lucide-react';
 import {
-  useEffect,
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Info,
+  Loader2,
+  TriangleAlert,
+} from 'lucide-react';
+import {
+  Children,
+  cloneElement,
   useId,
   useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type ComponentProps,
   type HTMLAttributes,
-  type KeyboardEvent,
+  type ReactElement,
   type ReactNode,
-  type RefObject,
 } from 'react';
+import { Checkbox as CheckboxParts, RadioGroup, Tabs as TabParts } from 'radix-ui';
+import { GlassButton, GlassLayer, GlassLens, GlassTabs } from '@/components/liquid-glass';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/cn';
 import type { Tone } from '@/lib/status';
 
 /*
- * The parts every screen is built from. The rules they follow are in apps/ui/DESIGN.md: one height per control size,
- * a press that sinks one pixel, a hover that is one colour step, colour only where it means something.
+ * The parts every screen is built from: Liquid Glass (components/liquid-glass, kept exactly as it ships) under the
+ * app's own names and props. Screens import from here and never from the kit, so the look can change in one place.
+ * Controls are the kit's own glass; panes (lists, cards, the sidebar) are the frosted `.panel` of styles.css, which costs
+ * the browser far less and can be as large as a screen.
  */
 
-/** The look of a button, for the rare link that has to look like one (`<Link className={buttonStyle({ ... })}>`). */
-export const buttonStyle = cva(
-  'inline-flex shrink-0 items-center justify-center gap-2 rounded-control border font-medium whitespace-nowrap no-underline select-none transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out active:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
-  {
-    variants: {
-      variant: {
-        // The one main action of a screen. Amber, because it is the thing a person does.
-        primary: 'border-transparent bg-accent text-accent-ink hover:bg-accent-hover',
-        secondary: 'border-line2 bg-raised text-ink hover:bg-hover',
-        ghost: 'border-transparent bg-transparent text-ink2 hover:bg-hover hover:text-ink',
-        danger: 'border-bad/40 bg-bad/10 text-bad hover:bg-bad/15',
-      },
-      size: {
-        sm: 'h-8 px-3 text-[13px] pointer-coarse:h-10',
-        md: 'h-9 px-3.5 text-sm pointer-coarse:h-11',
-        lg: 'h-11 px-5 text-[15px]',
-      },
-    },
-    defaultVariants: { variant: 'secondary', size: 'md' },
-  },
-);
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type ButtonSize = 'sm' | 'md' | 'lg';
 
-export interface ButtonProps
-  extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonStyle> {
+/** The kit's main action: Apple's blue, as tinted glass. */
+const SOLID = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
+const TOUCH: Record<ButtonSize, string> = {
+  sm: 'pointer-coarse:h-10!',
+  md: 'pointer-coarse:h-11!',
+  lg: '',
+};
+const PLAIN_SIZE: Record<ButtonSize, string> = {
+  sm: 'h-8 gap-1.5 px-3 text-[13px] [&_svg]:size-3.5',
+  md: 'h-10 gap-2 px-4 text-sm [&_svg]:size-4',
+  lg: 'h-12 gap-2 px-5 text-[15px] [&_svg]:size-[18px]',
+};
+const PLAIN =
+  'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full font-semibold whitespace-nowrap no-underline outline-none transition-[background-color,scale] duration-150 select-none hover:bg-current/10 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40 motion-reduce:active:scale-100 [&_svg]:shrink-0';
+
+const isGlass = (v: ButtonVariant) => v === 'primary' || v === 'secondary';
+const plain = (v: ButtonVariant, s: ButtonSize, className?: string) =>
+  cn(
+    PLAIN,
+    PLAIN_SIZE[s],
+    TOUCH[s],
+    v === 'danger' &&
+      'bg-neutral-900/7 text-bad hover:bg-neutral-900/12 dark:bg-white/10 dark:hover:bg-white/15',
+    className,
+  );
+const glass = (v: ButtonVariant, s: ButtonSize, className?: string) =>
+  cn(TOUCH[s], 'no-underline', v === 'primary' && SOLID, className);
+
+export interface ButtonProps extends ComponentProps<'button'> {
+  variant?: ButtonVariant | undefined;
+  size?: ButtonSize | undefined;
   busy?: boolean;
 }
 
 export function Button({
-  variant,
-  size,
+  variant = 'secondary',
+  size = 'md',
   busy,
   className,
   children,
   disabled,
+  type = 'button',
   ...rest
 }: ButtonProps) {
+  const spinner = busy && <Loader2 className="size-4 animate-spin" aria-hidden />;
+  const state = { type, disabled: disabled || busy, 'aria-busy': busy || undefined };
+  if (!isGlass(variant))
+    return (
+      <button {...state} className={plain(variant, size, className)} {...rest}>
+        {spinner}
+        {children}
+      </button>
+    );
   return (
-    <button
-      type="button"
-      className={cn(buttonStyle({ variant, size }), className)}
-      disabled={disabled || busy}
-      aria-busy={busy || undefined}
-      {...rest}
+    <GlassButton
+      material={variant === 'primary' ? 'tinted' : 'clear'}
+      size={size}
+      className={glass(variant, size, className)}
+      {...state}
+      {...(rest as object)}
     >
-      {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
+      {spinner}
       {children}
-    </button>
+    </GlassButton>
+  );
+}
+
+/**
+ * A link that looks like a button. Wraps the link itself, so its address stays typed:
+ * `<LinkButton variant="primary"><Link to="/runs/new">New run</Link></LinkButton>`.
+ */
+export function LinkButton({
+  variant,
+  size,
+  className,
+  children,
+}: {
+  variant?: ButtonVariant | null | undefined;
+  size?: ButtonSize | null | undefined;
+  className?: string | undefined;
+  children: ReactElement;
+}) {
+  const v = variant ?? 'secondary';
+  const s = size ?? 'md';
+  if (!isGlass(v))
+    return cloneElement(children as ReactElement<{ className?: string }>, {
+      className: plain(v, s, className),
+    });
+  return (
+    <GlassButton
+      asChild
+      material={v === 'primary' ? 'tinted' : 'clear'}
+      size={s}
+      className={glass(v, s, className)}
+    >
+      {children}
+    </GlassButton>
   );
 }
 
@@ -77,36 +143,33 @@ export function IconButton({
   children,
   variant = 'ghost',
   ...rest
-}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label'> & {
+}: Omit<ComponentProps<'button'>, 'aria-label'> & {
   label: string;
   variant?: 'ghost' | 'secondary';
 }) {
   return (
-    <button
-      type="button"
+    <Button
       aria-label={label}
       title={label}
-      className={cn(
-        'hit grid size-8 shrink-0 place-items-center rounded-control border transition-[color,background-color,border-color,transform] duration-150 ease-out active:translate-y-px disabled:pointer-events-none disabled:opacity-50 pointer-coarse:size-10 [&_svg]:size-4',
-        variant === 'ghost'
-          ? 'border-transparent text-ink3 hover:bg-hover hover:text-ink'
-          : 'border-line2 bg-raised text-ink2 hover:bg-hover hover:text-ink',
-        className,
-      )}
+      variant={variant}
+      className={cn('size-9! px-0! pointer-coarse:size-11!', className)}
       {...rest}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
 const TONE: Record<Tone, string> = {
-  neutral: 'bg-hover text-ink2 border-line',
-  ok: 'bg-ok/10 text-ok border-ok/25',
-  warn: 'bg-warn/12 text-warn border-warn/30',
-  bad: 'bg-bad/10 text-bad border-bad/25',
-  info: 'bg-info/10 text-info border-info/25',
+  neutral: 'bg-current/8 text-ink2',
+  you: 'bg-accent text-accent-ink',
+  ok: 'bg-ok/12 text-ok',
+  warn: 'bg-[#ffcc00]/28 text-ink',
+  bad: 'bg-bad/12 text-bad',
+  info: 'bg-info/12 text-info',
 };
+const PILL =
+  'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap [&_svg]:size-3 [&_svg]:shrink-0';
 
 /** A small state label. The tone is the state; the words carry the meaning, never the colour alone. */
 export function Badge({
@@ -122,13 +185,7 @@ export function Badge({
   dot?: boolean;
 }) {
   return (
-    <span
-      className={cn(
-        'inline-flex h-[22px] items-center gap-1.5 rounded-md border px-2 text-xs font-medium whitespace-nowrap',
-        TONE[tone],
-        className,
-      )}
-    >
+    <span className={cn(PILL, TONE[tone], className)}>
       {dot && <span className="size-1.5 rounded-full bg-current" aria-hidden />}
       {children}
     </span>
@@ -137,25 +194,16 @@ export function Badge({
 
 /** A role or an agent, by the id the pack gave it. One quiet chip everywhere: an agent is not a colour. */
 export function RoleChip({ role, className }: { role: string; className?: string }) {
-  return (
-    <span
-      className={cn(
-        'measured inline-flex h-5 items-center rounded-md border border-line bg-panel px-1.5 text-xs whitespace-nowrap text-ink2',
-        className,
-      )}
-    >
-      {role}
-    </span>
-  );
+  return <span className={cn(PILL, 'measured font-medium', TONE.neutral, className)}>{role}</span>;
 }
 
 /** A panel. Never put a Card inside a Card: divide the inside with a hairline instead. */
 export function Card({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('rounded-card border border-line bg-raised', className)} {...rest} />;
+  return <div className={cn('panel', className)} {...rest} />;
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('skeleton rounded-md bg-hover', className)} aria-hidden />;
+  return <div className={cn('skeleton rounded-lg bg-current/14', className)} aria-hidden />;
 }
 
 /**
@@ -182,11 +230,7 @@ export function EmptyState({
       {art ? (
         <div className="mb-2 text-ink3">{art}</div>
       ) : (
-        icon && (
-          <div className="mb-1 grid size-10 place-items-center rounded-full bg-hover text-ink3 [&_svg]:size-5">
-            {icon}
-          </div>
-        )
+        icon && <div className="tile mb-1 size-12! rounded-[15px]! [&_svg]:size-5">{icon}</div>
       )}
       <h3 className="m-0 text-base font-medium">{title}</h3>
       {children && <p className="m-0 max-w-md text-ink2">{children}</p>}
@@ -222,7 +266,7 @@ export function Page({
   return (
     <div
       className={cn(
-        'mx-auto flex w-full flex-col px-4 pb-12 md:px-6 lg:px-8',
+        'mx-auto flex w-full flex-col px-4 pb-32 md:px-6 md:pb-12 lg:px-8',
         PAGE_WIDTH[width],
         className,
       )}
@@ -258,11 +302,11 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <div className={cn('flex flex-col gap-3 pt-6 pb-5 md:pt-8', className)}>
+    <div className={cn('flex flex-col gap-3 pt-5 pb-5 md:pt-4', className)}>
       {back}
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="m-0 text-2xl leading-8 font-medium tracking-[-0.02em]">{title}</h1>
+          <h1 className="m-0 text-[32px] leading-10 font-bold tracking-[-0.035em]">{title}</h1>
           {sub && <div className="text-ink2">{sub}</div>}
         </div>
         {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
@@ -289,7 +333,7 @@ export function Section({
     <section className={cn('flex flex-col gap-3', className)}>
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <h2 className="m-0 text-base font-medium">{title}</h2>
+          <h2 className="m-0 text-[19px] font-semibold tracking-[-0.02em]">{title}</h2>
           {sub && <div className="text-[13px] text-ink2">{sub}</div>}
         </div>
         {action}
@@ -299,68 +343,47 @@ export function Section({
   );
 }
 
-/**
- * The marker behind the chosen item of a row of options. It slides to the chosen one; its width follows at once.
- * Put `ref` on the row, `data-active="true"` on the chosen item, and render `<span ref={mark} />` inside the row.
- */
-export function useIndicator(key: string): {
-  row: RefObject<HTMLDivElement | null>;
-  mark: RefObject<HTMLSpanElement | null>;
-} {
+/** A row of options wider than its place is swiped sideways: this keeps the chosen one in sight. */
+function useSwipe(value: string | undefined, count: number) {
   const row = useRef<HTMLDivElement>(null);
-  const mark = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const root = row.current;
-    const el = mark.current;
-    if (!root || !el) return;
-    const place = () => {
-      const on = root.querySelector<HTMLElement>('[data-active="true"]');
-      if (!on || on.offsetWidth === 0) {
-        el.style.opacity = '0';
-        return;
-      }
-      const first = el.dataset.placed !== '1';
-      // The first placement is not a move: it appears where it belongs.
-      if (first) el.style.transition = 'none';
-      el.style.width = `${on.offsetWidth}px`;
-      el.style.transform = `translateX(${on.offsetLeft}px)`;
-      el.style.opacity = '1';
-      if (first) {
-        void el.offsetWidth;
-        el.style.transition = '';
-        el.dataset.placed = '1';
-      }
+    const show = () => {
+      const el = row.current;
+      const on = el?.querySelector(
+        '[aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]',
+      );
+      if (!el || !on || el.scrollWidth <= el.clientWidth) return;
+      const a = el.getBoundingClientRect();
+      const b = on.getBoundingClientRect();
+      // Only this row moves, never the page.
+      el.scrollLeft += b.left + b.width / 2 - (a.left + a.width / 2);
     };
-    place();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(place);
-    ro.observe(root);
-    return () => ro.disconnect();
-  }, [key]);
-  return { row, mark };
+    show();
+    // The pills are wider once the font is there.
+    if (document.fonts?.status === 'loading') void document.fonts.ready.then(show);
+    // `count`: the row is often filled after it is first shown.
+  }, [value, count]);
+  return row;
 }
 
-/** Arrow keys move along a row of options, as they do in a native radio group or tab list. */
-function onArrowKeys<T extends string>(
-  e: KeyboardEvent<HTMLElement>,
-  values: readonly T[],
-  value: T,
-  onChange: (v: T) => void,
-): void {
-  const step =
-    e.key === 'ArrowRight' || e.key === 'ArrowDown'
-      ? 1
-      : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
-        ? -1
-        : 0;
-  if (step === 0 || values.length === 0) return;
-  e.preventDefault();
-  const at = Math.max(0, values.indexOf(value));
-  const next = values[(at + step + values.length) % values.length]!;
-  onChange(next);
-  const row = e.currentTarget;
-  requestAnimationFrame(() => row.querySelector<HTMLElement>('[data-active="true"]')?.focus());
-}
+// The lens grows past its track while it travels: the padding is its room. The row only ever moves sideways: the kit's
+// glass is a little taller than its control, and would let it slide up and down.
+const SWIPE =
+  '-m-2 max-w-[calc(100%+1rem)] overflow-x-auto overflow-y-hidden overscroll-x-contain p-2 [scrollbar-width:none]';
+
+/** A row of separate pills. On a phone it reaches both edges of the screen and is swiped. */
+const PILLS =
+  '-mx-4 -my-1 flex gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain px-4 py-1 [scrollbar-width:none] md:mx-0 md:px-0';
+const pill = (active: boolean, className?: string) =>
+  cn(
+    PLAIN,
+    PLAIN_SIZE.sm,
+    'h-9 border px-3.5 pointer-coarse:h-10',
+    active
+      ? 'border-transparent bg-ink text-bg hover:bg-ink/85'
+      : 'border-(--rim) bg-raised text-ink shadow-[inset_0_1px_0_var(--shine)] hover:bg-solid/80',
+    className,
+  );
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -368,7 +391,41 @@ export interface SegmentOption<T extends string> {
   count?: number | undefined;
 }
 
-/** A choice between a few views of the same thing. One is always chosen. */
+/** Which part of a list is shown: separate pills, of which one is always on. */
+export function Filters<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  className,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: readonly SegmentOption<T>[];
+  label: string;
+  className?: string;
+}) {
+  const row = useSwipe(value, options.length);
+  return (
+    <RadioGroup.Root
+      ref={row}
+      orientation="horizontal"
+      aria-label={label}
+      value={value}
+      onValueChange={(v) => onChange(v as T)}
+      className={cn(PILLS, className)}
+    >
+      {options.map((o) => (
+        <RadioGroup.Item key={o.value} value={o.value} className={pill(o.value === value)}>
+          {o.label}
+          {o.count !== undefined && <span className="measured text-xs opacity-65">{o.count}</span>}
+        </RadioGroup.Item>
+      ))}
+    </RadioGroup.Root>
+  );
+}
+
+/** A choice between two or three views of the same thing, in one track. One is always chosen. */
 export function Segmented<T extends string>({
   value,
   onChange,
@@ -382,53 +439,26 @@ export function Segmented<T extends string>({
   label: string;
   className?: string;
 }) {
-  const { row, mark } = useIndicator(
-    `${value}|${options.map((o) => `${o.label}${o.count ?? ''}`).join('|')}`,
-  );
+  const row = useSwipe(value, options.length);
   return (
-    <div
-      ref={row}
-      role="radiogroup"
-      aria-label={label}
-      onKeyDown={(e) =>
-        onArrowKeys(
-          e,
-          options.map((o) => o.value),
-          value,
-          onChange,
-        )
-      }
-      className={cn(
-        'scroll-thin relative inline-flex max-w-full overflow-x-auto rounded-control border border-line bg-panel p-0.5',
-        className,
-      )}
-    >
-      <span
-        ref={mark}
-        aria-hidden
-        className="indicator pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md border border-line2 bg-raised opacity-0"
+    <div ref={row} className={cn(SWIPE, 'shrink-0', className)}>
+      <GlassTabs
+        aria-label={label}
+        value={value}
+        onValueChange={onChange}
+        options={options.map((o) => ({
+          value: o.value,
+          label:
+            o.count === undefined ? (
+              o.label
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                {o.label}
+                <span className="measured text-xs opacity-60">{o.count}</span>
+              </span>
+            ),
+        }))}
       />
-      {options.map((o) => {
-        const on = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            data-active={on}
-            tabIndex={on ? 0 : -1}
-            onClick={() => onChange(o.value)}
-            className={cn(
-              'relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 pointer-coarse:h-11',
-              on ? 'text-ink' : 'text-ink2 hover:text-ink',
-            )}
-          >
-            {o.label}
-            {o.count !== undefined && <span className="measured text-xs text-ink3">{o.count}</span>}
-          </button>
-        );
-      })}
     </div>
   );
 }
@@ -461,68 +491,69 @@ export function Tabs<T extends string>({
   idPrefix?: string;
   className?: string;
 }) {
-  const { row, mark } = useIndicator(
-    `${value}|${options.map((o) => `${o.label}${o.count ?? ''}`).join('|')}`,
-  );
-  // On a narrow screen the row scrolls sideways: keep the chosen tab in sight.
-  useEffect(() => {
-    const el = row.current?.querySelector<HTMLElement>('[data-active="true"]');
-    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [row, value]);
+  const row = useSwipe(value, options.length);
+  // One long track does not fit a phone: there each tab is a pill of its own.
+  const phone = useIsMobile();
   return (
-    <div
+    <TabParts.Root
       ref={row}
-      role="tablist"
-      aria-label={label}
-      onKeyDown={(e) =>
-        onArrowKeys(
-          e,
-          options.map((o) => o.value),
-          value,
-          onChange,
-        )
-      }
-      className={cn(
-        'relative flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]',
-        className,
-      )}
+      value={value}
+      onValueChange={(v) => onChange(v as T)}
+      className={cn(phone ? PILLS : SWIPE, 'min-w-0', className)}
     >
-      <span
-        ref={mark}
-        aria-hidden
-        className="indicator pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-ink opacity-0"
-      />
-      {options.map((o) => {
-        const on = o.value === value;
-        return (
-          <button
+      {/* The kit's GlassTabs, as tabs: the same track, lens and pill on Radix Tabs, as its docs show. */}
+      <TabParts.List
+        aria-label={label}
+        {...(phone ? {} : { 'data-glass-host': '' })}
+        className={
+          phone
+            ? 'inline-flex items-center gap-2'
+            : 'relative isolate inline-flex items-center gap-1 rounded-full bg-white/70 p-1 backdrop-blur-md dark:bg-neutral-800/70'
+        }
+      >
+        {!phone && <GlassLayer surface="hybrid" swell={false} optics={TRACK} />}
+        {!phone && <GlassLens value={value} surface="hybrid" />}
+        {options.map((o) => (
+          <TabParts.Trigger
             key={o.value}
-            type="button"
-            role="tab"
-            id={idPrefix ? `${idPrefix}-${o.value}` : undefined}
-            aria-selected={on}
-            data-active={on}
-            tabIndex={on ? 0 : -1}
-            onClick={() => onChange(o.value)}
-            className={cn(
-              'inline-flex h-10 shrink-0 items-center gap-1.5 px-3 text-sm whitespace-nowrap transition-colors duration-150 pointer-coarse:h-11',
-              on ? 'font-medium text-ink' : 'text-ink2 hover:text-ink',
-            )}
+            value={o.value}
+            {...(idPrefix ? { id: `${idPrefix}-${o.value}` } : {})}
+            className={
+              phone
+                ? pill(o.value === value)
+                : 'relative inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] dark:text-white pointer-coarse:h-10'
+            }
+            // The panel is the screen's own, so there is no other one to point at.
+            aria-controls={undefined}
           >
-            {o.label}
-            {o.count !== undefined && (
+            {!phone && o.value === value && (
               <span
-                className={cn('measured text-xs', o.countTone === 'bad' ? 'text-bad' : 'text-ink3')}
-              >
-                {o.count}
-              </span>
+                aria-hidden
+                data-glass-highlight=""
+                className="absolute inset-0 rounded-full bg-black/[0.075] dark:bg-black/[0.34] [[data-glass-moving]_&]:opacity-0"
+              />
             )}
-          </button>
-        );
-      })}
-    </div>
+            <span className="relative z-20 inline-flex items-center gap-1.5">
+              {o.label}
+              {o.count !== undefined && (
+                <span
+                  className={cn(
+                    'measured text-xs',
+                    o.countTone === 'bad' ? 'text-bad' : 'opacity-60',
+                  )}
+                >
+                  {o.count}
+                </span>
+              )}
+            </span>
+          </TabParts.Trigger>
+        ))}
+      </TabParts.List>
+    </TabParts.Root>
   );
 }
+
+const TRACK = { pointerLight: false };
 
 /** A filter that is on or off, with how many it matches. */
 export function Chip({
@@ -535,23 +566,44 @@ export function Chip({
   return (
     <button
       type="button"
-      aria-pressed={active}
-      className={cn(
-        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border px-3 text-[13px] font-medium whitespace-nowrap transition-[color,background-color,border-color,transform] duration-150 ease-out active:translate-y-px pointer-coarse:h-10',
-        active
-          ? 'border-ink bg-ink text-bg'
-          : 'border-line2 bg-raised text-ink2 hover:bg-hover hover:text-ink',
-        className,
-      )}
+      aria-pressed={active ?? false}
+      className={pill(active ?? false, className)}
       {...rest}
     >
       {children}
-      {count !== undefined && (
-        <span className={cn('measured text-xs', active ? 'text-bg/70' : 'text-ink3')}>{count}</span>
-      )}
+      {count !== undefined && <span className="measured text-xs opacity-65">{count}</span>}
     </button>
   );
 }
+
+/** A row of `Chip`s of which one is on. On a phone it is swiped, from edge to edge. `value` is the one that is on. */
+export function ChipRow({
+  label,
+  value,
+  children,
+  className,
+}: {
+  label: string;
+  value: string | undefined;
+  children: ReactNode;
+  className?: string;
+}) {
+  const row = useSwipe(value, Children.count(children) + Children.toArray(children).length);
+  return (
+    <div ref={row} role="group" aria-label={label} className={cn(PILLS, className)}>
+      {children}
+    </div>
+  );
+}
+
+const FILL: Record<Tone, string> = {
+  neutral: 'bg-ink3',
+  you: 'bg-accent',
+  ok: 'bg-ok',
+  warn: 'bg-[#ffb800]',
+  bad: 'bg-bad',
+  info: 'bg-ink/65',
+};
 
 /** Spend against a cap. Unit-aware: with nothing reported it says so, it does not draw an empty bar as if it were zero. */
 export function Gauge({
@@ -566,18 +618,10 @@ export function Gauge({
   const t =
     tone ??
     (percent === undefined ? 'neutral' : percent >= 100 ? 'bad' : percent >= 80 ? 'warn' : 'info');
-  const fill: Record<Tone, string> = {
-    neutral: 'bg-ink3',
-    ok: 'bg-ok',
-    warn: 'bg-warn',
-    bad: 'bg-bad',
-    info: 'bg-info',
-  };
   const shown = percent === undefined ? 0 : Math.max(0, Math.min(100, percent));
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div
-        className="h-1.5 w-full overflow-hidden rounded-full bg-hover"
         role="progressbar"
         aria-label={label}
         aria-valuemin={0}
@@ -585,17 +629,12 @@ export function Gauge({
         {...(percent !== undefined
           ? { 'aria-valuenow': Math.min(100, percent), 'aria-valuetext': `${percent}%` }
           : {})}
+        className="h-1.5 overflow-hidden rounded-full bg-current/12"
       >
-        {percent !== undefined && (
-          // The bar is always full width and slides in from the left, so a change of value moves and never resizes.
-          <div
-            className={cn(
-              'h-full w-full rounded-full transition-transform duration-200 ease-out',
-              fill[t],
-            )}
-            style={{ transform: `translateX(${shown - 100}%)` }}
-          />
-        )}
+        <div
+          className={cn('h-full rounded-full transition-[width] duration-500', FILL[t])}
+          style={{ width: `${shown}%` }}
+        />
       </div>
     </div>
   );
@@ -622,8 +661,7 @@ export function Fact({
 
 /**
  * One field of a form: its name above, the control, and one line under it that is either help or what is wrong.
- * `htmlFor` is the id of the control. The control itself is a plain `<input>`, `<select>` or `<textarea>`: they are
- * styled once, in styles.css.
+ * `htmlFor` is the id of the control. The control itself is an `Input` or a `Textarea`, or the app's `Select`.
  */
 export function Field({
   label,
@@ -693,38 +731,37 @@ export function Disclosure({
   children: ReactNode;
   className?: string;
 }) {
-  const id = useId();
   const [own, setOwn] = useState(defaultOpen);
   const open = controlled ?? own;
-  const toggle = () => {
-    setOwn(!open);
-    onOpenChange?.(!open);
-  };
+  const id = useId();
   return (
     <div className={cn('flex flex-col', className)}>
       <button
         type="button"
         aria-expanded={open}
         aria-controls={id}
-        onClick={toggle}
+        onClick={() => {
+          setOwn(!open);
+          onOpenChange?.(!open);
+        }}
         className={cn(
-          'group flex items-center text-left transition-colors duration-150',
+          PLAIN,
+          'justify-start text-left',
           quiet
-            ? '-mx-1 min-h-7 gap-1 self-start rounded-md px-1 text-[13px] text-ink2 hover:text-ink pointer-coarse:min-h-10'
-            : '-mx-2 min-h-10 gap-2 rounded-control px-2 hover:bg-hover',
+            ? '-mx-2 h-7 gap-1 self-start px-2 text-[13px] text-ink2 pointer-coarse:h-10'
+            : '-mx-3 h-10 gap-2 px-3 text-sm pointer-coarse:h-11',
         )}
       >
         <ChevronDown
           className={cn(
-            'shrink-0 text-ink3 transition-transform duration-200 ease-out',
-            quiet ? 'size-3.5' : 'size-4',
+            'size-4 text-ink3 transition-transform duration-200 ease-out',
             !open && '-rotate-90',
           )}
           aria-hidden
         />
-        <span className={quiet ? undefined : 'text-sm font-medium'}>{title}</span>
+        <span>{title}</span>
         {summary && !open && (
-          <span className="min-w-0 flex-1 truncate text-right text-[13px] text-ink3">
+          <span className="min-w-0 flex-1 truncate text-right text-[13px] font-normal text-ink3">
             {summary}
           </span>
         )}
@@ -740,10 +777,10 @@ export function Disclosure({
   );
 }
 
-const NOTICE: Record<'info' | 'warn' | 'bad', { box: string; icon: typeof Info }> = {
-  info: { box: 'border-line2 bg-panel', icon: Info },
-  warn: { box: 'border-warn/35 bg-warn/8', icon: TriangleAlert },
-  bad: { box: 'border-bad/35 bg-bad/8', icon: CircleAlert },
+const NOTICE: Record<'info' | 'warn' | 'bad', { icon: typeof Info; look: string; mark: string }> = {
+  info: { icon: Info, look: '', mark: 'text-accent' },
+  warn: { icon: TriangleAlert, look: '', mark: 'text-warn' },
+  bad: { icon: CircleAlert, look: 'border-bad/35', mark: 'text-bad' },
 };
 
 /**
@@ -767,20 +804,14 @@ export function Notice({
   return (
     <div
       role={tone === 'bad' ? 'alert' : 'status'}
-      className={cn('flex items-start gap-3 rounded-card border p-3', n.box, className)}
+      className={cn('panel flex w-full items-start gap-3 px-4 py-3.5 text-sm', n.look, className)}
     >
-      <n.icon
-        className={cn(
-          'mt-0.5 size-4 shrink-0',
-          tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : 'text-ink3',
-        )}
-        aria-hidden
-      />
+      <n.icon className={cn('mt-0.5 size-4 shrink-0', n.mark)} aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        {title && <div className="text-sm font-medium">{title}</div>}
-        {children && <div className="prose-lite text-[13px] text-ink2">{children}</div>}
+        {title && <div className="font-semibold">{title}</div>}
+        {children && <div className="prose-lite min-w-0 text-ink2">{children}</div>}
+        {action && <div className="mt-2 flex flex-wrap items-center gap-3">{action}</div>}
       </div>
-      {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>
   );
 }
@@ -788,8 +819,31 @@ export function Notice({
 /** A key on the keyboard, where a shortcut is named. */
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="measured inline-flex h-5 min-w-5 items-center justify-center rounded border border-line2 bg-panel px-1 text-xs text-ink2">
+    <kbd className="measured inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-current/8 px-1 text-xs text-ink2">
       {children}
     </kbd>
+  );
+}
+
+/** The kit's own checkbox needs a 3D library; this one has its colours and corners, and speaks the native `onChange`. */
+export function Checkbox({
+  checked,
+  onChange,
+  ...rest
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onChange' | 'type' | 'value' | 'className'> & {
+  checked?: boolean | undefined;
+  onChange?: (e: { target: { checked: boolean } }) => void;
+}) {
+  return (
+    <CheckboxParts.Root
+      {...(checked === undefined ? {} : { checked })}
+      onCheckedChange={(v) => onChange?.({ target: { checked: v === true } })}
+      className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[7px] border border-field bg-raised text-white outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:border-transparent data-[state=checked]:bg-[#007AFF] dark:data-[state=checked]:bg-[#0A84FF]"
+      {...rest}
+    >
+      <CheckboxParts.Indicator className="animate-pop">
+        <Check className="size-3.5" strokeWidth={3} aria-hidden />
+      </CheckboxParts.Indicator>
+    </CheckboxParts.Root>
   );
 }

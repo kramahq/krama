@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PackSandboxCard } from '@/components/pack-sandbox';
 import { ToastProvider } from '@/components/ui/toast';
 import { apiMock, resetApi } from './api-mock';
+import { isOn } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -42,7 +43,7 @@ beforeEach(() => {
 describe('the sandbox choice on the pack page', () => {
   it('offers three choices, automatic first', async () => {
     show();
-    expect(((await option(/Automatic \(recommended\)/)) as HTMLInputElement).checked).toBe(true);
+    expect(isOn(await option(/Automatic \(recommended\)/))).toBe(true);
     expect(screen.getAllByRole('radio')).toHaveLength(3);
     expect(screen.queryByText(/your logins like you can/)).toBeNull();
   });
@@ -75,7 +76,8 @@ describe('the sandbox choice on the pack page', () => {
   it('is read-only for somebody who is not an administrator', async () => {
     calls().getPackSandbox!.mockResolvedValue(view('on', false));
     show();
-    expect((await option(/^On/)).closest('fieldset')?.disabled).toBe(true);
+    await option(/^On/);
+    for (const r of screen.getAllByRole('radio')) expect(r).toHaveProperty('disabled', true);
     expect(screen.getByText('An administrator can change this.')).toBeTruthy();
   });
 

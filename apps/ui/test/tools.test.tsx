@@ -15,6 +15,7 @@ import { ToastProvider } from '@/components/ui/toast';
 import { apiMock, resetApi } from './api-mock';
 import { me } from './fixtures';
 import { renderApp } from './render';
+import { choose } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -176,7 +177,7 @@ describe('Tools, one tool', () => {
     });
     renderApp('/tools/web-search');
     await userEvent.click(await screen.findByRole('button', { name: /Details/ }));
-    await userEvent.selectOptions(screen.getByLabelText('Backend'), 'a2a-claude');
+    await choose(userEvent, screen.getByLabelText('Backend'), 'a2a-claude');
     await waitFor(() =>
       expect(calls().renderTool).toHaveBeenLastCalledWith({
         params: { id: 'web-search' },

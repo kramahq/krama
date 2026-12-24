@@ -1,6 +1,6 @@
+import { Input } from '@/components/ui/base/input';
 import type { StudioOutlineAgent, Tool } from '@kramahq/contract';
 import { Link } from '@tanstack/react-router';
-import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { StudioChanges } from '@/api/studio';
 import { useTools } from '@/api/tools';
@@ -102,11 +102,7 @@ export function ToolPicker({
       <div className="flex flex-col gap-4 pb-2">
         <label className="relative">
           <span className="sr-only">Search by what you need</span>
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3"
-            aria-hidden
-          />
-          <input
+          <Input
             type="search"
             value={text}
             data-autofocus
@@ -114,7 +110,6 @@ export function ToolPicker({
             autoCapitalize="none"
             autoCorrect="off"
             onChange={(e) => setText(e.target.value)}
-            className="w-full pl-9"
           />
         </label>
 
@@ -157,7 +152,7 @@ export function ToolPicker({
             />
             {pick ? (
               <div
-                className="flex flex-col gap-1 rounded-control border border-line bg-panel p-3 text-[13px] text-ink2"
+                className="flex flex-col gap-1 well p-3 text-[13px] text-ink2"
                 aria-live="polite"
               >
                 <span className="text-sm font-medium text-ink">{pick.name}</span>

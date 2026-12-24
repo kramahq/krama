@@ -1,3 +1,6 @@
+import { Input } from '@/components/ui/base/input';
+import { Checkbox } from '@/components/ui/primitives';
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link } from '@tanstack/react-router';
 import type { StudioInputField, StudioOutline, StudioStop } from '@kramahq/contract';
 import { ArrowDown, ArrowUp, ChevronRight, Info, Plus } from 'lucide-react';
@@ -18,7 +21,7 @@ import {
   Notice,
   Section,
   Segmented,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { inputNameFrom, inputTypeWords, roleOf, studioFieldErrors } from '@/lib/studio';
@@ -117,13 +120,11 @@ function Steps({
                 Add a step
               </Button>
               {lead && (
-                <Link
-                  to="/studio/p/$name/agent/$agentId"
-                  params={{ name, agentId: lead }}
-                  className={buttonStyle({ variant: 'ghost' })}
-                >
-                  Open the lead's instructions
-                </Link>
+                <LinkButton variant="ghost">
+                  <Link to="/studio/p/$name/agent/$agentId" params={{ name, agentId: lead }}>
+                    Open the lead's instructions
+                  </Link>
+                </LinkButton>
               )}
             </>
           }
@@ -193,11 +194,11 @@ function Steps({
                   />
                   {/* On a phone the controls sit under the text, so the text keeps the width. */}
                   <div className="flex min-h-10 items-center justify-between gap-2 md:hidden">
-                    <span>{asks && <Badge tone="warn">Asks a person</Badge>}</span>
+                    <span>{asks && <Badge tone="info">Asks a person</Badge>}</span>
                     {controls}
                   </div>
                   {asks && (
-                    <Badge tone="warn" className="self-start max-md:hidden">
+                    <Badge tone="info" className="self-start max-md:hidden">
                       Asks a person
                     </Badge>
                   )}
@@ -301,7 +302,7 @@ function AskDialog({
         {errors.other && <Notice tone="bad">{errors.other}</Notice>}
         <div className="flex flex-col gap-2">
           <Field label="When" htmlFor={`${id}-when`} error={whenProblem}>
-            <input
+            <Input
               id={`${id}-when`}
               value={when}
               maxLength={300}
@@ -323,7 +324,7 @@ function AskDialog({
           )}
         </div>
         <Field label="What should they decide?" htmlFor={`${id}-ask`} error={askProblem}>
-          <textarea
+          <Textarea
             id={`${id}-ask`}
             rows={3}
             maxLength={1000}
@@ -391,7 +392,7 @@ function StopEditDialog({
           hint="Markdown is fine."
           error={problem}
         >
-          <textarea
+          <Textarea
             id={`${id}-t`}
             rows={5}
             value={text}
@@ -474,18 +475,15 @@ function Stops({
                         </Button>
                       ) : (
                         lead && (
-                          <Link
-                            to="/studio/p/$name/agent/$agentId"
-                            params={{ name, agentId: lead }}
-                            hash="instructions"
-                            className={buttonStyle({
-                              variant: 'ghost',
-                              size: 'sm',
-                              className: '-ml-3 self-start',
-                            })}
-                          >
-                            Open the lead's instructions
-                          </Link>
+                          <LinkButton variant="ghost" size="sm" className="-ml-3 self-start">
+                            <Link
+                              to="/studio/p/$name/agent/$agentId"
+                              params={{ name, agentId: lead }}
+                              hash="instructions"
+                            >
+                              Open the lead's instructions
+                            </Link>
+                          </LinkButton>
                         )
                       ))}
                   </div>
@@ -638,7 +636,7 @@ function QuestionDialog({
       >
         {errors.other && <Notice tone="bad">{errors.other}</Notice>}
         <Field label="Question" htmlFor={`${id}-label`} error={problem('label')}>
-          <input
+          <Input
             id={`${id}-label`}
             value={label}
             maxLength={200}
@@ -660,7 +658,7 @@ function QuestionDialog({
             hint="One per line."
             error={problem('options')}
           >
-            <textarea
+            <Textarea
               id={`${id}-choices`}
               rows={4}
               value={choices}
@@ -671,7 +669,7 @@ function QuestionDialog({
           </Field>
         )}
         <Field label="Help text" htmlFor={`${id}-help`} optional>
-          <input
+          <Input
             id={`${id}-help`}
             value={help}
             maxLength={500}
@@ -680,12 +678,7 @@ function QuestionDialog({
           />
         </Field>
         <label className="flex min-h-11 items-center gap-3 text-sm text-ink">
-          <input
-            type="checkbox"
-            checked={required}
-            onChange={(e) => setRequired(e.target.checked)}
-            className="size-5 shrink-0"
-          />
+          <Checkbox checked={required} onChange={(e) => setRequired(e.target.checked)} />
           It must be answered
         </label>
         <Disclosure
@@ -703,7 +696,7 @@ function QuestionDialog({
             }
             error={problem('name')}
           >
-            <input
+            <Input
               id={`${id}-name`}
               value={name}
               disabled={!!editing}
@@ -843,7 +836,7 @@ export function WorkTab({ name, document, changes }: StudioTabProps) {
           to="/studio/p/$name/agent/$agentId"
           params={{ name, agentId: lead }}
           hash="instructions"
-          className="flex min-h-11 items-center justify-between gap-3 rounded-card border border-line bg-raised px-4 py-3 text-sm text-ink no-underline transition-colors duration-150 hover:bg-hover"
+          className="flex min-h-11 items-center justify-between gap-3 panel panel-link px-4 py-3 text-sm text-ink no-underline hover:bg-hover"
         >
           Read or edit the lead's full instructions
           <ChevronRight className="size-4 shrink-0 text-ink3" aria-hidden />

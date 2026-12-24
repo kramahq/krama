@@ -27,7 +27,7 @@ export const KIND_ICON: Record<FileKind, typeof FileIcon> = {
 function Thumb({ row }: { row: AttachRow }) {
   const Icon = KIND_ICON[fileKind(row.file.type)];
   return (
-    <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-control border border-line bg-panel text-ink3">
+    <span className="grid size-10 shrink-0 place-items-center overflow-hidden well text-ink3">
       {row.preview ? (
         <img src={row.preview} alt="" className="size-full object-cover" />
       ) : (

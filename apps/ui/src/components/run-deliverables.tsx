@@ -47,7 +47,7 @@ export function RunDeliverables({
               params={{ runId }}
               search={{ tab: 'artifacts', file: f.key }}
               title={f.kind === 'workspace' ? f.path : f.name}
-              className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-control border border-line2 bg-raised px-2.5 text-[13px] text-ink no-underline transition-colors duration-150 hover:bg-hover pointer-coarse:h-10"
+              className="inline-flex h-8 max-w-full items-center gap-1.5 well px-2.5 text-[13px] text-ink no-underline transition-colors duration-150 hover:bg-hover pointer-coarse:h-10"
             >
               <FileText className="size-3.5 shrink-0 text-ink3" aria-hidden />
               <span className="truncate">{f.name}</span>

@@ -1,3 +1,4 @@
+import { Checkbox } from '@/components/ui/primitives';
 import type { PermissionRequest } from '@kramahq/contract';
 import { Badge, Card } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
@@ -61,9 +62,7 @@ export function Permissions({
                     )}
                   >
                     {onChange && (
-                      <input
-                        type="checkbox"
-                        className="mt-1 shrink-0"
+                      <Checkbox
                         checked={granted?.includes(p.id) ?? false}
                         onChange={(e) =>
                           onChange(

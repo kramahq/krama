@@ -20,7 +20,7 @@ export function TextDiff({
   return (
     <div
       className={cn(
-        'measured flex min-w-0 flex-col overflow-hidden rounded-control border border-line bg-panel py-1 text-xs leading-5',
+        'measured flex min-w-0 flex-col overflow-hidden well py-1 text-xs leading-5',
         className,
       )}
     >

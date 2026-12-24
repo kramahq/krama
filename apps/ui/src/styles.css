@@ -1,70 +1,93 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: Console (deal 2/3, seed operations-console-where-person-e648·a40aefe3·2026-12-16·r0) · redesign: full
- * nav: one piece of markup, a bottom bar on a phone, a rail on a tablet, a sidebar on a desktop · signature: the needs-you queue; amber is a person, blue is an agent · states: loading, empty, error, full · console: paper (light), graphite (dark)
- * axes: dark/grotesk-sans/chromatic-amber · posture: restrained · modes: light+dark · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: S, a console could be any operations tool; led with the needs-you queue and the person/agent colour rule from the Live view instead of stat cards */
 @import 'tailwindcss';
-@import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
-@import '@fontsource/atkinson-hyperlegible-mono/400.css';
-@import '@fontsource/atkinson-hyperlegible-mono/500.css';
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/geist-mono/wght.css';
 
 /* Dark is chosen by the data-theme attribute (set before first paint), never by the media query alone. */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 /*
- * Design tokens. The full system is described in apps/ui/DESIGN.md.
- * Neutral ground, hairline panels, no glow. Colour only means something:
- *   amber (accent, warn) is a person: the one main action, "needs you", the step that waits for someone.
- *   blue (info) is an agent or the system: working, live, a link to what a machine wrote.
- *   green and red (ok, bad) are results.
- * Light is the theme's "paper" colourway, dark its "graphite" one.
+ * Design tokens. The app is one wallpaper with panes of frosted glass on it, so a surface here is a veil and not a
+ * colour: --raised is a pane, --panel and --sunk are a part of one set off from the rest, and only --solid hides what
+ * is behind it. Each keeps the hue of its theme even when nearly clear: the kit reads the nearest background to choose
+ * light or dark glass, and does not look at its opacity.
+ * Blue means one thing, "yours to do": the main action, what is chosen, what waits for a person. Indigo is a machine
+ * at work, green is done, red is failed, and yellow is kept for a real warning.
  */
 :root {
-  --bg: oklch(97.4% 0.005 85);
-  --raised: oklch(99.4% 0.003 85);
-  --panel: oklch(95.6% 0.006 85);
-  --hover: oklch(93.4% 0.007 85);
-  --sunk: oklch(92.4% 0.008 85);
-  --ink: oklch(19% 0.01 60);
-  --ink2: oklch(37% 0.012 60);
-  --ink3: oklch(49% 0.012 60);
-  --line: oklch(90% 0.007 85);
-  --line2: oklch(82% 0.009 85);
-  --field: oklch(64% 0.012 75);
-  --accent: oklch(80% 0.15 80);
-  --accent-hover: oklch(76% 0.155 78);
-  --accent-ink: oklch(21% 0.04 75);
-  --warn: oklch(48% 0.12 68);
-  --info: oklch(48% 0.14 250);
-  --ok: oklch(46% 0.12 150);
-  --bad: oklch(50% 0.19 27);
-  --focus: oklch(52% 0.14 70);
-  --scrim: oklch(19% 0.01 60 / 0.4);
-  --shadow-pop: 0 6px 20px oklch(19% 0.01 60 / 0.12);
+  --bg: #eaf0fa;
+  --solid: #ffffff;
+  --raised: rgb(255 255 255 / 0.6);
+  --panel: rgb(255 255 255 / 0.42);
+  --sunk: rgb(255 255 255 / 0.42);
+  --hover: rgb(24 28 72 / 0.055);
+  --ink: #0b0b12;
+  --ink2: #32333f;
+  --ink3: #484a56;
+  --line: rgb(24 28 72 / 0.1);
+  --line2: rgb(24 28 72 / 0.22);
+  --field: rgb(24 28 72 / 0.16);
+  --accent: #0068e0;
+  --accent-hover: #005cc7;
+  --accent-ink: #ffffff;
+  --warn: #7d5a00;
+  --info: #4a45c4;
+  --ok: #14692b;
+  --bad: #c4001a;
+  --focus: #3291ff;
+  --scrim: rgb(16 18 48 / 0.3);
+  --rim: rgb(255 255 255 / 0.7);
+  --shine: rgb(255 255 255 / 0.9);
+  --shadow-pop: 0 16px 36px rgb(20 24 80 / 0.12), 0 28px 70px rgb(20 24 80 / 0.16);
+  --shadow-panel: 0 1px 2px rgb(20 24 80 / 0.05), 0 14px 36px rgb(20 24 80 / 0.1);
+  --wallpaper:
+    radial-gradient(60vmax 46vmax at 106% -10%, #e6e2fb 0 44%, transparent 80%),
+    radial-gradient(56vmax 44vmax at 88% 112%, #a6caf8 0 40%, transparent 80%),
+    radial-gradient(60vmax 50vmax at -10% 110%, #9dc2f5 0 44%, transparent 80%),
+    radial-gradient(54vmax 40vmax at 46% 40%, #dfeafa 0 34%, transparent 84%),
+    linear-gradient(160deg, #a9cdf6, #c9dcf7 45%, #cfd6f6);
   color-scheme: light;
 }
 [data-theme='dark'] {
-  --bg: oklch(17% 0.008 250);
-  --raised: oklch(21% 0.009 250);
-  --panel: oklch(14.5% 0.007 250);
-  --hover: oklch(25.5% 0.01 250);
-  --sunk: oklch(13% 0.007 250);
-  --ink: oklch(95% 0.005 250);
-  --ink2: oklch(83% 0.008 250);
-  --ink3: oklch(70% 0.01 250);
-  --line: oklch(29% 0.01 250);
-  --line2: oklch(38% 0.012 250);
-  --field: oklch(52% 0.012 250);
-  --accent: oklch(82% 0.15 80);
-  --accent-hover: oklch(86% 0.14 82);
-  --accent-ink: oklch(18% 0.04 75);
-  --warn: oklch(82% 0.15 80);
-  --info: oklch(77% 0.12 245);
-  --ok: oklch(76% 0.15 150);
-  --bad: oklch(72% 0.17 25);
-  --focus: oklch(82% 0.15 80);
-  --scrim: oklch(8% 0.01 250 / 0.6);
-  --shadow-pop: 0 0 0 1px oklch(38% 0.012 250);
+  --bg: #0a0b16;
+  --solid: #1b1c2a;
+  --raised: rgb(28 30 48 / 0.56);
+  --panel: rgb(88 98 140 / 0.2);
+  --sunk: rgb(88 98 140 / 0.2);
+  --hover: rgb(255 255 255 / 0.08);
+  --ink: #f6f6fa;
+  --ink2: #d3d4df;
+  --ink3: #abadbd;
+  --line: rgb(255 255 255 / 0.11);
+  --line2: rgb(255 255 255 / 0.24);
+  --field: rgb(255 255 255 / 0.18);
+  --accent: #0a74e8;
+  --accent-hover: #2b8cf5;
+  --accent-ink: #ffffff;
+  --warn: #ffd60a;
+  --info: #b0aeff;
+  --ok: #4ade80;
+  --bad: #ff8078;
+  --focus: #3291ff;
+  --scrim: rgb(4 5 16 / 0.5);
+  --rim: rgb(255 255 255 / 0.15);
+  --shine: rgb(255 255 255 / 0.22);
+  --shadow-pop: 0 28px 70px rgb(0 0 0 / 0.5);
+  --shadow-panel: 0 14px 36px rgb(0 0 0 / 0.28);
+  --wallpaper:
+    radial-gradient(60vmax 46vmax at 106% -10%, #38307e 0 40%, transparent 80%),
+    radial-gradient(56vmax 44vmax at 88% 112%, #123f78 0 38%, transparent 82%),
+    radial-gradient(60vmax 50vmax at -10% 110%, #17459c 0 40%, transparent 82%),
+    radial-gradient(54vmax 40vmax at 46% 40%, #141b3c 0 30%, transparent 84%),
+    linear-gradient(160deg, #17336f, #131a3a 48%, #1d1a49);
   color-scheme: dark;
+}
+/* Someone who asked their device for less transparency, or for more contrast, gets solid panes on a plain page. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root,
+  [data-theme='dark'] {
+    --raised: var(--solid);
+    --wallpaper: none;
+  }
 }
 
 :root {
@@ -73,7 +96,7 @@
   --dur-short: 200ms;
   --dur-long: 360ms;
   /* The frame: the phone's bottom bar and the safe areas of a device with a notch or a home indicator. */
-  --bar-h: 3.75rem;
+  --bar-h: 3.875rem;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
 }
@@ -82,6 +105,7 @@
   --color-bg: var(--bg);
   --color-panel: var(--panel);
   --color-raised: var(--raised);
+  --color-solid: var(--solid);
   --color-hover: var(--hover);
   --color-sunk: var(--sunk);
   --color-ink: var(--ink);
@@ -100,10 +124,10 @@
   --color-focus: var(--focus);
   --color-scrim: var(--scrim);
   --shadow-pop: var(--shadow-pop);
-  --font-sans: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
-  --radius-card: 12px;
-  --radius-control: 8px;
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --radius-card: 24px;
+  --radius-control: 12px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
@@ -114,7 +138,8 @@
   --animate-pop: pop-in var(--dur-short) var(--ease-out) both;
   --animate-sheet: sheet-in var(--dur-long) var(--ease-out) both;
   --animate-drawer: drawer-in var(--dur-long) var(--ease-out) both;
-  --animate-page: rise-in var(--dur-long) var(--ease-out) both;
+  --animate-panel: panel-in var(--dur-long) var(--ease-out) both;
+  --animate-page: page-in var(--dur-long) var(--ease-out) both;
 }
 
 @layer base {
@@ -126,10 +151,12 @@
   html,
   body {
     overflow-x: clip;
+    /* An app, not a document: it does not slide away under a finger. */
+    overscroll-behavior: none;
   }
   body {
     margin: 0;
-    background: var(--bg);
+    background: var(--wallpaper) var(--bg);
     color: var(--ink);
     font-family: var(--font-sans);
     font-size: 14px;
@@ -146,7 +173,7 @@
   h1,
   h2,
   h3 {
-    font-weight: 500;
+    font-weight: 600;
     letter-spacing: -0.015em;
     text-wrap: balance;
     overflow-wrap: break-word;
@@ -173,62 +200,9 @@
   button:disabled {
     cursor: not-allowed;
   }
-  /*
-   * Every field looks the same without a class: one height, one edge that never changes width, the ring inside it.
-   * 16px on a touch screen, so a phone does not zoom in when a field takes focus.
-   */
-  input:where(
-    :not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])
-  ),
-  select,
-  textarea {
-    font: inherit;
-    color: var(--ink);
-    background: var(--raised);
-    border: 1px solid var(--field);
-    border-radius: var(--radius-control);
-    min-height: 2.25rem;
-    padding: 0.375rem 0.625rem;
-    transition:
-      border-color var(--dur-micro) var(--ease-out),
-      background-color var(--dur-micro) var(--ease-out);
-  }
-  textarea {
-    min-height: 5rem;
-    resize: vertical;
-    line-height: 1.5;
-  }
-  :where(input, select, textarea):hover:not(:disabled) {
-    border-color: var(--ink3);
-  }
-  :where(input, select, textarea):focus-visible {
-    outline-offset: -1px;
-    border-radius: var(--radius-control);
-  }
-  :where(input, select, textarea):disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-  :where(input, select, textarea)[aria-invalid='true'] {
-    border-color: var(--bad);
-  }
-  ::placeholder {
-    color: var(--ink3);
-    opacity: 1;
-  }
   input[type='checkbox'],
   input[type='radio'] {
     accent-color: var(--ink);
-  }
-  @media (pointer: coarse) {
-    input:where(
-      :not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])
-    ),
-    select,
-    textarea {
-      font-size: 16px;
-      min-height: 2.75rem;
-    }
   }
   ::selection {
     background: color-mix(in oklch, var(--accent) 35%, transparent);
@@ -241,6 +215,67 @@
   samp,
   pre {
     font-family: var(--font-mono);
+  }
+}
+
+@layer components {
+  /* A pane of frosted glass: lists, cards, tables. Its rim catches the light along the top. */
+  .panel {
+    border: 1px solid var(--rim);
+    border-radius: var(--radius-card);
+    background: var(--raised);
+    backdrop-filter: blur(28px) saturate(1.35);
+    box-shadow:
+      inset 0 1px 0 var(--shine),
+      var(--shadow-panel);
+  }
+  /* Glass is not stacked on glass: a panel in a panel is a hollow in it. */
+  .panel .panel {
+    border-color: var(--line);
+    border-radius: 18px;
+    background: var(--sunk);
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  .panel-link {
+    transition:
+      scale var(--dur-short) var(--ease-out),
+      box-shadow var(--dur-short) var(--ease-out);
+  }
+  .panel-link:hover {
+    scale: 1.012;
+    box-shadow:
+      inset 0 1px 0 var(--shine),
+      var(--shadow-pop);
+  }
+  .panel-link:active {
+    scale: 0.985;
+  }
+  /* What a machine wrote or measured, set into a pane. */
+  .well {
+    border-radius: 16px;
+    background: var(--sunk);
+  }
+  /* The square an icon sits on, as an app's icon does. */
+  .tile {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--rim);
+    border-radius: 11px;
+    background: var(--raised);
+    box-shadow:
+      inset 0 1px 0 var(--shine),
+      0 2px 6px rgb(20 24 80 / 0.08);
+    color: var(--ink2);
+  }
+  /* A row of actions that stays in reach while the page scrolls under it. */
+  .dock {
+    border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--solid) 68%, transparent);
+    backdrop-filter: blur(24px) saturate(1.6);
   }
 }
 
@@ -283,8 +318,16 @@
  */
 .nav-frame {
   width: 15.5rem;
-  border-right: 1px solid var(--line);
+  margin: 0.75rem 0 0.75rem 0.75rem;
+  border: 1px solid var(--rim);
+  border-radius: 28px;
+  background: var(--raised);
+  backdrop-filter: blur(32px) saturate(1.7);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--shadow-panel);
 }
+[data-nav='frame'] .nav-new,
 [data-nav='frame'] .nav-more {
   display: none;
 }
@@ -302,19 +345,15 @@
   }
   [data-nav='frame'] .nav-wordmark,
   [data-nav='frame'] .nav-group-label,
-  [data-nav='frame'] .nav-foot,
-  [data-nav='frame'] .nav-project .nav-label,
-  [data-nav='frame'] .nav-jump .nav-label {
+  [data-nav='frame'] .nav-project .nav-label {
     display: none;
   }
   [data-nav='frame'] .nav-brand,
-  [data-nav='frame'] .nav-jump,
   [data-nav='frame'] .nav-project > button {
     justify-content: center;
     padding-inline: 0;
   }
-  [data-nav='frame'] .nav-project,
-  [data-nav='frame'] .nav-jump {
+  [data-nav='frame'] .nav-project {
     margin-inline: 0.5rem;
   }
   [data-nav='frame'] .nav-list {
@@ -342,10 +381,6 @@
     line-height: 1.15;
     text-align: center;
   }
-  [data-nav='frame'] .nav-more {
-    display: flex;
-    flex: none;
-  }
   [data-nav='frame'] .nav-item .nav-label,
   [data-nav='frame'] .nav-new .nav-label {
     flex: none;
@@ -363,21 +398,21 @@
     background: var(--hover);
   }
   [data-nav='frame'] .nav-item[aria-current='page'] {
+    background: transparent;
     color: var(--ink);
-    font-weight: 500;
+    font-weight: 600;
   }
   [data-nav='frame'] .nav-item[aria-current='page'] .nav-icon {
-    background: color-mix(in oklch, var(--ink) 11%, transparent);
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
   }
   [data-nav='frame'] .nav-new {
+    align-items: center;
     color: var(--ink);
-    font-weight: 500;
-    opacity: 1;
+    font-weight: 600;
   }
-  /* Starting a run is always in reach, in ink. Amber is kept for the one thing the open screen asks of a person. */
   [data-nav='frame'] .nav-new .nav-icon {
-    background: var(--ink);
-    color: var(--bg);
+    background: var(--accent);
+    color: var(--accent-ink);
   }
   [data-nav='frame'] .nav-badge {
     position: absolute;
@@ -393,32 +428,42 @@
 
 @media (max-width: 47.999rem) {
   .nav-frame {
-    order: 1;
+    position: fixed;
+    inset: auto 0.75rem calc(var(--safe-b) + 0.625rem);
     width: auto;
-    height: calc(var(--bar-h) + var(--safe-b));
-    padding-bottom: var(--safe-b);
-    border-top: 1px solid var(--line);
-    border-right: 0;
+    height: var(--bar-h);
+    margin: 0;
+    border: 0;
+    border-radius: 999px;
+    box-shadow: none;
+  }
+  /* Once the glass draws it is the bar's whole surface. */
+  .nav-frame[data-glass-tone] {
+    background: transparent;
+    backdrop-filter: none;
   }
   [data-nav='frame'].nav-root {
     flex-direction: row;
     align-items: stretch;
     gap: 0;
-    padding: 0 0.25rem;
+    padding: 0 0.5rem;
   }
   [data-nav='frame'] .nav-brand,
   [data-nav='frame'] .nav-project,
-  [data-nav='frame'] .nav-jump,
   [data-nav='frame'] .nav-item[data-bar='0'] {
     display: none;
   }
+  [data-nav='frame'] .nav-scroll,
   [data-nav='frame'] .nav-list,
-  [data-nav='frame'] .nav-group {
+  [data-nav='frame'] .nav-group,
+  [data-nav='frame'] .nav-menu,
+  [data-nav='frame'] .nav-entry {
     display: contents;
   }
   [data-nav='frame'] .nav-item,
   [data-nav='frame'] .nav-new {
     flex: 1 1 0;
+    display: flex;
     order: var(--bar-order, 9);
     min-width: 0;
     min-height: 0;
@@ -428,15 +473,6 @@
 
 /* The drawing over an empty state. One stroke in four weights, no colour. A shape is filled with
    the surface it sits on, so the edges behind it stay hidden; a surface names itself in --surface. */
-.bg-bg {
-  --surface: var(--bg);
-}
-.bg-raised {
-  --surface: var(--raised);
-}
-.bg-panel {
-  --surface: var(--panel);
-}
 .figure {
   display: block;
   width: 168px;
@@ -445,7 +481,7 @@
   margin-inline: auto;
 }
 .figure :where(path, circle) {
-  fill: var(--surface, var(--bg));
+  fill: var(--solid);
   stroke: var(--line2);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
@@ -489,6 +525,12 @@
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+/* A page only moves: while its opacity changed, the panes on it could not see the wallpaper behind them. */
+@keyframes page-in {
+  from {
+    transform: translateY(10px);
   }
 }
 @keyframes fade-in {
@@ -536,11 +578,6 @@
     animation: dialog-in var(--dur-short) var(--ease-out) both;
   }
 }
-/* The marker under the chosen tab or segment slides to it; its width follows at once. */
-.indicator {
-  transition: transform var(--dur-short) var(--ease-out);
-  will-change: transform;
-}
 /* Rows that arrive together settle in a short stagger (set --i on each), once. */
 .stagger > * {
   animation: rise-in var(--dur-long) var(--ease-out) both;
@@ -559,7 +596,7 @@
   }
 }
 
-/* The Live view of a run. Colour is state: info is working, warn is waiting for a person, bad is trouble, ok is done.
+/* The Live view of a run. Colour is state: info is working, blue is waiting for a person, bad is trouble, ok is done.
    Everything that moves is a CSS animation of transform, opacity or a dash offset; nothing runs in script. */
 .stage-node {
   --tone: var(--line2);
@@ -572,7 +609,7 @@
   --tone: var(--info);
 }
 .stage-node[data-state='waiting'] {
-  --tone: var(--warn);
+  --tone: var(--accent);
 }
 .stage-node[data-state='sleeping'] {
   --tone: var(--ink3);
@@ -601,7 +638,7 @@
   animation: stage-pop 0.4s ease-out;
 }
 .stage-disc {
-  fill: var(--raised);
+  fill: var(--solid);
   stroke: var(--tone);
   stroke-width: 2;
   transition: stroke 0.3s ease;
@@ -640,7 +677,7 @@
   fill: var(--ink);
   font: 500 13px var(--font-sans);
   paint-order: stroke;
-  stroke: var(--panel);
+  stroke: color-mix(in srgb, var(--solid) 70%, transparent);
   stroke-width: 4px;
   stroke-linejoin: round;
   pointer-events: none;
@@ -684,7 +721,7 @@
 .stage-check,
 .stage-cross {
   fill: none;
-  stroke: var(--raised);
+  stroke: var(--solid);
   stroke-width: 2.4;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -699,7 +736,7 @@
   stroke-width: 1.5;
 }
 .stage-line[data-tone='warn'] {
-  stroke: var(--warn);
+  stroke: var(--accent);
 }
 .stage-line[data-tone='bad'] {
   stroke: var(--bad);
@@ -719,23 +756,23 @@
   fill: var(--info);
 }
 .stage-dot[data-tone='warn'] {
-  fill: var(--warn);
+  fill: var(--accent);
 }
 /* The speaker's words. */
 .stage-bubble {
   animation: stage-bubble 0.2s ease-out both;
 }
 .stage-bubble-box {
-  fill: var(--raised);
+  fill: var(--solid);
   stroke: var(--line2);
   stroke-width: 1.2;
 }
 .stage-bubble[data-tone='warn'] .stage-bubble-box {
-  stroke: var(--warn);
+  stroke: var(--accent);
 }
 .stage-bubble-seam {
   fill: none;
-  stroke: var(--raised);
+  stroke: var(--solid);
   stroke-width: 2.4;
 }
 .stage-bubble-text {

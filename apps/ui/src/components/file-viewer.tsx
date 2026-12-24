@@ -44,7 +44,7 @@ export function HtmlFrame({
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       // A page without a background of its own is drawn on the card; in dark theme the browser gives the light page its own paper.
-      className={cn('block w-full border-0 bg-raised', className)}
+      className={cn('block w-full border-0 bg-solid', className)}
     />
   );
 }
@@ -155,8 +155,8 @@ export function FileViewer({ runId, file }: { runId: string; file: FileRef }) {
     <section
       aria-label={`File ${file.name}`}
       className={cn(
-        'flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-raised',
-        full && 'fixed inset-2 z-50 animate-fade border-line2 shadow-pop',
+        'flex min-w-0 flex-col overflow-hidden panel',
+        full && 'fixed inset-2 z-50 animate-fade border-line2',
       )}
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">

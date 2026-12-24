@@ -6,6 +6,7 @@ import { browserZone } from '@/lib/schedule';
 import { apiMock, resetApi } from './api-mock';
 import { capabilities, inFuture, run, schedule } from './fixtures';
 import { renderApp } from './render';
+import { choose, chosen } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -321,11 +322,11 @@ describe('New schedule', () => {
     const user = userEvent.setup();
     renderApp('/schedules/new');
     await fillBasics(user);
-    await user.selectOptions(screen.getByLabelText('Pack'), 'pack_b');
-    await user.selectOptions(screen.getByLabelText('If the last run is still going'), 'allow');
-    await user.selectOptions(screen.getByLabelText('If fires were missed'), 'drop');
+    await choose(user, screen.getByLabelText('Pack'), 'pack_b');
+    await choose(user, screen.getByLabelText('If the last run is still going'), 'allow');
+    await choose(user, screen.getByLabelText('If fires were missed'), 'drop');
     await user.click(screen.getByRole('radio', { name: 'Interval' }));
-    await user.selectOptions(screen.getByLabelText('Unit'), 'hr');
+    await choose(user, screen.getByLabelText('Unit'), 'hr');
     await user.clear(screen.getByLabelText('Every'));
     await user.type(screen.getByLabelText('Every'), '2');
     await user.click(screen.getByRole('button', { name: 'Create schedule' }));
@@ -446,7 +447,7 @@ describe('Schedules that run on your own computer', () => {
     await user.type(await screen.findByLabelText('Name'), 'Nightly');
     await user.type(screen.getByLabelText('What should the team do?'), 'Check');
     await user.type(screen.getByLabelText('Cron expression'), '0 2 * * *');
-    await user.selectOptions(await screen.findByLabelText('Run on'), 'rnr_laptop');
+    await choose(user, await screen.findByLabelText('Run on'), 'rnr_laptop');
     expect(
       screen.getByText(
         'Your machine must be on and connected; it may sleep only if you allow keep-awake.',
@@ -454,9 +455,7 @@ describe('Schedules that run on your own computer', () => {
     ).toBeTruthy();
     expect(screen.getByText('Takes scheduled runs.')).toBeTruthy();
     // Wait is the default, for four hours; the exact policy is for administrators only.
-    expect(
-      (screen.getByLabelText('If that computer is off or offline') as HTMLSelectElement).value,
-    ).toBe('wait');
+    expect(chosen(screen.getByLabelText('If that computer is off or offline'))).toBe('wait');
     expect((screen.getByLabelText('Wait up to (hours)') as HTMLInputElement).value).toBe('4');
     // The signed-in test user is an administrator, so the exact policy is there, folded away.
     expect(screen.getByText('Details for administrators')).toBeTruthy();
@@ -560,7 +559,7 @@ describe('Edit schedule', () => {
     );
     renderApp('/schedules/sch_1/edit');
     expect(await screen.findByLabelText('Every')).toHaveProperty('value', '2');
-    expect(screen.getByLabelText('Unit')).toHaveProperty('value', 'hr');
+    expect(chosen(screen.getByLabelText('Unit'))).toBe('hr');
     await user.type(screen.getByLabelText('What should the team do?'), ' well');
     await user.clear(screen.getByLabelText('Budget per run (USD)'));
     await user.type(screen.getByLabelText('Budget per run (USD)'), '9');

@@ -1,3 +1,6 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Textarea } from '@/components/ui/base/textarea';
 import { useId, useState } from 'react';
 import type { InputDraft, InputModel } from '@/lib/pack-inputs';
 import { Card, Disclosure, Field, Notice } from './ui/primitives';
@@ -45,7 +48,7 @@ export function PackInputs({
               hint={field.description}
             >
               {options ? (
-                <select
+                <Select
                   id={fieldId}
                   className="w-full"
                   value={value}
@@ -57,9 +60,9 @@ export function PackInputs({
                       {typeof option === 'string' ? option : JSON.stringify(option)}
                     </option>
                   ))}
-                </select>
+                </Select>
               ) : field.schema.type === 'boolean' ? (
-                <select
+                <Select
                   id={fieldId}
                   className="w-full"
                   value={value}
@@ -68,9 +71,9 @@ export function PackInputs({
                   <option value="">Not set</option>
                   <option value="true">Yes</option>
                   <option value="false">No</option>
-                </select>
+                </Select>
               ) : ['string', 'number', 'integer'].includes(String(field.schema.type)) ? (
-                <input
+                <Input
                   id={fieldId}
                   className="w-full"
                   value={value}
@@ -78,7 +81,7 @@ export function PackInputs({
                   onChange={(e) => updateField(field.name, e.target.value)}
                 />
               ) : (
-                <textarea
+                <Textarea
                   id={fieldId}
                   className="measured w-full"
                   rows={3}
@@ -96,7 +99,7 @@ export function PackInputs({
             <span className="text-[13px] text-ink3">
               Enter a JSON object. Values are checked against this pack’s schema
             </span>
-            <textarea
+            <Textarea
               aria-label={model.wholeJson ? 'Inputs JSON' : 'Additional inputs JSON'}
               className="measured w-full"
               rows={5}

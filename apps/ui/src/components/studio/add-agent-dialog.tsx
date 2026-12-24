@@ -1,3 +1,7 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Checkbox } from '@/components/ui/primitives';
+import { Textarea } from '@/components/ui/base/textarea';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type {
   CatalogueAgent,
@@ -276,7 +280,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
           hint="Start with a letter; use lowercase letters, digits and hyphens."
           error={problem('id')}
         >
-          <input
+          <Input
             id={`${id}-id`}
             value={agentId}
             maxLength={63}
@@ -370,7 +374,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
             <>
               <div className="flex flex-col gap-1.5">
                 <Field label="What is it called?" htmlFor={`${id}-role`} error={problem('role')}>
-                  <input
+                  <Input
                     id={`${id}-role`}
                     value={role}
                     maxLength={80}
@@ -388,7 +392,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
                 optional
                 error={problem('description')}
               >
-                <textarea
+                <Textarea
                   id={`${id}-what`}
                   rows={2}
                   maxLength={500}
@@ -399,8 +403,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
               </Field>
               {hasHome && (
                 <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={independent}
                     onChange={(e) => setIndependent(e.target.checked)}
                   />
@@ -455,7 +458,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
                 hint="repository@version#folder"
                 error={problem('source')}
               >
-                <input
+                <Input
                   id={`${id}-git`}
                   value={gitAddress}
                   placeholder="github.com/acme/agents@v1.2.0#workers/reviewer"
@@ -478,7 +481,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
                 htmlFor={`${id}-card`}
                 error={problem('agentCardUrl')}
               >
-                <input
+                <Input
                   id={`${id}-card`}
                   type="url"
                   inputMode="url"
@@ -494,7 +497,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
               </Field>
               <div className="flex flex-col gap-1.5">
                 <Field label="What it does" htmlFor={`${id}-ext`} error={problem('description')}>
-                  <textarea
+                  <Textarea
                     id={`${id}-ext`}
                     rows={2}
                     maxLength={500}
@@ -527,7 +530,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
                   }
                   error={problem('tokenSecret')}
                 >
-                  <select
+                  <Select
                     id={`${id}-secret`}
                     value={tokenSecret}
                     onChange={(e) => setTokenSecret(e.target.value)}
@@ -540,7 +543,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
                         {s}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
               </Disclosure>
             </>
@@ -552,7 +555,7 @@ function AddAgentForm({ onClose, name, document, options, changes, caller }: Add
             optional
             error={problem('hint')}
           >
-            <textarea
+            <Textarea
               id={`${id}-hint`}
               rows={2}
               maxLength={500}

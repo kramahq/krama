@@ -18,9 +18,9 @@ export function packStateWords(pack: Pick<StudioPack, 'state' | 'latest' | 'wait
   tone: Tone;
 } {
   if (pack.waiting)
-    return { label: `Version ${pack.waiting.version} waits to be allowed`, tone: 'warn' };
+    return { label: `Version ${pack.waiting.version} waits to be allowed`, tone: 'you' };
   if (pack.state === 'new') return { label: 'Not published', tone: 'neutral' };
-  if (pack.state === 'changed') return { label: 'Unpublished changes', tone: 'warn' };
+  if (pack.state === 'changed') return { label: 'Unpublished changes', tone: 'neutral' };
   return {
     label: pack.latest ? `Published, version ${pack.latest.number}` : 'Published',
     tone: 'ok',

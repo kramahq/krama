@@ -32,7 +32,7 @@ export function GitHomeDiffView({ diff, label }: { diff: GitHomeDiff; label?: st
       {diff.patch && (
         <Disclosure title="Show the exact change" quiet>
           <div className="flex flex-col gap-1.5">
-            <pre className="scroll-thin measured m-0 max-h-72 max-w-full overflow-auto rounded-control border border-line bg-panel p-3 text-xs whitespace-pre text-ink">
+            <pre className="scroll-thin measured m-0 max-h-72 max-w-full overflow-auto well p-3 text-xs whitespace-pre text-ink">
               {diff.patch}
             </pre>
             {diff.truncated && (

@@ -21,7 +21,7 @@ import {
   Page,
   PageHeader,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
@@ -53,9 +53,9 @@ export function SystemHealthPage() {
               icon={<Laptop aria-hidden />}
               title="No machines to look at"
               action={
-                <Link to="/runners/connect" className={buttonStyle({ variant: 'primary' })}>
-                  Connect a machine
-                </Link>
+                <LinkButton variant="primary">
+                  <Link to="/runners/connect">Connect a machine</Link>
+                </LinkButton>
               }
             >
               Agents here run in hosted sandboxes, which bring their own tools. Connect a machine of
@@ -96,10 +96,14 @@ function MachineCard({ machine: m, focus }: { machine: MachineHealth; focus: str
       <section aria-label={m.name}>
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 p-4">
           <div className="flex min-w-0 items-start gap-3">
-            <Icon className="mt-0.5 size-5 shrink-0 text-ink3" aria-hidden />
+            <span className="tile">
+              <Icon className="size-[18px]" aria-hidden />
+            </span>
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="m-0 min-w-0 text-base font-medium break-words">{m.name}</h2>
+                <h2 className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] break-words">
+                  {m.name}
+                </h2>
                 {!m.online && <Badge>Offline</Badge>}
               </div>
               <div className="text-[13px] text-ink2">{about.join(', ')}</div>
@@ -206,7 +210,7 @@ function AgentRow({
 
 const CHECK_ICON = {
   ok: { icon: CheckCircle2, tone: 'text-ok' },
-  problem: { icon: CircleAlert, tone: 'text-warn' },
+  problem: { icon: CircleAlert, tone: 'text-accent' },
   pending: { icon: CircleDashed, tone: 'text-ink3' },
   unknown: { icon: CircleHelp, tone: 'text-ink3' },
 } as const;

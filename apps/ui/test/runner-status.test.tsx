@@ -56,7 +56,7 @@ describe('a run whose agent waits for approval on the machine', () => {
       detail:
         'Run `krama runner approve 7KQ-2PD` there to let Reviewer start. Nothing runs until you do.',
     });
-    expect(runnerBadge(r)).toEqual({ label: 'Waiting for your approval', tone: 'warn' });
+    expect(runnerBadge(r)).toEqual({ label: 'Waiting for your approval', tone: 'you' });
     expect(JSON.stringify(runnerNotice(r))).not.toContain('sha256');
   });
 
@@ -83,7 +83,7 @@ describe('what a run says about its runner', () => {
     );
     expect(runnerBadge(withRunner(runner()))).toEqual({
       label: 'Waiting for your machine',
-      tone: 'warn',
+      tone: 'neutral',
     });
   });
 

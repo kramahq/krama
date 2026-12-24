@@ -31,7 +31,7 @@ import { useNow } from './use-now';
 import { usePlayback, type Speed } from './use-playback';
 
 const TICK: Partial<Record<Beat['kind'], string>> = {
-  need_you: 'bg-warn',
+  need_you: 'bg-accent',
   failed: 'bg-bad',
   done: 'bg-ok',
 };

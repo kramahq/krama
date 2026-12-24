@@ -1,3 +1,5 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
 import type { StudioChange, StudioChangeResult, StudioOutlineAgent } from '@kramahq/contract';
 import { Check } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
@@ -159,7 +161,7 @@ export function MakeIndependentDialog({
               hint="Lowercase letters, digits and hyphens."
               error={problem}
             >
-              <input
+              <Input
                 id={`${id}-name`}
                 value={name}
                 maxLength={63}
@@ -176,7 +178,7 @@ export function MakeIndependentDialog({
             </Field>
             {repositories.length > 1 && (
               <Field label="Repository" htmlFor={`${id}-repository`}>
-                <select
+                <Select
                   id={`${id}-repository`}
                   value={repository}
                   onChange={(e) => setChosen(e.target.value)}
@@ -187,7 +189,7 @@ export function MakeIndependentDialog({
                       {r.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
             )}
           </div>

@@ -228,7 +228,7 @@ function CallLine({
 }
 
 const cardClass =
-  'group flex w-full min-w-0 items-start gap-3 rounded-card border border-line bg-raised p-3 text-left text-inherit no-underline transition-colors duration-150 hover:bg-hover md:p-4';
+  'group flex w-full min-w-0 items-start gap-3 panel panel-link p-3 text-left text-inherit no-underline hover:bg-hover md:p-4';
 
 /** An agent: its role, what it does, and what it runs on. A bordered row, never a card inside a card. */
 function AgentCard({ agent, tree }: { agent: StudioOutlineAgent; tree: TeamTreeProps }) {
@@ -241,7 +241,7 @@ function AgentCard({ agent, tree }: { agent: StudioOutlineAgent; tree: TeamTreeP
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="min-w-0 text-sm font-medium break-words">{agent.role || agent.id}</span>
-          {agent.lead && <Badge tone="warn">Lead</Badge>}
+          {agent.lead && <Badge>Lead</Badge>}
         </span>
         {agent.description && (
           <span className="line-clamp-2 text-[13px] break-words text-ink2">

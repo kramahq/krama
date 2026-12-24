@@ -85,12 +85,12 @@ export function runnerStatusText(r: RunnerView, ago: (iso: string | undefined) =
   }
 }
 
-export const STATE_TONE: Record<RunnerState, 'ok' | 'neutral' | 'bad' | 'warn'> = {
+export const STATE_TONE: Record<RunnerState, 'ok' | 'neutral' | 'bad' | 'warn' | 'you'> = {
   online: 'ok',
   fallback: 'warn',
   offline: 'neutral',
   revoked: 'bad',
-  pending: 'warn',
+  pending: 'you',
 };
 
 /** What kind of machine it is, from the point of view of the person looking: "Your machine", "Sam's machine". */

@@ -9,8 +9,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { cn } from '@/lib/cn';
-import { Button } from './primitives';
+import { GlassCard } from '@/components/liquid-glass';
+import { PANE } from './base/surface';
+import { Button, IconButton } from './primitives';
 
 /** What a toast says: how it looks, and (for "Undo") what to do about it. */
 interface Toast {
@@ -143,6 +144,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--bar-h)+var(--safe-b)+0.75rem)] z-[60] flex flex-col gap-2 md:inset-x-auto md:right-6 md:bottom-6 md:w-96"
         role="region"
         aria-label="Notifications"
+        data-toasts
         aria-live="polite"
       >
         {items.map((t) => (
@@ -172,7 +174,9 @@ function ToastCard({
   const ms = t.tone === 'bad' ? undefined : (t.undo?.ms ?? (t.undo ? UNDO_MS : OK_MS));
   useCountdown(ms, held, onDismiss);
   return (
-    <div
+    <GlassCard
+      {...PANE}
+      data-glass-skip=""
       role={t.tone === 'bad' ? 'alert' : 'status'}
       // The wait stops while the pointer or the keyboard is on the toast, so there is time to reach "Undo".
       onPointerEnter={() => setHeld(true)}
@@ -181,10 +185,7 @@ function ToastCard({
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHeld(false);
       }}
-      className={cn(
-        'pointer-events-auto flex animate-rise items-start gap-3 rounded-card border bg-raised p-3 shadow-pop',
-        t.tone === 'bad' ? 'border-bad/40' : 'border-line2',
-      )}
+      className="pointer-events-auto flex animate-rise items-start gap-3 rounded-[24px] py-3 pr-3 pl-4"
     >
       {t.tone === 'bad' ? (
         <CircleAlert className="mt-0.5 size-4 shrink-0 text-bad" aria-hidden />
@@ -201,15 +202,10 @@ function ToastCard({
           Undo
         </Button>
       )}
-      <button
-        type="button"
-        aria-label="Dismiss"
-        onClick={onDismiss}
-        className="hit grid size-6 shrink-0 place-items-center rounded-md text-ink3 transition-colors duration-150 hover:bg-hover hover:text-ink"
-      >
-        <X className="size-4" aria-hidden />
-      </button>
-    </div>
+      <IconButton label="Dismiss" onClick={onDismiss} className="-my-1 -mr-1 shrink-0">
+        <X aria-hidden />
+      </IconButton>
+    </GlassCard>
   );
 }
 

@@ -25,9 +25,7 @@ export function ProgressLine({
       aria-live="polite"
       className={cn(
         'm-0 text-sm',
-        bare
-          ? 'text-center text-ink2'
-          : 'flex items-baseline gap-2 rounded-card border border-line bg-panel px-3 py-2.5 text-ink',
+        bare ? 'text-center text-ink2' : 'flex items-baseline gap-2 panel px-3 py-2.5 text-ink',
         className,
       )}
     >

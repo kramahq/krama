@@ -1,9 +1,10 @@
 import { Link } from '@tanstack/react-router';
 import type { Decision, Pack, Run } from '@kramahq/contract';
-import { ArrowRight, Plus } from 'lucide-react';
+import { ArrowRight, Gauge as GaugeIcon, Inbox, Play, Plus } from 'lucide-react';
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
-import { useDecisions, usePacks, useRuns } from '@/api/queries';
+import { useDecisions, useMe, useOrgUsage, usePacks, useRuns } from '@/api/queries';
 import { ALL_PROJECTS, useProject } from '@/app/project';
+import { GlassCard } from '@/components/liquid-glass';
 import { KindIcon } from '@/components/decision-kind';
 import { EmptyFigure } from '@/components/figures';
 import { PhaseBar, RunStatusBadge } from '@/components/run-bits';
@@ -16,9 +17,12 @@ import {
   PageHeader,
   Section,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
+import { cn } from '@/lib/cn';
 import { pluralise, relativeTime } from '@/lib/format';
+import { formatQuota, percentOf, QUOTA_ROWS } from '@/lib/quotas';
+import { isAdmin } from '@/lib/roles';
 import { DECISION_KIND, RUN_STATUS } from '@/lib/status';
 
 const SHOWN = 5;
@@ -36,12 +40,12 @@ function queue(decisions: Decision[], runs: Map<string, Run>): Decision[] {
 const rowLink =
   'flex min-h-14 items-center gap-3 px-4 py-3 text-inherit no-underline transition-colors duration-150 hover:bg-hover';
 
-/** One question waiting for a person. The amber edge is the app's mark for "this is yours". */
+/** One question waiting for a person. */
 function NeedsRow({ decision: d, run }: { decision: Decision; run: Run | undefined }) {
   return (
     <Link to="/inbox" search={{ id: d.id }} className={rowLink}>
-      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-accent/20 text-warn">
-        <KindIcon kind={d.kind} className="size-4" />
+      <span className="tile">
+        <KindIcon kind={d.kind} className="size-[18px]" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium">{d.title}</span>
@@ -104,6 +108,119 @@ function StartCard({ pack }: { pack: Pack }) {
   );
 }
 
+/** One widget: a name, a number read at a glance, a line about it, and the screen behind it. */
+function Widget({
+  to,
+  label,
+  icon,
+  value,
+  note,
+  bar,
+}: {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  value: ReactNode;
+  note: string;
+  /** How full it is, 0 to 100, where there is a whole to be part of. */
+  bar?: number | undefined;
+}) {
+  return (
+    <Link
+      to={to}
+      className="group min-w-0 rounded-[28px] text-inherit no-underline outline-offset-4"
+    >
+      <GlassCard className="flex h-full min-h-36 flex-col p-4 transition-[scale] duration-300 ease-out group-hover:scale-[1.02] group-active:scale-[0.98] motion-reduce:scale-100! md:p-5">
+        <span className="flex items-center gap-2 text-[13px] font-semibold [&_svg]:size-4">
+          {icon}
+          {label}
+        </span>
+        <span className="pt-4 pb-3 text-[40px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
+          {value}
+        </span>
+        {bar !== undefined && (
+          <span
+            className="mt-auto block h-1 overflow-hidden rounded-full bg-current/15"
+            aria-hidden
+          >
+            <span
+              className="block h-full rounded-full bg-current"
+              style={{ width: `${Math.max(2, Math.min(100, bar))}%` }}
+            />
+          </span>
+        )}
+        <span
+          className={cn(
+            'truncate text-[13px] font-medium opacity-75',
+            bar === undefined ? 'mt-auto' : 'mt-2',
+          )}
+        >
+          {note}
+        </span>
+      </GlassCard>
+    </Link>
+  );
+}
+
+/** Today at a glance. */
+function Widgets({
+  waiting,
+  working,
+  next,
+}: {
+  waiting: number;
+  working: Run[];
+  next: Decision | undefined;
+}) {
+  const me = useMe();
+  const admin = isAdmin(me.data?.roles);
+  const usage = useOrgUsage(admin ? me.data?.orgId : undefined);
+  const phases = working.flatMap((r) => r.phases);
+  const done = phases.filter((x) => x?.status === 'completed').length;
+  const cost = QUOTA_ROWS.find((r) => r.key === 'runsPerDay');
+  const spent = cost && usage.data ? usage.data.usage[cost.key] : undefined;
+  const cap = cost && usage.data ? usage.data.limits[cost.key] : null;
+  return (
+    <div className={cn('mb-8 grid grid-cols-2 gap-3 md:gap-4', admin && 'md:grid-cols-3')}>
+      <Widget
+        to="/inbox"
+        label="Needs you"
+        icon={<Inbox aria-hidden />}
+        value={waiting}
+        note={next ? `Oldest ${relativeTime(next.createdAt)}` : 'All answered'}
+      />
+      <Widget
+        to="/runs"
+        label="Working now"
+        icon={<Play aria-hidden />}
+        value={working.length}
+        note={phases.length ? `${done} of ${phases.length} steps done` : 'No runs are working'}
+        bar={phases.length ? (done / phases.length) * 100 : undefined}
+      />
+      {admin && cost && (
+        <div className="col-span-2 grid md:col-span-1">
+          <Widget
+            to="/usage"
+            label={cost.label}
+            icon={<GaugeIcon aria-hidden />}
+            value={spent === undefined ? '…' : formatQuota(cost.unit, spent)}
+            note={
+              spent === undefined
+                ? usage.isError
+                  ? 'Not available'
+                  : 'Loading'
+                : cap === null
+                  ? 'No limit'
+                  : `of ${formatQuota(cost.unit, cap)}`
+            }
+            bar={cap && spent !== undefined ? percentOf(spent, cap) : undefined}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Where the app opens. It answers the three things a person comes for, in this order: what is waiting for me, what is
  * the team doing, and how do I start something. Everything an administrator manages is one level away, in the menu.
@@ -149,16 +266,24 @@ export function HomePage() {
     <Page>
       <PageHeader title="Home" sub={sub} />
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:gap-10">
+      {!pending.isLoading && !runs.isLoading && !pending.isError && !runs.isError && (
+        <Widgets
+          waiting={total}
+          working={working}
+          next={[...waiting].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0]}
+        />
+      )}
+
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:gap-6">
         <div className="flex min-w-0 flex-col gap-8">
           <Section
             title="Needs you"
             sub="A run stops at each of these until a person answers"
             action={
               total > SHOWN && (
-                <Link to="/inbox" className={buttonStyle({ variant: 'ghost', size: 'sm' })}>
-                  All {total} in the Inbox
-                </Link>
+                <LinkButton variant="ghost" size="sm">
+                  <Link to="/inbox">All {total} in the Inbox</Link>
+                </LinkButton>
               )
             }
           >
@@ -197,9 +322,9 @@ export function HomePage() {
           <Section
             title="Working now"
             action={
-              <Link to="/runs" className={buttonStyle({ variant: 'ghost', size: 'sm' })}>
-                Every run
-              </Link>
+              <LinkButton variant="ghost" size="sm">
+                <Link to="/runs">Every run</Link>
+              </LinkButton>
             }
           >
             {runs.isError ? (
@@ -222,9 +347,9 @@ export function HomePage() {
                   art={<EmptyFigure name="idle" />}
                   title="No runs are working"
                   action={
-                    <Link to="/runs/new" className={buttonStyle({ variant: 'secondary' })}>
-                      Start a run
-                    </Link>
+                    <LinkButton variant="secondary">
+                      <Link to="/runs/new">Start a run</Link>
+                    </LinkButton>
                   }
                 >
                   A run is a team of agents doing one piece of work. Describe the work and pick a
@@ -251,9 +376,9 @@ export function HomePage() {
               <EmptyState
                 title="No packs are installed"
                 action={
-                  <Link to="/packs" className={buttonStyle({ variant: 'secondary' })}>
-                    Browse packs
-                  </Link>
+                  <LinkButton variant="secondary">
+                    <Link to="/packs">Browse packs</Link>
+                  </LinkButton>
                 }
               >
                 Install one to give your runs a team

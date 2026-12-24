@@ -5,6 +5,7 @@ import { roleChange, roleWord } from '@/lib/roles';
 import { apiMock, resetApi } from './api-mock';
 import { me } from './fixtures';
 import { renderApp } from './render';
+import { choose } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -105,7 +106,7 @@ describe('Manage, People', () => {
     expect(
       (within(dialog).getByRole('button', { name: 'Change role' }) as HTMLButtonElement).disabled,
     ).toBe(true);
-    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'viewer');
+    await choose(userEvent, within(dialog).getByLabelText('Role'), 'viewer');
     expect(within(dialog).getByText(/Dana Okafor will no longer be able to/)).toBeTruthy();
     expect(within(dialog).getByText(/build packs, agents and skills/)).toBeTruthy();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make viewer' }));
@@ -124,7 +125,7 @@ describe('Manage, People', () => {
     renderApp('/settings/people');
     await userEvent.click(await screen.findByRole('button', { name: 'Change role of Priya' }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'operator');
+    await choose(userEvent, within(dialog).getByLabelText('Role'), 'operator');
     expect(within(dialog).getByText(/the only administrator/)).toBeTruthy();
     expect(
       (within(dialog).getByRole('button', { name: 'Make operator' }) as HTMLButtonElement).disabled,
@@ -137,7 +138,7 @@ describe('Manage, People', () => {
     renderApp('/settings/people');
     await userEvent.click(await screen.findByRole('button', { name: 'Change role of Jon' }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'author');
+    await choose(userEvent, within(dialog).getByLabelText('Role'), 'author');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make author' }));
     expect(await screen.findByText('Could not change the role')).toBeTruthy();
     expect(screen.getByText('This is the last administrator')).toBeTruthy();

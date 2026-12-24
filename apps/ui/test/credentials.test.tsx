@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, resetApi } from './api-mock';
 import { renderApp } from './render';
+import { choose, optionsOf } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -78,8 +79,8 @@ describe('Settings → Credentials', () => {
     renderApp('/settings/credentials');
     await userEvent.click((await screen.findAllByRole('button', { name: /Add a key/ }))[0]!);
     const form = screen.getByRole('button', { name: 'Save key' }).closest('form')!;
-    const choose = within(form).getByLabelText('What is it for?') as HTMLSelectElement;
-    expect([...choose.options].map((o) => o.text)).toEqual([
+    const purpose = within(form).getByLabelText('What is it for?');
+    expect(await optionsOf(userEvent, purpose)).toEqual([
       'Claude API key',
       'Claude cloud credentials',
       'OpenAI Codex API key',
@@ -110,10 +111,7 @@ describe('Settings → Credentials', () => {
     calls().createOrgSecret!.mockResolvedValue(secret());
     renderApp('/settings/credentials');
     await userEvent.click((await screen.findAllByRole('button', { name: /Add a key/ }))[0]!);
-    await userEvent.selectOptions(
-      screen.getByLabelText('What is it for?'),
-      'Claude cloud credentials',
-    );
+    await choose(userEvent, screen.getByLabelText('What is it for?'), 'Claude cloud credentials');
     await userEvent.type(screen.getByLabelText('AWS_REGION'), 'eu-west-1');
     await userEvent.type(screen.getByLabelText('AWS_ACCESS_KEY_ID'), 'AKIAEXAMPLE');
     await userEvent.click(screen.getByRole('button', { name: 'Save key' }));

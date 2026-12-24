@@ -1,4 +1,5 @@
 import type { Run, RunCost as Cost } from '@kramahq/contract';
+import { Table, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/base/table';
 import { formatSpend, formatUsage, percentUsed } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { useRunCost } from '@/lib/run-files';
@@ -23,30 +24,33 @@ function Breakdown({
       {rows.length === 0 ? (
         <p className="m-0 py-1 text-sm text-ink3">{empty}</p>
       ) : (
-        <table className="w-full border-collapse text-sm">
-          <tbody>
+        <Table>
+          <TableBody>
             {rows.map((r) => (
-              <tr key={r.key} className="border-t border-line first:border-t-0">
-                <th scope="row" className="py-2 pr-3 text-left font-medium">
+              <TableRow key={r.key}>
+                <TableHead
+                  scope="row"
+                  className="whitespace-normal py-2 pr-3 text-left font-medium"
+                >
                   {r.label}
                   {usage && r.usage.length > 0 && (
                     <span className="measured block text-xs font-normal text-ink3">
                       {r.usage.map(formatUsage).join(', ')}
                     </span>
                   )}
-                </th>
-                <td
+                </TableHead>
+                <TableCell
                   className={cn(
                     'py-2 text-right align-top whitespace-nowrap',
                     r.cost === null ? 'text-ink3' : 'measured',
                   )}
                 >
                   {formatSpend(r.cost)}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </section>
   );

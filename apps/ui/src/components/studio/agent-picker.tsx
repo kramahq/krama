@@ -1,6 +1,6 @@
+import { Input } from '@/components/ui/base/input';
 import type { CatalogueAgent } from '@kramahq/contract';
 import { Link } from '@tanstack/react-router';
-import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useCatalogueAgents } from '@/api/agent-catalogue';
 import { ChoiceList } from '@/components/ui/choice-list';
@@ -44,18 +44,13 @@ export function AgentPicker({
     <div className="flex flex-col gap-3">
       <label className="relative">
         <span className="sr-only">Describe the work</span>
-        <Search
-          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3"
-          aria-hidden
-        />
-        <input
+        <Input
           type="search"
           value={text}
           placeholder="Describe the work"
           autoCapitalize="none"
           autoCorrect="off"
           onChange={(e) => setText(e.target.value)}
-          className="w-full pl-9"
         />
       </label>
 

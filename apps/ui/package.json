@@ -12,17 +12,20 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
-    "@fontsource/atkinson-hyperlegible-mono": "5.3.1",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "@kramahq/contract": "workspace:*",
     "@kramahq/sdk": "workspace:*",
     "@tanstack/react-query": "^5.104.1",
     "@tanstack/react-router": "^1.170.41",
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "lucide-react": "^1.52.0",
+    "radix-ui": "^1.9.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "tailwind-merge": "^3.7.0"

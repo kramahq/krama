@@ -1,5 +1,7 @@
 import { useId, useState } from 'react';
 import type { Pack } from '@kramahq/contract';
+import { ChoiceList } from '@/components/ui/choice-list';
+import { Select } from '@/components/ui/select';
 import { useCapabilities, useMe, useRunners } from '@/api/queries';
 import {
   placeableAgents,
@@ -18,10 +20,6 @@ const EXPLAIN: Record<RunOn, string> = {
   hosted:
     'Every agent runs in a Krama sandbox with your organisation’s keys. An agent that signs in with a personal subscription cannot run there.',
 };
-
-// The same card as the pack choice on the form: the whole card is the target, the chosen one has an ink edge.
-const radioCard =
-  'flex cursor-pointer items-start gap-3 rounded-control border border-line2 bg-raised p-3 transition-colors duration-150 hover:bg-hover has-[:checked]:border-ink has-[:checked]:bg-hover';
 
 /**
  * "Run on: Automatic / My machine / Hosted" for the whole run, with a plain sentence for the choice. Shown when there is a
@@ -63,27 +61,20 @@ export function RunTarget({
   return (
     <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
       <legend className="label mb-2 p-0">Run on</legend>
-      <div className="grid gap-2 sm:grid-cols-3">
-        {options.map((o) => (
-          <label key={o.id} className={radioCard}>
-            <input
-              type="radio"
-              name="run-on"
-              checked={value.runOn === o.id}
-              onChange={() => pick(o.id)}
-              className="mt-0.5"
-            />
-            <span className="text-sm font-medium">
-              {o.label}
-              {o.hint ? ` (${o.hint.toLowerCase()})` : ''}
-            </span>
-          </label>
-        ))}
-      </div>
+      <ChoiceList
+        label="Run on"
+        className="sm:grid-cols-3"
+        value={value.runOn}
+        onChange={pick}
+        options={options.map((o) => ({
+          value: o.id,
+          title: `${o.label}${o.hint ? ` (${o.hint.toLowerCase()})` : ''}`,
+        }))}
+      />
       <p className="m-0 text-[13px] text-ink2">{EXPLAIN[value.runOn]}</p>
       {value.runOn === 'laptop' && mine.length > 1 && (
         <Field label="Which machine" htmlFor={`${id}-machine`}>
-          <select
+          <Select
             id={`${id}-machine`}
             value={machineId}
             onChange={(e) => onChange({ ...value, machineId: e.target.value })}
@@ -95,7 +86,7 @@ export function RunTarget({
                 {runnerState(r) === 'online' ? '' : ' (offline)'}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
       )}
       {admin && (
@@ -132,7 +123,7 @@ export function RunTarget({
                 {agents.map((agent) => (
                   <label key={agent} className="flex min-w-0 flex-col gap-1">
                     <span className="measured truncate text-xs text-ink2">{agent}</span>
-                    <select
+                    <Select
                       aria-label={`Where ${agent} runs`}
                       value={value.agents[agent] ?? 'inherit'}
                       onChange={(e) =>
@@ -150,7 +141,7 @@ export function RunTarget({
                           {r.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 ))}
               </div>

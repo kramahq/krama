@@ -1,3 +1,5 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
 import { useRunners, useMe } from '@/api/queries';
 import { Disclosure, Field } from '@/components/ui/primitives';
 import { isAdmin } from '@/lib/roles';
@@ -53,7 +55,7 @@ export function RunOnFields({
   return (
     <div className="flex flex-col gap-4">
       <Field label="Run on" htmlFor="sch-run-on" error={error}>
-        <select
+        <Select
           id="sch-run-on"
           value={value.runnerId}
           onChange={(e) => onChange({ ...value, runnerId: e.target.value })}
@@ -67,7 +69,7 @@ export function RunOnFields({
               {r.connected ? '' : ' (offline now)'}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
       {value.runnerId && (
         <>
@@ -85,7 +87,7 @@ export function RunOnFields({
             htmlFor="sch-offline"
             hint={offlineHelp(value.policy, Number.isFinite(hours) ? hours : DEFAULT_WAIT_HOURS)}
           >
-            <select
+            <Select
               id="sch-offline"
               value={value.policy}
               onChange={(e) => onChange({ ...value, policy: e.target.value as OfflinePolicy })}
@@ -97,11 +99,11 @@ export function RunOnFields({
                   {OFFLINE_LABEL[p]}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
           {value.policy !== 'skip' && (
             <Field label="Wait up to (hours)" htmlFor="sch-wait-hours" error={hoursError}>
-              <input
+              <Input
                 id="sch-wait-hours"
                 inputMode="decimal"
                 value={value.hours}

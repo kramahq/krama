@@ -16,7 +16,7 @@ import {
   Notice,
   Section,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 
 const said = (e: unknown) =>
@@ -88,7 +88,7 @@ function Panel({ agent }: { agent: GitHomeAgent }) {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="min-w-0 text-sm break-words">{u.pack}</span>
                       {u.behind ? (
-                        <Badge tone="warn">Update available</Badge>
+                        <Badge tone="info">Update available</Badge>
                       ) : (
                         <span className="text-[13px] text-ink2">Up to date</span>
                       )}
@@ -161,12 +161,9 @@ function RemovePart({ agent }: { agent: GitHomeAgent }) {
               retry
               size="compact"
             />
-            <Link
-              to="/agent-catalogue"
-              className={`${buttonStyle({ variant: 'secondary' })} w-full sm:w-auto sm:self-start`}
-            >
-              Back to the catalogue
-            </Link>
+            <LinkButton variant="secondary" className="w-full sm:w-auto sm:self-start">
+              <Link to="/agent-catalogue">Back to the catalogue</Link>
+            </LinkButton>
           </div>
         ) : (
           <>

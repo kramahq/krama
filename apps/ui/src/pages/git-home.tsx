@@ -1,3 +1,6 @@
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
+import { Checkbox } from '@/components/ui/primitives';
 import { ApiError } from '@kramahq/sdk';
 import type {
   GitHomeRepository,
@@ -60,7 +63,7 @@ export function GitHomePage() {
 
   return (
     <Page>
-      <div className="flex w-full max-w-3xl flex-col">
+      <div className="flex w-full flex-col">
         <PageHeader title="Git home" sub="Where what is made here is kept">
           {admin && repositories.length > 0 && (
             <Button variant="primary" onClick={() => setEditing('new')}>
@@ -148,7 +151,7 @@ function RepositoryCard({
       <Disclosure title="Details" quiet open={open} onOpenChange={setOpen}>
         {open && (
           <div className="flex flex-col gap-3">
-            <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-3 rounded-control bg-panel p-3 sm:grid-cols-2">
+            <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-3 well p-3 sm:grid-cols-2">
               <Item label="Address">
                 <span className="measured break-all">{repo.url}</span>
               </Item>
@@ -421,7 +424,7 @@ function RepositoryDialog({
           hint="An empty repository you can write to. Do not put a password or token in the address."
           error={problem}
         >
-          <input
+          <Input
             id="gh-url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
@@ -447,7 +450,7 @@ function RepositoryDialog({
                 }
                 error={nameProblem}
               >
-                <input
+                <Input
                   id="gh-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -457,7 +460,7 @@ function RepositoryDialog({
                 />
               </Field>
               <Field label="Branch" htmlFor="gh-branch">
-                <input
+                <Input
                   id="gh-branch"
                   value={branch}
                   onChange={(e) => setBranch(e.target.value)}
@@ -476,7 +479,7 @@ function RepositoryDialog({
                   </>
                 }
               >
-                <select
+                <Select
                   id="gh-secret"
                   value={credential}
                   onChange={(e) => setCredential(e.target.value)}
@@ -488,12 +491,11 @@ function RepositoryDialog({
                       {n}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               {others.length > 0 && (
                 <label className="flex min-h-10 items-center gap-2 text-sm text-ink">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={makeDefault}
                     onChange={(e) => setMakeDefault(e.target.checked)}
                   />

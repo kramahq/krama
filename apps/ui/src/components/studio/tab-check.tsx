@@ -1,3 +1,4 @@
+import { Checkbox } from '@/components/ui/primitives';
 import type { StudioCheckItem, StudioIssue, StudioOutline } from '@kramahq/contract';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronRight, CircleAlert, CircleCheck, CircleMinus, CircleX } from 'lucide-react';
@@ -10,7 +11,7 @@ import {
   Notice,
   Section,
   Skeleton,
-  buttonStyle,
+  LinkButton,
 } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
 import { relativeTime } from '@/lib/format';
@@ -156,9 +157,8 @@ function WillItRun({ name, document }: StudioTabProps) {
           htmlFor={`${id}-start`}
           className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-[13px] text-ink2"
         >
-          <input
+          <Checkbox
             id={`${id}-start`}
-            type="checkbox"
             checked={start}
             onChange={(e) => setStart(e.target.checked)}
           />
@@ -246,13 +246,11 @@ export function CheckTab(props: StudioTabProps) {
         title="Trials"
         sub="A trial runs the work in progress on a real task. Nobody else's runs are affected."
         action={
-          <Link
-            to="/studio/p/$name/try"
-            params={{ name }}
-            className={cn(buttonStyle({ variant: 'secondary', size: 'sm' }), 'pointer-coarse:h-11')}
-          >
-            Try it
-          </Link>
+          <LinkButton variant="secondary" size="sm" className="pointer-coarse:h-11">
+            <Link to="/studio/p/$name/try" params={{ name }}>
+              Try it
+            </Link>
+          </LinkButton>
         }
       >
         <TrialList name={name} />

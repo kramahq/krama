@@ -124,7 +124,7 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
 
   return (
     // The stage area of the Live view's card: the card itself is drawn by the view around it.
-    <div className="bg-panel px-3 py-4 md:px-6">
+    <div className="px-3 py-4 md:px-6">
       <div
         className="stage relative mx-auto"
         style={{

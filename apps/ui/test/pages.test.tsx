@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, events, resetApi } from './api-mock';
 import { capabilities, decision, me, projects, run } from './fixtures';
 import { renderApp } from './render';
+import { choose, chosen, isOn } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -52,7 +53,9 @@ describe('Inbox', () => {
     const user = userEvent.setup();
     renderApp('/inbox');
     expect(await screen.findByText('3 waiting · 2 are holding a run up')).toBeTruthy();
-    const list = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
+    const list = within(screen.getByRole('main'))
+      .getAllByRole('listitem')
+      .map((li) => li.textContent ?? '');
     // The two that belong to the stopped run come before the one that belongs to none.
     expect(list.findIndex((t) => t.includes('Install a pack'))).toBe(2);
     expect(screen.getAllByText('Blocks run')).toHaveLength(2);
@@ -523,7 +526,7 @@ describe('New run', () => {
     const start = await screen.findByRole('button', { name: 'Start run' });
     expect((start as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/suggested as the default for a2a-wrapper/)).toBeTruthy();
-    expect((screen.getByLabelText(/Explainer/) as HTMLInputElement).checked).toBe(true);
+    expect(isOn(screen.getByLabelText(/Explainer/))).toBe(true);
 
     await user.type(screen.getByLabelText('What should the team do?'), 'Ship the retry fix');
     await user.click(screen.getByLabelText(/AI-DLC/));
@@ -553,28 +556,26 @@ describe('New run', () => {
     expect(select.value).toBe('');
     await user.click(screen.getByRole('button', { name: 'Switch project' }));
     await user.click(screen.getByRole('menuitemradio', { name: /payments/ }));
-    await waitFor(() =>
-      expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('proj_pay'),
-    );
-    await user.selectOptions(screen.getByLabelText('Project'), 'proj_oss');
-    expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('proj_oss');
+    await waitFor(() => expect(chosen(screen.getByLabelText('Project'))).toBe('proj_pay'));
+    await choose(user, screen.getByLabelText('Project'), 'proj_oss');
+    expect(chosen(screen.getByLabelText('Project'))).toBe('proj_oss');
   });
 
   it('re-suggests the pack from the project chosen in the form, and keeps an explicit pick (#39)', async () => {
     const user = userEvent.setup();
     renderApp('/runs/new');
     const select = (await screen.findByLabelText('Project')) as HTMLSelectElement;
-    expect((screen.getByLabelText(/AI-DLC/) as HTMLInputElement).checked).toBe(true);
+    expect(isOn(screen.getByLabelText(/AI-DLC/))).toBe(true);
     // oss defaults to the explainer pack, so choosing it here moves the suggestion.
-    await user.selectOptions(select, 'proj_oss');
-    expect((screen.getByLabelText(/Explainer/) as HTMLInputElement).checked).toBe(true);
+    await choose(user, select, 'proj_oss');
+    expect(isOn(screen.getByLabelText(/Explainer/))).toBe(true);
     // Back to No project: the suggestion follows again.
-    await user.selectOptions(select, '');
-    expect((screen.getByLabelText(/AI-DLC/) as HTMLInputElement).checked).toBe(true);
+    await choose(user, select, '');
+    expect(isOn(screen.getByLabelText(/AI-DLC/))).toBe(true);
     // Once you pick a pack yourself, a project change leaves it alone.
     await user.click(screen.getByLabelText(/Explainer/));
-    await user.selectOptions(select, 'proj_pay');
-    expect((screen.getByLabelText(/Explainer/) as HTMLInputElement).checked).toBe(true);
+    await choose(user, select, 'proj_pay');
+    expect(isOn(screen.getByLabelText(/Explainer/))).toBe(true);
   });
 
   it('shows "typical" only from history, and nothing when there is none', async () => {

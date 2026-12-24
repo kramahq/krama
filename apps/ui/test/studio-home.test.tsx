@@ -17,6 +17,7 @@ import { ToastProvider } from '@/components/ui/toast';
 import { apiMock, resetApi } from './api-mock';
 import { me } from './fixtures';
 import { renderApp } from './render';
+import { choose, chosen, isOn } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -273,8 +274,8 @@ describe('Studio: the make independent dialog', () => {
     const { send } = open();
     await userEvent.click(await screen.findByRole('button', { name: /More options/ }));
     const select = await screen.findByRole('combobox', { name: 'Repository' });
-    expect((select as HTMLSelectElement).value).toBe('main');
-    await userEvent.selectOptions(select, 'team');
+    expect(chosen(select)).toBe('main');
+    await choose(userEvent, select, 'team');
     await userEvent.click(screen.getByRole('button', { name: 'Make independent' }));
     await waitFor(() =>
       expect(send).toHaveBeenCalledWith({
@@ -316,7 +317,7 @@ describe('Studio: adding a new agent', () => {
     const box = await screen.findByRole('checkbox', {
       name: 'Make it independent, so other packs can use it too',
     });
-    expect((box as HTMLInputElement).checked).toBe(false);
+    expect(isOn(box)).toBe(false);
     await userEvent.click(box);
     await userEvent.click(screen.getByRole('button', { name: 'Add agent' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -384,7 +385,7 @@ describe('Studio: a new pack', () => {
     expect(await screen.findByText('It will be kept in the git home.')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /More options/ }));
     const box = screen.getByRole('checkbox', { name: 'Keep it in the git home' });
-    expect((box as HTMLInputElement).checked).toBe(true);
+    expect(isOn(box)).toBe(true);
     await userEvent.click(box);
     await userEvent.click(screen.getByRole('button', { name: 'Create pack' }));
     await waitFor(() => expect(calls().createStudioPack).toHaveBeenCalled());

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, resetApi } from './api-mock';
 import { renderApp } from './render';
+import { choose } from './choose';
 
 vi.mock('@/api/client', async () => {
   const m = await import('./api-mock');
@@ -140,7 +141,7 @@ describe('Sandboxes on the usage page', () => {
     );
     renderApp('/usage');
     await userEvent.click(await screen.findByRole('button', { name: 'Details' }));
-    await userEvent.selectOptions(await screen.findByLabelText('Sandbox class'), 'large');
+    await choose(userEvent, await screen.findByLabelText('Sandbox class'), 'large');
     await waitFor(() =>
       expect(calls().setOrgSandboxes).toHaveBeenCalledWith({
         params: { orgId: 'org_local' },

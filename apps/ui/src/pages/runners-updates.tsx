@@ -1,3 +1,13 @@
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '@/components/ui/base/table';
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/base/input';
 import { ApiError } from '@kramahq/sdk';
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
@@ -172,7 +182,7 @@ function UpdatesForm({ s, runners }: { s: Settings; runners: RunnerView[] }) {
     <Card className="flex flex-col gap-4 p-4" aria-label="Updates">
       <h3 className="m-0 text-base font-medium">Updates</h3>
       <Field label="How machines update" htmlFor="update-policy">
-        <select
+        <Select
           id="update-policy"
           value={policy}
           disabled={update.isPending}
@@ -182,7 +192,7 @@ function UpdatesForm({ s, runners }: { s: Settings; runners: RunnerView[] }) {
           <option value="auto">By themselves</option>
           <option value="approve">After an administrator approves</option>
           <option value="pinned">Keep on one version</option>
-        </select>
+        </Select>
       </Field>
       {policy === 'pinned' && (
         <div className="flex flex-col gap-2">
@@ -195,7 +205,7 @@ function UpdatesForm({ s, runners }: { s: Settings; runners: RunnerView[] }) {
             }
           >
             <div className="flex flex-wrap items-center gap-2">
-              <input
+              <Input
                 id="update-pin"
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
@@ -220,7 +230,7 @@ function UpdatesForm({ s, runners }: { s: Settings; runners: RunnerView[] }) {
         </div>
       )}
       <Field label="Channel" htmlFor="update-channel">
-        <select
+        <Select
           id="update-channel"
           value={s.channel}
           disabled={update.isPending}
@@ -234,7 +244,7 @@ function UpdatesForm({ s, runners }: { s: Settings; runners: RunnerView[] }) {
         >
           <option value="stable">Stable</option>
           <option value="beta">Beta</option>
-        </select>
+        </Select>
       </Field>
       {policy === 'approve' && (
         <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
@@ -296,7 +306,7 @@ export function RolloutCard() {
       htmlFor={`rollout-${key}`}
       error={bad[key] ? 'A version looks like 1.4.0' : undefined}
     >
-      <input
+      <Input
         id={`rollout-${key}`}
         defaultValue={value ?? ''}
         readOnly={!edit}
@@ -340,7 +350,7 @@ export function RolloutCard() {
         error={edit && percentLeft && !percentOk ? 'Use a whole number from 0 to 100' : undefined}
       >
         <div className="flex flex-wrap items-center gap-2">
-          <input
+          <Input
             id="rollout-percent"
             type="number"
             min={0}
@@ -391,22 +401,26 @@ export function RolloutCard() {
         </div>
       </Field>
       {r.versions.length > 0 && (
-        <table className="w-full text-left text-sm" aria-label="Machines by version">
-          <thead>
-            <tr>
-              <th className="label py-1.5 font-medium">Version</th>
-              <th className="label py-1.5 text-right font-medium">Machines</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table aria-label="Machines by version">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="whitespace-normal label py-1.5 font-medium">Version</TableHead>
+              <TableHead className="whitespace-normal label py-1.5 text-right font-medium">
+                Machines
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {r.versions.map((v) => (
-              <tr key={v.version} className="border-t border-line">
-                <td className="measured py-2">{v.version}</td>
-                <td className="measured py-2 text-right">{v.count}</td>
-              </tr>
+              <TableRow key={v.version}>
+                <TableCell className="whitespace-normal measured py-2">{v.version}</TableCell>
+                <TableCell className="whitespace-normal measured py-2 text-right">
+                  {v.count}
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </Card>
   );
