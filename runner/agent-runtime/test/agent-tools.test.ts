@@ -324,7 +324,7 @@ describe('an agent that would use a login nobody made', () => {
     expect((e as Error).message).toMatch(/Claude is installed but not signed in on this machine/);
     // The command is the program that came with the wrapper, with the home folder left as a variable.
     expect((e as Error).message).toMatch(
-      /run this there: "\$HOME\/wrappers\/.*\/claude" auth login$/,
+      /run this there: "\$HOME[\\/]wrappers[\\/].*[\\/]claude" auth login$/,
     );
     expect((e as Error).message).not.toContain(m.home);
   });
