@@ -11,7 +11,7 @@ export function serverHealth(at = new Date().toISOString()): AgentHealth[] {
       state: 'ready',
       summary: 'Installed and signed in',
       checks: [
-        { id: 'wrapper', label: wrapper('Claude'), state: 'ok', detail: 'a2a-claude 1.2.0' },
+        { id: 'wrapper', label: wrapper('Claude'), state: 'ok', detail: 'a2a-claude 1.3.0' },
         {
           id: 'program',
           label: 'Claude Code',
@@ -28,7 +28,7 @@ export function serverHealth(at = new Date().toISOString()): AgentHealth[] {
       state: 'needs_sign_in',
       summary: 'Installed, but not signed in',
       checks: [
-        { id: 'wrapper', label: wrapper('Codex'), state: 'ok', detail: 'a2a-codex 2.2.0' },
+        { id: 'wrapper', label: wrapper('Codex'), state: 'ok', detail: 'a2a-codex 2.2.3' },
         {
           id: 'program',
           label: 'Codex',
@@ -73,7 +73,7 @@ export function serverHealth(at = new Date().toISOString()): AgentHealth[] {
       state: 'problem',
       summary: 'Nothing answers at http://localhost:4096',
       checks: [
-        { id: 'wrapper', label: wrapper('OpenCode'), state: 'ok', detail: 'a2a-opencode 2.2.0' },
+        { id: 'wrapper', label: wrapper('OpenCode'), state: 'ok', detail: 'a2a-opencode 2.2.3' },
         {
           id: 'server',
           label: 'A running OpenCode server',

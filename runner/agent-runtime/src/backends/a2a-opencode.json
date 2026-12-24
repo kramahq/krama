@@ -6,10 +6,10 @@
   "package": {
     "name": "a2a-opencode",
     "bin": "a2a-opencode",
-    "install": "npm i -g a2a-opencode@2.2.0",
+    "install": "npm i -g a2a-opencode@2.2.3",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "version": "2.2.0",
-    "minVersion": "2.2.0"
+    "version": "2.2.3",
+    "minVersion": "2.2.3"
   },
   "providerCli": {
     "name": "OpenCode",
@@ -133,10 +133,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-opencode", "--version"],
-        "expect": "^2\\.2\\.0$"
+        "expect": "^2\\.2\\.3$"
       },
       "install": {
-        "any": "npm i -g a2a-opencode@2.2.0"
+        "any": "npm i -g a2a-opencode@2.2.3"
       }
     },
     {

@@ -452,7 +452,7 @@ describe('doctor', () => {
   it('passes when everything is present', async () => {
     const r = await checkBackend(
       reg.get('a2a-claude')!,
-      prober({ node: true, 'a2a-claude': true }, { node: 'v22.1.0', 'a2a-claude': '1.2.0' }),
+      prober({ node: true, 'a2a-claude': true }, { node: 'v22.1.0', 'a2a-claude': '1.3.0' }),
       { env: { ANTHROPIC_API_KEY: 'k' } },
     );
     expect(r.ok).toBe(true);
@@ -463,7 +463,7 @@ describe('doctor', () => {
       reg.get('a2a-antigravity')!,
       prober(
         { node: true, 'a2a-antigravity': false, python3: false },
-        { node: 'v22.1.0', 'a2a-antigravity': '1.2.0' },
+        { node: 'v22.1.0', 'a2a-antigravity': '1.2.3' },
       ),
       { platform: 'win32' },
     );
@@ -472,7 +472,7 @@ describe('doctor', () => {
       ok: false,
       fix: 'winget install Python.Python.3.12',
     });
-    expect(r.items.find((i) => i.id === 'wrapper')?.fix).toBe('npm i -g a2a-antigravity@1.2.0');
+    expect(r.items.find((i) => i.id === 'wrapper')?.fix).toBe('npm i -g a2a-antigravity@1.2.3');
   });
 
   it('rejects a Node that is too old and a Python that is too old', async () => {
@@ -480,7 +480,7 @@ describe('doctor', () => {
       reg.get('a2a-antigravity')!,
       prober(
         { node: true, 'a2a-antigravity': true, python3: true },
-        { node: 'v18.0.0', python3: 'Python 3.9.1', 'a2a-antigravity': '1.2.0' },
+        { node: 'v18.0.0', python3: 'Python 3.9.1', 'a2a-antigravity': '1.2.3' },
       ),
     );
     expect(
@@ -494,7 +494,7 @@ describe('doctor', () => {
   it('probes a service by URL and treats optional prerequisites as non-blocking', async () => {
     const down = await checkBackend(
       reg.get('a2a-opencode')!,
-      prober({ node: true, 'a2a-opencode': true }, { node: 'v22.0.0', 'a2a-opencode': '2.2.0' }),
+      prober({ node: true, 'a2a-opencode': true }, { node: 'v22.0.0', 'a2a-opencode': '2.2.3' }),
     );
     expect(down.ok).toBe(false);
     expect(down.items.find((i) => i.id === 'server')?.ok).toBe(false);
@@ -502,7 +502,7 @@ describe('doctor', () => {
       reg.get('a2a-opencode')!,
       prober(
         { node: true, 'a2a-opencode': true, 'http://localhost:4096/': true },
-        { node: 'v22.0.0', 'a2a-opencode': '2.2.0' },
+        { node: 'v22.0.0', 'a2a-opencode': '2.2.3' },
       ),
     );
     expect(up.ok).toBe(true);
@@ -510,7 +510,7 @@ describe('doctor', () => {
       reg.get('a2a-copilot')!,
       prober(
         { node: true, 'a2a-copilot': true, gh: false },
-        { node: 'v22.0.0', 'a2a-copilot': '3.1.0' },
+        { node: 'v22.0.0', 'a2a-copilot': '3.1.3' },
       ),
     );
     expect(copilot.ok).toBe(true); // gh is optional (a token works instead)

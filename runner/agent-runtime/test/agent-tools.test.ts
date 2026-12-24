@@ -53,7 +53,7 @@ describe('wrappers the runner installs for itself', () => {
   it('pins the version the descriptor names, and nothing it does not', () => {
     expect(pinnedWrapper(codex)).toMatchObject({
       name: 'a2a-codex',
-      version: '2.2.0',
+      version: '2.2.3',
       bin: 'a2a-codex',
     });
     expect(
@@ -74,11 +74,11 @@ describe('wrappers the runner installs for itself', () => {
     expect(npm.calls).toHaveLength(1);
     expect(npm.calls[0]!.command).toBe('npm');
     expect(npm.calls[0]!.args).toEqual(
-      expect.arrayContaining(['--ignore-scripts', 'a2a-codex@2.2.0']),
+      expect.arrayContaining(['--ignore-scripts', 'a2a-codex@2.2.3']),
     );
     expect(w.installedSync(p)).toBe(true);
-    expect(w.binOf(p)).toBe(join(root, 'a2a-codex@2.2.0', 'node_modules', '.bin', 'a2a-codex'));
-    expect(readdirSync(root)).toEqual(['a2a-codex@2.2.0']);
+    expect(w.binOf(p)).toBe(join(root, 'a2a-codex@2.2.3', 'node_modules', '.bin', 'a2a-codex'));
+    expect(readdirSync(root)).toEqual(['a2a-codex@2.2.3']);
   });
 
   it('goes through the command interpreter on Windows, where npm is a .cmd file', async () => {
@@ -121,14 +121,14 @@ describe('wrappers the runner installs for itself', () => {
     await ok.w.ensure(pinnedWrapper(d)!);
     const bad = make(fakeNpm({ lockIntegrity: `sha512-${'B'.repeat(86)}==` }).run);
     await expect(bad.w.ensure(pinnedWrapper(d)!)).rejects.toThrow(/integrity differs/);
-    expect(existsSync(join(bad.root, 'a2a-codex@2.2.0'))).toBe(false);
+    expect(existsSync(join(bad.root, 'a2a-codex@2.2.3'))).toBe(false);
   });
 
   it('keeps the two newest versions of a package', async () => {
     const { root, w } = make(fakeNpm().run);
-    for (const v of ['2.0.0', '2.1.0', '2.2.0', '2.10.0'])
+    for (const v of ['2.0.0', '2.1.0', '2.2.3', '2.10.0'])
       await w.ensure(pinnedWrapper(withPackage({ version: v, minVersion: v }))!);
-    expect(readdirSync(root).sort()).toEqual(['a2a-codex@2.10.0', 'a2a-codex@2.2.0']);
+    expect(readdirSync(root).sort()).toEqual(['a2a-codex@2.10.0', 'a2a-codex@2.2.3']);
   });
 });
 
@@ -289,7 +289,7 @@ describe('the agent tools of a machine: nothing is installed by hand', () => {
     expect(m.tools.resolve(claude)).toEqual({ command: 'a2a-claude', args: [] });
     const [r] = await m.tools.report([claude]);
     expect(r).toMatchObject({ installed: true, version: '1.1.0' });
-    expect(r!.checks![0]!.detail).toMatch(/PATH.*was tested with 1\.2\.0/);
+    expect(r!.checks![0]!.detail).toMatch(/PATH.*was tested with 1\.3\.0/);
   });
 
   it('says that a wrapper is being installed while it is', async () => {
@@ -399,7 +399,7 @@ describe('what a machine says about its backends', () => {
     expect(r).toMatchObject({
       id: 'a2a-claude',
       installed: true,
-      version: '1.2.0',
+      version: '1.3.0',
       signedIn: true,
       cli: { name: 'Claude Code', version: '2.1.337' },
     });
