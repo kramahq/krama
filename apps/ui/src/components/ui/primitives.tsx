@@ -521,16 +521,17 @@ export function Tabs<T extends string>({
             className={
               phone
                 ? pill(o.value === value)
-                : 'relative inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] dark:text-white pointer-coarse:h-10'
+                : 'relative inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] dark:text-neutral-400 dark:hover:text-white dark:data-[state=active]:text-white pointer-coarse:h-10'
             }
             // The panel is the screen's own, so there is no other one to point at.
             aria-controls={undefined}
           >
+            {/* On the dark track, which the glass draws nearly black, the mark is a lighter grey (3:1 against it). */}
             {!phone && o.value === value && (
               <span
                 aria-hidden
                 data-glass-highlight=""
-                className="absolute inset-0 rounded-full bg-black/[0.075] dark:bg-black/[0.34] [[data-glass-moving]_&]:opacity-0"
+                className="absolute inset-0 rounded-full bg-black/[0.075] dark:bg-[#636366] [[data-glass-moving]_&]:opacity-0"
               />
             )}
             <span className="relative z-20 inline-flex items-center gap-1.5">

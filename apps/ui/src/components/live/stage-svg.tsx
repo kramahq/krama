@@ -5,6 +5,7 @@ import {
   layoutStage,
   linkShape,
   viewFor,
+  type BubblePlace,
   type Spot,
   type View,
 } from '@/lib/stage-layout';
@@ -56,32 +57,43 @@ function wrap(text: string, per = 30): string[] {
   return lines.slice(0, 2);
 }
 
+/** The path of a bubble's tail, from the edge that faces the speaker to its point, and the seam it hides on that edge. */
+function tail(
+  { x, y, side, tip }: BubblePlace,
+  w: number,
+  h: number,
+): [tail: string, seam: string] {
+  const beside = side === 'left' || side === 'right';
+  const edge = { above: y + h, below: y, left: x + w, right: x }[side];
+  const on = (d: number) => (beside ? `${edge} ${tip.y + d}` : `${tip.x + d} ${edge}`);
+  return [`M ${on(-6)} L ${tip.x} ${tip.y} L ${on(6)}`, `M ${on(-5)} L ${on(5)}`];
+}
+
 function Bubble({
   spot,
   text,
   tone,
   view,
+  spots,
+  half,
 }: {
   spot: Spot;
   text: string;
   tone: 'info' | 'warn';
   view: View;
+  spots: readonly Spot[];
+  half: (s: Spot) => number;
 }) {
   const lines = wrap(text);
   const w = Math.max(...lines.map((l) => l.length)) * 6.6 + 22;
   const h = lines.length * 16 + 12;
-  const at = bubbleAt(spot, w, h, view);
-  const tx = Math.min(at.x + w - 14, Math.max(at.x + 14, spot.x));
-  const edge = at.below ? at.y : at.y + h;
-  const tip = at.below ? at.y - 8 : at.y + h + 8;
+  const at = bubbleAt(spot, w, h, view, spots, half);
+  const [point, seam] = tail(at, w, h);
   return (
     <g className="stage-bubble" data-tone={tone}>
-      <path
-        className="stage-bubble-box"
-        d={`M ${tx - 6} ${edge} L ${tx} ${tip} L ${tx + 6} ${edge}`}
-      />
+      <path className="stage-bubble-box" d={point} />
       <rect className="stage-bubble-box" x={at.x} y={at.y} width={w} height={h} rx={9} />
-      <path className="stage-bubble-seam" d={`M ${tx - 5} ${edge} L ${tx + 5} ${edge}`} />
+      <path className="stage-bubble-seam" d={seam} />
       {lines.map((l, i) => (
         <text key={i} className="stage-bubble-text" x={at.x + 11} y={at.y + 18 + i * 16}>
           {l}
@@ -119,6 +131,13 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
   const at = (id: string) => spots.find((s) => s.id === id);
   const leadSpot = at(lead.id)!;
   const title = `Your team. ${describeStage(model, index)}${beat ? ` Now: ${beat.caption}` : ''}`;
+  const nameOf = (id: string) =>
+    truncate(id === YOU ? 'You' : (model.agents.find((a) => a.id === id)?.label ?? id), 16);
+  const markOf = (id: string) =>
+    truncate(backendLabel(model.agents.find((a) => a.id === id)?.backend) ?? '', 18);
+  /** Half the width of what is written under a node, a little over. */
+  const half = (s: Spot) =>
+    Math.max(24, nameOf(s.id).length * 3.6 + 3, markOf(s.id).length * 3.7 + 3);
   const say = bubbleText(beat);
   const speaker = beat ? at(beat.from) : undefined;
 
@@ -306,6 +325,8 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
               key={beat.id}
               spot={speaker}
               view={view}
+              spots={spots}
+              half={half}
               text={say}
               tone={beat.kind === 'need_you' ? 'warn' : 'info'}
             />

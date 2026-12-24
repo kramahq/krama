@@ -178,8 +178,38 @@ describe('the stage layout', () => {
       expect(at.y).toBeGreaterThanOrEqual(0);
       expect(at.y + 44).toBeLessThanOrEqual(VIEW.H);
     }
-    expect(bubbleAt(get(s, 'lead'), 200, 44).below).toBe(false);
-    expect(bubbleAt({ id: 't', kind: 'worker', x: 700, y: 40, r: 32 }, 200, 44).below).toBe(true);
+    expect(bubbleAt(get(s, 'lead'), 200, 44).side).toBe('above');
+    expect(bubbleAt({ id: 't', kind: 'worker', x: 700, y: 40, r: 32 }, 200, 44).side).toBe('below');
+  });
+
+  it('covers no circle, name or backend with a bubble, whoever speaks, for 1 to 6 agents', () => {
+    const half = () => 56; // the longest name a node shows
+    for (const tall of [false, true])
+      for (let n = 1; n <= 6; n++) {
+        const view = viewFor(n, tall);
+        const s = layoutStage('lead', 'you', workers(n), tall);
+        for (const sp of s)
+          for (const h of [28, 44])
+            for (let w = 40; w <= 228; w += 4) {
+              const at = bubbleAt(sp, w, h, view, s, half);
+              const who = `${tall ? 'tall' : 'wide'}, ${n} agents, ${sp.id} says ${w}x${h}`;
+              expect(at.x >= 0 && at.x + w <= view.W, who).toBe(true);
+              expect(at.y >= 0 && at.y + h <= view.H, who).toBe(true);
+              for (const o of s) {
+                const cx = Math.max(at.x, Math.min(o.x, at.x + w));
+                const cy = Math.max(at.y, Math.min(o.y, at.y + h));
+                expect(dist(o, { x: cx, y: cy }), `${who}, on ${o.id}`).toBeGreaterThan(o.r);
+                const l = labelBox(o, half());
+                const on = at.x < l.x1 && l.x0 < at.x + w && at.y < l.y1 && l.y0 < at.y + h;
+                expect(on, `${who}, on the name of ${o.id}`).toBe(false);
+              }
+              // The tail leaves the side that faces the speaker, within the bubble's straight edge.
+              const beside = at.side === 'left' || at.side === 'right';
+              const [p, from, size] = beside ? [at.tip.y, at.y, h] : [at.tip.x, at.x, w];
+              expect(p, who).toBeGreaterThanOrEqual(from + 6);
+              expect(p, who).toBeLessThanOrEqual(from + size - 6);
+            }
+      }
   });
 });
 

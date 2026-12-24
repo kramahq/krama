@@ -9,11 +9,12 @@ export interface View {
 }
 /** The stage on a phone is tall and narrow: You and the lead on top, the others in rows of three below. */
 const TALL_W = 360;
-const TALL_TOP = 232;
-const TALL_ROW = 100;
+const TALL_TOP = 246;
+/** Rows stand far enough apart for a bubble between them; past six agents the stage would get too tall for that. */
+const tallRow = (workers: number) => (workers <= 6 ? 156 : 100);
 export const tallView = (workers: number): View => ({
   W: TALL_W,
-  H: TALL_TOP + Math.max(0, Math.ceil(workers / 3) - 1) * TALL_ROW + 26 + 40 + 14,
+  H: TALL_TOP + Math.max(0, Math.ceil(workers / 3) - 1) * tallRow(workers) + 26 + 40 + 14,
 });
 /** The view box a layout is drawn in. */
 export const viewFor = (workers: number, tall: boolean): View => (tall ? tallView(workers) : VIEW);
@@ -54,7 +55,7 @@ export function layoutStage(
       const slot = i % 3;
       // A short last row is centred.
       const x = TALL_W / 2 + (slot - (inRow - 1) / 2) * 112;
-      spots.push({ id, kind: 'worker', x, y: TALL_TOP + Math.floor(i / 3) * TALL_ROW, r: 26 });
+      spots.push({ id, kind: 'worker', x, y: TALL_TOP + Math.floor(i / 3) * tallRow(n), r: 26 });
     });
     return spots;
   }
@@ -70,11 +71,12 @@ export function layoutStage(
     const r = n <= 6 ? 28 : 24;
     const x0 = 0.6 * W;
     const x1 = W - 40;
-    const pitch = Math.min(140, (x1 - x0) / (cols - 1));
+    // Two columns stand well apart, so the lines to the far one pass under the names in the near one.
+    const pitch = Math.min(cols === 2 ? 240 : 140, (x1 - x0) / (cols - 1));
     // The columns nearest the lead stand furthest apart and the outer ones closer, so a line to an outer node passes
-    // between the nodes of the columns before it.
+    // between the nodes of the columns before it. Even the closest pair leaves a band between the two for a bubble.
     const near = Math.min(H - 4 - 40 - r - CY, 92);
-    const far = r + 22;
+    const far = Math.min(near, 80);
     const rise = (c: number) => near - (cols > 1 ? ((near - far) * c) / (cols - 1) : 0);
     workerIds.forEach((id, i) => {
       const alone = i === n - 1 && n % 2 === 1;
@@ -135,25 +137,102 @@ export function linkShape(a: Spot, b: Spot, bowFrom?: Point): LinkShape {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** The box a node's label takes, for checking that no line runs through it. */
-export const labelBox = (s: Spot) => ({
-  x0: s.x - 36,
-  x1: s.x + 36,
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The box a node's label takes, for checking that no line runs through it. `half` is half the width of its text. */
+export const labelBox = (s: Spot, half = 36): Box => ({
+  x0: s.x - half,
+  x1: s.x + half,
   y0: s.y + s.r + 2,
   y1: s.y + s.r + 40,
 });
 
-/** Where a speech bubble of this size sits: above its speaker, below when there is no room, always inside the stage. */
+/** The ring around a node is drawn this far outside it. */
+const RING = 5;
+const nodeBox = (s: Spot): Box => ({
+  x0: s.x - s.r - RING,
+  x1: s.x + s.r + RING,
+  y0: s.y - s.r - RING,
+  y1: s.y + s.r + RING,
+});
+const meet = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+/** The length of a bubble's tail, and the least room between its corner and the tail. */
+export const TAIL = 8;
+const CORNER = 14;
+const EDGE = 3;
+
+/** Which side of its speaker a bubble is on; its tail is on the side that faces them. */
+export type BubbleSide = 'above' | 'below' | 'left' | 'right';
+export interface BubblePlace {
+  x: number;
+  y: number;
+  side: BubbleSide;
+  /** Where the tail points. */
+  tip: Point;
+}
+
+/**
+ * Where a speech bubble of this size sits: over its speaker when there is room, else moved along, beside or under them,
+ * so it covers no one's circle, name or backend, and always inside the stage. `spots` is everyone on the stage and
+ * `half` half the width of a node's label.
+ */
 export function bubbleAt(
   s: Spot,
   w: number,
   h: number,
   view: View = VIEW,
-): { x: number; y: number; below: boolean } {
+  spots: readonly Spot[] = [s],
+  half: (s: Spot) => number = () => 36,
+): BubblePlace {
   const { W, H } = view;
-  const x = Math.min(W - 6 - w, Math.max(6, s.x - w / 2));
-  const above = s.y - s.r - 12 - h;
-  if (above >= 4) return { x, y: above, below: false };
-  const below = s.y + s.r + 46;
-  return { x, y: Math.min(below, H - 4 - h), below: true };
+  const taken = spots.flatMap((o) => [nodeBox(o), labelBox(o, half(o))]);
+  const inside = (v: number, size: number, max: number) =>
+    Math.min(max - EDGE - size, Math.max(EDGE, v));
+  const under = s.y + s.r + 42;
+  let best: BubblePlace | undefined;
+  let cost = Infinity;
+  const consider = (side: BubbleSide, x: number, y: number, tip: Point, price: number) => {
+    if (price >= cost || x < EDGE || y < EDGE || x + w > W - EDGE || y + h > H - EDGE) return;
+    const box = { x0: x, y0: y, x1: x + w, y1: y + h };
+    if (taken.some((o) => meet(box, o))) return;
+    best = { x, y, side, tip };
+    cost = price;
+  };
+  // Over or under: centred if it can be, else moved along as far as the tail still reaches.
+  const reach = Math.max(0, w / 2 - CORNER);
+  const top = s.y - s.r - RING - 1;
+  for (let step = 0; step <= 24; step++)
+    for (const dir of step ? [-1, 1] : [1]) {
+      const move = (dir * step * reach) / 24;
+      const x = s.x - w / 2 + move;
+      const off = Math.abs(move);
+      for (let lift = 0; lift <= 24; lift += 4)
+        consider('above', x, top - TAIL - h - lift, { x: s.x, y: top }, off + lift * 3);
+      for (let drop = 0; drop <= 24; drop += 4)
+        consider('below', x, under + TAIL + drop, { x: s.x, y: under }, off + 60 + drop * 3);
+    }
+  // Beside: level with the speaker, or a little higher or lower.
+  const drop = Math.max(0, h / 2 - CORNER);
+  for (let step = -6; step <= 6; step++) {
+    const y = inside(s.y - h / 2 + (step * drop) / 6, h, H);
+    if (s.y < y + CORNER - 1 || s.y > y + h - CORNER + 1) continue;
+    const by = Math.abs(step) + 90;
+    const l = s.x - s.r - RING - 1;
+    const r = s.x + s.r + RING + 1;
+    consider('left', l - TAIL - w, y, { x: l, y: s.y }, by);
+    consider('right', r + TAIL, y, { x: r, y: s.y }, by);
+  }
+  if (best) return best;
+  // A crowd past six can leave no free place: then over the speaker, or under them when there is no room above.
+  const above = top - TAIL - h;
+  const x = inside(s.x - w / 2, w, W);
+  return above >= EDGE
+    ? { x, y: above, side: 'above', tip: { x: s.x, y: top } }
+    : { x, y: inside(under + TAIL, h, H), side: 'below', tip: { x: s.x, y: under } };
 }
