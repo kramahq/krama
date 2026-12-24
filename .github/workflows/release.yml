@@ -1,6 +1,9 @@
 name: release
 # Manual only until we are ready to release. To release on merge again, add back `push: { branches: [main] }`.
 on:
+  # A test version: push a tag like v0.2.0-beta.1 and the four packages go to npm under the "next" tag.
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       dry-run:
@@ -14,9 +17,41 @@ permissions:
   id-token: write
 
 jobs:
+  # Builds, runs the quick tests and publishes. No slow tests, version pull request or GitHub release: those belong to
+  # a full release. It runs on a GitHub runner because npm accepts provenance only from one, and it is in this file
+  # because npm trusts this workflow by its name.
+  test-version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag must be on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - name: Take the version from the tag
+        run: node scripts/tag-version.mjs "$GITHUB_REF_NAME"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@^11.5.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm -r publish --tag next --no-git-checks --access public
+        env:
+          NPM_CONFIG_PROVENANCE: "true"
+
   # Picks where the job runs: the first online, idle self-hosted runner out of fast, then km-build, otherwise
   # ubuntu-latest. Needs the secret RUNNER_STATUS_TOKEN (read access to the organization's self-hosted runners).
   runner:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       label: ${{ steps.pick.outputs.label }}

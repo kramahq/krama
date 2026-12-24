@@ -8,6 +8,19 @@ bundled into `kramahq` and `@kramahq/runner-cli` by `scripts/bundle-package.mjs`
 `package.json` (with `publishConfig`) points at that `bundle/` folder. A changeset names only these four (`pnpm lint` checks it):
 a change to a private package is a change to the published package that carries it.
 
+## A test version, without a release
+
+To try `main` from npm, push a tag for a test version:
+
+```sh
+git tag v0.2.0-beta.1 origin/main
+git push origin v0.2.0-beta.1
+```
+
+The `release` workflow builds that commit, runs the quick tests and publishes the four packages, all at the tag's version, under
+npm's `next` tag. `npx kramahq@next serve` runs it; `npx kramahq` still gives the last full release. The slow tests do not run,
+and nothing is committed. For the next try, use the next number (`v0.2.0-beta.2`): npm never takes the same version twice.
+
 ## Before the release
 
 - [ ] Every open pull request meant for the release is merged, and `main` is green.

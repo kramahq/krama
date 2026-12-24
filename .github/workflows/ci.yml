@@ -6,7 +6,8 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['**']
+    # Not v*: release.yml builds, tests and publishes those.
+    tags: ['**', '!v*']
   workflow_dispatch:
     inputs:
       full:
