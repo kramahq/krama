@@ -34,7 +34,9 @@ export interface AgentDirectory {
   systemPrompt(definitionId: string): string;
   backendUsable(backend: string): boolean;
   /** Original wrapper config of a Git-installed definition, with paths resolved at its pinned commit. */
-  definitionConfig?(definition: AgentDefinition): { json: Record<string, unknown> } | undefined;
+  definitionConfig?(
+    definition: AgentDefinition,
+  ): { json: Record<string, unknown>; root?: string } | undefined;
   /** MCP servers and environment to inject for a spawned agent (e.g. the pack's tools). */
   extras?(
     def: AgentDefinition,
@@ -42,9 +44,13 @@ export interface AgentDirectory {
   ): { mcp?: Record<string, unknown>; env?: Record<string, string> };
   /**
    * The wrapper config of one agent of an installed pack, as it was loaded: an agent taken from git, or one whose config
-   * points at files next to the pack. Its file paths are absolute. Absent for a pack that is not installed from a directory.
+   * points at files next to the pack. Its file paths are absolute, and `root` is the folder of the source they belong to.
+   * Absent for a pack that is not installed from a directory.
    */
-  agentFiles?(pack: Pack, agentId: string): { config: Record<string, unknown> } | undefined;
+  agentFiles?(
+    pack: Pack,
+    agentId: string,
+  ): { config: Record<string, unknown>; root?: string } | undefined;
 }
 
 export interface SharedState {

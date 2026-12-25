@@ -12,7 +12,8 @@ import {
   type PackDiff,
   type PackLoad,
   type PackLoadEnv,
-  withAbsolutePaths,
+  agentConfigFiles,
+  type AgentConfigFiles,
 } from '@kramahq/pack';
 import type { ActorRef, Pack, PackPreview, PermissionRequest } from '@kramahq/contract';
 import {
@@ -163,12 +164,13 @@ const OFFICIAL_RETRY_MS = 60_000;
 /** How often it is said again that an installed pack cannot be read. */
 const UNREADABLE_EVERY_MS = 10 * 60_000;
 
-/** Each agent's wrapper config with its file paths made absolute, by agent id. */
-const agentConfigs = (load: PackLoad): Record<string, Record<string, unknown>> =>
+/** What each agent of a pack is started from, by agent id. */
+const agentConfigs = (load: PackLoad): Record<string, AgentConfigFiles> =>
   Object.fromEntries(
-    Object.values(load.agents).flatMap((r) =>
-      r.config ? [[r.id, r.dir ? withAbsolutePaths(r.config, r.dir) : r.config]] : [],
-    ),
+    Object.values(load.agents).flatMap((r) => {
+      const files = agentConfigFiles(r);
+      return files ? [[r.id, files]] : [];
+    }),
   );
 
 const normSrc = (s: PackSource) => ({
@@ -195,7 +197,7 @@ export class PackManager implements PackRepository {
   private trials: ReadonlyMap<string, Trial> = new Map();
   private readonly loaded = new Map<string, Pack>();
   /** Each loaded version's agent configs, by `pack@sha`, for the runtime (`agentFiles`). */
-  private readonly files = new Map<string, Record<string, Record<string, unknown>>>();
+  private readonly files = new Map<string, Record<string, AgentConfigFiles>>();
   /** Packs read from a directory the operator named at start-up (`--pack`), by id; they ship with no commit. */
   private readonly local = new Map<string, { pack: Pack; dir: string }>();
   /** The official source's packs at its pin, read once for that commit; or when the last try failed. */
@@ -495,12 +497,11 @@ export class PackManager implements PackRepository {
   }
 
   /**
-   * One agent's wrapper config of the installed version a run uses, with its file paths made absolute. Known once that
-   * version has been read (`get` does it), which a run does before it starts anything.
+   * One agent's wrapper config of the installed version a run uses, with its file paths made absolute, and the folder the
+   * files belong to. Known once that version has been read (`get` does it), which a run does before it starts anything.
    */
-  agentFiles(pack: Pack, agentId: string): { config: Record<string, unknown> } | undefined {
-    const config = this.files.get(`${pack.id}@${pack.source.sha}`)?.[agentId];
-    return config ? { config } : undefined;
+  agentFiles(pack: Pack, agentId: string): AgentConfigFiles | undefined {
+    return this.files.get(`${pack.id}@${pack.source.sha}`)?.[agentId];
   }
 
   /** Every version this pack has been, newest first. */
@@ -544,11 +545,11 @@ export class PackManager implements PackRepository {
       resolveGit: async (s) => {
         if (mode === 'peek') {
           const p = await sources.peek(s);
-          return { dir: p.dir, sha: p.sha };
+          return { dir: p.dir, sha: p.sha, checkout: p.checkout };
         }
         touched?.push(s);
         const r = await sources.resolve(s, mode === 'pin' ? { update: true } : {});
-        return { dir: r.dir, sha: r.entry.sha };
+        return { dir: r.dir, sha: r.entry.sha, checkout: r.checkout };
       },
     };
   }

@@ -37,17 +37,31 @@ const until = async (cond: () => boolean, ms = 5000) => {
  * command cannot be found, so a spawn that gets past the local checks fails at the start: fast, and still proof that
  * nothing stopped it. With `real`, it starts the fake agent process (slow).
  */
-async function rig(o: { policy?: unknown; real?: boolean; awake?: KeepAwake } = {}) {
+async function rig(
+  o: {
+    policy?: unknown;
+    real?: boolean;
+    awake?: KeepAwake;
+    baseConfig?: unknown;
+    common?: Record<string, unknown>;
+  } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'krama local consent '));
   const trust = LocalTrust.open(join(dir, 'config'));
   trust.writePolicy(o.policy ?? {});
   const bundle = new TextEncoder().encode(
     JSON.stringify({
-      definition: definition(),
+      definition: definition(
+        o.common ? { backend: { wrapper: 'a2a-fake', common: o.common } } : {},
+      ),
       // The fake backend takes no MCP servers, so the real start leaves them out.
-      ...(o.real
+      ...(o.real || o.common
         ? {}
-        : { baseConfig: { json: { fake: { mcp: { gh: { command: 'npx', args: ['gh'] } } } } } }),
+        : {
+            baseConfig: o.baseConfig ?? {
+              json: { fake: { mcp: { gh: { command: 'npx', args: ['gh'] } } } },
+            },
+          }),
     }),
   );
   const digest = bundleDigestOf(bundle);
@@ -160,6 +174,53 @@ describe('a runner on a person’s machine asks that person first', () => {
       `Waiting for your approval on Ana’s laptop: run \`krama runner approve ${err.consent!.code}\``,
     );
     expect(r.runner.core.list()).toEqual([]);
+  });
+
+  it('does not start an agent that names a file which did not come with it, or ask about it', async () => {
+    const file = { path: 'instructions/AGENT.md', data: 'eA==' };
+    const named = (instructions: string, files?: unknown[]) => ({
+      json: { fake: {}, memory: { instructions } },
+      ...(files ? { files } : {}),
+    });
+    // An older server names a file on its own disk; one here may happen to have that name.
+    for (const base of [
+      named(FAKE),
+      named(FAKE, [file]),
+      named('./agent-files/other.md', [file]),
+    ]) {
+      const r = await rig({ baseConfig: base });
+      const err = await refusal(r.spawn());
+      expect(err.code).toBe('invalid_params');
+      expect(err.message).toMatch(/did not send the instruction or skill files.*Update the server/);
+      expect(r.trust.consent.pendingList()).toEqual([]);
+    }
+    const r = await rig({ baseConfig: named('./agent-files/instructions/AGENT.md', [file]) });
+    expect((await refusal(r.spawn())).code).toBe('consent_required');
+    expect(r.trust.consent.pendingList()[0]!.asks.files).toEqual([{ path: file.path }]);
+  });
+
+  it('takes no other way to a file or a folder of this machine, and shows nothing it did not check', async () => {
+    const tried = async (o: Parameters<typeof rig>[0]) => {
+      const r = await rig(o);
+      const err = await refusal(r.spawn());
+      expect(r.trust.consent.pendingList()).toEqual([]);
+      return err;
+    };
+    const common = { memory: { instructions: FAKE } };
+    expect((await tried({ common })).message).toMatch(
+      /did not send the instruction or skill files/,
+    );
+    expect((await tried({ baseConfig: { dir: tmpdir() } })).message).toMatch(/named a folder/);
+    const files = [{ path: 'a\u001b[2J\nDigest: x', data: 'eA==' }];
+    expect((await tried({ baseConfig: { json: { fake: {} }, files } })).message).toMatch(
+      /files of Developer cannot be used/,
+    );
+  });
+
+  it('asks about the tool servers of an agent that has no config of its own', async () => {
+    const r = await rig({ common: { mcp: { gh: { command: 'npx', args: ['gh'] } } } });
+    expect((await refusal(r.spawn())).code).toBe('consent_required');
+    expect(r.trust.consent.pendingList()[0]!.asks.mcpServers).toEqual(['gh: npx gh']);
   });
 
   it('releases the held spawn when the person approves on the machine, and says so over the link', async () => {

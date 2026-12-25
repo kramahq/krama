@@ -6,11 +6,13 @@ import {
   endpointStandIn,
   overlayConfigViolations,
   spawnViolations,
+  type AgentFile,
   type LogicalEndpoint,
   type SpawnInput,
   type SpawnParamsInput,
 } from '@kramahq/runner-protocol';
 import { isAgentAddress } from './a2a.js';
+import type { CarriedConfig } from './agent-files.js';
 
 /**
  * Today's `SpawnSpec` (what the engine and the orchestrator ask for) as the runner protocol's spawn: a bundle named by
@@ -31,7 +33,8 @@ export interface SpawnBundle {
     description: string;
     backend: SpawnSpec['definition']['backend'];
   };
-  baseConfig?: SpawnSpec['baseConfig'];
+  /** The agent's own config. `files` are the ones it names, when it runs on another machine than its source. */
+  baseConfig?: { json: Record<string, unknown>; files?: AgentFile[] } | { dir: string };
 }
 
 export interface SpawnMappingContext {
@@ -43,6 +46,8 @@ export interface SpawnMappingContext {
   leaseTtlMs: number;
   /** Files the run was given, to place in its shared workspace before the agent starts (ADR-0034). */
   inputs?: readonly SpawnInput[];
+  /** The config with the instruction and skill files it names, in place of the spec's (see `carryAgentFiles`). */
+  carried?: CarriedConfig;
   /** The agent instance a hub address names (hub addresses are lower case; instance ids are not). */
   agentOfHost: (host: string) => string | undefined;
   /**
@@ -95,6 +100,12 @@ const base = (u: string | undefined) => (u ? u.replace(/\/$/, '') : undefined);
 
 export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnMapping {
   const d = spec.definition;
+  // Where this server keeps an agent's source (`root`) is not a runner's business, and would be part of the digest.
+  const baseConfig: SpawnBundle['baseConfig'] =
+    ctx.carried ??
+    (spec.baseConfig && 'json' in spec.baseConfig
+      ? { json: spec.baseConfig.json }
+      : spec.baseConfig);
   const bundle: SpawnBundle = {
     definition: {
       id: d.id,
@@ -104,7 +115,7 @@ export function toSpawnParams(spec: SpawnSpec, ctx: SpawnMappingContext): SpawnM
       description: d.description,
       backend: d.backend,
     },
-    ...(spec.baseConfig ? { baseConfig: spec.baseConfig } : {}),
+    ...(baseConfig ? { baseConfig } : {}),
   };
 
   const env: Record<string, string> = { ...(spec.env ?? {}) };

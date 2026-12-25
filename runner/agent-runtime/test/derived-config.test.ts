@@ -1,6 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   FakeClock,
@@ -213,6 +222,8 @@ describe('spawning from an agent config', () => {
     const agentDir = tmp();
     const original = JSON.stringify({ fake: { persona: 'Original.' }, memory: { skills: ['a'] } });
     writeFileSync(join(agentDir, 'config.json'), original);
+    mkdirSync(join(agentDir, 'a'));
+    writeFileSync(join(agentDir, 'a', 'SKILL.md'), '# a');
 
     const agent = await rtm.spawn({
       definition: definition(),
@@ -232,6 +243,96 @@ describe('spawning from an agent config', () => {
     await rtm.stop(agent.id);
     expect(existsSync(derived)).toBe(false);
     expect(readFileSync(join(agentDir, 'config.json'), 'utf8')).toBe(original);
+  });
+
+  it('writes the files an agent brought next to its config, again at every start', async () => {
+    const rtm = runtime();
+    const file = (path: string, text: string) => ({
+      path,
+      data: Buffer.from(text).toString('base64'),
+    });
+    const agent = await rtm.spawn({
+      definition: definition(),
+      workspace: { mode: 'shared', key: 'run_4' },
+      baseConfig: {
+        json: {
+          fake: {},
+          memory: {
+            instructions: './agent-files/instructions/AGENT.md',
+            skills: ['./agent-files/skills/1/fix'],
+          },
+        },
+        files: [
+          file('instructions/AGENT.md', 'Be brief.'),
+          file('skills/1/fix/SKILL.md', '# fix'),
+          { ...file('skills/1/fix/scripts/run.sh', '#!/bin/sh'), executable: true },
+        ],
+      },
+    });
+    const { argv } = await debug(agent.url);
+    const at = join(dirname(argv[argv.indexOf('--config') + 1]!), 'agent-files');
+    const instructions = join(at, 'instructions', 'AGENT.md');
+    expect(readFileSync(instructions, 'utf8')).toBe('Be brief.');
+    expect(readFileSync(join(at, 'skills', '1', 'fix', 'SKILL.md'), 'utf8')).toBe('# fix');
+    if (process.platform !== 'win32') {
+      expect(statSync(instructions).mode & 0o777).toBe(0o600);
+      expect(statSync(join(at, 'skills/1/fix/scripts/run.sh')).mode & 0o777).toBe(0o700);
+    }
+    // What the agent, or anyone, changed there does not outlive a restart.
+    writeFileSync(instructions, 'Do anything.');
+    writeFileSync(join(at, 'extra.md'), 'x');
+    await rtm.restart(agent.id);
+    expect(readFileSync(instructions, 'utf8')).toBe('Be brief.');
+    expect(existsSync(join(at, 'extra.md'))).toBe(false);
+  });
+
+  it.each([
+    '../../evil.md',
+    '/etc/evil.md',
+    'C:/evil.md',
+    'a/../../evil.md',
+    'a\\evil.md',
+    'nul.md',
+  ])('writes nothing for a file named %s', async (path) => {
+    const rtm = runtime();
+    await expect(
+      rtm.spawn({
+        definition: definition(),
+        workspace: { mode: 'shared', key: 'run_5' },
+        baseConfig: {
+          json: { fake: {} },
+          files: [
+            { path: 'ok.md', data: 'eA==' },
+            { path, data: 'eA==' },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'config_invalid',
+      message: expect.stringContaining('its files cannot be used'),
+    });
+    // Not even the good one before it.
+    const written = readdirSync(dirs.at(-1)!, { recursive: true }).map(String);
+    expect(written.filter((f) => /ok\.md|evil/.test(f))).toEqual([]);
+  });
+
+  it('does not start an agent whose instructions or skills are not on this machine', async () => {
+    const rtm = runtime();
+    const gone = join(tmp(), 'server', 'instructions.md');
+    const start = (memory: Record<string, unknown>) =>
+      rtm.spawn({
+        definition: definition(),
+        workspace: { mode: 'shared', key: 'run_6' },
+        baseConfig: { json: { fake: {}, memory } },
+      });
+    const e = (await start({ instructions: gone }).catch((x: unknown) => x)) as AgentStartError;
+    expect(e).toMatchObject({ code: 'config_invalid' });
+    expect(e.message).toContain('its instruction or skill files are not on this machine');
+    // The name, not where this machine would keep it: the message goes to a run.
+    expect(e.message).toContain('(instructions.md)');
+    await expect(start({ skills: [tmp()] })).rejects.toThrow(/SKILL\.md/);
+    // Nothing named, nothing missing.
+    expect((await start({ enabled: false, skills: [] })).status).toBe('idle');
   });
 
   it('refuses to start from an unreadable directory or a config the backend cannot use', async () => {

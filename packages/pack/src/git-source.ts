@@ -17,11 +17,11 @@ export function parseGitSource(
   if (typeof value !== 'string') {
     if (!value.url?.trim()) return { error: 'A git source needs a repository url' };
     if (!value.ref?.trim()) return { error: 'A git source needs a ref (a tag, branch or commit)' };
-    return {
+    return inside({
       url: value.url.trim(),
       ref: value.ref.trim(),
       path: (value.path ?? '').replace(/^\/+|\/+$/g, ''),
-    };
+    });
   }
   const hash = value.indexOf('#');
   const head = hash === -1 ? value : value.slice(0, hash);
@@ -32,11 +32,21 @@ export function parseGitSource(
       error:
         'A git source is written repo@ref#dir, for example github.com/acme/agents@v1.2.0#workers/author',
     };
-  return {
+  return inside({
     url: head.slice(0, at).trim(),
     ref: head.slice(at + 1).trim(),
     path: path.replace(/^\/+|\/+$/g, ''),
-  };
+  });
+}
+
+/** The source, when its folder is one inside the repository. The same rule as for an agent installed on its own. */
+function inside(s: GitSource): GitSource | { error: string } {
+  if (s.path.includes('\\') || /^[A-Za-z]:/.test(s.path) || s.path.split('/').includes('..'))
+    return {
+      error:
+        'The folder of a git source is a path inside its repository, with forward slashes and without ..',
+    };
+  return s;
 }
 
 /** The same source written the one way a lockfile and a digest use. */

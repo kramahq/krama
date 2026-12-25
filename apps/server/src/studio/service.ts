@@ -71,6 +71,7 @@ import {
 } from '@kramahq/git';
 import {
   PACK_FILE,
+  agentConfigFiles,
   formatGitSource,
   loadPackDir,
   parseGitSource,
@@ -157,7 +158,7 @@ export interface StudioServiceOptions {
    */
   readOnly?: (url: string) => boolean;
   /** Starts one agent from its config, waits until it answers, and stops it. Absent: starting is not offered. */
-  start?: (agent: { id: string; backend: string; config: Obj }) => Promise<void>;
+  start?: (agent: { id: string; backend: string; config: Obj; root?: string }) => Promise<void>;
   /** The organisation's tool catalogue, for giving an agent a tool by choosing it and for saying which are blocked. */
   tools?: {
     renderer(): Promise<
@@ -378,7 +379,7 @@ export class StudioService {
         if (hit?.error && age < 60_000) throw hit.error;
         try {
           const p = await this.o.sources.peek(s);
-          const value = { dir: p.dir, sha: p.sha };
+          const value = { dir: p.dir, sha: p.sha, checkout: p.checkout };
           this.gitCache.set(key, { at: this.now().getTime(), value });
           return value;
         } catch (e) {
@@ -1844,7 +1845,7 @@ export class StudioService {
           await this.o.start({
             id: a.id,
             backend: a.backend.id,
-            config: resolved.dir ? withPaths(resolved.config, resolved.dir) : resolved.config,
+            ...agentConfigFiles(resolved)!,
           });
           items.push({
             kind: 'start',
@@ -2098,22 +2099,6 @@ function nextVersion(current: string, how: string): string {
     : how === 'minor'
       ? `${maj}.${min + 1}.0`
       : `${maj}.${min}.${pat + 1}`;
-}
-
-/** A config with the files it points at made absolute, as the runtime needs them. */
-function withPaths(config: Obj, dir: string): Obj {
-  const memory = config['memory'];
-  if (!isObj(memory)) return config;
-  const at = (p: unknown) =>
-    typeof p === 'string' && !/^([a-zA-Z]:)?[\\/]/.test(p) ? resolve(dir, p) : p;
-  return {
-    ...config,
-    memory: {
-      ...memory,
-      ...('instructions' in memory ? { instructions: at(memory['instructions']) } : {}),
-      ...(Array.isArray(memory['skills']) ? { skills: memory['skills'].map(at) } : {}),
-    },
-  };
 }
 
 /** A git source as a pack writes it, a string or `{ url, ref, path }`, as `repo@ref#dir`. */

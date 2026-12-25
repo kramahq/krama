@@ -1542,7 +1542,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
               // The runtime starts agents for runs; this is a run of nothing, named so it is recognisable in the logs.
               assignment: { runId: `run_studiocheck${Date.now().toString(36)}` },
               workspace: { mode: 'isolated', key: `studio-check-${agent.id}` },
-              baseConfig: { json: agent.config },
+              baseConfig: { json: agent.config, ...(agent.root ? { root: agent.root } : {}) },
             });
             await runtime.stop(started.id);
           },

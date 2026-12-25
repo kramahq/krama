@@ -1,5 +1,6 @@
 import type { Agent, BackendAuth, RunConsent } from '@kramahq/contract';
 import {
+  UPDATE_RUNNER_ADVICE,
   assertCredentialPlacement,
   type AgentFilter,
   type AgentRef,
@@ -8,6 +9,7 @@ import {
 } from '@kramahq/engine';
 import { ControlRequestError } from '@kramahq/runner-link';
 import {
+  BUNDLE_FILES_FEATURE,
   RELAY_AGENT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   type ConsentRequest,
@@ -15,6 +17,7 @@ import {
   type SpawnInput,
 } from '@kramahq/runner-protocol';
 import { agentAddress, hubTransport, type HubTransport } from './a2a.js';
+import { AgentFilesError, carryAgentFiles, type CarriedConfig } from './agent-files.js';
 import {
   RunnerUnavailableError,
   servesRun,
@@ -313,6 +316,8 @@ export class RemoteAgentRuntime implements AgentRuntime {
         'unavailable',
         `Runner ${runnerId} cannot receive attached files (it lacks ${SPAWN_INPUTS_FEATURE}); update it.`,
       );
+    const carried =
+      placed?.kind === 'inprocess' ? undefined : await this.carry(spec, runnerId, placed?.kind);
     const sandbox = placed ? await this.o.sandbox?.({ runId, orgId, runner: placed }) : undefined;
     const bound =
       placed?.kind === 'inprocess' && this.o.hasSecret
@@ -328,6 +333,7 @@ export class RemoteAgentRuntime implements AgentRuntime {
       endpoints: this.o.endpoints(),
       leaseTtlMs: hub.leaseTtlFor(runnerId),
       ...(inputs?.length ? { inputs } : {}),
+      ...(carried ? { carried } : {}),
       agentOfHost: (host) => hub.agentOfHost(host)?.agentInstanceId,
       // A peer the hub started on another runner is reached through the hub, which relays the call.
       relayed: (peer) => {
@@ -372,10 +378,13 @@ export class RemoteAgentRuntime implements AgentRuntime {
       // The first agent of a backend waits for its wrapper to be downloaded there, which the start itself never does.
       const b = placed?.capabilities.backends.find((x) => x.id === spec.definition.backend.wrapper);
       const firstUse = b && !b.installed && b.onDemand ? FIRST_USE_MS : 0;
-      const send = () =>
-        hub.request(runnerId, 'agent.spawn', params, {
+      const send = () => {
+        // Again after a wait for approval, which may be long enough for the hub to have let the bundle go.
+        hub.putBundle(mapped.bundle, runnerId);
+        return hub.request(runnerId, 'agent.spawn', params, {
           deadlineMs: (this.o.spawnTimeoutMs ?? 120_000) + firstUse,
         });
+      };
       try {
         result = await send();
       } catch (e) {
@@ -432,6 +441,41 @@ export class RemoteAgentRuntime implements AgentRuntime {
     const card = await this.readCard(agent).catch(() => undefined);
     if (card) agent.card = card;
     return structuredClone(agent);
+  }
+
+  /**
+   * The agent's config with the instruction and skill files it names. A runner in this process reads them where they are;
+   * any other has its own disk. An agent is never started without them: one that cannot get them does not start.
+   */
+  private async carry(
+    spec: SpawnSpec,
+    runnerId: string,
+    kind: RunnerInfo['kind'] | undefined,
+  ): Promise<CarriedConfig | undefined> {
+    if (!spec.baseConfig || !('json' in spec.baseConfig)) return undefined;
+    let carried: CarriedConfig | undefined;
+    try {
+      carried = await carryAgentFiles(spec.baseConfig.json, spec.baseConfig.root);
+    } catch (e) {
+      // What the system says of a file names where this server keeps it: that is for the server's own log.
+      if (!(e instanceof AgentFilesError)) this.o.onError?.(e, 'agent files');
+      throw new RemoteAgentError(
+        'invalid_params',
+        `${spec.definition.name} cannot start on another machine. ${
+          e instanceof AgentFilesError
+            ? e.message
+            : 'This server could not read its instruction and skill files.'
+        }`,
+      );
+    }
+    if (carried && !this.o.hub.supports(runnerId, BUNDLE_FILES_FEATURE))
+      throw new RemoteAgentError(
+        'unavailable',
+        kind === 'hosted'
+          ? `${spec.definition.name} has instruction or skill files, and the sandbox image of this server is too old to receive them. An administrator has to update the runner image (KRAMA_RUNNER_IMAGE).`
+          : `${spec.definition.name} has instruction or skill files, and the runner on that machine is too old to receive them. ${UPDATE_RUNNER_ADVICE}`,
+      );
+    return carried;
   }
 
   async stop(id: string): Promise<void> {

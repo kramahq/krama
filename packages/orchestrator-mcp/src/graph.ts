@@ -221,7 +221,7 @@ function detectBackend(
 
 interface Managed {
   definition: AgentDefinition;
-  baseConfig?: { json: Record<string, unknown> };
+  baseConfig?: { json: Record<string, unknown>; root?: string };
 }
 
 /** The definition (a projection of the agent's own config, D17) and base config a managed agent starts from. */
@@ -234,15 +234,13 @@ function managed(
   const spec = plan.agents[id]!;
   const over = plan.overrides[id] ?? {};
   // An installed pack knows its agents' files: the config of one taken from git, and the paths its files are at.
-  const config =
-    spec.git || spec.config
-      ? (env.directory.agentFiles?.(pack, id)?.config ?? spec.config)
-      : undefined;
+  const files = spec.git || spec.config ? env.directory.agentFiles?.(pack, id) : undefined;
+  const config = files?.config ?? spec.config;
   if (config) {
     const backend = detectBackend(env, id, config);
     const card = asJson(config.agentCard);
     return {
-      baseConfig: { json: config },
+      baseConfig: { json: config, ...(files?.root ? { root: files.root } : {}) },
       definition: {
         id,
         role: spec.role ?? id,
@@ -346,6 +344,8 @@ export interface PlacementSubject {
   mode?: BackendAuthMode;
   /** It brings a key or a token of its own (a bound secret, a provider option), so a machine's login is not needed. */
   ownCredential?: boolean;
+  /** It has instruction or skill files, which travel with it to another machine. */
+  files?: boolean;
   isOrchestrator: boolean;
   /** The agents it calls from its own process (`native` delegation); relayed calls through Krama are not listed. */
   calls: string[];
@@ -366,6 +366,14 @@ function bringsCredential(
     ...(definition.backend.options ?? {}),
   };
   return modes.some((m) => m.options.some((key) => section[key.split('.')[0]!] !== undefined));
+}
+
+/** Whether a config names an instructions file or skills, which an agent on another machine has to be sent. */
+function bringsFiles(config: Record<string, unknown> | undefined): boolean {
+  const memory = asJson(config?.memory);
+  return (
+    Boolean(memory?.instructions) || (Array.isArray(memory?.skills) && memory.skills.length > 0)
+  );
 }
 
 /**
@@ -392,6 +400,7 @@ export function placementSubjects(
         id,
         backend: definition.backend.wrapper,
         ...(bringsCredential(env, definition, baseConfig?.json) ? { ownCredential: true } : {}),
+        ...(bringsFiles(baseConfig?.json) ? { files: true } : {}),
         ...(definition.backend.authMode ? { mode: definition.backend.authMode } : {}),
         isOrchestrator: id === graph.orchestrator,
         calls: native
@@ -419,6 +428,7 @@ export function placementSubjects(
     backend: r.backend,
     ...(r.definition.backend.authMode ? { mode: r.definition.backend.authMode } : {}),
     ...(bringsCredential(env, r.definition) ? { ownCredential: true } : {}),
+    ...(bringsFiles(env.directory.definitionConfig?.(r.definition)?.json) ? { files: true } : {}),
     isOrchestrator: false,
     calls: [] as string[],
   }));
@@ -428,6 +438,7 @@ export function placementSubjects(
       backend: orchestrator.backend,
       ...(head?.backend.authMode ? { mode: head.backend.authMode } : {}),
       ...(head && bringsCredential(env, head) ? { ownCredential: true } : {}),
+      ...(head && bringsFiles(env.directory.definitionConfig?.(head)?.json) ? { files: true } : {}),
       isOrchestrator: true,
       calls: native ? workers.map((w) => w.id) : [],
     },

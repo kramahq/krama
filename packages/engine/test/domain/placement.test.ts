@@ -436,3 +436,26 @@ describe('runners that are away', () => {
     expect(!decidePlacement(input({ runners: [] })).ok).toBe(true);
   });
 });
+
+describe('an agent with instruction or skill files', () => {
+  const a = agent('a', { files: true });
+  const server = runner('server', { kind: 'inprocess', ownerId: undefined });
+
+  it('goes to a machine that can receive them, or to the server, which has them', () => {
+    const where = (runners: PlacementRunner[]) => placed({ agents: [a], runners }).where;
+    expect(where([runner('old'), runner('new', { files: true })])).toMatchObject({
+      runnerId: 'new',
+    });
+    expect(where([runner('old'), server])).toMatchObject({ runnerId: 'server' });
+  });
+
+  it('is refused before the run starts when no machine can, with what to do', () => {
+    const r = refused({ agents: [a], policy: { hosted: { allowed: false, auto: false } } });
+    expect(r[0]!.message).toContain('the runner on laptop is too old to receive them');
+    expect(r[0]!.message).toContain('npm i -g kramahq@latest');
+  });
+
+  it('does not concern an agent without files', () => {
+    expect(placed({ agents: [agent('a')] }).where).toMatchObject({ runnerId: 'laptop' });
+  });
+});

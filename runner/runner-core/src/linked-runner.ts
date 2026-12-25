@@ -18,7 +18,11 @@ import {
   type RunnerRescueOptions,
 } from '@kramahq/runner-link';
 import {
+  AGENT_FILES_DIR,
+  agentFiles,
   BACKENDS_CHECK_FEATURE,
+  BUNDLE_FILES_FEATURE,
+  namedAgentFiles,
   OVERLAY_ALLOW_ALL,
   RELAY_AGENT_FEATURE,
   RUN_SNAPSHOT_FEATURE,
@@ -27,6 +31,7 @@ import {
   WORKSPACE_CHANGES_FEATURE,
   narrowOverlayAllow,
   overlayConfigViolations,
+  type AgentFile,
   type AgentStreamOpen,
   type ControlErrorCode,
   type ReleaseChannel,
@@ -73,8 +78,13 @@ import {
  */
 export interface AgentBundle {
   definition: RuntimeDefinition;
-  baseConfig?: { json: Record<string, unknown> } | { dir: string };
+  /** `files`: the instruction and skill files `json` names (`bundle.files`). They are part of the digest. */
+  baseConfig?: { json: Record<string, unknown>; files?: AgentFile[] } | { dir: string };
 }
+
+/** The configuration an agent of a bundle is started with: its own, or what its definition says for every wrapper. */
+const configOf = (b: AgentBundle): Record<string, unknown> =>
+  (b.baseConfig && 'json' in b.baseConfig ? b.baseConfig.json : b.definition.backend.common) ?? {};
 
 export const bundleDigestOf = (bytes: Uint8Array): `sha256:${string}` =>
   `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
@@ -468,6 +478,7 @@ export class LinkedRunner {
       features: [
         SPAWN_INPUTS_FEATURE,
         RELAY_AGENT_FEATURE,
+        BUNDLE_FILES_FEATURE,
         ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
         ...(o.backends ? [BACKENDS_CHECK_FEATURE] : []),
         ...(this.core.changeLimits ? [WORKSPACE_CHANGES_FEATURE] : []),
@@ -891,6 +902,7 @@ export class LinkedRunner {
         'invalid_params',
         `The bundle uses ${bundle.definition.backend.wrapper}, not ${p.backend}.`,
       );
+    this.checkFiles(bundle);
     this.checkLocal(p, bundle);
     const { mcp, ...overrides } = (config ?? {}) as Record<string, unknown>;
     const secrets = {
@@ -954,6 +966,39 @@ export class LinkedRunner {
   }
 
   /**
+   * On a machine that is not the server's, an agent works by the files that came with it and by no others: its config may
+   * not name a file that happens to be here. An older server names files on its own disk instead of sending them.
+   */
+  private checkFiles(bundle: AgentBundle): void {
+    if (!this.hosted && !this.personal) return;
+    const name = bundle.definition.name;
+    if (bundle.baseConfig && 'dir' in bundle.baseConfig)
+      throw new RunnerError(
+        'invalid_params',
+        `The server named a folder on this machine as the source of ${name}, so it was not started.`,
+      );
+    const files = bundle.baseConfig?.files ?? [];
+    // Before anybody is asked: what they are shown is then what the files are.
+    const usable = agentFiles.safeParse(files);
+    if (!usable.success)
+      throw new RunnerError(
+        'invalid_params',
+        `The files of ${name} cannot be used, so it was not started: ${usable.error.issues[0]!.message}`,
+      );
+    const { instructions, skills } = namedAgentFiles(configOf(bundle));
+    const came = new Set(files.map((f) => `./${AGENT_FILES_DIR}/${f.path}`));
+    const missing = [
+      ...(instructions ? [instructions] : []),
+      ...skills.map((s) => `${s}/SKILL.md`),
+    ].filter((f) => !came.has(f));
+    if (missing.length)
+      throw new RunnerError(
+        'invalid_params',
+        `The server did not send the instruction or skill files of ${name}, so it was not started. Update the server: an older version does not send them.`,
+      );
+  }
+
+  /**
    * What the spawn says about the sandbox, as this machine accepts it. On a person's machine a server cannot switch
    * the sandbox off by itself: the machine's policy file has to allow it as well.
    */
@@ -984,8 +1029,6 @@ export class LinkedRunner {
   private checkLocal(p: SpawnParams, bundle: AgentBundle): void {
     const gate = this.consentGate;
     if (!gate) return;
-    const baseJson =
-      bundle.baseConfig && 'json' in bundle.baseConfig ? bundle.baseConfig.json : undefined;
     const facts: BundleFacts = {
       digest: p.bundle.digest,
       kind: p.bundle.kind,
@@ -996,7 +1039,10 @@ export class LinkedRunner {
         ...Object.keys(bundle.definition.backend.secrets ?? {}),
         ...p.secrets.map((s) => s.env),
       ],
-      config: baseJson,
+      config: configOf(bundle),
+      ...(bundle.baseConfig && 'files' in bundle.baseConfig
+        ? { files: bundle.baseConfig.files }
+        : {}),
       overlayConfig: p.overlay.config,
       ...(p.overlay.allowedTools ? { allowedTools: p.overlay.allowedTools } : {}),
       ...(p.bundle.source ? { source: p.bundle.source } : {}),

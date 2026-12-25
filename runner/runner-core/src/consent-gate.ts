@@ -1,4 +1,4 @@
-import type { ConsentRequest, SpawnParams } from '@kramahq/runner-protocol';
+import type { AgentFile, ConsentRequest, SpawnParams } from '@kramahq/runner-protocol';
 import { ConsentStore, toConsentRequest, type PendingConsent } from './consent.js';
 import { mcpServersRefused, sourceTrusted, type McpAsk, type PolicyStore } from './local-policy.js';
 
@@ -25,6 +25,8 @@ export interface BundleFacts {
   secrets: string[];
   /** The agent's own configuration (`baseConfig.json`) and what the spawn adds to it. */
   config?: Record<string, unknown> | undefined;
+  /** The instruction and skill files it brings. */
+  files?: readonly Pick<AgentFile, 'path' | 'executable'>[] | undefined;
   overlayConfig?: Record<string, unknown> | undefined;
   allowedTools?: string[] | undefined;
   source?: SpawnParams['bundle']['source'];
@@ -83,6 +85,14 @@ export function asksOf(f: BundleFacts): PendingConsent['asks'] {
     mcpServers: mcpServers.slice(0, 64),
     tools: tools.slice(0, 256).map((t) => t.slice(0, 256)),
     secrets: [...new Set(f.secrets)].slice(0, 128),
+    ...(f.files?.length
+      ? {
+          files: f.files.map((x) => ({
+            path: x.path.slice(0, 1024),
+            ...(x.executable ? { executable: true as const } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

@@ -21,7 +21,8 @@ import {
   loadAgentDir,
   permissionSurface,
   secretRefs,
-  withAbsolutePaths,
+  agentConfigFiles,
+  checkoutOf,
   type AgentLoad,
   type PackLoad,
   type PackDiff,
@@ -100,6 +101,8 @@ export class AgentPool {
   private live!: LiveDocument<AgentRegistry>;
   private readonly previews: PreviewStore<HeldAgentPreview>;
   private readonly configs = new Map<string, Record<string, unknown>>();
+  /** The checkout each config's files belong to, by the same key. */
+  private readonly roots = new Map<string, string>();
   /** Why versions could not be read, by `id@digest`, and when that was last tried. */
   private readonly unreadable = new Map<string, string>();
   private triedAt = 0;
@@ -185,7 +188,7 @@ export class AgentPool {
   get(id: string): AgentDefinition | undefined {
     return this.list().find((d) => d.id === id);
   }
-  config(def: AgentDefinition): { json: Record<string, unknown> } | undefined {
+  config(def: AgentDefinition): { json: Record<string, unknown>; root?: string } | undefined {
     if (def.source.type !== 'git') return undefined;
     const key = `${def.id}@${def.source.digest}`;
     const json = this.configs.get(key);
@@ -209,7 +212,8 @@ export class AgentPool {
         section = (section[part] ??= {}) as Record<string, unknown>;
       section[parts.at(-1)!] = def.backend.model;
     }
-    return { json: derived };
+    const root = this.roots.get(key);
+    return { json: derived, ...(root ? { root } : {}) };
   }
   /**
    * The tool (MCP) entries of an installed agent's config, each with its command line or its address: what the catalogue
@@ -271,11 +275,7 @@ export class AgentPool {
     secrets: Record<string, string>,
     sourcePath: string,
   ): Promise<AgentLoad> {
-    const parents = sourcePath
-      .split('/')
-      .filter((p) => p && p !== '.')
-      .map(() => '..');
-    return loadAgentDir(path, this.o, secrets, resolve(path, ...parents));
+    return loadAgentDir(path, this.o, secrets, checkoutOf(path, sourcePath));
   }
   private digest(request: Request, sha: string, load: AgentLoad): string {
     return sha256Hex(
@@ -289,10 +289,10 @@ export class AgentPool {
     );
   }
   private remember(version: Version, load: AgentLoad): void {
-    this.configs.set(
-      `${version.definition.id}@${version.digest}`,
-      withAbsolutePaths(load.agent.config!, load.agent.dir!),
-    );
+    const key = `${version.definition.id}@${version.digest}`;
+    const { config, root } = agentConfigFiles(load.agent)!;
+    this.configs.set(key, config);
+    if (root) this.roots.set(key, root);
   }
   private definition(
     request: Request,

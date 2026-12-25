@@ -1,3 +1,4 @@
+import type { AgentFile } from '@kramahq/runner-protocol';
 import { z } from 'zod';
 
 /**
@@ -376,9 +377,10 @@ export interface RuntimeSpawnSpec {
   /**
    * Start from the agent's own wrapper config, kept verbatim, instead of building one from the definition. `json` is an
    * embedded config; `dir` is a directory holding `config.json`, and the derived file is written next to it so relative
-   * paths keep working. The provider key in the config decides the backend.
+   * paths keep working. The provider key in the config decides the backend. `files` are the instruction and skill files
+   * `json` names, for an agent whose source is on another machine: they are written next to its config at every start.
    */
-  baseConfig?: { json: Record<string, unknown> } | { dir: string };
+  baseConfig?: { json: Record<string, unknown>; files?: AgentFile[] } | { dir: string };
   /** Deep-merged over the config just before launch: live sub-agents, events, anything set for this run. */
   overrides?: Record<string, unknown>;
   allowedTools?: string[];

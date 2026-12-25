@@ -7,8 +7,10 @@ import {
   ConsentStore,
   LocalTrust,
   asksOf,
+  describePending,
   mcpServersOf,
   normalizeCode,
+  toConsentRequest,
   type BundleFacts,
 } from '../src/index.js';
 
@@ -39,6 +41,51 @@ const newAsk = (digest = D1) => ({
   name: 'Reviewer',
   kind: 'agent' as const,
   asks: { backend: 'a2a-codex', mcpServers: [], tools: [], secrets: [] },
+});
+
+describe('what a person is told of an agent that brings files', () => {
+  const files = [
+    { path: 'instructions/AGENT.md' },
+    { path: 'skills/1/fix/SKILL.md' },
+    { path: 'skills/1/fix/scripts/run.sh', executable: true as const },
+  ];
+  const ask = (digest: string) => ({ ...newAsk(digest), asks: { ...newAsk().asks, files } });
+
+  it('how many, whether scripts are among them, and their names in the full view', () => {
+    const p = new ConsentStore(join(dir, 'consent.json')).addPending(ask(D1));
+    expect(describePending(p)).toContain(
+      'brings 3 files with its instructions and skills, one of them a script',
+    );
+    expect(describePending(p, 'full')).toContain(
+      'Files:    instructions/AGENT.md, skills/1/fix/SKILL.md, skills/1/fix/scripts/run.sh (script)',
+    );
+    // The names stay on this machine: the server sent them and is not asked.
+    expect(toConsentRequest(p).asks).not.toHaveProperty('files');
+  });
+
+  it('that code comes along, also when nothing marks it as a script', () => {
+    const p = new ConsentStore(join(dir, 'consent.json')).addPending({
+      ...newAsk(),
+      asks: { ...newAsk().asks, files: [{ path: 'skills/1/fix/scripts/setup.py' }] },
+    });
+    expect(describePending(p)).toContain(
+      'brings a file with its instructions and skills, one of them a script',
+    );
+    expect(describePending(p, 'full')).toContain('setup.py (script)');
+  });
+
+  it('that they approved another of that name before, without saying it is the same agent', () => {
+    const s = new ConsentStore(join(dir, 'consent.json'), {
+      clock: () => new Date('2026-01-02T03:04:05Z'),
+    });
+    const first = s.addPending(ask(D1));
+    expect(describePending(first)).not.toContain('You approved');
+    s.approve(first.code);
+    const next = s.addPending(ask(`sha256:${'e'.repeat(64)}`));
+    expect(describePending(next)).toContain(
+      'You approved an agent called Reviewer on 2026-01-02. This one is different: changed since, or another agent of the same name.',
+    );
+  });
 });
 
 describe('the consent store', () => {

@@ -1,10 +1,11 @@
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import spawn from 'cross-spawn';
 import type { ChildProcess } from 'node:child_process';
 import { buildLaunch, deriveLaunch, type BuildProblem } from '../config-builder.js';
 import { CONFINEMENT_VAR, confinementEnabled } from '../confinement.js';
 import { Ledger, writeFileAtomic, type LedgerEntry } from './ledger.js';
+import { missingAgentFiles, writeAgentFiles } from './agent-files.js';
 import { resolveDirectLaunch } from './direct-launch.js';
 import { defaultListenerOps, isLoopback, type ListenerOps } from './listeners.js';
 import { LogTail } from './log-tail.js';
@@ -316,8 +317,10 @@ export class ProcessAgentRuntime {
     let derivedInPlace = false;
     if (spec.baseConfig) {
       try {
-        if ('json' in spec.baseConfig) ownConfig = spec.baseConfig.json;
-        else {
+        if ('json' in spec.baseConfig) {
+          ownConfig = spec.baseConfig.json;
+          if (spec.baseConfig.files?.length) await writeAgentFiles(agentDir, spec.baseConfig.files);
+        } else {
           const original = join(spec.baseConfig.dir, 'config.json');
           ownConfig = JSON.parse(readFileSync(original, 'utf8')) as Record<string, unknown>;
           // Next to the original, so the config's relative paths keep resolving against the same directory.
@@ -374,6 +377,14 @@ export class ProcessAgentRuntime {
         'config_invalid',
         `Cannot start ${def.id} on ${descriptor.id}: ${plan.problems.map((p) => p.message).join('; ')}`,
         { problems: plan.problems },
+      );
+    }
+    const missing = await missingAgentFiles(plan.config, dirname(configPath));
+    if (missing.length) {
+      this.ports.release(port);
+      throw new AgentStartError(
+        'config_invalid',
+        `Cannot start ${def.id}: its instruction or skill files are not on this machine (${missing.join(', ')}).`,
       );
     }
     for (const f of plan.files) await writeFileAtomic(f.path, f.content, 0o600);

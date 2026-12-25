@@ -3,9 +3,13 @@ import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/pro
 import { createWriteStream } from 'node:fs';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { INPUTS_DIR, INPUTS_MANIFEST, type SpawnInput } from '@kramahq/runner-protocol';
+import {
+  INPUTS_DIR,
+  INPUTS_MANIFEST,
+  WINDOWS_DEVICE,
+  type SpawnInput,
+} from '@kramahq/runner-protocol';
 import { RunnerError } from './errors.js';
-import { WINDOWS_DEVICE } from './workspaces.js';
 
 /** Where the bytes of an artifact come from: the control plane, through the link. Rejects with a `RunnerError`. */
 export type FetchArtifact = (
