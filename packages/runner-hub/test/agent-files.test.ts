@@ -97,14 +97,16 @@ describe('carryAgentFiles', () => {
       /"secret.txt" is outside the folder the agent comes from/,
     );
     await expect(by('../../secret.txt')).rejects.toBeInstanceOf(AgentFilesError);
+    // A junction needs no special right on Windows; a link to a file does, and is left out there without it.
+    symlinkSync(checkout, join(root, 'skills', 'fix-bug', 'scripts', 'up'), 'junction');
+    await expect(carryAgentFiles(json, root)).rejects.toThrow(/outside the folder/);
     try {
       symlinkSync(outside, join(root, 'link.md'));
-      symlinkSync(checkout, join(root, 'skills', 'fix-bug', 'up'), 'junction');
-    } catch {
-      return; // Windows without the right to make links
+    } catch (e) {
+      if (process.platform !== 'win32') throw e;
+      return;
     }
     await expect(by(join(root, 'link.md'))).rejects.toThrow(/outside the folder/);
-    await expect(carryAgentFiles(json, root)).rejects.toThrow(/outside the folder/);
   });
 
   it('never sends the repository’s own data', async () => {
@@ -155,13 +157,9 @@ describe('carryAgentFiles', () => {
     const { root, skill, json } = source();
     const at = (n: number) => join(root, `d${n}`);
     for (let n = 0; n <= 30; n++) mkdirSync(at(n));
-    try {
-      for (let n = 0; n < 30; n++)
-        for (const name of ['a', 'b']) symlinkSync(at(n + 1), join(at(n), name), 'junction');
-      symlinkSync(at(0), join(skill, 'assets'), 'junction');
-    } catch {
-      return; // Windows without the right to make links
-    }
+    for (let n = 0; n < 30; n++)
+      for (const name of ['a', 'b']) symlinkSync(at(n + 1), join(at(n), name), 'junction');
+    symlinkSync(at(0), join(skill, 'assets'), 'junction');
     await expect(carryAgentFiles(json, root)).rejects.toThrow(/too many to send/);
   });
 

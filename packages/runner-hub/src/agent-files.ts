@@ -138,21 +138,23 @@ class Collector {
 
   /** The parts of a skill's folder that a wrapper reads. */
   async skill(path: string, at: string, named: string): Promise<void> {
-    const entries = await this.list(path, named);
+    const { real, entries } = await this.list(path, named);
     if (!entries.includes(SKILL_FILE))
       throw new AgentFilesError(
         `${this.show(named)} has no file named exactly ${SKILL_FILE}. Some systems tell upper and lower case apart.`,
       );
-    await this.file(join(path, SKILL_FILE), `${at}/${SKILL_FILE}`, join(named, SKILL_FILE));
+    await this.file(join(real, SKILL_FILE), `${at}/${SKILL_FILE}`, join(named, SKILL_FILE));
     for (const name of SKILL_FOLDERS)
-      if (entries.includes(name) && (await this.isFolder(join(path, name), join(named, name))))
-        await this.folder(join(path, name), `${at}/${name}`, join(named, name));
+      if (entries.includes(name) && (await this.isFolder(join(real, name), join(named, name))))
+        await this.folder(join(real, name), `${at}/${name}`, join(named, name));
   }
 
   private async folder(path: string, at: string, named: string): Promise<void> {
-    for (const name of await this.list(path, named)) {
+    // From where the folder really is: a path that goes through many links takes longer with each of them.
+    const { real, entries } = await this.list(path, named);
+    for (const name of entries) {
       if (name === '.git') continue;
-      const child = join(path, name);
+      const child = join(real, name);
       const label = join(named, name);
       if (await this.isFolder(child, label)) await this.folder(child, `${at}/${name}`, label);
       else await this.file(child, `${at}/${name}`, label);
@@ -164,11 +166,12 @@ class Collector {
   }
 
   /** The names in a folder, in a fixed order, so the same files always give the same digest. */
-  private async list(path: string, named: string): Promise<string[]> {
+  private async list(path: string, named: string): Promise<{ real: string; entries: string[] }> {
     const real = await this.inside(path, named);
     if (!(await stat(real)).isDirectory())
       throw new AgentFilesError(`${this.show(named)} is not a folder.`);
-    return (await readdir(real)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const entries = (await readdir(real)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return { real, entries };
   }
 
   private tooMany(): never {
