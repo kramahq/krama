@@ -3,7 +3,7 @@
 
   <h1>Claude plans. Codex builds. You decide.</h1>
 
-  <p>Krama is an open-source control plane that runs the coding agents you already use as one team.</p>
+  <p>Krama is an open-source control plane that runs the coding agents you already use as one team.<br>Keep the team in git, and the people you work with can run it too.</p>
 
   <p>
     <a href="#quick-start"><strong>Quick start</strong></a> ·
@@ -28,10 +28,11 @@
 Krama runs a team of coding agents (Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity) on one piece of work. It asks you when the team needs a decision, and it keeps a record of what each agent did and what it cost.
 
 - Mix vendors in one run: a lead on one backend hands work to specialists on others.
-- Answer every agent's question in one Inbox, in the web app, on the command line or on a phone.
+- Share the team through git: everyone who installs the same version gets the same team file.
+- Answer the team's questions in one Inbox, in the web app, on the command line or on a phone.
 - Run agents on your laptop, in a container or in a Kubernetes sandbox. Runners connect out, so no inbound port is opened.
-- Keep a lossless transcript and a hash-chained audit log that you can verify offline.
-- Set one budget for the whole team. The run stops and asks when it is reached.
+- Keep a hash-chained transcript and audit log that you can verify offline.
+- Set one budget for the whole team. The run stops and asks when the reported spend reaches it.
 - Self-host all of it. The core is Apache-2.0.
 
 > **Status: early alpha.** Krama is pre-1.0. Expect rough edges and changes between releases. Run it on a machine you control, and read the [security policy](https://github.com/kramahq/.github/blob/main/SECURITY.md) before you expose it to a network.
@@ -40,11 +41,13 @@ The screens on this page show sample data.
 
 ## What you get
 
-[Teams from git](#teams-you-install-from-git) · [One Inbox](#one-inbox-for-every-question) · [The record](#a-record-you-can-prove) · [Cost](#real-cost-or-no-number) · [Not only code](#the-same-team-for-work-that-is-not-code)
+[Teams from git](#share-your-team-through-git) · [One Inbox](#one-inbox-for-every-question) · [The record](#a-record-you-can-prove) · [Cost](#reported-cost-or-no-number) · [Not only code](#the-same-team-for-work-that-is-not-code)
 
-### Teams you install from git
+### Share your team through git
 
-A team is a _pack_: a folder with a `krama-pack.yaml`, installed from git and pinned to a commit. Before it installs, Krama shows what the pack asks for (tools, network hosts, secrets) and you choose what to allow. An update shows a diff, and a rollback restores every pin.
+A team of agents that works on one laptop is hard to hand over. You send the files, then explain how to configure every agent. That does not scale.
+
+A _pack_ keeps the whole team in one folder in git, with a `krama-pack.yaml`: who leads, who may call whom, and each agent's model, instructions, skills and tools. A colleague installs the version you have, pinned to a commit, and Krama runs the same team on their machine. Before a pack installs, Krama shows what it asks for (tools, network hosts, secrets). An update lists the agents whose settings change, and a rollback restores every pin.
 
 <p align="center">
   <img src=".github/assets/consent.webp" alt="The review screen for a pack, listing the tools and hosts it asks for" width="760">
@@ -52,7 +55,7 @@ A team is a _pack_: a folder with a `krama-pack.yaml`, installed from git and pi
 
 ### One Inbox for every question
 
-A permission prompt or a question from any agent becomes a decision in the Inbox, and your answer goes back to the agent that asked. A run that is waiting goes to sleep and wakes with its state.
+When the team needs a decision, the run waits and the question lands in the Inbox: a choice, an approval, a spent budget. Your answer goes back into the run, and the team carries on. Agents that ask for permission can send those prompts there too.
 
 <p align="center">
   <img src=".github/assets/inbox.webp" alt="The Inbox, with a question from the lead waiting for an answer" width="760">
@@ -60,15 +63,15 @@ A permission prompt or a question from any agent becomes a decision in the Inbox
 
 ### A record you can prove
 
-Every run keeps a lossless transcript of what each agent said, called and changed, and a hash-chained log of who approved what. Export a run and check it offline with `krama audit verify`. A transcript that was cut short fails the check.
+Every run keeps a transcript of what each agent reported, with known secrets masked, and a log of who approved what. Both are hash-chained, and the transcript is sealed when the run ends. Export a run and check it offline with `krama audit verify`. If the chain breaks, the check names the record where it broke.
 
 <p align="center">
   <img src=".github/assets/activity.webp" alt="The Activity tab of a run, with each tool call and its result" width="760">
 </p>
 
-### Real cost, or no number
+### Reported cost, or no number
 
-Cost is the figure the provider reported. Where a provider reports none, Krama shows none and never estimates. One budget covers the whole team: when the run reaches it, the team stops and asks you.
+Cost is the figure each agent reports, and Krama never works one out from a price table. Where an agent reports none, Krama shows none. One budget covers the whole team: when the reported spend reaches it, the team stops and asks you.
 
 <p align="center">
   <img src=".github/assets/cost.webp" alt="The Cost tab of a run, with one agent's cost shown as not reported" width="620">
@@ -152,7 +155,7 @@ Krama talks to each coding agent through an [a2a-wrapper](https://github.com/sha
 | ------------------ | ------------------------------------------- | ---------------------------------------------------------------------- |
 | Claude Code        | `a2a-claude`, with its own Claude Code      | Sign in, or add an API key. Can orchestrate.                           |
 | OpenAI Codex       | `a2a-codex`, with its own Codex             | Sign in, or add an API key. Can orchestrate.                           |
-| GitHub Copilot     | `a2a-copilot`, with its own Copilot runtime | Sign in, or add a token. Reports cost itself.                          |
+| GitHub Copilot     | `a2a-copilot`, with its own Copilot runtime | Sign in, or add a token. A member of the team, not its lead.           |
 | OpenCode           | `a2a-opencode`                              | Install OpenCode, choose its model provider, and run `opencode serve`. |
 | Google Antigravity | `a2a-antigravity`, with its Python packages | Install Python 3.10 or newer, and add a Gemini API key.                |
 
