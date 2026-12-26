@@ -119,6 +119,32 @@ describe.skipIf(!hasGit)('installed sources', () => {
     });
   });
 
+  it('reads HEAD as the default branch of the remote, whatever it is called, and follows it', async () => {
+    const r = await remote({ 'a.txt': 'main' });
+    await git.run(['checkout', '-q', '-b', 'release/next'], { cwd: r.work });
+    const next = await r.commit({ 'a.txt': 'next' });
+    await r.push('release/next');
+    const head = (branch: string) =>
+      git.run(['symbolic-ref', 'HEAD', `refs/heads/${branch}`], { cwd: r.url });
+    await head('release/next');
+    const sources = await open();
+    const src = { url: r.url, ref: 'HEAD', path: '' };
+
+    const { entry, dir } = await sources.resolve(src);
+    expect(entry).toMatchObject({ ref: 'HEAD', refKind: 'branch', sha: next });
+    expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('next');
+
+    const newer = await r.commit({ 'a.txt': 'newer' });
+    await r.push('release/next');
+    expect(await sources.preview(src)).toMatchObject({ from: next, to: newer });
+
+    await head('gone');
+    await expect((await open()).resolve(src)).rejects.toMatchObject({
+      code: 'not_found',
+      message: expect.stringContaining('no default branch'),
+    });
+  });
+
   it('gives only a folder inside the repository, by a path or through a link in it', async () => {
     const r = await remote({ 'agents/dev/config.json': '{}' });
     const sources = await open();
