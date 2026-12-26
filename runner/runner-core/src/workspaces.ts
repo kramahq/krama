@@ -1,13 +1,11 @@
 import { execFile } from 'node:child_process';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { WINDOWS_DEVICE } from '@kramahq/runner-protocol';
 import { RunnerError } from './errors.js';
 
 /** The same rule the agent runtime applies to the names it puts in a workspace path. */
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-/** Names Windows opens as devices whatever the directory and extension. */
-export const WINDOWS_DEVICE =
-  /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 
 /**
  * The id the protocol gives a workspace (`workspace.list`, `RunnerAgent.workspaceId`): `shared` for

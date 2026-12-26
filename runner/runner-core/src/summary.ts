@@ -30,7 +30,21 @@ export function describePending(p: PendingConsent, detail: Detail = 'plain'): st
     asks.push(
       `asks for ${p.asks.secrets.length === 1 ? 'a secret' : `${p.asks.secrets.length} secrets`}`,
     );
+  const files = p.asks.files ?? [];
+  // By where it is as well: a script that is run with `python run.py` need not be marked as one.
+  const isScript = (f: (typeof files)[number]) => f.executable || /\/scripts\//.test(f.path);
+  const scripts = files.filter(isScript).length;
+  if (files.length)
+    asks.push(
+      `brings ${files.length === 1 ? 'a file' : `${files.length} files`} with its instructions and skills${
+        scripts ? `, ${scripts === 1 ? 'one of them a script' : `${scripts} of them scripts`}` : ''
+      }`,
+    );
   lines.push(`  What it asks for: ${asks.join('; ')}.`);
+  if (p.nameApprovedAt)
+    lines.push(
+      `  You approved an agent called ${p.name} on ${p.nameApprovedAt.slice(0, 10)}. This one is different: changed since, or another agent of the same name.`,
+    );
   if (p.unattended) lines.push('  Nobody started this run here; it would run unattended.');
   if (detail === 'plain') {
     lines.push(`  To allow it: krama runner approve ${p.code}`);
@@ -43,6 +57,12 @@ export function describePending(p: PendingConsent, detail: Detail = 'plain'): st
   lines.push(`  MCP:      ${list(p.asks.mcpServers, 'none')}`);
   lines.push(`  Tools:    ${list(p.asks.tools, 'not restricted by the agent')}`);
   lines.push(`  Secrets:  ${list(p.asks.secrets, 'none')} (names only)`);
+  lines.push(
+    `  Files:    ${list(
+      files.map((f) => (isScript(f) ? `${f.path} (script)` : f.path)),
+      'none',
+    )}`,
+  );
   lines.push(`  Asked at: ${p.at}`);
   lines.push(`  Source and names come from the server and are not checked; the digest is.`);
   return lines.join('\n');

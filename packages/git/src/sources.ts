@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { updateDocument, type JsonDocument } from '@kramahq/engine';
 import { Git, GitError, redactUrls } from './git.js';
 import type { FileChange } from './repo.js';
@@ -379,22 +379,53 @@ export class Sources {
   /** A read-only work tree of a pinned commit, made once and kept. */
   private async ensureWorktree(url: string, sha: string): Promise<string> {
     const dir = this.worktreeDir(sha);
+    // The files as they are in git, whatever this machine's settings are: they may be sent to an agent on another system.
+    const asIs = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf'];
+    const marker = `${dir}.as-is`;
+    const there = (path: string) =>
+      stat(path).then(
+        () => true,
+        () => false,
+      );
     return exclusive(`worktree:${sha}`, async () => {
-      if (
-        await stat(join(dir, '.git')).then(
-          () => true,
-          () => false,
-        )
-      )
+      if (await there(join(dir, '.git'))) {
+        if (await there(marker)) return dir;
+        // Made by an earlier version, with this machine's line ends: written again in place, once.
+        await this.git.run(['read-tree', 'HEAD'], { cwd: dir });
+        await this.git.run([...asIs, 'checkout-index', '-q', '-f', '-a'], { cwd: dir });
+        await writeFile(marker, '');
         return dir;
+      }
       await rm(dir, { recursive: true, force: true });
       const mirror = this.mirrorDir(url);
       await this.git.run(['worktree', 'prune'], { cwd: mirror }).catch(() => undefined);
-      await this.git.run(['worktree', 'add', '-q', '--detach', '--force', dir, sha], {
+      await this.git.run([...asIs, 'worktree', 'add', '-q', '--detach', '--force', dir, sha], {
         cwd: mirror,
       });
+      await writeFile(marker, '');
       return dir;
     });
+  }
+
+  /** The folder (or file) a source names in the work tree of a commit. It is always one inside that work tree. */
+  private async folder(
+    src: { url: string; path: string },
+    sha: string,
+  ): Promise<{ dir: string; checkout: string }> {
+    const worktree = await this.ensureWorktree(src.url, sha);
+    const dir = join(worktree, src.path);
+    const outside = (from: string, to: string) => {
+      const rel = relative(from, to);
+      return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+    };
+    // A path that is not there is said by whoever reads it.
+    const real = await realpath(dir).catch(() => undefined);
+    if (outside(worktree, dir) || (real && outside(await realpath(worktree), real)))
+      throw new GitError(
+        'refused',
+        `${src.path} is not a folder inside ${redactUrls(normalizeRemote(src.url))}`,
+      );
+    return { dir, checkout: worktree };
   }
 
   private async verifySigned(
@@ -426,15 +457,22 @@ export class Sources {
   async resolve(
     src: SourceRef,
     o: { update?: boolean } = {},
-  ): Promise<{ entry: LockEntry; dir: string; changed: boolean; moved: MovedTag[] }> {
+  ): Promise<{
+    entry: LockEntry;
+    dir: string;
+    /** The whole work tree `dir` is in. */
+    checkout: string;
+    changed: boolean;
+    moved: MovedTag[];
+  }> {
     await this.allow(src.url);
     const key = sourceKey(src);
     const locked = (await this.lockfile())[key];
 
     if (locked && !o.update) {
       await this.ensureCommit(src.url, locked.sha);
-      const dir = await this.ensureWorktree(src.url, locked.sha);
-      return { entry: locked, dir: join(dir, src.path), changed: false, moved: [] };
+      const at = await this.folder(src, locked.sha);
+      return { entry: locked, ...at, changed: false, moved: [] };
     }
 
     const { found, moved } = await this.locate(src);
@@ -447,12 +485,12 @@ export class Sources {
       resolvedAt: this.now().toISOString(),
       ...(this.opts.requireSigned ? { verified: true } : {}),
     };
-    const dir = await this.ensureWorktree(src.url, found.sha);
+    const at = await this.folder(src, found.sha);
     const changed = locked?.sha !== found.sha;
     const pinned = changed ? entry : { ...locked!, resolvedAt: entry.resolvedAt };
     await this.changeLock((all) => void (all[key] = pinned));
     this.emit({ type: 'source.pinned', entry: pinned, changed });
-    return { entry: pinned, dir: join(dir, src.path), changed, moved };
+    return { entry: pinned, ...at, changed, moved };
   }
 
   /**
@@ -482,13 +520,17 @@ export class Sources {
   }
 
   /** Looks at a source without pinning it: the commit it names now, and a work tree of that commit. For previews. */
-  async peek(
-    src: SourceRef,
-  ): Promise<{ sha: string; refKind: RefKind; dir: string; moved: MovedTag[] }> {
+  async peek(src: SourceRef): Promise<{
+    sha: string;
+    refKind: RefKind;
+    dir: string;
+    checkout: string;
+    moved: MovedTag[];
+  }> {
     await this.allow(src.url);
     const { found, moved } = await this.locate(src);
-    const dir = await this.ensureWorktree(src.url, found.sha);
-    return { sha: found.sha, refKind: found.kind, dir: join(dir, src.path), moved };
+    const at = await this.folder(src, found.sha);
+    return { sha: found.sha, refKind: found.kind, ...at, moved };
   }
 
   /**
@@ -498,7 +540,7 @@ export class Sources {
   async at(src: { url: string; path: string }, sha: string): Promise<string> {
     await this.allow(src.url);
     await this.ensureCommit(src.url, sha);
-    return join(await this.ensureWorktree(src.url, sha), src.path);
+    return (await this.folder(src, sha)).dir;
   }
 
   /**
@@ -611,8 +653,8 @@ export class Sources {
   }
 
   /** The shape the pack loader's `resolveGit` expects: where the agent directory is, and the commit it was pinned at. */
-  resolveGit = async (src: SourceRef): Promise<{ dir: string; sha: string }> => {
+  resolveGit = async (src: SourceRef): Promise<{ dir: string; sha: string; checkout: string }> => {
     const r = await this.resolve(src);
-    return { dir: r.dir, sha: r.entry.sha };
+    return { dir: r.dir, sha: r.entry.sha, checkout: r.checkout };
   };
 }

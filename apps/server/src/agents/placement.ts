@@ -22,7 +22,7 @@ import {
   type RemoteAgentRuntimeOptions,
   type RunnerHub,
 } from '@kramahq/runner-hub';
-import { RELAY_AGENT_FEATURE } from '@kramahq/runner-protocol';
+import { BUNDLE_FILES_FEATURE, RELAY_AGENT_FEATURE } from '@kramahq/runner-protocol';
 
 /**
  * Whether more than one person uses this server for an organisation (ADR-0035, OD9). A server where people sign in (an
@@ -115,6 +115,7 @@ export class ServerPlacementPlanner implements PlacementPlanner {
       backend: { id: s.backend, auth: o.backends.get(s.backend)?.auth },
       mode: s.mode,
       ownCredential: s.ownCredential,
+      files: s.files,
       target: targetOf(s.id, s.isOrchestrator, layers),
       calls: s.calls,
     }));
@@ -163,6 +164,7 @@ export class ServerPlacementPlanner implements PlacementPlanner {
         capacity: { maxAgents: c.capacity.maxAgents, runningAgents: c.capacity.runningAgents },
         // Its agents can call agents on other runners when its link has the relay on (ADR-0035).
         relay: this.o.hub.supports(info.runnerId, RELAY_AGENT_FEATURE),
+        files: this.o.hub.supports(info.runnerId, BUNDLE_FILES_FEATURE),
       };
     });
   }

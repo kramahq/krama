@@ -350,6 +350,25 @@ only to a runner that offered it in `hello`, and otherwise refuses to start an a
 There is no separate message for them in this version, so a file attached after the agents started reaches the
 workspace with the next spawn.
 
+**An agent's own files** (feature `bundle.files`). An agent's configuration may name an instructions file and skill
+folders (`memory.instructions`, `memory.skills`). The bundle of such an agent carries them: `baseConfig.files`, each with
+`path`, `data` (base64) and, for a script, `executable`. The configuration in the bundle names them under
+`./agent-files/`, and the runner writes them there, next to the configuration, at every start. Rules, checked by the
+runner before it writes anything:
+
+- A path is relative, with forward slashes, at most 1024 characters. No part of it is empty, `.`, `..` or longer than 255
+  characters, ends in a dot or a space, holds a control character or one of `\ : * ? " < > |`, or is a name Windows keeps
+  for a device (`con`, `prn`, `aux`, `nul`, `conin$`, `conout$`, `com0` to `com9`, `lpt0` to `lpt9`, `com` or
+  `lpt` with a superscript 1, 2 or 3, also with an extension).
+- An agent brings at most 1000 files and 8 MiB, and no two names that differ only in upper and lower
+  case, also not a file and a folder.
+
+The files are part of the bundle's bytes, so the digest covers them and a changed instruction asks for approval again. For
+the same reason a spawn's overlay may not set `memory`. The control plane sends only files from inside the agent's source.
+It does not start an agent that has files on a runner that has not turned the feature on. A runner of kind `client` or
+`hosted` does not start an agent whose configuration names a file that did not come with it. Examples are in
+`fixtures/agent-files`.
+
 Spawn errors a control plane must expect: `consent_required` (the digest is not approved on that machine; the error carries `digest` and `consent`: the
 short code, the bundle's name and source and what it asks for, to show a person; retry after `consent.updated`), `policy_denied` (the machine's policy forbids the backend, folder or MCP server),
 `backend_unavailable`, `backend_signed_out`, `capacity_exhausted`, `bundle_unavailable`, `digest_mismatch`, `conflict`.
@@ -622,8 +641,9 @@ be built and checked against a version is published (section 10.3).
 - Within a version, **optional fields** may be added at any time. A receiver drops fields it does not know.
 - Within a version, anything a peer would have to _understand_ (a new method, event, frame, endpoint, header or code)
   is added behind a **feature**: a name the runner offers in `hello` and the control plane turns on in `welcome`. It is
-  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines seven features:
+  used only when turned on, so a peer never receives something it cannot parse. Version 1 defines eight features:
   `spawn.inputs` (section 8.1; a control plane does not send `inputs` to a runner that has not turned it on),
+  `bundle.files` (section 8.1; a control plane does not start an agent that has its own files on such a runner),
   `relay.agent` (sections 5.1 and 8.5; a runner opens no stream to an agent, and is sent no `relay` peer, unless it is
   on), `update.policy` (sections 3 and 8.1; no `update` in `welcome`, no `update.available`, no `runner.update`
   without it), `workspace.changes` (section 8.6; a runner does not send the event or the bodies unless the control

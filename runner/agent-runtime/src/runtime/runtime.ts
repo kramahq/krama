@@ -1,10 +1,11 @@
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import spawn from 'cross-spawn';
 import type { ChildProcess } from 'node:child_process';
 import { buildLaunch, deriveLaunch, type BuildProblem } from '../config-builder.js';
-import { CONFINEMENT_VAR, confinementEnabled } from '../confinement.js';
+import { CONFINEMENT_VAR, confinementEnabled, withUntrustedSkills } from '../confinement.js';
 import { Ledger, writeFileAtomic, type LedgerEntry } from './ledger.js';
+import { missingAgentFiles, writeAgentFiles } from './agent-files.js';
 import { resolveDirectLaunch } from './direct-launch.js';
 import { defaultListenerOps, isLoopback, type ListenerOps } from './listeners.js';
 import { LogTail } from './log-tail.js';
@@ -316,8 +317,10 @@ export class ProcessAgentRuntime {
     let derivedInPlace = false;
     if (spec.baseConfig) {
       try {
-        if ('json' in spec.baseConfig) ownConfig = spec.baseConfig.json;
-        else {
+        if ('json' in spec.baseConfig) {
+          ownConfig = spec.baseConfig.json;
+          if (spec.baseConfig.files?.length) await writeAgentFiles(agentDir, spec.baseConfig.files);
+        } else {
           const original = join(spec.baseConfig.dir, 'config.json');
           ownConfig = JSON.parse(readFileSync(original, 'utf8')) as Record<string, unknown>;
           // Next to the original, so the config's relative paths keep resolving against the same directory.
@@ -376,6 +379,14 @@ export class ProcessAgentRuntime {
         { problems: plan.problems },
       );
     }
+    const missing = await missingAgentFiles(plan.config, dirname(configPath));
+    if (missing.length) {
+      this.ports.release(port);
+      throw new AgentStartError(
+        'config_invalid',
+        `Cannot start ${def.id}: its instruction or skill files are not on this machine (${missing.join(', ')}).`,
+      );
+    }
     for (const f of plan.files) await writeFileAtomic(f.path, f.content, 0o600);
     // Owner-only: the file can hold an event-sink token.
     await writeFileAtomic(configPath, JSON.stringify(plan.config, null, 2), 0o600);
@@ -383,7 +394,7 @@ export class ProcessAgentRuntime {
     const base: Record<string, string> = { NO_COLOR: '1' };
     const ambient = this.o.ambientEnv ?? process.env;
     for (const k of BASE_ENV) if (ambient[k] !== undefined) base[k] = ambient[k]!;
-    const childEnv = { ...base, ...plan.env, ...(spec.env ?? {}) };
+    const childEnv = withUntrustedSkills({ ...base, ...plan.env, ...(spec.env ?? {}) });
     // On Windows start node on the wrapper's script, not its .cmd shim: the shim leaves cmd.exe as the
     // recorded pid, and once that is gone a tree kill cannot find the real process.
     // `KRAMA_AGENT_SHIM_LAUNCH=1` keeps the old way, for a wrapper that turns out to need its shim.

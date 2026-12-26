@@ -48,6 +48,8 @@ const asks = z.object({
   mcpServers: z.array(z.string()).default([]),
   tools: z.array(z.string()).default([]),
   secrets: z.array(z.string()).default([]),
+  /** The instruction and skill files the agent brings. Shown on this machine only. */
+  files: z.array(z.object({ path: z.string(), executable: z.literal(true).optional() })).optional(),
 });
 
 const approved = z.object({
@@ -79,6 +81,8 @@ const pending = z.object({
   asks,
   at: z.string(),
   unattended: z.boolean().optional(),
+  /** When another agent of this name was last approved here: a changed one, or another that is called the same. */
+  nameApprovedAt: z.string().optional(),
 });
 
 const fileSchema = z.object({
@@ -261,6 +265,11 @@ export class ConsentStore {
       }
       let code = newCode();
       while (d.pending.some((p) => p.code === code)) code = newCode();
+      const before = d.approved
+        .filter((a) => a.name === n.name.slice(0, 256) && a.kind === n.kind)
+        .map((a) => a.at)
+        .sort()
+        .at(-1);
       out = {
         code,
         digest: n.digest,
@@ -270,6 +279,7 @@ export class ConsentStore {
         asks: n.asks,
         at: this.now().toISOString(),
         ...(n.unattended ? { unattended: true } : {}),
+        ...(before ? { nameApprovedAt: before } : {}),
       };
       d.pending.push(out);
       d.pending.sort((a, b) => a.at.localeCompare(b.at));
@@ -451,12 +461,14 @@ export const consentPath = (configDir: string): string => join(configDir, CONSEN
 
 /** The request as the control plane is told about it (`consent_required`). */
 export function toConsentRequest(p: PendingConsent, machine?: string): ConsentRequest {
+  // The files are for the person at the machine, who decides there; the server sent them.
+  const { backend, model, mcpServers, tools, secrets } = p.asks;
   return {
     code: p.code,
     name: p.name,
     kind: p.kind,
     ...(p.source ? { source: p.source } : {}),
-    asks: p.asks,
+    asks: { backend, ...(model ? { model } : {}), mcpServers, tools, secrets },
     ...(machine ? { machine } : {}),
     ...(p.unattended ? { unattended: true } : {}),
   };

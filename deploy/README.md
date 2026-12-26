@@ -29,7 +29,7 @@ one-time join token, runs the agents of one run, and stops them on `SIGTERM`.
 
 - **Base:** `node:24.24.0-bookworm-slim`, pinned by digest (`versions.json`). Debian, glibc: the Claude Agent SDK and the
   Codex CLI ship native Linux binaries for glibc on both architectures.
-- **Wrappers:** `a2a-claude@1.3.0` and `a2a-codex@2.2.3`, locked with their dependencies by
+- **Wrappers:** `a2a-claude@1.4.0` and `a2a-codex@2.3.0`, locked with their dependencies by
   `images/runner/wrappers/package-lock.json`. A test keeps these equal to the versions the backend descriptors in
   `runner/agent-runtime/src/backends/` ask for. Others are optional (`--extra-wrappers a2a-copilot,a2a-opencode`; their
   dependencies are not locked). `a2a-antigravity` needs Python and is not in the image.
@@ -112,7 +112,7 @@ node apps/server/dist/main.js --provisioner docker --runner-image krama/runner:d
 | Setting (flag / environment)                                 | Meaning                                                                                                                                                                                           |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--provisioner` / `KRAMA_PROVISIONER`                        | `inprocess` (default) or `docker`.                                                                                                                                                                |
-| `--runner-image` / `KRAMA_RUNNER_IMAGE`                      | The runner image. Pin a version or digest.                                                                                                                                                        |
+| `--runner-image` / `KRAMA_RUNNER_IMAGE`                      | The runner image. Pin a version or digest, and move it to the new version whenever you update the server.                                                                                         |
 | `--hosted-packs` / `KRAMA_HOSTED_PACKS`                      | `*`, or the ids of the packs whose runs are hosted. **Deprecated:** a server-wide `hosted` placement default for the packs it names; prefer `placement` in the pack or on the run. Default: none. |
 | `--hosted-auto` / `KRAMA_HOSTED_AUTO`                        | Let automatic placement host an agent that has an organisation credential (an API key). Default: off.                                                                                             |
 | `--runner-control-url` / `KRAMA_RUNNER_CONTROL_URL`          | Where a sandbox dials the control plane. Default: the public URL, or `host.docker.internal:<port>`, with `/api/v1/runners/connect`.                                                               |

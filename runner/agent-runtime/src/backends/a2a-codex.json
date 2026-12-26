@@ -6,10 +6,10 @@
   "package": {
     "name": "a2a-codex",
     "bin": "a2a-codex",
-    "install": "npm i -g a2a-codex@2.2.3",
+    "install": "npm i -g a2a-codex@2.3.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "version": "2.2.3",
-    "minVersion": "2.2.3"
+    "version": "2.3.0",
+    "minVersion": "2.3.0"
   },
   "providerCli": {
     "name": "Codex",
@@ -148,10 +148,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-codex", "--version"],
-        "expect": "^2\\.2\\.3$"
+        "expect": "^2\\.3\\.0$"
       },
       "install": {
-        "any": "npm i -g a2a-codex@2.2.3"
+        "any": "npm i -g a2a-codex@2.3.0"
       }
     },
     {

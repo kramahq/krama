@@ -25,6 +25,8 @@ export interface PlacementAgent {
   mode?: BackendAuthMode | undefined;
   /** It brings a key or a token of its own, so whether the machine is signed in does not matter. */
   ownCredential?: boolean | undefined;
+  /** It has instruction or skill files, which another machine has to be able to receive. */
+  files?: boolean | undefined;
   /** What was asked for after the run's, the pack's and the server's wishes were put together. */
   target: PlacementTarget;
   /**
@@ -34,6 +36,10 @@ export interface PlacementAgent {
    */
   calls: readonly string[];
 }
+
+/** What to do about a runner on a person's machine that is too old. Both packages carry a runner. */
+export const UPDATE_RUNNER_ADVICE =
+  'Update Krama on that machine (npm i -g kramahq@latest, or @kramahq/runner-cli@latest if you installed that), then restart the runner.';
 
 /** One runner that could take agents, as the registry and the runner's own report describe it. */
 export interface PlacementRunner {
@@ -63,6 +69,8 @@ export interface PlacementRunner {
    * `relay.agent` on). Absent or false: an older runner, whose agents reach only agents beside them.
    */
   relay?: boolean | undefined;
+  /** It can receive an agent's instruction and skill files (`bundle.files`). Absent or false: an older runner. */
+  files?: boolean | undefined;
 }
 
 export interface PlacementPolicy {
@@ -286,6 +294,11 @@ function check(
           : 'Use one of your own machines.'),
     };
   }
+  if (a.files && r.kind !== 'inprocess' && !r.files)
+    return {
+      ok: false,
+      why: `${a.name} has instruction or skill files, and the runner on ${p.label} is too old to receive them. ${UPDATE_RUNNER_ADVICE}`,
+    };
   const b = r.backends.find((x) => x.id === a.backend.id);
   if (!b || !(b.installed || b.onDemand))
     return { ok: false, why: `${a.backend.id} is not installed on ${p.label}.` };

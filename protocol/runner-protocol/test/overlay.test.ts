@@ -44,6 +44,13 @@ describe('overlay config: deny-list and allow-list', () => {
     }
   });
 
+  it('never changes the files an agent works by, which belong to its bundle, even under `*`', () => {
+    const v = overlayConfigViolations({ memory: { instructions: '/home/ana/.ssh/id_rsa' } });
+    expect(v.map((x) => [x.rule, x.path])).toEqual([
+      ['overlay_not_allowed', 'overlay.config.memory'],
+    ]);
+  });
+
   it('refuses keys outside a narrowed allow-list, naming the shallowest one', () => {
     const v = overlayConfigViolations(safe, ['events', 'mcp.krama.url']);
     expect(v.map((x) => [x.rule, x.path])).toEqual([

@@ -481,7 +481,7 @@ describe('an installed pack that knows its agents’ files', () => {
       { defaultDelegation: 'native' },
       [graphPack(agents)],
       false,
-      (_p, id) => (loaded[id] ? { config: loaded[id]! } : undefined),
+      (_p, id) => (loaded[id] ? { config: loaded[id]!, root: `/packs/${id}` } : undefined),
     );
     s.p.backends = { list: () => BACKENDS, get: (id) => BACKENDS.find((b) => b.id === id) };
     s.p.secrets = new StaticSecretResolver({ 'vendor-token': 'tok-123' });
@@ -495,9 +495,13 @@ describe('an installed pack that knows its agents’ files', () => {
     await until(() => s.p.agents.spawned.some((x) => x.definition.id === 'planner'));
 
     const at = (id: string) => s.p.agents.spawned.find((x) => x.definition.id === id)!;
-    expect(at('researcher').baseConfig).toEqual({ json: loaded.researcher });
+    // With the folder its files are in, without which they could not be sent to another machine.
+    expect(at('researcher').baseConfig).toEqual({
+      json: loaded.researcher,
+      root: '/packs/researcher',
+    });
     expect(at('researcher').definition.backend.wrapper).toBe('a2a-codex');
-    expect(at('reviewer').baseConfig).toEqual({ json: loaded.reviewer });
+    expect(at('reviewer').baseConfig).toEqual({ json: loaded.reviewer, root: '/packs/reviewer' });
     expect(s.errors).toEqual([]);
   });
 });

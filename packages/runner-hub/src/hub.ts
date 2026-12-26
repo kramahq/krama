@@ -20,6 +20,7 @@ import {
   RESCUE_FEATURE,
   RESCUE_HOLD_MS,
   BACKENDS_CHECK_FEATURE,
+  BUNDLE_FILES_FEATURE,
   RUN_SNAPSHOT_FEATURE,
   SPAWN_INPUTS_FEATURE,
   UPDATE_POLICY_FEATURE,
@@ -279,6 +280,8 @@ export class RunnerUnavailableError extends Error {
 }
 
 const BUNDLE_LIMIT = 4096;
+/** And how many bytes they hold together. The ones used longest ago go first; a spawn puts its own again. */
+const BUNDLE_BYTES_LIMIT = 256 * 1024 * 1024;
 
 /** The same transport, handing `held` (what arrived while it was being admitted) to the first listener that asks. */
 function replaying(inner: Transport, held: readonly string[]): Transport {
@@ -314,7 +317,9 @@ export class RunnerHub {
   private readonly placements = new Map<string, RunPlacement>();
   /** Where other replicas placed their runs. */
   private readonly remotePlacements = new Map<string, RunPlacement>();
+  /** In the order they were last put or read. */
   private readonly bundles = new Map<string, { bytes: Buffer; runners: Set<string> }>();
+  private bundleBytes = 0;
   private readonly guards = new Map<string, { opened: RunReplayGuard; received: RunReplayGuard }>();
   private readonly listeners = new Map<keyof HubEvents, Set<(v: never) => void>>();
   private readonly endpoints: Partial<Record<StreamEndpoint, HubEndpointHandler>>;
@@ -383,6 +388,7 @@ export class RunnerHub {
         ...new Set([
           SPAWN_INPUTS_FEATURE,
           RELAY_AGENT_FEATURE,
+          BUNDLE_FILES_FEATURE,
           ...(o.updates ? [UPDATE_POLICY_FEATURE] : []),
           BACKENDS_CHECK_FEATURE,
           WORKSPACE_CHANGES_FEATURE,
@@ -1020,13 +1026,29 @@ export class RunnerHub {
   /** Keeps a bundle to serve to `runnerId`, and returns its digest (the sha256 of these bytes). */
   putBundle(bytes: Uint8Array, runnerId: string): `sha256:${string}` {
     const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}` as const;
-    let b = this.bundles.get(digest);
+    let b = this.bundle(digest);
     if (!b) {
-      if (this.bundles.size >= BUNDLE_LIMIT) this.bundles.delete(this.bundles.keys().next().value!);
       this.bundles.set(digest, (b = { bytes: Buffer.from(bytes), runners: new Set() }));
+      this.bundleBytes += b.bytes.length;
+      for (const [old, { bytes: held }] of this.bundles) {
+        if (this.bundles.size <= BUNDLE_LIMIT && this.bundleBytes <= BUNDLE_BYTES_LIMIT) break;
+        if (old === digest) break;
+        this.bundles.delete(old);
+        this.bundleBytes -= held.length;
+      }
     }
     b.runners.add(runnerId);
     return digest;
+  }
+
+  /** A bundle that is held, now the one used last. */
+  private bundle(digest: string): { bytes: Buffer; runners: Set<string> } | undefined {
+    const b = this.bundles.get(digest);
+    if (b) {
+      this.bundles.delete(digest);
+      this.bundles.set(digest, b);
+    }
+    return b;
   }
 
   /**
@@ -1106,7 +1128,7 @@ export class RunnerHub {
     switch (method) {
       case 'bundle.fetch': {
         const p = params as { digest: string; offset: number; maxBytes: number };
-        const b = this.bundles.get(p.digest);
+        const b = this.bundle(p.digest);
         if (!b || !b.runners.has(session.runnerId))
           throw new ControlFailure({
             code: 'bundle_unavailable',

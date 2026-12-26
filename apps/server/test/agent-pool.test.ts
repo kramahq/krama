@@ -105,6 +105,8 @@ describe.skipIf(!hasGit)('standalone Git agents', { timeout: 120_000 }, () => {
       expect(config.claude).toMatchObject({ model: 'claude-sonnet-5-5' });
       const instruction = (config.memory as { instructions: string }).instructions;
       expect(isAbsolute(instruction)).toBe(true);
+      // The checkout, one above the agent's folder: its files may be anywhere in it.
+      expect(join(s.pool.config(def)!.root!, 'reviewer', 'instructions.md')).toBe(instruction);
       expect(await readFile(instruction, 'utf8')).toBe('Review carefully.');
       expect(await readFile(join(s.home, 'pool', 'registry.json'), 'utf8')).not.toContain(
         'bound-value',

@@ -4,7 +4,8 @@ import { CONFIG_EXEC_KEYS, findExecLike, type Violation } from './invariants.js'
  * What a spawn's `overlay.config` may set (owner decision, 2026-12-16; PROTOCOL.md 8.1). Two lists, checked on both ends:
  *
  * - **The deny-list** (`CONFIG_EXEC_KEYS`, stdio transports) is always enforced. Nothing can allow a program, its
- *   arguments, its environment or working directory, or a tool server started as a child process.
+ *   arguments, its environment or working directory, a tool server started as a child process, or an agent's own
+ *   instruction and skill files (`memory`), which belong to its bundle.
  * - **The allow-list** names the configuration keys an overlay may set, as dotted paths (`events`, `subAgents`,
  *   `mcp.krama`). `*` allows everything that is not denied, and is the default. An organisation's policy or a runner's
  *   local policy may narrow it; when several apply, the narrowest wins (`narrowOverlayAllow`). `*` never overrides the
@@ -37,6 +38,13 @@ export function overlayConfigViolations(
       path: `overlay.config.${path}`,
       message:
         'An overlay cannot add a program, its arguments, environment or working directory, or a stdio tool server',
+    });
+  // The files an agent works by are in its bundle, which a person may have approved: a spawn cannot point it at others.
+  if (config && typeof config === 'object' && 'memory' in config)
+    out.push({
+      rule: 'overlay_not_allowed',
+      path: 'overlay.config.memory',
+      message: "An overlay cannot change an agent's instruction and skill files",
     });
   if (allow.includes('*')) return out;
   const visit = (v: unknown, path: string): void => {

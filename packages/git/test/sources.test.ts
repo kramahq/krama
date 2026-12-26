@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentConflictError, NO_DOCUMENT, type JsonDocument } from '@kramahq/engine';
@@ -109,6 +117,55 @@ describe.skipIf(!hasGit)('installed sources', () => {
     await expect(sources.resolve({ url: r.url, ref: 'nope', path: '' })).rejects.toMatchObject({
       code: 'not_found',
     });
+  });
+
+  it('gives only a folder inside the repository, by a path or through a link in it', async () => {
+    const r = await remote({ 'agents/dev/config.json': '{}' });
+    const sources = await open();
+    for (const path of ['../..', 'agents/../../..', 'agents/dev/../../../x'])
+      for (const get of [
+        () => sources.resolve({ url: r.url, ref: 'main', path }),
+        () => sources.peek({ url: r.url, ref: 'main', path }),
+      ])
+        await expect(get()).rejects.toMatchObject({
+          code: 'refused',
+          message: expect.stringContaining('is not a folder inside'),
+        });
+    expect(await sources.lockfile()).toEqual({});
+
+    // A link in the repository to somewhere else, written as git stores it, whatever this system lets a test create.
+    const blob = await git.text(['hash-object', '-w', '--stdin'], { cwd: r.work, input: tmp() });
+    await git.run(['update-index', '--add', '--cacheinfo', `120000,${blob},away`], { cwd: r.work });
+    await git.run(['commit', '-q', '-m', 'link'], { cwd: r.work, env: id });
+    await r.push();
+    const e = await sources
+      .peek({ url: r.url, ref: 'main', path: 'away' })
+      .then((p) => p.dir)
+      .catch((x: unknown) => x);
+    // Without the right to make links git writes a plain file, which leads nowhere.
+    if (typeof e === 'string') expect(statSync(e).isFile()).toBe(true);
+    else expect(e).toMatchObject({ code: 'refused' });
+  });
+
+  it('gives files as they are in git, whatever this machine does to line ends', async () => {
+    const r = await remote({ 'run.sh': '#!/bin/sh\necho hi\n', '.gitattributes': '* text=auto\n' });
+    const home = tmp();
+    writeFileSync(join(home, 'gitconfig'), '[core]\n\tautocrlf = true\n');
+    const crlf = new Git({ env: { GIT_CONFIG_GLOBAL: join(home, 'gitconfig') } });
+    const { dir } = await (await open({ git: crlf })).peek({ url: r.url, ref: 'main', path: '' });
+    expect(readFileSync(join(dir, 'run.sh'), 'utf8')).toBe('#!/bin/sh\necho hi\n');
+
+    // A checkout from before this was so is put right once, in place.
+    rmSync(`${dir}.as-is`);
+    writeFileSync(join(dir, 'run.sh'), '#!/bin/sh\r\necho hi\r\n');
+    await crlf.run(['add', '--renormalize', '.'], { cwd: dir });
+    const again = await (
+      await open({ git: crlf, root: join(dir, '..', '..') })
+    ).peek({ url: r.url, ref: 'main', path: '' });
+    expect(again.dir).toBe(dir);
+    expect(again.checkout).toBe(dir);
+    expect(readFileSync(join(dir, 'run.sh'), 'utf8')).toBe('#!/bin/sh\necho hi\n');
+    expect(existsSync(`${dir}.as-is`)).toBe(true);
   });
 
   slowIt(

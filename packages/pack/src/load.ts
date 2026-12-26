@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { BackendDescriptor } from '@kramahq/contract';
 import { canonicalJson, sha256Hex, validateAgentGraph, type BackendCatalog } from '@kramahq/engine';
 import { parse as parseYaml } from 'yaml';
+import { filesRoot } from './files.js';
 import { cardSkills, referencedVars, secretValues, sectionIssues } from './config-checks.js';
 import { formatGitSource, parseGitSource, type GitSource } from './git-source.js';
 import { error, hasErrors, warning, type PackIssue } from './issues.js';
@@ -29,11 +30,12 @@ export interface PackLoadEnv {
       ) => { path: string; message: string }[])
     | undefined;
   /**
-   * Fetches a git source and says where its agent directory is. Without it git agents are reported as unresolved (a
+   * Fetches a git source and says where its agent directory is, and which `checkout` that is in. Without it git agents are reported as unresolved (a
    * warning) and their configs are not checked.
    */
   resolveGit?:
-    ((source: GitSource) => Promise<{ dir: string; sha: string } | undefined>) | undefined;
+    | ((source: GitSource) => Promise<{ dir: string; sha: string; checkout?: string } | undefined>)
+    | undefined;
   /** More variables that need no `secrets` binding. */
   providedVars?: readonly string[] | undefined;
 }
@@ -49,6 +51,8 @@ export interface ResolvedAgent {
   backend?: string;
   /** The directory relative paths in the config resolve against. */
   dir?: string;
+  /** The checkout of the repository an agent was taken from: its files may be anywhere in it. */
+  checkout?: string;
   /** The commit a git agent was resolved to. */
   sha?: string;
   git?: GitSource;
@@ -254,6 +258,7 @@ export async function loadAgentDir(
     kind: 'config',
     role: 'agent',
     dir,
+    checkout: sourceRoot ?? dir,
     secrets,
     subAgents: [],
   };
@@ -366,7 +371,7 @@ async function resolveAgent(
     );
     return withGit;
   }
-  let got: { dir: string; sha: string } | undefined;
+  let got: { dir: string; sha: string; checkout?: string } | undefined;
   try {
     got = await env.resolveGit(src);
   } catch (e) {
@@ -407,7 +412,13 @@ async function resolveAgent(
     );
     return { ...withGit, dir, sha: got.sha };
   }
-  return { ...withGit, config, dir, sha: got.sha };
+  return {
+    ...withGit,
+    config,
+    dir,
+    sha: got.sha,
+    ...(got.checkout ? { checkout: got.checkout } : {}),
+  };
 }
 
 function checkExternal(id: string, a: AgentEntry, issues: PackIssue[]): void {
@@ -613,6 +624,23 @@ async function checkFiles(
       ),
     );
 
+  // The agent works on the server itself, which has the file; anywhere else it could not be started.
+  const root = filesRoot(agent);
+  const noteOutside = async (path: string, rel: string, p: string): Promise<void> => {
+    // An agent on its own is refused for this, which says more than a warning.
+    if (!root || issues.some((i) => i.code === 'path_outside_source' && i.path === path)) return;
+    const [base, real] = await Promise.all([realpath(root), realpath(p)]);
+    const to = relative(base, real);
+    if (to === '..' || to.startsWith(`..${sep}`) || isAbsolute(to))
+      issues.push(
+        warning(
+          'file_outside_source',
+          path,
+          `${rel} is outside ${agent.git ? "the agent's repository" : "the pack's folder"}, so this agent starts only on the server itself, not on a connected machine or in a sandbox. Move the file inside.`,
+        ),
+      );
+  };
+
   const instructions = memory['instructions'];
   if (typeof instructions === 'string') {
     const p = at(instructions);
@@ -625,6 +653,7 @@ async function checkFiles(
           `${instructions} does not exist (looked in ${agent.dir ?? 'the pack directory'})`,
         ),
       );
+    else await noteOutside(`${base}.memory.instructions`, instructions, p);
   }
   const skills = memory['skills'];
   if (Array.isArray(skills))
@@ -643,6 +672,7 @@ async function checkFiles(
       }
       const why = await skillProblem(join(p, 'SKILL.md'));
       if (why) issues.push(error('invalid_skill', path, `${rel}: ${why}`));
+      await noteOutside(path, rel, p);
     }
 }
 

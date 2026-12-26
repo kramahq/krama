@@ -848,9 +848,10 @@ export interface SpawnSpec {
   /**
    * Start from the agent's own wrapper config, kept verbatim (PACK-FORMAT section 3), instead of building one from the
    * definition. `json` is an embedded config; `dir` is a directory holding `config.json`, and the derived file is written
-   * next to it so relative paths keep working. The provider key in the config decides the backend.
+   * next to it so relative paths keep working. The provider key in the config decides the backend. `root` is the folder of
+   * the source `json` came from: the files `json` names are sent to an agent on another machine only from inside it.
    */
-  baseConfig?: { json: Record<string, unknown> } | { dir: string };
+  baseConfig?: { json: Record<string, unknown>; root?: string } | { dir: string };
   /** Deep-merged over the config just before launch: live sub-agents, events, anything Krama sets for this run. */
   overrides?: Record<string, unknown>;
   allowedTools?: string[];

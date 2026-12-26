@@ -4,7 +4,7 @@
   "private": true,
   "description": "The agent wrappers installed in the runner image, at the versions Krama's backend descriptors expect. Edited together with runner/agent-runtime/src/backends/*.json.",
   "dependencies": {
-    "a2a-claude": "1.3.0",
-    "a2a-codex": "2.2.3"
+    "a2a-claude": "1.4.0",
+    "a2a-codex": "2.3.0"
   }
 }
