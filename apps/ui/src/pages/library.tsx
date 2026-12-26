@@ -20,7 +20,7 @@ import { VersionHistory } from '@/components/catalog/history';
 import { EmptyFigure } from '@/components/figures';
 import { TeamPanel } from '@/components/team-panel';
 import { PackSandboxCard } from '@/components/pack-sandbox';
-import { ClampedText } from '@/components/clamped-text';
+import { Clamp } from '@/components/ui/clamp';
 import { ConfirmDialog, Menu } from '@/components/ui/overlay';
 import {
   BackLink,
@@ -690,7 +690,7 @@ export function PackDetailPage() {
         title={pack.name}
         sub={
           <div className="flex max-w-[44rem] flex-col gap-2">
-            {pack.description && <ClampedText>{pack.description}</ClampedText>}
+            {pack.description && <Clamp>{pack.description}</Clamp>}
             <div className="flex flex-wrap gap-2">
               <Badge tone={status.tone}>{status.label}</Badge>
               {pack.official && <Badge tone="info">Official</Badge>}

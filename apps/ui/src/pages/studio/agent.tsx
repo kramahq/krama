@@ -10,7 +10,7 @@ import type {
   StudioOutlineAgent,
 } from '@kramahq/contract';
 import { Pencil, Plus } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useGitHome } from '@/api/git-home';
 import { useMe } from '@/api/queries';
 import {
@@ -20,11 +20,16 @@ import {
   useQueuedText,
   type StudioChanges,
 } from '@/api/studio';
+import { AgentDisc } from '@/components/agent-disc';
 import { GitHomeUpdateDialog } from '@/components/git-home-update-dialog';
+import { Markdown } from '@/components/markdown';
 import { AddAgentDialog } from '@/components/studio/add-agent-dialog';
 import { ConnectionDialog } from '@/components/studio/connection-dialog';
 import { MakeIndependentDialog } from '@/components/studio/make-independent-dialog';
+import { NotSaved } from '@/components/studio/not-saved';
 import { ToolPicker } from '@/components/studio/tool-picker';
+import { RichText } from '@/components/text';
+import { Clamp } from '@/components/ui/clamp';
 import { GrowingTextarea } from '@/components/ui/growing-textarea';
 import { ConfirmDialog, Dialog, Menu } from '@/components/ui/overlay';
 import {
@@ -47,7 +52,7 @@ import {
 } from '@/components/ui/primitives';
 import { SaveState } from '@/components/ui/save-state';
 import { useToast } from '@/components/ui/toast';
-import { cn } from '@/lib/cn';
+import { agentName } from '@/lib/agent-name';
 import { pluralise } from '@/lib/format';
 import { isAdmin } from '@/lib/roles';
 import {
@@ -148,9 +153,14 @@ function useDialogSend(changes: StudioChanges) {
   return { busy, errors, run };
 }
 
-// ---- what it does -----------------------------------------------------------------------------------------------------
+// ---- the head: who it is ----------------------------------------------------------------------------------------------
 
-function WhatItDoes({ agent, changes }: Part) {
+/**
+ * The top of the page: the agent's name, what it does, and where it stands. The two texts are read there, and become
+ * fields when the person chooses "Edit" (or from the start, when nobody has said what it does). The fields live here
+ * whether they are shown or not, so closing them loses nothing.
+ */
+function AgentHead({ agent, changes, back, startEditing }: Part & HeadProps) {
   const id = useId();
   const role = useQueuedText({
     changes,
@@ -165,69 +175,146 @@ function WhatItDoes({ agent, changes }: Part) {
     change: (t) => ({ op: 'describeAgent', id: agent.id, description: t.trim() }),
   });
   const [leftRole, setLeftRole] = useState(false);
+  const [editing, setEditing] = useState(startEditing || !agent.description.trim());
+  const edit = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLInputElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    // Not when the page opens on the fields by itself: only after the person's own press.
+    if (!opened.current) return;
+    if (editing) first.current?.focus();
+    else edit.current?.focus();
+  }, [editing]);
+  const show = (on: boolean) => {
+    opened.current = true;
+    setEditing(on);
+  };
+  const named = role.value.trim() !== '';
+  const name = agentName(role.value.trim() || agent.id);
+
   return (
-    <div className="flex flex-col gap-4">
-      <Field
-        label="Name"
-        htmlFor={`${id}-role`}
-        error={
-          leftRole && !role.value.trim() ? 'Give it a name, for example Fact checker' : undefined
+    <>
+      <PageHeader
+        title={name}
+        back={back}
+        sub={
+          <div className="flex flex-col items-start gap-2">
+            {!editing && (
+              <div className="flex max-w-full items-start gap-1">
+                <Clamp of="what it does">
+                  {description.value.trim() || 'Nobody has said what it does yet'}
+                </Clamp>
+                <Button
+                  ref={edit}
+                  variant="ghost"
+                  size="sm"
+                  className="hit -my-0.5 h-7 px-2 pointer-coarse:h-8"
+                  aria-label="Edit its name and what it does"
+                  onClick={() => show(true)}
+                >
+                  Edit
+                </Button>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {/* An id that is "lead" already says so. */}
+              {!(agent.lead && agent.id === 'lead') && <RoleChip role={agent.id} />}
+              {agent.lead && <Badge>Lead</Badge>}
+              {agent.kind === 'git' && <Badge>From git</Badge>}
+              {agent.kind === 'external' && <Badge>Run by someone else</Badge>}
+              <SaveState
+                state={changes.state}
+                pending={changes.pending}
+                lastSavedAt={changes.lastSavedAt}
+                error={changes.error}
+                className="ml-1"
+              />
+            </div>
+          </div>
         }
-      >
-        <Input
-          id={`${id}-role`}
-          value={role.value}
-          maxLength={80}
-          onFocus={role.focus}
-          onChange={(e) => role.set(e.target.value)}
-          onBlur={() => {
-            setLeftRole(true);
-            role.commit();
-          }}
-          aria-invalid={leftRole && !role.value.trim()}
-          className="w-full"
-        />
-      </Field>
-      <Field
-        label="What it does"
-        htmlFor={`${id}-what`}
-        hint="Shown to the agents that call it, and wherever the team is listed."
-      >
-        <Textarea
-          id={`${id}-what`}
-          rows={2}
-          maxLength={500}
-          value={description.value}
-          onFocus={description.focus}
-          onChange={(e) => description.set(e.target.value)}
-          onBlur={description.commit}
-          className="w-full"
-        />
-      </Field>
-    </div>
+      />
+      <div className="flex flex-col gap-3 empty:hidden">
+        <NotSaved refused={role.refused ?? description.refused} />
+        {editing && (
+          <div className="panel flex flex-col items-start gap-4 p-4 md:p-5">
+            <Field
+              label="Name"
+              htmlFor={`${id}-role`}
+              className="w-full"
+              error={leftRole && !named ? 'Give it a name, for example Fact checker' : undefined}
+            >
+              <Input
+                ref={first}
+                id={`${id}-role`}
+                value={role.value}
+                maxLength={80}
+                onFocus={role.focus}
+                onChange={(e) => role.set(e.target.value)}
+                onBlur={() => {
+                  setLeftRole(true);
+                  role.commit();
+                }}
+                aria-invalid={leftRole && !named}
+                className="w-full"
+              />
+            </Field>
+            <Field
+              label="What it does"
+              htmlFor={`${id}-what`}
+              hint="The agents that call it read this too"
+              className="w-full"
+            >
+              <Textarea
+                id={`${id}-what`}
+                rows={2}
+                maxLength={500}
+                value={description.value}
+                onFocus={description.focus}
+                onChange={(e) => description.set(e.target.value)}
+                onBlur={description.commit}
+                className="w-full"
+              />
+            </Field>
+            <Button size="sm" className="pointer-coarse:h-11" onClick={() => show(false)}>
+              Done
+            </Button>
+          </div>
+        )}
+      </div>
+    </>
   );
+}
+
+interface HeadProps {
+  back: ReactNode;
+  /** The address points at what it does: open the fields. */
+  startEditing: boolean;
 }
 
 // ---- instructions -----------------------------------------------------------------------------------------------------
 
+/** How much of a long text is read before "Read all". */
+const READ_LINES = 14;
+
+/**
+ * One text of an agent (its instructions, or its playbook): read as a document, and a text field after "Edit". What is
+ * typed is held by the queue's hook, which stays here in both, so going back to reading never loses or repeats an edit.
+ */
 function InstructionsField({
   agent,
   changes,
   where,
-  label,
+  title,
   value,
   path,
-  hint,
 }: {
   agent: StudioOutlineAgent;
   changes: StudioChanges;
   where: 'inline' | 'file' | undefined;
-  label: string;
+  title: string;
   value: string;
   path?: string | undefined;
-  hint: string;
 }) {
-  const id = useId();
   const text = useQueuedText({
     changes,
     key: `instructions:${agent.id}:${where ?? 'own'}`,
@@ -240,20 +327,90 @@ function InstructionsField({
       ...(where ? { where } : {}),
     }),
   });
+  // Nothing is written yet: there is nothing to read, so it starts as the field.
+  const [editing, setEditing] = useState(!text.value.trim());
+  const section = useRef<HTMLDivElement>(null);
+  const edit = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!opened.current) return;
+    if (editing) field.current?.focus({ preventScroll: true });
+    else {
+      edit.current?.focus({ preventScroll: true });
+      // The page is much shorter now: stay with the text that was edited.
+      section.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [editing]);
+  const show = (on: boolean) => {
+    opened.current = true;
+    setEditing(on);
+  };
+  const what = title.toLowerCase();
+
   return (
-    <Field label={label} htmlFor={`${id}-i`} hint={hint}>
-      {path && <span className="measured -mt-1 text-xs break-all text-ink3">{path}</span>}
-      <GrowingTextarea
-        id={`${id}-i`}
-        minRows={12}
-        maxLength={200_000}
-        value={text.value}
-        onFocus={text.focus}
-        onChange={(e) => text.set(e.target.value)}
-        onBlur={text.commit}
-        className="font-sans text-sm leading-6"
-      />
-    </Field>
+    <div ref={section} className="scroll-mt-20">
+      <Section
+        title={title}
+        sub={path && <span className="measured text-xs break-all text-ink3">{path}</span>}
+        action={
+          !editing && (
+            <Button
+              ref={edit}
+              size="sm"
+              className="pointer-coarse:h-11"
+              aria-label={`Edit the ${what}`}
+              onClick={() => show(true)}
+            >
+              Edit
+            </Button>
+          )
+        }
+      >
+        <NotSaved refused={text.refused} />
+        {editing ? (
+          <>
+            <GrowingTextarea
+              ref={field}
+              aria-label={title}
+              placeholder="What this agent is told, in your words. Markdown is fine."
+              minRows={12}
+              maxLength={200_000}
+              value={text.value}
+              onFocus={text.focus}
+              onChange={(e) => text.set(e.target.value)}
+              onBlur={text.commit}
+              className="font-sans text-sm leading-6"
+            />
+            {/* A long text is taller than the screen: the way back stays in reach. */}
+            <div className="sticky bottom-3 z-10 self-end">
+              <Button className="pointer-coarse:h-11" onClick={() => show(false)}>
+                Done
+              </Button>
+            </div>
+          </>
+        ) : (
+          <Card className="p-4 md:px-6 md:py-5">
+            {text.value.trim() ? (
+              <Clamp lines={READ_LINES} fade more="Read all" of={`the ${what}`}>
+                <InstructionsText text={text.value} />
+              </Clamp>
+            ) : (
+              <p className="m-0 text-sm text-ink3">Nothing is written yet</p>
+            )}
+          </Card>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+/** Instructions as a document. Their headings are inside a part of the page, so they are smaller than its own. */
+function InstructionsText({ text }: { text: string }) {
+  return (
+    <div className="[&_h3]:text-base! [&_h4]:text-[15px]! [&_h5]:text-sm! [&_h6]:text-sm!">
+      <Markdown text={text} />
+    </div>
   );
 }
 
@@ -365,76 +522,56 @@ function HomeNotices({ name, agent, changes }: Part) {
 
 function Instructions(part: Part) {
   const { agent, changes } = part;
-  if (agent.kind !== 'own')
+  if (agent.kind !== 'own') {
+    const text =
+      agent.kind === 'git' ? (agent.instructions?.text ?? agent.playbookText) : undefined;
     return (
-      <div className="flex flex-col gap-3">
-        <Notice>
+      <Section title="Instructions">
+        <Notice action={<ReplaceButton {...part} label="Replace it with an agent of this pack" />}>
           {agent.kind === 'git' ? (
             agent.home ? (
               <>
-                This agent is kept in your git home, so its instructions are set there.{' '}
-                <ChangeInHome agent={agent} />
+                They are set in your git home. <ChangeInHome agent={agent} />
               </>
             ) : (
-              'This agent comes from a git repository, so its instructions are set there.'
+              'They are set in its git repository.'
             )
           ) : (
             'Someone else runs this agent, so its instructions are theirs.'
           )}
         </Notice>
-        {agent.kind === 'git' && (agent.instructions?.text || agent.playbookText) && (
-          <Disclosure title="Read its instructions">
-            <pre className="scroll-thin m-0 max-h-96 overflow-auto well p-3 font-sans text-[13px] leading-5 break-words whitespace-pre-wrap text-ink">
-              {agent.instructions?.text ?? agent.playbookText}
-            </pre>
-          </Disclosure>
+        {text && (
+          <Card className="p-4 md:px-6 md:py-5">
+            <Clamp lines={READ_LINES} fade more="Read all" of="the instructions">
+              <InstructionsText text={text} />
+            </Clamp>
+          </Card>
         )}
-        <ReplaceButton {...part} label="Replace it with an agent of this pack" />
-      </div>
+      </Section>
     );
-  const help = 'What this agent is told, in your words. Markdown is fine.';
-  if (agent.instructions && agent.playbook)
-    return (
-      <div className="flex flex-col gap-6">
-        <InstructionsField
-          agent={agent}
-          changes={changes}
-          where="inline"
-          label="Instructions"
-          value={agent.instructions.text}
-          hint={help}
-        />
+  }
+  // With both, the playbook is a file the agent also reads; alone, it is the instructions.
+  const both = !!agent.instructions && !!agent.playbook;
+  return (
+    <div className="flex flex-col gap-10">
+      <InstructionsField
+        agent={agent}
+        changes={changes}
+        where={agent.instructions ? 'inline' : agent.playbook ? 'file' : undefined}
+        title="Instructions"
+        value={(agent.instructions ? agent.instructions.text : agent.playbookText) ?? ''}
+      />
+      {both && (
         <InstructionsField
           agent={agent}
           changes={changes}
           where="file"
-          label="Playbook"
+          title="Playbook"
           path={agent.playbook}
           value={agent.playbookText ?? ''}
-          hint="A file this agent also reads."
         />
-      </div>
-    );
-  if (agent.playbook)
-    return (
-      <InstructionsField
-        agent={agent}
-        changes={changes}
-        where="file"
-        label="Instructions"
-        value={agent.playbookText ?? ''}
-        hint={help}
-      />
-    );
-  return (
-    <InstructionsField
-      agent={agent}
-      changes={changes}
-      where={agent.instructions ? 'inline' : undefined}
-      label="Instructions"
-      value={agent.instructions?.text ?? ''}
-      hint={help}
-    />
+      )}
+    </div>
   );
 }
 
@@ -442,15 +579,7 @@ function Instructions(part: Part) {
 
 const OTHER = '\u0000other';
 
-function ModelInput({
-  agent,
-  changes,
-  id,
-}: {
-  agent: StudioOutlineAgent;
-  changes: StudioChanges;
-  id: string;
-}) {
+function ModelInput({ agent, changes }: { agent: StudioOutlineAgent; changes: StudioChanges }) {
   const model = useQueuedText({
     changes,
     key: `model:${agent.id}`,
@@ -459,7 +588,7 @@ function ModelInput({
   });
   return (
     <Input
-      id={id}
+      aria-label="Name of the model"
       value={model.value}
       placeholder="claude-opus-5-5"
       autoCapitalize="none"
@@ -474,7 +603,6 @@ function ModelInput({
 }
 
 function RunsOn({ agent, options, changes }: Part) {
-  const id = useId();
   const toast = useToast();
   const [asking, setAsking] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -509,8 +637,7 @@ function RunsOn({ agent, options, changes }: Part) {
 
   const backend = options.backends.find((b) => b.id === backendId);
   const models = backend?.models ?? [];
-  const listed = models.includes(model);
-  const showInput = models.length === 0 || other || (!!model && !listed);
+  const showInput = models.length === 0 || other;
   const oldLabel = agent.backend?.label ?? 'the one it runs on now';
   const newLabel = options.backends.find((b) => b.id === asking)?.label ?? asking ?? '';
 
@@ -549,14 +676,10 @@ function RunsOn({ agent, options, changes }: Part) {
   }
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <Field
-        label="Runs on"
-        htmlFor={`${id}-backend`}
-        hint={agent.lead ? 'The lead can run only on what can lead a team.' : undefined}
-      >
+    <div className="grid gap-3 md:grid-cols-2">
+      <div className="min-w-0">
         <Select
-          id={`${id}-backend`}
+          aria-label="What it runs on"
           value={backendId}
           onChange={(e) => e.target.value !== backendId && setAsking(e.target.value)}
           className="w-full"
@@ -576,17 +699,17 @@ function RunsOn({ agent, options, changes }: Part) {
             );
           })}
         </Select>
-      </Field>
-      <Field label="Model" htmlFor={`${id}-model`}>
+      </div>
+      <div className="flex min-w-0 flex-col gap-2">
         {models.length > 0 && (
           <Select
-            id={showInput ? `${id}-model-list` : `${id}-model`}
-            aria-label={showInput ? 'Model' : undefined}
+            aria-label="Model"
             value={showInput ? OTHER : model}
             onChange={(e) => chooseModel(e.target.value)}
             className="measured w-full"
           >
-            {!model && <option value="">Its default</option>}
+            {!model && <option value="">Its default model</option>}
+            {model && !models.includes(model) && <option value={model}>{model}</option>}
             {models.map((m) => (
               <option key={m} value={m}>
                 {m}
@@ -595,8 +718,8 @@ function RunsOn({ agent, options, changes }: Part) {
             <option value={OTHER}>Another model…</option>
           </Select>
         )}
-        {showInput && <ModelInput agent={agent} changes={changes} id={`${id}-model`} />}
-      </Field>
+        {showInput && <ModelInput agent={agent} changes={changes} />}
+      </div>
       <ConfirmDialog
         open={asking !== undefined}
         tone="primary"
@@ -632,21 +755,23 @@ function Connection({
   onEdit: () => void;
 }) {
   return (
-    <li className="flex items-start gap-2 p-3 md:p-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <li className="flex items-start gap-3 p-3 md:px-4">
+      <AgentDisc name={role} size={36} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Link
           to="/studio/p/$name/agent/$agentId"
           params={{ name, agentId: other }}
           className="self-start text-sm font-medium break-words text-ink no-underline hover:underline"
         >
-          {role}
+          {agentName(role)}
         </Link>
-        <p className="m-0 flex min-w-0 items-baseline gap-2 text-[13px] text-ink2">
-          <span className="label shrink-0">When</span>
-          <span className="min-w-0 break-words">
-            {hint?.trim() ? hint : <span className="text-ink3">No guidance yet</span>}
-          </span>
-        </p>
+        {hint?.trim() ? (
+          <Clamp of={`when it is called: ${agentName(role)}`}>
+            <RichText text={hint} className="text-[13px] leading-5 text-ink2" />
+          </Clamp>
+        ) : (
+          <span className="text-[13px] text-ink3">No guidance on when yet</span>
+        )}
       </div>
       <IconButton label={editLabel} onClick={onEdit}>
         <Pencil />
@@ -657,7 +782,7 @@ function Connection({
 
 function WorksWith({ name, agent, document, options, changes }: Part) {
   const outline = document.outline;
-  const role = agent.role || agent.id;
+  const role = agentName(agent.role || agent.id);
   const [hint, setHint] = useState<{ caller: string; agent: string }>();
   const [adding, setAdding] = useState(false);
   const [letting, setLetting] = useState(false);
@@ -681,7 +806,7 @@ function WorksWith({ name, agent, document, options, changes }: Part) {
                   other={c.agent}
                   role={roleOf(outline, c.agent)}
                   hint={c.hint}
-                  editLabel={`Edit when ${role} calls ${roleOf(outline, c.agent)}`}
+                  editLabel={`Edit when ${role} calls ${agentName(roleOf(outline, c.agent))}`}
                   onEdit={() => setHint({ caller: agent.id, agent: c.agent })}
                 />
               ))}
@@ -696,15 +821,14 @@ function WorksWith({ name, agent, document, options, changes }: Part) {
             onClick={() => setAdding(true)}
           >
             <Plus className="size-4" aria-hidden />
-            Add an agent {role} can call
+            Add an agent it can call
           </Button>
         )}
       </div>
-      <div className="flex flex-col gap-2">
-        <h3 className="m-0 text-sm font-medium">Called by</h3>
-        {agent.lead ? (
-          <p className="m-0 text-[13px] text-ink2">The lead is started by the run itself.</p>
-        ) : (
+      {/* The lead has no caller: the run itself starts it. */}
+      {!agent.lead && (
+        <div className="flex flex-col gap-2">
+          <h3 className="m-0 text-sm font-medium">Called by</h3>
           <>
             {callers.length === 0 ? (
               <p className="m-0 text-[13px] text-ink2">Nobody calls it yet, so it never starts.</p>
@@ -718,7 +842,7 @@ function WorksWith({ name, agent, document, options, changes }: Part) {
                       other={c.id}
                       role={roleOf(outline, c.id)}
                       hint={c.hint}
-                      editLabel={`Edit when ${roleOf(outline, c.id)} calls ${role}`}
+                      editLabel={`Edit when ${agentName(roleOf(outline, c.id))} calls ${role}`}
                       onEdit={() => setHint({ caller: c.id, agent: agent.id })}
                     />
                   ))}
@@ -735,8 +859,8 @@ function WorksWith({ name, agent, document, options, changes }: Part) {
               Let another agent call it
             </Button>
           </>
-        )}
-      </div>
+        </div>
+      )}
       <ConnectionDialog
         open={!!hint}
         onClose={() => setHint(undefined)}
@@ -770,7 +894,7 @@ function WorksWith({ name, agent, document, options, changes }: Part) {
 /** A titled part inside "More options", with its rows and its one add button. */
 function Sub({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="flex scroll-mt-6 flex-col gap-2">
+    <section id={id} className="flex scroll-mt-20 flex-col gap-2">
       <h3 className="m-0 text-sm font-medium">{title}</h3>
       {children}
     </section>
@@ -1301,11 +1425,7 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
                 <span className="text-sm">
                   {agent.lead ? 'Krama orchestration' : 'Attached files'}
                 </span>
-                <span className="text-[13px] text-ink2">
-                  {agent.lead
-                    ? 'Krama gives this to the lead agent itself. It cannot be removed.'
-                    : 'Krama lets every agent read the files a person attached. It cannot be removed.'}
-                </span>
+                <span className="text-[13px] text-ink3">Given by Krama, cannot be removed</span>
               </li>
               {agent.tools.map((t) => (
                 <li key={t.name} className="flex items-start gap-2 p-3 md:p-4">
@@ -1464,8 +1584,7 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
         {own && (
           <Sub id="independent" title="Use this agent in other packs">
             <p className="m-0 text-[13px] text-ink2">
-              It is part of this pack. Making it independent gives it a place of its own, so other
-              packs can use the same agent.
+              It gets a place of its own, outside this pack
             </p>
             <Button
               size="sm"
@@ -1485,7 +1604,7 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
           </Sub>
         )}
         {agent.kind === 'git' && (
-          <Sub id="independent" title="Independent">
+          <Sub id="independent" title="Use in other packs">
             <p className="m-0 text-[13px] text-ink2">Independent: other packs can use it.</p>
             <Disclosure quiet title="Details">
               <code className="measured block text-[13px] break-all whitespace-normal">
@@ -1651,7 +1770,6 @@ export function StudioAgentPage() {
   const options = useStudioOptions();
   const changes = useStudioChanges(name);
   const agent = document.data ? agentOf(document.data.outline, agentId) : undefined;
-  const role = document.data ? roleOf(document.data.outline, agentId) : agentId;
   // Closed by default; open when the address points at something inside it, until the person closes it.
   const [moreChosen, setMore] = useState<boolean>();
   const more = moreChosen ?? IN_MORE.includes(hash);
@@ -1718,63 +1836,44 @@ export function StudioAgentPage() {
       ? { name, agent, document: document.data, options: options.data, changes }
       : undefined;
 
-  return (
-    <Page width="narrow">
-      <PageHeader
-        title={role}
-        back={back}
-        sub={
-          <div className="flex flex-col gap-2">
-            <span className="flex flex-wrap items-center gap-2">
-              <RoleChip role={agentId} />
-              {agent?.lead && <Badge>Lead</Badge>}
-              {agent?.kind === 'git' && <Badge>From git</Badge>}
-              {agent?.kind === 'external' && <Badge>Run by someone else</Badge>}
-            </span>
-            <SaveState
-              state={changes.state}
-              pending={changes.pending}
-              lastSavedAt={changes.lastSavedAt}
-              error={changes.error}
-            />
-          </div>
-        }
-      />
-      {!part ? (
+  if (!part)
+    return (
+      <Page width="narrow">
+        <PageHeader title={agentId} back={back} sub={<RoleChip role={agentId} />} />
         <div className="flex flex-col gap-4" aria-busy="true">
           <Skeleton className="h-10 rounded-control" />
-          <Skeleton className="h-16 rounded-control" />
           <Skeleton className="h-64 rounded-control" />
+          <Skeleton className="h-16 rounded-control" />
         </div>
-      ) : (
-        <div className="flex flex-col gap-10">
-          {issues.length > 0 && <Problems issues={issues} />}
-          <HomeNotices {...part} />
-          <div id="team" className="scroll-mt-6">
-            <Section title="What it does">
-              <WhatItDoes {...part} />
-            </Section>
-          </div>
-          <div id="instructions" className="scroll-mt-6">
-            <Section title="Instructions">
-              <Instructions {...part} />
-            </Section>
-          </div>
-          <div id="runs_on" className="scroll-mt-6">
-            <Section title="Runs on">
-              <RunsOn {...part} />
-            </Section>
-          </div>
-          <div id="calls" className="scroll-mt-6">
-            <Section title="Who it works with">
-              <WorksWith {...part} />
-            </Section>
-          </div>
-          <div className={cn('border-t border-line pt-4')}>
-            <MoreOptions {...part} open={more} onOpenChange={setMore} />
-          </div>
+      </Page>
+    );
+
+  return (
+    // One page per agent: going from one to another (the browser's Back) must not carry a half-typed text over to it.
+    <Page key={agentId} width="narrow">
+      <div id="team" className="scroll-mt-20">
+        <AgentHead {...part} back={back} startEditing={hash === 'team'} />
+      </div>
+      <div className="mt-6 flex flex-col gap-10">
+        {issues.length > 0 && <Problems issues={issues} />}
+        <HomeNotices {...part} />
+        <div id="instructions" className="scroll-mt-20">
+          <Instructions {...part} />
         </div>
-      )}
+        <div id="runs_on" className="scroll-mt-20">
+          <Section title="Runs on">
+            <RunsOn {...part} />
+          </Section>
+        </div>
+        <div id="calls" className="scroll-mt-20">
+          <Section title="Who it works with">
+            <WorksWith {...part} />
+          </Section>
+        </div>
+        <div className="border-t border-line pt-4">
+          <MoreOptions {...part} open={more} onOpenChange={setMore} />
+        </div>
+      </div>
     </Page>
   );
 }

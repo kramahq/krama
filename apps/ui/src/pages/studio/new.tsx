@@ -111,7 +111,6 @@ export function StudioNewPage() {
         <Field
           label="What is this team for?"
           htmlFor={`${id}-description`}
-          hint="One or two sentences. It is shown wherever the pack is listed."
           error={descriptionLeft ? descriptionProblem : undefined}
         >
           <Textarea
@@ -131,7 +130,7 @@ export function StudioNewPage() {
         <Field
           label="Name"
           htmlFor={`${id}-name`}
-          hint="Lowercase letters, digits and hyphens. It cannot be changed later."
+          hint="It cannot be changed later"
           error={nameLeft || serverNameError ? nameProblem : undefined}
         >
           <Input
@@ -190,40 +189,33 @@ export function StudioNewPage() {
         </fieldset>
 
         {hasHome && (
-          <div className="flex flex-col gap-2">
-            <p className="m-0 text-[13px] text-ink2">
-              {keepInHome
-                ? 'It will be kept in the git home.'
-                : 'It will not be kept in the git home.'}
-            </p>
-            <Disclosure title="More options">
-              <div className="flex flex-col gap-4 pt-2">
-                <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
-                  <Checkbox
-                    checked={keepInHome}
-                    onChange={(e) => setKeepInHome(e.target.checked)}
-                  />
-                  Keep it in the git home
-                </label>
-                {repositories.length > 1 && keepInHome && (
-                  <Field label="Repository" htmlFor={`${id}-repository`}>
-                    <Select
-                      id={`${id}-repository`}
-                      value={repository}
-                      onChange={(e) => setRepositoryChosen(e.target.value)}
-                      className="w-full"
-                    >
-                      {repositories.map((r) => (
-                        <option key={r.name} value={r.name}>
-                          {r.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                )}
-              </div>
-            </Disclosure>
-          </div>
+          <Disclosure
+            title="More options"
+            summary={keepInHome ? 'Kept in the git home' : 'Not kept in the git home'}
+          >
+            <div className="flex flex-col gap-4 pt-2">
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
+                <Checkbox checked={keepInHome} onChange={(e) => setKeepInHome(e.target.checked)} />
+                Keep it in the git home
+              </label>
+              {repositories.length > 1 && keepInHome && (
+                <Field label="Repository" htmlFor={`${id}-repository`}>
+                  <Select
+                    id={`${id}-repository`}
+                    value={repository}
+                    onChange={(e) => setRepositoryChosen(e.target.value)}
+                    className="w-full"
+                  >
+                    {repositories.map((r) => (
+                      <option key={r.name} value={r.name}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+            </div>
+          </Disclosure>
         )}
 
         {otherError && (

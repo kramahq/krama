@@ -22,7 +22,7 @@ import {
   IconButton,
 } from '@/components/ui/primitives';
 import { AddKeyLink, SecretRefPicker, useStoredKeys } from '@/components/secret-ref-picker';
-import { ClampedText } from '@/components/clamped-text';
+import { Clamp } from '@/components/ui/clamp';
 import { TeamPanel } from '@/components/team-panel';
 import { groupAccess } from '@/lib/access';
 import { folderAddress } from '@/lib/git-address';
@@ -204,7 +204,7 @@ export function GitReview({
   const installLabel = updateId ? 'Apply reviewed update' : `Install ${kind}`;
   const actionLabel =
     oneConfirm && pending > 0
-      ? `Allow ${pending} ${pending === 1 ? 'permission' : 'permissions'} and ${updateId ? 'update' : 'install'}`
+      ? `Allow access and ${updateId ? 'update' : 'install'}`
       : installLabel;
   const name =
     result?.kind === 'pack'
@@ -440,12 +440,12 @@ export function GitReview({
         <div className="flex flex-col gap-5">
           {/* On the page of the pack itself its description is already above. */}
           {manifest?.description && !title && !updateId && (
-            <ClampedText className="-mt-2 text-sm text-ink2">{manifest.description}</ClampedText>
+            <Clamp className="-mt-2 text-sm text-ink2">{manifest.description}</Clamp>
           )}
           {definition && (
             <div className="flex flex-col gap-3 text-sm">
               {definition.description && (
-                <ClampedText className="-mt-2 text-ink2">{definition.description}</ClampedText>
+                <Clamp className="-mt-2 text-ink2">{definition.description}</Clamp>
               )}
               <dl className="m-0 grid grid-cols-2 gap-3">
                 <Fact label="Runs on">

@@ -130,16 +130,12 @@ export function AgentCataloguePage() {
 
   return (
     <Page>
-      <PageHeader title="Find an agent" sub="By what it does">
+      <PageHeader title="Find an agent">
         <LinkButton variant="ghost">
           <Link to="/agents">Installed agents</Link>
         </LinkButton>
       </PageHeader>
       <div className="flex flex-col gap-4">
-        <p className="m-0 text-sm text-ink2">
-          Independent agents can be used by any pack. An agent that is part of a pack belongs to
-          that pack only.
-        </p>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <label className="relative w-full lg:order-2 lg:w-96">
             <span className="sr-only">Describe the work</span>

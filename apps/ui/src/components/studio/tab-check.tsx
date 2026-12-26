@@ -8,11 +8,14 @@ import {
   Badge,
   Button,
   Card,
+  Disclosure,
   Notice,
   Section,
   Skeleton,
   LinkButton,
 } from '@/components/ui/primitives';
+import { DiscStack } from '@/components/agent-disc';
+import { agentName } from '@/lib/agent-name';
 import { cn } from '@/lib/cn';
 import { relativeTime } from '@/lib/format';
 import { RUN_STATUS } from '@/lib/status';
@@ -58,7 +61,7 @@ export function TrialList({ name }: { name: string }) {
       </Notice>
     );
   if (trials.data.length === 0)
-    return <p className="m-0 text-sm text-ink3">Nothing has been tried yet.</p>;
+    return <p className="m-0 text-sm text-ink3">Nothing has been tried yet</p>;
   return (
     <Card className="overflow-hidden">
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
@@ -97,12 +100,27 @@ export function TrialList({ name }: { name: string }) {
   );
 }
 
-/** The result of "Will it run here", in the order the server found it, grouped by the agent it is about. */
+/** The same finding for several agents is one row that names them: the list says each thing once. */
+export function groupChecks(
+  items: readonly StudioCheckItem[],
+): { item: StudioCheckItem; agents: string[] }[] {
+  const rows = new Map<string, { item: StudioCheckItem; agents: string[] }>();
+  for (const item of items) {
+    const key = JSON.stringify([item.kind, item.status, item.subject, item.message, item.fix]);
+    const row = rows.get(key) ?? { item, agents: [] };
+    if (item.agent) row.agents.push(item.agent);
+    rows.set(key, row);
+  }
+  return [...rows.values()];
+}
+
+/** The result of "Will it run here", in the order the server found it. */
 function CheckItems({ items, outline }: { items: StudioCheckItem[]; outline: StudioOutline }) {
   return (
     <Card className="overflow-hidden">
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-        {items.map((item, i) => {
+        {groupChecks(items).map(({ item, agents }, i) => {
+          const names = agents.map((a) => agentName(roleOf(outline, a)));
           const s = CHECK_STATUS[item.status];
           return (
             <li
@@ -114,7 +132,7 @@ function CheckItems({ items, outline }: { items: StudioCheckItem[]; outline: Stu
                 <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className={cn('text-[13px] font-medium', s.className)}>{s.word}</span>
                   <span className="measured min-w-0 text-xs break-all text-ink3">
-                    {item.agent ? `${roleOf(outline, item.agent)}, ${item.subject}` : item.subject}
+                    {names.length === 1 ? `${names[0]}, ${item.subject}` : item.subject}
                   </span>
                 </span>
                 <span className="text-sm break-words">{item.message}</span>
@@ -127,7 +145,13 @@ function CheckItems({ items, outline }: { items: StudioCheckItem[]; outline: Stu
                     )}
                   </span>
                 )}
+                {names.length > 1 && (
+                  <Disclosure quiet title={`${names.length} agents`}>
+                    <p className="m-0 text-[13px] break-words text-ink2">{names.join(', ')}</p>
+                  </Disclosure>
+                )}
               </div>
+              {names.length > 1 && <DiscStack names={names} className="max-md:hidden" />}
             </li>
           );
         })}
@@ -145,26 +169,24 @@ function WillItRun({ name, document }: StudioTabProps) {
   return (
     <Section
       title="Will it run here"
-      sub="Looks at this instance for what the pack needs: what it runs on, credentials and secrets."
-    >
-      <div className="flex flex-col gap-2">
-        <div>
-          <Button busy={check.isPending} onClick={() => check.mutate({ start })}>
-            {check.isPending ? 'Checking' : 'Check'}
-          </Button>
-        </div>
-        <label
-          htmlFor={`${id}-start`}
-          className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-[13px] text-ink2"
+      action={
+        <Button
+          size="sm"
+          className="pointer-coarse:h-11"
+          busy={check.isPending}
+          onClick={() => check.mutate({ start })}
         >
-          <Checkbox
-            id={`${id}-start`}
-            checked={start}
-            onChange={(e) => setStart(e.target.checked)}
-          />
-          Also start each agent once (slower; it starts real processes)
-        </label>
-      </div>
+          {check.isPending ? 'Checking' : 'Check'}
+        </Button>
+      }
+    >
+      <label
+        htmlFor={`${id}-start`}
+        className="flex min-h-8 cursor-pointer items-center gap-3 self-start text-[13px] text-ink2 pointer-coarse:min-h-11"
+      >
+        <Checkbox id={`${id}-start`} checked={start} onChange={(e) => setStart(e.target.checked)} />
+        Also start each agent once (slower; it starts real processes)
+      </label>
       {check.isError ? (
         <Notice
           tone="bad"
@@ -202,7 +224,7 @@ function WillItRun({ name, document }: StudioTabProps) {
           <CheckItems items={data.items} outline={document.outline} />
         </div>
       ) : (
-        <p className="m-0 text-sm text-ink3">Not checked yet.</p>
+        <p className="m-0 text-sm text-ink3">Not checked yet</p>
       )}
     </Section>
   );
@@ -244,7 +266,6 @@ export function CheckTab(props: StudioTabProps) {
       <WillItRun {...props} />
       <Section
         title="Trials"
-        sub="A trial runs the work in progress on a real task. Nobody else's runs are affected."
         action={
           <LinkButton variant="secondary" size="sm" className="pointer-coarse:h-11">
             <Link to="/studio/p/$name/try" params={{ name }}>

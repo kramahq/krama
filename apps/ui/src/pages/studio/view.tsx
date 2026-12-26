@@ -17,7 +17,7 @@ import {
   Tabs,
   LinkButton,
 } from '@/components/ui/primitives';
-import { ClampedText } from '@/components/clamped-text';
+import { Clamp } from '@/components/ui/clamp';
 import { agentOf } from '@/lib/studio';
 import { teamOfOutline } from '@/lib/team-map';
 import { LoadError } from '../errors';
@@ -119,7 +119,7 @@ export function StudioViewPage() {
         title={document?.name ?? listed?.name ?? packId}
         sub={
           <div className="flex flex-col gap-2">
-            {description && <ClampedText className="max-w-[40rem]">{description}</ClampedText>}
+            {description && <Clamp className="max-w-[40rem]">{description}</Clamp>}
             <span>
               <Badge>Installed, read only</Badge>
             </span>

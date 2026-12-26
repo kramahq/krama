@@ -36,10 +36,7 @@ export function SystemHealthPage() {
   const machines = health.data?.machines ?? [];
   return (
     <Page>
-      <PageHeader
-        title="System health"
-        sub="The agents each machine can run, and what to do about the ones that are not ready"
-      />
+      <PageHeader title="System health" />
       <div className="flex flex-col gap-6">
         {health.isPending && (
           <div className="flex flex-col gap-3">

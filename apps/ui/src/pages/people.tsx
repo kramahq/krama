@@ -41,7 +41,7 @@ export function PeoplePage() {
   return (
     <Page>
       <div className="flex w-full flex-col">
-        <PageHeader title="People" sub="Who is in your organisation and what each person may do">
+        <PageHeader title="People">
           {admin && members.data && items.length > 0 && (
             <Button variant="ghost" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
               {details ? 'Hide details' : 'Details'}

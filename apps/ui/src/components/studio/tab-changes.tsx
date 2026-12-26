@@ -96,7 +96,7 @@ function WhatChanged({ name, pack, from, to }: StudioTabProps & { from?: string;
       ) : (
         <>
           {diff.data.newPermissions.length > 0 && (
-            <Notice tone="warn" title="Publishing this asks for new access:">
+            <Notice tone="warn" title="Publishing this asks for new access">
               <div className="pt-2">
                 <PermissionList permissions={diff.data.newPermissions} inset />
               </div>
@@ -126,7 +126,7 @@ function Saves({ name, saves, mayEdit }: { name: string; saves: StudioSave[]; ma
     });
 
   return (
-    <Section title="Saves" sub="Newest first. Each change you make is saved as it happens.">
+    <Section title="Saves">
       <Card className="overflow-hidden">
         <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
           {saves.map((s, i) => {
@@ -234,9 +234,7 @@ function Versions({
       }
     >
       {sorted.length === 0 ? (
-        <p className="m-0 text-sm text-ink3">
-          Nothing is published yet. Publishing makes version 1.
-        </p>
+        <p className="m-0 text-sm text-ink3">Nothing is published yet</p>
       ) : (
         <Card className="overflow-hidden">
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">

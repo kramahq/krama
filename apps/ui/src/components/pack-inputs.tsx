@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/base/input';
 import { Textarea } from '@/components/ui/base/textarea';
 import { useId, useState } from 'react';
 import type { InputDraft, InputModel } from '@/lib/pack-inputs';
-import { ClampedText } from './clamped-text';
+import { Clamp } from './ui/clamp';
 import { Card, Disclosure, Field, Notice } from './ui/primitives';
 
 export function PackInputs({
@@ -41,7 +41,7 @@ export function PackInputs({
               key={field.name}
               htmlFor={fieldId}
               label={`${field.label}${field.required ? ' (required)' : ''}`}
-              hint={field.description && <ClampedText>{field.description}</ClampedText>}
+              hint={field.description && <Clamp>{field.description}</Clamp>}
             >
               {options ? (
                 <Select

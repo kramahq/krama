@@ -248,10 +248,12 @@ function ToolView({ tool, admin, author }: { tool: ToolDetail; admin: boolean; a
                 </ul>
               </Card>
             )}
-            <p className="m-0 text-[13px] text-ink3">
-              Values are kept under Credentials and chosen by name on the agent. They are never
-              written into a tool.
-            </p>
+            {tool.needs.secrets.length > 0 && (
+              <p className="m-0 text-[13px] text-ink3">
+                Values are kept under Credentials and chosen by name on the agent. They are never
+                written into a tool.
+              </p>
+            )}
           </div>
         </Section>
 

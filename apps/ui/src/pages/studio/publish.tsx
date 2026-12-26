@@ -171,10 +171,7 @@ function PublishForm({
 
       {asks && (
         <Section title="New access">
-          <Notice tone="warn">
-            This version asks for access no version of this pack has had. Someone who may allow it
-            has to.
-          </Notice>
+          <Notice tone="warn">No version of this pack has had this access.</Notice>
           {preview.mayAllow ? (
             <PermissionList
               permissions={preview.permissions}
@@ -195,7 +192,6 @@ function PublishForm({
       <Field
         label="What changed, in a sentence"
         htmlFor={`${id}-note`}
-        hint="Shown in the list of versions."
         error={noteLeft && noteMissing ? 'Say in a sentence what changed' : undefined}
       >
         <Textarea
@@ -233,8 +229,7 @@ function PublishForm({
               ]}
             />
             <p className="m-0 text-[13px] text-ink3">
-              The pack&apos;s own version number, for people who install it from git. The Studio
-              counts its versions separately.
+              For people who install it from git. The Studio counts its own versions.
             </p>
           </div>
           <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
@@ -316,8 +311,8 @@ function AllowForm({
       {asks ? (
         <Section title="New access">
           <Notice tone="warn">
-            Version {version} is published but not in use yet. It asks for access no version of this
-            pack has had. Someone who may allow it has to.
+            Version {version} is published but not in use yet. No version of this pack has had this
+            access.
           </Notice>
           {mayAllow ? (
             <PermissionList permissions={permissions} value={granted} onChange={setGranted} />
@@ -427,11 +422,7 @@ export function StudioPublishPage() {
   if (allow)
     return (
       <Page width="narrow">
-        <PageHeader
-          title={`Allow version ${waiting}`}
-          sub="Put the published version into use on this instance."
-          back={backLink}
-        />
+        <PageHeader title={`Allow version ${waiting}`} back={backLink} />
         {options.data.may.publish ? (
           <AllowForm
             name={name}
