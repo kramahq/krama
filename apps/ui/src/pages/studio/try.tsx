@@ -71,11 +71,7 @@ export function StudioTryPage() {
     </BackLink>
   );
   const header = (
-    <PageHeader
-      title={`Try ${name}`}
-      sub="Runs the work in progress on a real task. Nobody else's runs change, and nothing is published."
-      back={backLink}
-    />
+    <PageHeader title={`Try ${name}`} sub="Runs your draft. Nothing is published" back={backLink} />
   );
 
   if (doc.isError)
@@ -172,7 +168,6 @@ export function StudioTryPage() {
           <Field
             label="A task to try it on"
             htmlFor={`${id}-task`}
-            hint="Write it as a person who uses this pack would."
             error={textLeft && textMissing ? 'Write a task to try it on' : undefined}
           >
             <Textarea
@@ -200,14 +195,14 @@ export function StudioTryPage() {
               <Field
                 label="Spend at most (USD)"
                 htmlFor={`${id}-budget`}
-                hint="Leave it empty for the pack's own limit."
                 optional
                 error={budgetLeft && !budgetOk ? 'Enter an amount above 0' : undefined}
               >
                 <Input
                   id={`${id}-budget`}
                   inputMode="decimal"
-                  className="measured w-40"
+                  placeholder="The pack's own limit"
+                  className="measured w-full sm:w-64"
                   value={budget}
                   onChange={(e) => setBudget(e.target.value)}
                   onBlur={() => setBudgetLeft(true)}
@@ -232,8 +227,8 @@ export function StudioTryPage() {
             <div ref={access} className="scroll-mt-6">
               <Section title="New access">
                 <Notice tone="warn">
-                  This draft asks for access no version of this pack has had. Someone who may allow
-                  it has to, before it can be tried.
+                  No version of this pack has had this access. It has to be allowed before the draft
+                  can be tried.
                 </Notice>
                 {needs.mayAllow ? (
                   <PermissionList

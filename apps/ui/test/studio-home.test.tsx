@@ -382,7 +382,7 @@ describe('Studio: a new pack', () => {
   it('sends repository null when it is not kept in the git home', async () => {
     renderApp('/studio/new');
     await fill();
-    expect(await screen.findByText('It will be kept in the git home.')).toBeTruthy();
+    expect(await screen.findByText('Kept in the git home')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /More options/ }));
     const box = screen.getByRole('checkbox', { name: 'Keep it in the git home' });
     expect(isOn(box)).toBe(true);
