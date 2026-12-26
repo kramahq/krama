@@ -129,12 +129,7 @@ describe('Find an agent, the list', () => {
     asUser();
     calls().listCatalogueAgents!.mockResolvedValue(page([agent()]));
     const { router } = renderApp('/agent-catalogue');
-    expect(
-      await screen.findByText(
-        'Independent agents can be used by any pack. An agent that is part of a pack belongs to that pack only.',
-      ),
-    ).toBeTruthy();
-    const kinds = screen.getByRole('group', { name: 'Kind of agent' });
+    const kinds = await screen.findByRole('group', { name: 'Kind of agent' });
     await userEvent.click(within(kinds).getByRole('button', { name: 'Part of a pack' }));
     await waitFor(() =>
       expect(calls().listCatalogueAgents).toHaveBeenCalledWith({

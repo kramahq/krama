@@ -47,10 +47,7 @@ export function UsagePage() {
     <Page>
       {/* The details table needs more than a narrow page, and the rest reads better than full width. */}
       <div className="flex w-full flex-col">
-        <PageHeader
-          title="Usage & limits"
-          sub="What your organisation is using, and the limits that apply"
-        >
+        <PageHeader title="Usage & limits">
           {usage.data && (
             <Button
               variant="ghost"

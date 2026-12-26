@@ -64,7 +64,10 @@ export function GitHomePage() {
   return (
     <Page>
       <div className="flex w-full flex-col">
-        <PageHeader title="Git home" sub="Where what is made here is kept">
+        <PageHeader
+          title="Git home"
+          sub={repositories.length > 0 && 'Agents and packs made here are saved in git'}
+        >
           {admin && repositories.length > 0 && (
             <Button variant="primary" onClick={() => setEditing('new')}>
               <Plus className="size-4" aria-hidden /> Add a repository
@@ -73,10 +76,6 @@ export function GitHomePage() {
         </PageHeader>
 
         <div className="flex flex-col gap-4">
-          <p className="m-0 text-ink2">
-            Agents and packs made in this app are saved to a git repository, so they have a history
-            and can be shared.
-          </p>
           {home.isPending && (
             <Card className="flex flex-col gap-3 p-4">
               <Skeleton className="h-10" />

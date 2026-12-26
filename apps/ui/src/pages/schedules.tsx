@@ -310,7 +310,7 @@ const HEADERS: { name: string; text: string }[] = [
 
 function WebhookCard({ trigger }: { trigger: Extract<Schedule['trigger'], { type: 'webhook' }> }) {
   return (
-    <Section title="Webhook" sub="Another system starts a run by calling this address">
+    <Section title="Webhook">
       <Card className="flex flex-col gap-4 p-4">
         <dl className="m-0 grid gap-x-6 gap-y-4 sm:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-0.5">
@@ -347,7 +347,7 @@ function History({ id }: { id: string }) {
   const runs = useScheduleRuns(id);
   const items = runs.data?.items ?? [];
   return (
-    <Section title="Runs" sub="The runs this schedule started, newest first">
+    <Section title="Runs">
       {runs.isLoading ? (
         <Card className="flex flex-col gap-3 p-4">
           <Skeleton className="h-10" />

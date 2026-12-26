@@ -224,7 +224,7 @@ export function StudioTryPage() {
           </Disclosure>
 
           {needs && (
-            <div ref={access} className="scroll-mt-6">
+            <div ref={access} className="scroll-mt-20">
               <Section title="New access">
                 <Notice tone="warn">
                   No version of this pack has had this access. It has to be allowed before the draft

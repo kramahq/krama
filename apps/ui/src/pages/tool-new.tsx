@@ -285,12 +285,7 @@ function AddToolForm() {
             {...described('tool-name', problem('name'))}
           />
         </Field>
-        <Field
-          label="What it is for"
-          htmlFor="tool-purpose"
-          hint="One sentence. People find the tool by it"
-          error={problem('purpose')}
-        >
+        <Field label="What it is for" htmlFor="tool-purpose" error={problem('purpose')}>
           <Input
             id="tool-purpose"
             value={purpose}
@@ -298,7 +293,7 @@ function AddToolForm() {
             onChange={(e) => setPurpose(e.target.value)}
             onBlur={leave('purpose')}
             className="w-full"
-            {...described('tool-purpose', problem('purpose'), true)}
+            {...described('tool-purpose', problem('purpose'))}
           />
         </Field>
 

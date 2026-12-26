@@ -348,7 +348,7 @@ function InstructionsField({
   const what = title.toLowerCase();
 
   return (
-    <div ref={section} className="scroll-mt-6">
+    <div ref={section} className="scroll-mt-20">
       <Section
         title={title}
         sub={path && <span className="measured text-xs break-all text-ink3">{path}</span>}
@@ -893,7 +893,7 @@ function WorksWith({ name, agent, document, options, changes }: Part) {
 /** A titled part inside "More options", with its rows and its one add button. */
 function Sub({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="flex scroll-mt-6 flex-col gap-2">
+    <section id={id} className="flex scroll-mt-20 flex-col gap-2">
       <h3 className="m-0 text-sm font-medium">{title}</h3>
       {children}
     </section>
@@ -1769,7 +1769,6 @@ export function StudioAgentPage() {
   const options = useStudioOptions();
   const changes = useStudioChanges(name);
   const agent = document.data ? agentOf(document.data.outline, agentId) : undefined;
-  const role = document.data ? roleOf(document.data.outline, agentId) : agentId;
   // Closed by default; open when the address points at something inside it, until the person closes it.
   const [moreChosen, setMore] = useState<boolean>();
   const more = moreChosen ?? IN_MORE.includes(hash);
@@ -1839,7 +1838,7 @@ export function StudioAgentPage() {
   if (!part)
     return (
       <Page width="narrow">
-        <PageHeader title={agentName(role)} back={back} sub={<RoleChip role={agentId} />} />
+        <PageHeader title={agentId} back={back} sub={<RoleChip role={agentId} />} />
         <div className="flex flex-col gap-4" aria-busy="true">
           <Skeleton className="h-10 rounded-control" />
           <Skeleton className="h-64 rounded-control" />
@@ -1851,21 +1850,21 @@ export function StudioAgentPage() {
   return (
     // One page per agent: going from one to another (the browser's Back) must not carry a half-typed text over to it.
     <Page key={agentId} width="narrow">
-      <div id="team" className="scroll-mt-6">
+      <div id="team" className="scroll-mt-20">
         <AgentHead {...part} back={back} startEditing={hash === 'team'} />
       </div>
       <div className="mt-6 flex flex-col gap-10">
         {issues.length > 0 && <Problems issues={issues} />}
         <HomeNotices {...part} />
-        <div id="instructions" className="scroll-mt-6">
+        <div id="instructions" className="scroll-mt-20">
           <Instructions {...part} />
         </div>
-        <div id="runs_on" className="scroll-mt-6">
+        <div id="runs_on" className="scroll-mt-20">
           <Section title="Runs on">
             <RunsOn {...part} />
           </Section>
         </div>
-        <div id="calls" className="scroll-mt-6">
+        <div id="calls" className="scroll-mt-20">
           <Section title="Who it works with">
             <WorksWith {...part} />
           </Section>
