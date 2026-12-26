@@ -55,6 +55,7 @@ ARG REVISION=unknown
 # Programs the agents themselves use (git for checkouts and diffs, ssh for git over ssh, ripgrep for search, ps for process
 # trees) and tini to reap the processes they leave behind. Then the package managers go: nothing in a sandbox can install
 # software, and a vulnerability scanner still reads the package list that stays in /var/lib/dpkg.
+# `hash -r` makes the shell forget where it ran apt-get from; without it `command -v` still finds the deleted file.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates git openssh-client ripgrep procps tini; \
@@ -66,6 +67,7 @@ RUN set -eux; \
     rm -rf /usr/lib/apt /usr/lib/dpkg /etc/apt; \
     rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
            /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*; \
+    hash -r; \
     for tool in apt apt-get dpkg npm npx corepack yarn pip pip3; do \
       if command -v "$tool" >/dev/null 2>&1; then echo "$tool is still in the image" >&2; exit 1; fi; \
     done
