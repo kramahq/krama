@@ -126,7 +126,9 @@ const call = (
 async function finished(who: string, res: { statusCode: number; json(): unknown }) {
   expect(res.statusCode).toBe(202);
   const op = operation.parse(res.json());
-  for (let i = 0; i < 400; i++) {
+  // An install reads a repository with git: seconds here, much longer on a busy Windows runner.
+  const until = Date.now() + 60_000;
+  while (Date.now() < until) {
     const cur = operation.parse((await call(who, 'GET', `/operations/${op.id}`)).json());
     if (cur.status === 'succeeded' || cur.status === 'failed') return cur as Operation;
     await new Promise((r) => setTimeout(r, 25));
@@ -200,7 +202,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const a of Object.values(apps)) await a.close();
   await krama?.close();
-  dirs.forEach((d) => rmSync(d, { recursive: true, force: true }));
+  dirs.forEach((d) => rmSync(d, { recursive: true, force: true, maxRetries: 10 }));
 });
 
 describe.skipIf(!hasGit)('two organisations on one server', { timeout: 120_000 }, () => {
