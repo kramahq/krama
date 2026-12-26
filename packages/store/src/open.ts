@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
@@ -112,6 +113,8 @@ export async function openPglite(
   dataDir?: string,
   log: PgEventLogOptions = {},
 ): Promise<OpenedStore> {
+  // PGlite makes the last folder only: a home that does not exist yet (`--home new --token …`) would stop the server.
+  if (dataDir && !/^[a-z]+:\/\//i.test(dataDir)) await mkdir(dataDir, { recursive: true });
   const client = new PGlite(dataDir);
   await client.waitReady;
   const db = drizzlePglite(client, { schema }) as unknown as Db;
