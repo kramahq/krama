@@ -159,7 +159,7 @@ export function registerMockControl(app: FastifyInstance, ctx: ControlCtx): void
         {
           id: 'a2a-codex',
           installed: true,
-          version: '2.2.3',
+          version: '2.3.0',
           signedIn: 'unknown' as const,
           cli: { name: 'Codex CLI', version: '0.30.0', minimum: '0.40.0', tooOld: true },
         },

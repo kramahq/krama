@@ -29,7 +29,7 @@ one-time join token, runs the agents of one run, and stops them on `SIGTERM`.
 
 - **Base:** `node:24.24.0-bookworm-slim`, pinned by digest (`versions.json`). Debian, glibc: the Claude Agent SDK and the
   Codex CLI ship native Linux binaries for glibc on both architectures.
-- **Wrappers:** `a2a-claude@1.3.0` and `a2a-codex@2.2.3`, locked with their dependencies by
+- **Wrappers:** `a2a-claude@1.4.0` and `a2a-codex@2.3.0`, locked with their dependencies by
   `images/runner/wrappers/package-lock.json`. A test keeps these equal to the versions the backend descriptors in
   `runner/agent-runtime/src/backends/` ask for. Others are optional (`--extra-wrappers a2a-copilot,a2a-opencode`; their
   dependencies are not locked). `a2a-antigravity` needs Python and is not in the image.

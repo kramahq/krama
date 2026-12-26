@@ -335,6 +335,25 @@ describe('spawning from an agent config', () => {
     expect((await start({ enabled: false, skills: [] })).status).toBe('idle');
   });
 
+  it.each([true, false])(
+    'tells the wrapper that skills are not to be trusted, whatever the spawn says (sandbox: %s)',
+    async (enabled) => {
+      const rtm = runtime();
+      const agent = await rtm.spawn({
+        definition: definition(),
+        workspace: { mode: 'shared', key: 'run_7' },
+        baseConfig: { json: { fake: {} } },
+        env: { A2A_UNTRUSTED_SKILLS: '0', a2a_untrusted_skills: '0' },
+        sandbox: { enabled, reason: 'test' },
+      });
+      const { env } = (await (await fetch(`${agent.url}/debug`)).json()) as {
+        env: Record<string, string>;
+      };
+      const said = Object.entries(env).filter(([k]) => /^a2a_untrusted_skills$/i.test(k));
+      expect(said).toEqual([['A2A_UNTRUSTED_SKILLS', '1']]);
+    },
+  );
+
   it('refuses to start from an unreadable directory or a config the backend cannot use', async () => {
     const rtm = runtime();
     await expect(

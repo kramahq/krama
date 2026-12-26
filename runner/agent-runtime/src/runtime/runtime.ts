@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import spawn from 'cross-spawn';
 import type { ChildProcess } from 'node:child_process';
 import { buildLaunch, deriveLaunch, type BuildProblem } from '../config-builder.js';
-import { CONFINEMENT_VAR, confinementEnabled } from '../confinement.js';
+import { CONFINEMENT_VAR, confinementEnabled, withUntrustedSkills } from '../confinement.js';
 import { Ledger, writeFileAtomic, type LedgerEntry } from './ledger.js';
 import { missingAgentFiles, writeAgentFiles } from './agent-files.js';
 import { resolveDirectLaunch } from './direct-launch.js';
@@ -394,7 +394,7 @@ export class ProcessAgentRuntime {
     const base: Record<string, string> = { NO_COLOR: '1' };
     const ambient = this.o.ambientEnv ?? process.env;
     for (const k of BASE_ENV) if (ambient[k] !== undefined) base[k] = ambient[k]!;
-    const childEnv = { ...base, ...plan.env, ...(spec.env ?? {}) };
+    const childEnv = withUntrustedSkills({ ...base, ...plan.env, ...(spec.env ?? {}) });
     // On Windows start node on the wrapper's script, not its .cmd shim: the shim leaves cmd.exe as the
     // recorded pid, and once that is gone a tree kill cannot find the real process.
     // `KRAMA_AGENT_SHIM_LAUNCH=1` keeps the old way, for a wrapper that turns out to need its shim.

@@ -30,7 +30,7 @@ RUN pnpm install --frozen-lockfile --filter "@kramahq/runner-container..." \
 # ---- the agent wrappers and their CLIs ---------------------------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS wrappers
 ARG TARGETARCH
-# Wrappers to leave out ("a2a-codex", ...) and extra ones to add ("a2a-copilot@3.1.3 a2a-opencode@2.2.3"; their own
+# Wrappers to leave out ("a2a-codex", ...) and extra ones to add ("a2a-copilot@3.2.0 a2a-opencode@2.3.0"; their own
 # dependencies are not locked). The two default wrappers are locked by deploy/images/runner/wrappers/package-lock.json.
 ARG OMIT_WRAPPERS=""
 ARG EXTRA_WRAPPERS=""

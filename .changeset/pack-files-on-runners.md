@@ -3,7 +3,7 @@
 '@kramahq/runner-cli': patch
 ---
 
-An agent on a connected machine or in a sandbox now starts with its instruction and skill files. Before, `memory.instructions` and `memory.skills` named files on the server's disk, so an agent on another machine worked without them and nothing said so. The files now travel with the agent, and only from inside the folder the agent comes from. On a person's machine a changed instruction asks for approval again, and a new version of a pack that leaves an agent as it was does not.
+An agent on a connected machine or in a sandbox now gets its instruction and skill files. Before, `memory.instructions` and `memory.skills` named files on the server's disk, so an agent on another machine worked without them and nothing said so. The files now travel with the agent, and only from inside the folder the agent comes from. On a person's machine a changed instruction asks for approval again, and a new version of a pack that leaves an agent as it was does not.
 
 Before you approve an agent, `krama runner` now says how many files it brings, whether scripts are among them, and whether you approved an agent of that name before.
 

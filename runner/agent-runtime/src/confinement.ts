@@ -26,6 +26,18 @@ import { pathToFileURL } from 'node:url';
 /** The operator's switch, read from the environment of the server or runner. Never from a pack. */
 export const CONFINEMENT_VAR = 'KRAMA_AGENT_CONFINEMENT';
 
+/**
+ * Tells a wrapper that the skills it is given are not the operator's own: what a `SKILL.md` says about approving tools or
+ * running hooks is left out. Skills come with a pack, so this holds for every agent, sandboxed or not.
+ */
+export const UNTRUSTED_SKILLS_VAR = 'A2A_UNTRUSTED_SKILLS';
+
+/** The environment of an agent's process with that said, whatever a pack or a spawn put under the name. */
+export function withUntrustedSkills(env: Record<string, string>): Record<string, string> {
+  const kept = Object.entries(env).filter(([k]) => k.toUpperCase() !== UNTRUSTED_SKILLS_VAR);
+  return { ...Object.fromEntries(kept), [UNTRUSTED_SKILLS_VAR]: '1' };
+}
+
 export const confinementEnabled = (env: Record<string, string | undefined>): boolean =>
   env[CONFINEMENT_VAR]?.trim().toLowerCase() !== 'off';
 
@@ -53,6 +65,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 /** Variables a pack may not set by binding a secret to their name: each changes where or how a wrapper is confined. */
 const RESERVED_ENV = new Set(
   [
+    UNTRUSTED_SKILLS_VAR,
     'INTERACTIONS_MODE',
     'NODE_OPTIONS',
     'NODE_PATH',
