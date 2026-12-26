@@ -32,6 +32,7 @@ const BACKENDS = [
   descriptor('a2a-codex', 'codex', [
     { key: 'sandboxMode', type: 'enum', default: 'workspace-write', risk: 'high' },
     { key: 'model', type: 'string' },
+    { key: 'token', type: 'string', risk: 'high', secret: true },
   ]),
 ];
 const catalog = { list: () => BACKENDS, get: (id: string) => BACKENDS.find((b) => b.id === id) };
@@ -160,6 +161,16 @@ describe('what a person is asked to allow', () => {
       }),
     ]);
     expect(new Set(perms.map((p) => p.id)).size).toBe(perms.length);
+  });
+
+  it('asks about a secret written into the pack without repeating it', async () => {
+    const l = await load((d) => (d.agents.author.config.codex.token = 'ghp_written_here'));
+    const perms = await permissionSurface(l, catalog);
+    expect(perms.find((p) => p.subject === 'codex.token')).toMatchObject({
+      risk: 'high',
+      access: 'a value written in the pack',
+    });
+    expect(JSON.stringify(perms)).not.toContain('ghp_written_here');
   });
 
   it('flags an external agent, and plain http as riskier', async () => {

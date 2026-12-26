@@ -140,6 +140,11 @@ async function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
+const noSuchRef = (src: SourceRef): string =>
+  src.ref === 'HEAD'
+    ? `${normalizeRemote(src.url)} has no default branch. Name a branch, a tag or a commit`
+    : `${normalizeRemote(src.url)} has no tag, branch or commit "${src.ref}"`;
+
 /**
  * Other people's repositories, used the way ADR-0015 says: a bare mirror per remote (fetch only), a read-only work tree per
  * pinned commit, and `lock.json` saying which commit each `repo@ref#dir` resolved to. Branches are fetched as they move;
@@ -374,6 +379,24 @@ export class Sources {
     return undefined;
   }
 
+  /**
+   * What a source's ref names. `HEAD` is the remote's own default branch: the mirror fetches branches and tags only, and
+   * its own HEAD says nothing about the remote's, so the remote is asked.
+   */
+  private async find(src: SourceRef): Promise<{ sha: string; kind: RefKind } | undefined> {
+    const dir = this.mirrorDir(src.url);
+    if (src.ref !== 'HEAD') return this.lookup(dir, src.ref);
+    const said = await this.git.text(
+      ['ls-remote', '--symref', this.kept(src.url) ?? src.url, 'HEAD'],
+      { cwd: dir, env: await this.remoteEnv() },
+    );
+    const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(said)?.[1];
+    if (branch) return this.lookup(dir, branch);
+    // A HEAD that is on no branch names a commit.
+    const sha = /^([0-9a-f]{40})\tHEAD$/m.exec(said)?.[1];
+    return sha ? this.lookup(dir, sha) : undefined;
+  }
+
   // ---- resolving and pinning ----------------------------------------------------------------------------------------
 
   /** A read-only work tree of a pinned commit, made once and kept. */
@@ -501,9 +524,9 @@ export class Sources {
     src: SourceRef,
   ): Promise<{ found: { sha: string; kind: RefKind }; moved: MovedTag[] }> {
     const { moved } = await this.fetch(src.url);
-    const found = await this.lookup(this.mirrorDir(src.url), src.ref);
+    const found = await this.find(src);
     if (!found) {
-      const detail = `${normalizeRemote(src.url)} has no tag, branch or commit "${src.ref}"`;
+      const detail = noSuchRef(src);
       this.emit({ type: 'source.refused', url: redactUrls(src.url), reason: 'not_found', detail });
       throw new GitError('not_found', detail);
     }
@@ -617,13 +640,8 @@ export class Sources {
     await this.allow(src.url);
     const from = (await this.lockfile())[sourceKey(src)]?.sha;
     const { moved } = await this.fetch(src.url);
-    const mirror = this.mirrorDir(src.url);
-    const found = await this.lookup(mirror, src.ref);
-    if (!found)
-      throw new GitError(
-        'not_found',
-        `${normalizeRemote(src.url)} has no tag, branch or commit "${src.ref}"`,
-      );
+    const found = await this.find(src);
+    if (!found) throw new GitError('not_found', noSuchRef(src));
     const changes =
       from && from !== found.sha ? await this.changes(src.url, from, found.sha, src.path) : [];
     return { ...(from ? { from } : {}), to: found.sha, changes, moved };

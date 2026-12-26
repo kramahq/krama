@@ -121,7 +121,8 @@ async function surfaceOfConfig(
         add({
           kind: 'workspace',
           subject: `${descriptor.providerKey}.${o.key}`,
-          access: String(section[o.key]),
+          // A secret written into the pack is asked about, never repeated: this is stored and shown to people.
+          access: o.secret ? 'a value written in the pack' : String(section[o.key]),
           risk: 'high',
           reason: o.description,
           requestedBy: agent.id,
