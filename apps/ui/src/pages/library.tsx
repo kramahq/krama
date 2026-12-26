@@ -20,7 +20,8 @@ import { VersionHistory } from '@/components/catalog/history';
 import { EmptyFigure } from '@/components/figures';
 import { TeamPanel } from '@/components/team-panel';
 import { PackSandboxCard } from '@/components/pack-sandbox';
-import { ConfirmDialog } from '@/components/ui/overlay';
+import { ClampedText } from '@/components/clamped-text';
+import { ConfirmDialog, Menu } from '@/components/ui/overlay';
 import {
   BackLink,
   Badge,
@@ -40,6 +41,8 @@ import {
   LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
+import { repositoryLink, repositoryName } from '@/lib/git-address';
+import { teamNames } from '@/lib/team-map';
 import { cn } from '@/lib/cn';
 import { pluralise } from '@/lib/format';
 import { hideForUndo, releaseHidden } from '@/lib/pending-removals';
@@ -370,35 +373,54 @@ export function AgentsPage() {
   );
 }
 
+/** Where an item comes from: what identifies it at once, everything else in "Details". */
 function SourceFacts({
   source,
   official,
+  version,
+  engine,
+  children,
 }: {
   source: Pack['source'] | AgentDefinition['source'];
   official?: { url: string; sha: string };
+  version?: string;
+  engine?: Pack['engine'];
+  /** Who can manage it, when that is not the person reading. */
+  children?: ReactNode;
 }) {
-  const value = 'measured text-[13px] break-all whitespace-normal';
+  const value = 'measured text-[13px]';
+  const url = 'url' in source ? source.url : undefined;
+  const link = url && repositoryLink(url);
+  const digest = 'digest' in source ? source.digest : undefined;
   return (
     <Card className="flex flex-col gap-3 p-4">
-      <h2 className="label m-0">Pinned source</h2>
-      <dl className="m-0 flex flex-col gap-3">
-        <Fact label="Repository">
-          {'url' in source && source.url ? (
-            <span className={value}>{source.url}</span>
-          ) : (
-            <span className="text-[13px] whitespace-normal text-ink2">
-              {source.type === 'pack' ? 'Provided by a pack' : 'Provided by this server'}
-            </span>
-          )}
-        </Fact>
-        {source.ref && (
-          <Fact label="Git ref">
-            <span className={value}>{source.ref}</span>
+      <h2 className="label m-0">Source</h2>
+      <dl className="m-0 grid grid-cols-2 gap-3">
+        <div className="col-span-2">
+          <Fact label="Repository" wrap>
+            {!url ? (
+              source.type === 'pack' ? (
+                'Provided by a pack'
+              ) : (
+                'Provided by this server'
+              )
+            ) : link ? (
+              <a
+                href={link}
+                target="_blank"
+                rel="noreferrer"
+                className="underline decoration-line2 hover:decoration-ink"
+              >
+                {repositoryName(url)}
+              </a>
+            ) : (
+              <span className={value}>{url}</span>
+            )}
           </Fact>
-        )}
-        {source.path && (
-          <Fact label="Path">
-            <span className={value}>{source.path}</span>
+        </div>
+        {version && (
+          <Fact label="Version">
+            <span className={value}>{version}</span>
           </Fact>
         )}
         <Fact label="Commit">
@@ -406,20 +428,61 @@ function SourceFacts({
             {short(source.sha)}
           </span>
         </Fact>
-        {official && (
-          <Fact label="Official pin">
-            <span className={value} title={official.sha}>
-              {short(official.sha)}
-            </span>
-          </Fact>
-        )}
       </dl>
-      {'digest' in source && source.digest && (
-        <Disclosure title="Configuration digest">
-          <span className="measured text-xs break-all text-ink2">{source.digest}</span>
+      {(url || official || digest || engine) && (
+        <Disclosure quiet title="Details">
+          <dl className="m-0 flex flex-col gap-3">
+            {url && (
+              <Fact label="Address" wrap>
+                <span className={value}>{url}</span>
+              </Fact>
+            )}
+            {source.path && (
+              <Fact label="Folder" wrap>
+                <span className={value}>{source.path}</span>
+              </Fact>
+            )}
+            {source.ref && (
+              <Fact label="Branch, tag or commit" wrap>
+                <span className={value}>{source.ref}</span>
+              </Fact>
+            )}
+            {source.sha && (
+              <Fact label="Full commit" wrap>
+                <span className={value}>{source.sha}</span>
+              </Fact>
+            )}
+            {official && (
+              <Fact label="Official pin" wrap>
+                <span className={value}>{official.sha}</span>
+              </Fact>
+            )}
+            {engine && (
+              <Fact label="Krama version it needs" wrap>
+                <span className={value}>{engine.requires}</span>
+              </Fact>
+            )}
+            {digest && (
+              <Fact label="Configuration digest" wrap>
+                <span className={value}>{digest}</span>
+              </Fact>
+            )}
+          </dl>
         </Disclosure>
       )}
+      {children}
     </Card>
+  );
+}
+
+/** Said to somebody who cannot manage the item: who can, or why nobody does from here. */
+function WhoManages({ kind, managed }: { kind: CatalogKind; managed: boolean }) {
+  return (
+    <p className="m-0 text-[13px] text-ink3">
+      {managed
+        ? `An administrator can update, restore or remove this ${kind}.`
+        : `This ${kind === 'pack' ? 'pack' : 'definition'} is provided by the server. Git management is unavailable for it.`}
+    </p>
   );
 }
 
@@ -455,11 +518,13 @@ function Actions({
       if (enabled)
         toast.undoable({
           title: 'Pack disabled',
-          detail: `New runs cannot use ${name}`,
+          detail: `New runs cannot use ${name}. Existing runs keep the version they started with`,
           undo: () => enable.mutateAsync(),
         });
       else toast.ok('Pack enabled', 'New runs can use it again');
     },
+    onError: (e) =>
+      toast.error(enabled ? 'Could not disable the pack' : 'Could not enable the pack', e.message),
   });
   // The inverse of "Disable pack", for its "Undo".
   const enable = useMutation({
@@ -500,40 +565,39 @@ function Actions({
     });
   };
   const pending = toggle.isPending || remove.isPending;
-  if (!managed)
-    return (
-      <p className="m-0 text-[13px] text-ink3">
-        This {kind === 'pack' ? 'pack' : 'definition'} is provided by the server. Git management is
-        unavailable for it.
-      </p>
-    );
-  if (!admin)
-    return (
-      <p className="m-0 text-[13px] text-ink3">
-        An administrator can update, restore or remove this {kind}.
-      </p>
-    );
+  // The page of a pack has them behind one button, and says who can manage it beside its source.
+  if (kind === 'pack')
+    return managed && admin ? (
+      <>
+        {!enabled && (
+          <Button busy={toggle.isPending} onClick={() => toggle.mutate()}>
+            Enable pack
+          </Button>
+        )}
+        <Menu
+          label="More actions"
+          items={[
+            { label: 'Check for updates', onSelect: onUpdate, disabled: pending },
+            ...(enabled
+              ? [{ label: 'Disable pack', onSelect: () => toggle.mutate(), disabled: pending }]
+              : []),
+            { label: 'Remove pack', onSelect: removeWithUndo, danger: true, disabled: pending },
+          ]}
+        />
+      </>
+    ) : null;
+  if (!managed || !admin) return <WhoManages kind={kind} managed={managed} />;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
         <Button onClick={onUpdate} disabled={pending}>
           Check for updates
         </Button>
-        {kind === 'pack' && (
-          <Button
-            busy={toggle.isPending}
-            disabled={remove.isPending}
-            onClick={() => toggle.mutate()}
-          >
-            {enabled ? 'Disable pack' : 'Enable pack'}
-          </Button>
-        )}
         <Button
           variant="ghost"
           className="text-bad hover:text-bad"
           disabled={pending}
           onClick={() => {
-            if (kind === 'pack') return removeWithUndo();
             remove.reset();
             setConfirm(true);
           }}
@@ -541,11 +605,6 @@ function Actions({
           Remove {kind}
         </Button>
       </div>
-      {toggle.isError && (
-        <p role="alert" className="m-0 text-[13px] text-bad">
-          {toggle.error.message}
-        </p>
-      )}
       <ConfirmDialog
         open={confirm}
         title={`Remove ${name}?`}
@@ -623,18 +682,22 @@ export function PackDetailPage() {
   const status = statusOf(pack.status);
   const trust = trustWords(pack.trust);
   const officialUpdate = pack.status === 'update_available' && !!pack.official;
+  const admin = isAdmin(me.data?.roles);
   return (
     <Page key={pack.id}>
       <PageHeader
         back={packsBack}
         title={pack.name}
         sub={
-          <div className="flex flex-col gap-2">
-            {pack.description && <span>{pack.description}</span>}
+          <div className="flex max-w-[44rem] flex-col gap-2">
+            {pack.description && <ClampedText>{pack.description}</ClampedText>}
             <div className="flex flex-wrap gap-2">
               <Badge tone={status.tone}>{status.label}</Badge>
               {pack.official && <Badge tone="info">Official</Badge>}
               <Badge tone={trust.tone}>{trust.label}</Badge>
+              {!pack.engine.compatible && (
+                <Badge tone="bad">Requires Krama {pack.engine.requires}</Badge>
+              )}
             </div>
           </div>
         }
@@ -646,7 +709,7 @@ export function PackDetailPage() {
             </Link>
           </LinkButton>
         )}
-        {notInstalled &&
+        {notInstalled ? (
           review !== 'install' &&
           (author ? (
             <Button variant="primary" onClick={() => setReview('install')}>
@@ -654,38 +717,38 @@ export function PackDetailPage() {
             </Button>
           ) : (
             <span className="text-[13px] text-ink3">An administrator can install this pack</span>
-          ))}
+          ))
+        ) : (
+          <Actions
+            kind="pack"
+            id={pack.id}
+            name={pack.name}
+            managed={managed}
+            enabled={pack.status !== 'disabled'}
+            onUpdate={() => setReview('update')}
+            onRemoved={() => void navigate({ to: '/packs' })}
+          />
+        )}
       </PageHeader>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
         <div className="flex min-w-0 flex-col gap-6">
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="measured text-sm">v{pack.version}</span>
-              {pack.engine.compatible ? (
-                <Badge tone="ok">Compatible</Badge>
-              ) : (
-                <Badge tone="bad">Requires {pack.engine.requires}</Badge>
-              )}
-            </div>
-            {pack.status === 'update_available' && pack.official && (
-              <Notice tone="info" title="A newer official version is available">
-                This server’s official source now points at commit{' '}
-                <span className="measured">{short(pack.official.sha)}</span>. Review what changes
-                before applying it; until then runs keep the installed version.
-              </Notice>
-            )}
-            {!notInstalled && (
-              <Actions
-                kind="pack"
-                id={pack.id}
-                name={pack.name}
-                managed={managed}
-                enabled={pack.status !== 'disabled'}
-                onUpdate={() => setReview('update')}
-                onRemoved={() => void navigate({ to: '/packs' })}
-              />
-            )}
-          </div>
+          {officialUpdate && !review && (
+            <Notice
+              tone="info"
+              title="A newer official version is available"
+              action={
+                managed &&
+                admin && (
+                  <Button size="sm" onClick={() => setReview('update')}>
+                    Review the update
+                  </Button>
+                )
+              }
+            >
+              Runs keep the installed version until it is applied. The official source is at commit{' '}
+              <span className="measured">{short(pack.official!.sha)}</span>.
+            </Notice>
+          )}
           {review && (
             <GitReview
               key={`${pack.id}-${review}`}
@@ -708,27 +771,30 @@ export function PackDetailPage() {
               }}
             />
           )}
-          {/* While installing, the review shows the team and the access itself; one copy is enough. */}
-          {review !== 'install' && <TeamPanel pack={pack} setup />}
-          {!notInstalled && <PackSandboxCard packId={pack.id} />}
-          {review !== 'install' && (
-            <Section title="Declared access">
-              <Permissions permissions={pack.permissions} />
-            </Section>
+          {/* The review shows the team and the access itself; one copy is enough. */}
+          {!review && (
+            <>
+              <TeamPanel pack={pack} />
+              <Section title="Access">
+                <Permissions permissions={pack.permissions} names={teamNames(pack)} />
+              </Section>
+            </>
           )}
         </div>
         <aside className="flex min-w-0 flex-col gap-6">
           <SourceFacts
             source={pack.source}
+            version={pack.version}
+            engine={pack.engine}
             {...(pack.official ? { official: pack.official } : {})}
-          />
+          >
+            {!notInstalled && me.data && !(managed && admin) && (
+              <WhoManages kind="pack" managed={managed} />
+            )}
+          </SourceFacts>
+          {!notInstalled && <PackSandboxCard packId={pack.id} />}
           {managed && !notInstalled && (
-            <VersionHistory kind="pack" id={pack.id} canManage={isAdmin(me.data?.roles)} />
-          )}
-          {!notInstalled && (
-            <p className="m-0 text-[13px] text-ink3">
-              Disabling a pack prevents new runs. Existing runs keep the version they started with.
-            </p>
+            <VersionHistory kind="pack" id={pack.id} canManage={admin} />
           )}
         </aside>
       </div>
