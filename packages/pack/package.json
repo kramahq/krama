@@ -43,9 +43,9 @@
   "dependencies": {
     "@kramahq/contract": "workspace:*",
     "@kramahq/engine": "workspace:*",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "yaml": "^2.9.1",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/semver": "^7.8.0"

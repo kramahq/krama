@@ -45,7 +45,7 @@
     "@kramahq/contract": "workspace:*",
     "@kramahq/engine": "workspace:*",
     "jose": "^6.2.12",
-    "undici": "^8.11.2"
+    "undici": "^8.14.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
