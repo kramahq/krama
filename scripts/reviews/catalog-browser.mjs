@@ -117,19 +117,25 @@ try {
   };
   const visible = async (locator) => locator.waitFor({ state: 'visible', timeout: 20_000 });
   const allow = async (button) => {
-    await visible(page.getByRole('heading', { name: 'Review access' }));
+    await visible(page.getByRole('heading', { name: 'Access', exact: true }));
     const boxes = page.getByRole('checkbox');
     assert.ok((await boxes.count()) > 0, 'The source must request consent');
     assert.equal(await button.isEnabled(), false, 'Install must wait for consent');
     for (const box of await boxes.all()) await box.check();
     assert.equal(await button.isEnabled(), true);
   };
+  /** What a pack's page has behind its "More actions" button. */
+  const action = async (name) => {
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name, exact: true }).click();
+  };
   const source = async (kind, path) => {
-    await page.getByLabel('Repository URL', { exact: true }).fill(url);
-    await page.getByLabel('Git ref', { exact: true }).fill('main');
-    await page.getByLabel('Path in repository', { exact: true }).fill(path);
+    await page.getByLabel('Repository', { exact: true }).fill(url);
+    // No branch is named: the default one of the repository is used.
+    await page.getByRole('textbox', { name: 'Folder' }).fill(path);
     if (kind === 'agent') {
       await page.getByLabel('Agent ID', { exact: true }).fill('reviewer/default');
+      await page.getByRole('button', { name: 'More options' }).click();
       await page.getByRole('button', { name: 'Add binding', exact: true }).click();
       await page.getByLabel('Variable 1', { exact: true }).fill('SVC_TOKEN');
       await page.getByLabel('Secret reference 1', { exact: true }).fill('service-token');
@@ -144,19 +150,21 @@ try {
   await page.getByRole('button', { name: 'Install pack', exact: true }).click();
   await visible(page.getByRole('heading', { name: 'Version history' }));
   await screenshot('pack-detail-desktop');
-  await page.getByRole('button', { name: 'Disable pack', exact: true }).click();
+  await action('Disable pack');
   await visible(page.getByRole('button', { name: 'Enable pack', exact: true }));
   await page.getByRole('button', { name: 'Enable pack', exact: true }).click();
-  await visible(page.getByRole('button', { name: 'Disable pack', exact: true }));
+  await page
+    .getByRole('button', { name: 'Enable pack', exact: true })
+    .waitFor({ state: 'hidden', timeout: 20_000 });
   const next = await commit('0.2.0');
-  await page.getByRole('button', { name: 'Check for updates', exact: true }).click();
+  await action('Check for updates');
   await page.getByRole('button', { name: 'Preview update', exact: true }).click();
   await allow(page.getByRole('button', { name: 'Apply reviewed update', exact: true }));
   await page.getByRole('button', { name: 'Apply reviewed update', exact: true }).click();
-  await visible(page.getByText('v0.2.0', { exact: true }));
+  await visible(page.locator('dl').getByText('0.2.0', { exact: true }).first());
   await page.getByRole('button', { name: 'Restore 0.1.0', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
-  await visible(page.getByText('v0.1.0', { exact: true }));
+  await visible(page.locator('dl').getByText('0.1.0', { exact: true }).first());
   await page.goto(`${uiUrl}/agents`);
   await page.getByRole('button', { name: 'Add agent', exact: true }).click();
   await source('agent', 'reviewer');
@@ -184,8 +192,7 @@ try {
   await page.getByRole('button', { name: 'Confirm removal', exact: true }).click();
   await visible(page.getByRole('heading', { name: 'No agents yet' }));
   await page.goto(`${uiUrl}/packs/pack_notes`);
-  await page.getByRole('button', { name: 'Remove pack', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm removal', exact: true }).click();
+  await action('Remove pack');
   await visible(page.getByRole('heading', { name: 'No packs yet' }));
   assert.deepEqual(errors, [], 'No browser exceptions');
   console.log(
