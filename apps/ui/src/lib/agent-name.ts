@@ -17,11 +17,11 @@ export function agentName(role: string): string {
     .join(' ');
 }
 
-/** "Writer" is "W", "Security architect" is "SA", "QA" is "QA". */
+/** "Writer" is "W", "Security architect" is "SA", "Pipeline and Deploy" is "PD", "QA" is "QA". */
 export function agentInitials(role: string): string {
   const words = agentName(role)
     .split(/[\s/]+/)
-    .filter(Boolean);
+    .filter((w) => w && !/^(and|of|the|for)$/i.test(w));
   if (words.length === 1 && /^[A-Z]{2}$/.test(words[0]!)) return words[0]!;
   return (
     words

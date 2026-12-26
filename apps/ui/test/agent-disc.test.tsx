@@ -16,6 +16,7 @@ describe('the name of an agent', () => {
     expect(agentInitials('security-architect')).toBe('SA');
     expect(agentInitials('qa')).toBe('QA');
     expect(agentInitials('writer')).toBe('W');
+    expect(agentInitials('Pipeline and Deploy')).toBe('PD');
     expect(agentInitials('')).toBe('?');
   });
 });

@@ -57,7 +57,7 @@ export function DiscStack({
       className={cn('inline-flex shrink-0 items-center', className)}
     >
       {shown.map((n, i) => (
-        <AgentDisc key={`${n}-${i}`} name={n} size={size} className={cn(i > 0 && '-ml-1.5')} />
+        <AgentDisc key={`${n}-${i}`} name={n} size={size} className={cn(i > 0 && '-ml-0.5')} />
       ))}
       {more > 0 && (
         <span aria-hidden className="measured ml-1 text-xs text-ink2">

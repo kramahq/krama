@@ -547,7 +547,7 @@ function Overview({ run }: { run: Run }) {
         </Card>
         <RunApprovals decisions={all} />
         <AttachedFiles ids={run.input.attachments} />
-        <TeamPanel pack={pack.data} run={run} />
+        <TeamPanel pack={pack.data} run={run} compact />
       </div>
     </div>
   );
