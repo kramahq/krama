@@ -56,6 +56,6 @@
     "openapi": "tsc -b && node dist/openapi-cli.js"
   },
   "dependencies": {
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   }
 }
