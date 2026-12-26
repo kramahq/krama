@@ -1,7 +1,9 @@
 import type { StudioOutline } from '@kramahq/contract';
 import type { ReactNode } from 'react';
+import { Markdown } from '@/components/markdown';
 import { Dialog } from '@/components/ui/overlay';
 import { Badge, Button, Fact, RoleChip } from '@/components/ui/primitives';
+import { agentName } from '@/lib/agent-name';
 import { agentOf, roleOf } from '@/lib/studio';
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
@@ -17,7 +19,8 @@ const none = <p className="m-0 text-[13px] text-ink3">None</p>;
 
 /**
  * One agent of a pack read without changing it: what it does, what it runs on, its instructions, what it is given, and
- * who it calls. Opened from a card of the read-only team.
+ * who it calls. Opened from the detail of an agent in the read-only team; a part it
+ * has nothing of is left out.
  */
 export function AgentDetailsDialog({
   outline,
@@ -35,7 +38,7 @@ export function AgentDetailsDialog({
     <Dialog
       open={!!agent}
       onClose={onClose}
-      title={agent ? agent.role || agent.id : ''}
+      title={agent ? agentName(agent.role || agent.id) : ''}
       width="lg"
       footer={<Button onClick={onClose}>Close</Button>}
     >
@@ -62,9 +65,9 @@ export function AgentDetailsDialog({
           </dl>
           <Block title="Instructions">
             {instructions ? (
-              <pre className="scroll-thin m-0 max-h-72 overflow-auto well p-3 font-sans text-[13px] leading-5 break-words whitespace-pre-wrap text-ink">
-                {instructions}
-              </pre>
+              <div className="scroll-thin max-h-96 overflow-auto well p-4 text-[13px] break-words">
+                <Markdown text={instructions} />
+              </div>
             ) : agent.playbook ? (
               <p className="m-0 text-[13px] text-ink2">
                 Kept in <span className="measured break-all">{agent.playbook}</span>, which is not
@@ -83,10 +86,8 @@ export function AgentDetailsDialog({
               </p>
             )}
           </Block>
-          <Block title="Who it calls">
-            {agent.calls.length === 0 ? (
-              <p className="m-0 text-[13px] text-ink3">Nobody</p>
-            ) : (
+          {agent.calls.length > 0 && (
+            <Block title="Who it calls">
               <ul className="m-0 flex list-none flex-col gap-2 p-0">
                 {agent.calls.map((c) => (
                   <li key={c.agent} className="flex flex-col gap-0.5">
@@ -97,12 +98,10 @@ export function AgentDetailsDialog({
                   </li>
                 ))}
               </ul>
-            )}
-          </Block>
-          <Block title="Tools">
-            {agent.tools.length === 0 ? (
-              none
-            ) : (
+            </Block>
+          )}
+          {agent.tools.length > 0 && (
+            <Block title="Tools">
               <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
                 {agent.tools.map((t) => (
                   <li key={t.name} className="flex flex-wrap gap-x-2">
@@ -114,12 +113,10 @@ export function AgentDetailsDialog({
                   </li>
                 ))}
               </ul>
-            )}
-          </Block>
-          <Block title="Skills">
-            {agent.skills.length === 0 ? (
-              none
-            ) : (
+            </Block>
+          )}
+          {agent.skills.length > 0 && (
+            <Block title="Skills">
               <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
                 {agent.skills.map((s) => (
                   <li key={s.path} className="flex flex-wrap gap-x-2">
@@ -128,12 +125,10 @@ export function AgentDetailsDialog({
                   </li>
                 ))}
               </ul>
-            )}
-          </Block>
-          <Block title="Secrets">
-            {agent.secrets.length === 0 ? (
-              none
-            ) : (
+            </Block>
+          )}
+          {agent.secrets.length > 0 && (
+            <Block title="Secrets">
               <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
                 {agent.secrets.map((s) => (
                   <li key={s.variable} className="measured break-all">
@@ -141,8 +136,8 @@ export function AgentDetailsDialog({
                   </li>
                 ))}
               </ul>
-            )}
-          </Block>
+            </Block>
+          )}
           {(agent.source || agent.external) && (
             <Block title="Where it comes from">
               <p className="measured m-0 text-[13px] break-all">

@@ -4,19 +4,22 @@ import { FileText } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useCatalogPackDocument, useStudioOptions } from '@/api/studio';
 import { AgentDetailsDialog } from '@/components/studio/agent-details-dialog';
-import { AtAGlance } from '@/components/studio/at-a-glance';
-import { TeamTree, TeamTreeSkeleton } from '@/components/studio/team-tree';
+import { TeamFacts } from '@/components/studio/team-facts';
+import { TeamMap, TeamMapSkeleton } from '@/components/team-map';
 import type { StudioViewTab } from '@/components/studio/types';
 import { WorkRead } from '@/components/studio/work-read';
 import {
   BackLink,
   Badge,
+  Button,
   Page,
   PageHeader,
-  Skeleton,
   Tabs,
   LinkButton,
 } from '@/components/ui/primitives';
+import { ClampedText } from '@/components/clamped-text';
+import { agentOf } from '@/lib/studio';
+import { teamOfOutline } from '@/lib/team-map';
 import { LoadError } from '../errors';
 
 const back = (
@@ -116,7 +119,7 @@ export function StudioViewPage() {
         title={document?.name ?? listed?.name ?? packId}
         sub={
           <div className="flex flex-col gap-2">
-            {description && <span>{description}</span>}
+            {description && <ClampedText className="max-w-[40rem]">{description}</ClampedText>}
             <span>
               <Badge>Installed, read only</Badge>
             </span>
@@ -148,25 +151,22 @@ export function StudioViewPage() {
       />
       <div role="tabpanel" aria-labelledby={`studio-view-${tab}`} className="min-w-0">
         {!document ? (
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-            <TeamTreeSkeleton />
-            <Skeleton className="h-48 rounded-card max-lg:order-first" />
+          <div className="panel p-4 md:p-6">
+            <TeamMapSkeleton />
           </div>
         ) : tab === 'team' ? (
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
-            <AtAGlance
-              outline={document.outline}
-              onShowStops={() => setTab('work')}
-              className="lg:sticky lg:top-6 lg:order-2"
+          <div className="panel flex flex-col gap-4 p-4 md:p-6">
+            <TeamMap
+              agents={teamOfOutline(document.outline, document.issues)}
+              actions={(a) =>
+                agentOf(document.outline, a.id) && (
+                  <Button size="sm" onClick={() => setOpen(a.id)}>
+                    Read its instructions
+                  </Button>
+                )
+              }
             />
-            <div className="min-w-0 lg:order-1">
-              <TeamTree
-                mode="read"
-                outline={document.outline}
-                issues={document.issues}
-                onOpenAgent={setOpen}
-              />
-            </div>
+            <TeamFacts outline={document.outline} onShowWork={() => setTab('work')} />
           </div>
         ) : tab === 'work' ? (
           <WorkRead outline={document.outline} />
