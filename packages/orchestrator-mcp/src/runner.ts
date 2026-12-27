@@ -1,6 +1,7 @@
 import { ORG_LOCAL, type EventEnvelope, type OrgId, type Run } from '@kramahq/contract';
 import {
   DomainError,
+  SKIP,
   isTerminalRun,
   resolveRoster,
   type AgentRef,
@@ -116,6 +117,8 @@ interface Drive {
   contextId?: string;
   /** Messages for the orchestrator that arrived while it was waiting (decision answers, resume notices). */
   inbox: string[];
+  /** Answers to the orchestrator's questions that it has been told, or that were given before this drive began. */
+  told: Set<string>;
   wake?: () => void;
   /** A wake-up arrived while the loop was busy; the next sleep returns immediately (no lost wake-ups). */
   signaled?: boolean;
@@ -480,7 +483,10 @@ export class OrchestratorRunner implements RunExecutor {
     const chosen = dec?.options.find((o) => o.id === sig.optionId)?.label ?? sig.optionId;
     const choice = ` They chose: "${chosen}".${note}`;
     const msg: Record<string, string | undefined> = {
-      answer: `A person answered your question "${title}": ${sig.input ?? chosen}`,
+      answer:
+        sig.optionId === SKIP
+          ? `A person skipped your question "${title}". What they answered elsewhere may already cover it. Otherwise use your best judgement and say what you assumed. Do not ask it again.`
+          : `A person answered your question "${title}": ${sig.input ?? chosen}`,
       advance: `"${title}" was approved.${choice} Carry out that choice. Call get_run and continue with what is now active.`,
       advance_autopilot: `"${title}" was approved and the run switched to autopilot.${choice} Call get_run and continue.`,
       loop_back: `Changes were requested on "${title}".${note} The phase was reopened. Call get_run, then redo the work addressing that feedback.`,
@@ -508,6 +514,7 @@ export class OrchestratorRunner implements RunExecutor {
       return;
     }
     if (text) d.inbox.push(text);
+    d.told.add(sig.decisionId);
     this.notify(d);
   }
 
@@ -553,6 +560,7 @@ export class OrchestratorRunner implements RunExecutor {
       org,
       abort: new AbortController(),
       inbox: [],
+      told: new Set(),
       nudges: 0,
       needsResume: false,
       ended: false,
@@ -640,6 +648,7 @@ export class OrchestratorRunner implements RunExecutor {
 
   private async drive(d: Drive, first: string | undefined): Promise<void> {
     let message: string | undefined = first;
+    for (const id of await this.answered(d)) d.told.add(id);
     for (;;) {
       if (d.abort.signal.aborted) return;
       const run = await this.run(d.org, d.runId);
@@ -654,10 +663,13 @@ export class OrchestratorRunner implements RunExecutor {
           d.asleep = undefined;
           d.afterRestart = false;
         }
+        if (message === undefined) await this.awaitAnswers(d);
         const text =
           message ?? this.takeInbox(d) ?? (d.needsResume ? firstMessage('resume') : undefined);
         d.needsResume = false;
         if (text === undefined) {
+          // Nobody has anything more to say and every phase is done: the run ends here instead of waiting for ever.
+          if ((await d.org.engine.runs.finish(d.runId)).status !== 'running') continue;
           // Running with nothing to say: wait for something to happen.
           await this.sleepUntilWoken(d);
           continue;
@@ -677,26 +689,31 @@ export class OrchestratorRunner implements RunExecutor {
         }
         if (d.abort.signal.aborted) return;
         if (turn.state === 'input_required') {
-          await d.org.engine.decisions.request({
-            decision: {
-              id: d.org.ports.ids.next('dec'),
-              kind: 'input',
-              runId: d.runId as Run['id'],
-              title: 'The orchestrator needs your input',
-              question: turn.text || 'The orchestrator asked for input.',
-              createdAt: d.org.ports.clock.now().toISOString(),
-              links: {},
-              options: [
-                {
-                  id: 'answer',
-                  label: 'Answer',
-                  style: 'primary',
-                  input: { required: true, label: 'Your answer', kind: 'markdown' },
-                  effect: 'Sent to the orchestrator, which continues',
-                },
-              ],
+          // The run ended while the orchestrator was still talking: its question has nobody waiting for it.
+          if (isTerminalRun((await this.run(d.org, d.runId)).status)) return;
+          await d.org.engine.decisions.request(
+            {
+              decision: {
+                id: d.org.ports.ids.next('dec'),
+                kind: 'input',
+                runId: d.runId as Run['id'],
+                title: 'The orchestrator needs your input',
+                question: turn.text || 'The orchestrator asked for input.',
+                createdAt: d.org.ports.clock.now().toISOString(),
+                links: {},
+                options: [
+                  {
+                    id: 'answer',
+                    label: 'Answer',
+                    style: 'primary',
+                    input: { required: true, label: 'Your answer', kind: 'markdown' },
+                    effect: 'Sent to the orchestrator, which continues',
+                  },
+                ],
+              },
             },
-          });
+            { fromOrchestrator: true },
+          );
         } else if (turn.state === 'failed' || turn.state === 'timed_out') {
           // It went to sleep and then failed: the run is not stuck, the wake-up message starts a new turn.
           if ((await this.run(d.org, d.runId)).status === 'waiting') continue;
@@ -704,7 +721,11 @@ export class OrchestratorRunner implements RunExecutor {
           await d.org.engine.runs.block(d.runId, reason).catch(() => undefined);
           return; // a person resumes after fixing the cause
         } else if (turn.state === 'completed') {
-          const after = await this.run(d.org, d.runId);
+          await this.awaitAnswers(d);
+          let after = await this.run(d.org, d.runId);
+          // It acted on the last answer and every phase is done: nothing to nudge it for.
+          if (after.status === 'running' && d.inbox.length === 0)
+            after = await d.org.engine.runs.finish(d.runId);
           if (after.status === 'running' && d.inbox.length === 0) {
             if (d.nudges >= (this.o.maxNudges ?? 2)) {
               await d.org.engine.runs
@@ -733,6 +754,27 @@ export class OrchestratorRunner implements RunExecutor {
   private notify(d: Drive): void {
     d.signaled = true;
     d.wake?.();
+  }
+
+  /** The orchestrator's own questions that have an answer. */
+  private async answered(d: Drive): Promise<string[]> {
+    const { items } = await d.org.ports.store.decisions.list({
+      runId: d.runId,
+      status: ['resolved'],
+    });
+    return items.filter((i) => i.value.fromOrchestrator).map((i) => i.value.decision.id);
+  }
+
+  /**
+   * An answer sets the run going a moment before its words reach the inbox. The loop must not act on the first without
+   * the second: it would finish the run over an answer nobody read. Gives up after a few seconds, so it cannot hang.
+   */
+  private async awaitAnswers(d: Drive): Promise<void> {
+    for (let i = 0; i < 50 && !d.abort.signal.aborted; i++) {
+      if ((await this.answered(d)).every((id) => d.told.has(id))) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    for (const id of await this.answered(d)) d.told.add(id);
   }
 
   private takeInbox(d: Drive): string | undefined {

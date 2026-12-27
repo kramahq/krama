@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router';
 import type { Decision, Pack, Run } from '@kramahq/contract';
 import type { ActivityItem } from '@kramahq/sdk';
 import { ListOrdered, Pause, Play, Waypoints } from 'lucide-react';
@@ -7,6 +6,7 @@ import { useActivity } from '@/api/live';
 import { usePack, useRunDecisionHistory } from '@/api/queries';
 import { AttachmentStrip } from '@/components/run-attachments';
 import { DecisionCard } from '@/components/decision-card';
+import { inAnswerOrder } from '@/lib/final-approval';
 import { RunDeliverables } from '@/components/run-deliverables';
 import { FollowUpComposer } from '@/components/run-follow-up';
 import { ProgressLine } from '@/components/run-progress';
@@ -177,7 +177,7 @@ function LiveStage({
     : '';
   const done = !open[0] && !active;
   const canAsk = followUpGate(run).show;
-  const below = !!open[0] || done || open.length > 1;
+  const below = !!open[0] || done;
   // What the lead last said is going on. Under the caption, unless the caption is already saying it.
   const note = useMemo(() => progressNote(items, run), [items, run]);
   const noteShown = !!note && !(beat && pb.following && beat.itemIds.includes(note.id));
@@ -297,22 +297,14 @@ function LiveStage({
 
       {below && (
         <div className="flex flex-col gap-4 pt-4">
-          {open[0] && <DecisionCard key={open[0].id} decision={open[0]} />}
+          {inAnswerOrder(open).map((d) => (
+            <DecisionCard key={d.id} decision={d} />
+          ))}
           {done && <RunDeliverables runId={run.id} />}
           {canAsk && (
             <Card className="p-4">
               <FollowUpComposer run={run} />
             </Card>
-          )}
-          {open.length > 1 && (
-            <p className="m-0 text-sm text-ink2">
-              {open.length - 1} more {open.length === 2 ? 'question is' : 'questions are'} waiting
-              in the{' '}
-              <Link to="/inbox" className="text-ink underline decoration-line2 underline-offset-4">
-                Inbox
-              </Link>
-              .
-            </p>
           )}
         </div>
       )}

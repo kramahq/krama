@@ -504,6 +504,25 @@ export class RunService {
     });
   }
 
+  /**
+   * Finishes a run that has nothing left to do: every phase is done and the orchestrator has said all it had to. It
+   * completes, or waits for its final approval. Any other run is left as it is.
+   */
+  async finish(runId: string): Promise<Run> {
+    const { c } = this;
+    const pack = await this.packOf(runId);
+    return this.mutate(runId, SYSTEM, (rec, tx) => finishRun(c, rec, tx, pack, nowIso(c)));
+  }
+
+  /**
+   * The pack a run is of, read before a transaction is opened: on a server that has not loaded its packs yet this reads
+   * the database, and a query outside an open transaction waits for it to end.
+   */
+  private async packOf(runId: string): Promise<Pack | undefined> {
+    const run = (await this.c.p.store.runs.get(runId))?.value.run;
+    return run && this.c.p.packs.get(run.pack.id, run.pack.sha);
+  }
+
   /** Parks a run that cannot continue without a person (e.g. the orchestrator gave up). Resumable. */
   block(runId: string, reason: string, actor: ActorRef = SYSTEM): Promise<Run> {
     return this.mutate(runId, actor, (rec) => {
@@ -994,7 +1013,7 @@ export class RunService {
     return events;
   }
 
-  private control(
+  private async control(
     runId: string,
     actor: ActorRef,
     trigger: RunTrigger,
@@ -1002,6 +1021,7 @@ export class RunService {
     reason?: string,
     detail?: Record<string, unknown>,
   ): Promise<Run> {
+    const pack = trigger === 'resume' ? await this.packOf(runId) : undefined;
     return this.mutate(runId, actor, async (rec, tx) => {
       const run = rec.run;
       const events: DomainEvent[] = [];
@@ -1037,8 +1057,12 @@ export class RunService {
         }
         run.pendingDecisions = 0;
       }
-      // Resume does not get a run past its cap: it waits for the person to raise or waive it.
-      if (trigger === 'resume') events.push(...(await holdForBudget(this.c, tx, rec)));
+      if (trigger === 'resume') {
+        // Resume does not get a run past its cap: it waits for the person to raise or waive it.
+        events.push(...(await holdForBudget(this.c, tx, rec)));
+        // Nothing left to do but finish: every phase was done when it stopped.
+        events.push(...(await finishRun(this.c, rec, tx, pack, nowIso(this.c))));
+      }
       events.push(runEvent(run, type));
       await audit(this.c, tx, actor, `run.${trigger}`, { type: 'run', id: runId }, detail);
       return events;

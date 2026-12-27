@@ -200,7 +200,11 @@ class MemRuns implements RunRepository {
 class MemDecisions implements DecisionRepository {
   readonly map = new VersionedMap<DecisionRecord & { id: string }>();
   private strip = (v: Versioned<DecisionRecord & { id: string }>): Versioned<DecisionRecord> => ({
-    value: { decision: v.value.decision, effects: v.value.effects },
+    value: {
+      decision: v.value.decision,
+      effects: v.value.effects,
+      ...(v.value.fromOrchestrator ? { fromOrchestrator: true } : {}),
+    },
     version: v.version,
   });
   async get(id: string) {

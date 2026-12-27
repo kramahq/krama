@@ -113,10 +113,10 @@ describe('Live view: the stage', () => {
     );
     await openLive();
     const button = await screen.findByRole('button', {
-      name: 'A Very Long Role Name For An Agent, working',
+      name: 'A very long role name for an agent, working',
     });
-    expect(button.getAttribute('title')).toContain('A Very Long Role Name For An Agent');
-    expect(screen.getByText('A Very Long Rol…')).toBeTruthy();
+    expect(button.getAttribute('title')).toContain('A very long role name for an agent');
+    expect(screen.getByText('A very long rol…')).toBeTruthy();
   });
 
   it('says the team is getting ready when nothing has happened yet', async () => {
@@ -339,6 +339,21 @@ describe('Live view: answering and details', () => {
     await waitFor(() =>
       expect(decisions().resolve).toHaveBeenCalledWith('dec_final', { optionId: 'approve' }),
     );
+  });
+
+  it('shows every open question, the final approval last, and says that approving skips the rest', async () => {
+    runs().decisions!.mockResolvedValue(
+      page([FINAL_DECISION, decision({ id: 'dec_q', title: 'Which name?' })]),
+    );
+    await openLive();
+    const cards = await screen.findAllByRole('group', { name: 'A question for you' });
+    expect(cards).toHaveLength(2);
+    expect(within(cards[0]!).getByText('Which name?')).toBeTruthy();
+    expect(within(cards[0]!).queryByText(/Completing the run/)).toBeNull();
+    expect(within(cards[1]!).getByText('Final approval')).toBeTruthy();
+    expect(
+      within(cards[1]!).getByText('Another question is still open. Completing the run skips it.'),
+    ).toBeTruthy();
   });
 
   it('asks for confirmation, and takes the note, before an answer that says no', async () => {

@@ -1,4 +1,5 @@
 import type { ActivityItem } from '@kramahq/sdk';
+import { agentName } from './agent-name';
 
 /**
  * The Activity tab's rows. The feed records one item per event (a call, then its result, then a lifecycle line); a person
@@ -307,12 +308,6 @@ const FILE_WORDS: Record<string, [string, string]> = {
 /** Calls that are an agent's own plumbing. */
 const TECHNICAL_TOOLS = new Set(['ToolSearch']);
 
-const titleCase = (s: string): string =>
-  s
-    .replace(/[_-]+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-
 const FILE_KEYS = ['file_path', 'path', 'notebook_path', 'filename'];
 
 interface Call {
@@ -460,7 +455,7 @@ function words(
     call.server === 'a2a-subagents' || call.toolKind === 'a2a_subagent' || call.delegation;
   if (subagent && tool.includes('__')) {
     const [name = '', skill = ''] = tool.split('__');
-    const who = titleCase(name);
+    const who = agentName(name);
     const what = skill.replace(/[_-]+/g, ' ').trim();
     return {
       title: `${running ? 'Asking' : 'Asked'} ${who}${what ? ` to ${what}` : ' for help'}`,

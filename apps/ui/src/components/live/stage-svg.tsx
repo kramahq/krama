@@ -1,3 +1,4 @@
+import { agentInitials } from '@/lib/agent-name';
 import { cn } from '@/lib/cn';
 import {
   bubbleAt,
@@ -22,16 +23,6 @@ import {
   type StageModel,
 } from '@/lib/stage';
 import { useNarrow, useReducedMotion } from './use-now';
-
-/** "Writer" is "W", "Code Reviewer" is "CR". */
-export function initials(label: string): string {
-  const letters = label
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase());
-  return letters.join('') || '?';
-}
 
 /** Who is talking to whom, and in what tone, at this beat. */
 function talking(
@@ -261,7 +252,7 @@ export function Stage({ model, index, selected, onSelect }: StageProps) {
                         dominantBaseline="central"
                         fontSize={s.r * 0.66}
                       >
-                        {initials(label)}
+                        {agentInitials(label)}
                       </text>
                     </>
                   )}

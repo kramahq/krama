@@ -12,6 +12,7 @@ import { Button, Card, LinkButton } from './ui/primitives';
 import { useToast } from './ui/toast';
 import { RunDeliverables } from './run-deliverables';
 import { RichText } from './text';
+import { SkipsOthers } from './skips-others';
 import { HandOver, SnoozeButton, SnoozedLine } from './decision-snooze';
 
 /**
@@ -67,8 +68,12 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
       </div>
       {/* The whole question: it is what the person is about to approve, so none of it is clipped. */}
       <RichText text={d.question} className="text-sm break-words" />
-      {d.runId && <RunDeliverables runId={d.runId} artifactIds={d.context?.artifacts} />}
+      {/* A plain question has nothing to approve. */}
+      {d.runId && d.kind !== 'input' && (
+        <RunDeliverables runId={d.runId} artifactIds={d.context?.artifacts} />
+      )}
       <SnoozedLine decision={d} />
+      <SkipsOthers decision={d} />
       {mine ? (
         <p className="m-0 text-sm text-ink2">
           You already answered this. It waits for the other approvers.

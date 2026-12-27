@@ -57,7 +57,7 @@ describe('the team', () => {
   it('knows nothing from a pack that says nothing, and reads a roster pack as roles', () => {
     expect(teamFromPack(undefined)).toEqual([]);
     const roster = teamFromPack({ roster: [{ role: 'code-reviewer' }] } as never, awaiting());
-    expect(roster.map((m) => m.label)).toEqual(['Lead', 'Code Reviewer']);
+    expect(roster.map((m) => m.label)).toEqual(['Lead', 'Code reviewer']);
   });
 });
 

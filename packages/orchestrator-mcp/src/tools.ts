@@ -240,12 +240,14 @@ async function toCheckBeforeFinishing(c: ToolCtx, run: Run, phaseId: string): Pr
     .map((d) => `${d.title} They chose: ${d.chose}${d.note ? ` (${d.note})` : ''}`);
 }
 
+const FINAL_APPROVAL_ASKED =
+  'Every phase is done and the platform has asked the person for the final approval; the run completes when they give it. Do not ask for it again. Give your closing report and end your turn.';
+
 const runSummary = async (c: ToolCtx) => {
   const run = await loadRun(c);
   const answered = await answeredDecisions(c, run.id);
-  const pending = (
-    await c.ports.store.decisions.list({ runId: run.id, status: ['pending'] })
-  ).items.map((i) => ({
+  const open = (await c.ports.store.decisions.list({ runId: run.id, status: ['pending'] })).items;
+  const pending = open.map((i) => ({
     id: i.value.decision.id,
     kind: i.value.decision.kind,
     title: i.value.decision.title,
@@ -260,6 +262,9 @@ const runSummary = async (c: ToolCtx) => {
     currentPhaseIds: run.currentPhaseIds,
     phases: phaseView(run),
     pendingDecisions: pending,
+    ...(open.some((i) => Object.values(i.value.effects).includes('finalize'))
+      ? { next: FINAL_APPROVAL_ASKED }
+      : {}),
     ...(answered.length ? { answeredDecisions: answered } : {}),
     ...(run.followUps?.length
       ? { followUps: run.followUps.map((f) => ({ phaseId: f.phaseId, asked: f.text })) }
@@ -602,7 +607,7 @@ export const TOOLS = [
     name: 'request_decision',
     title: 'Ask a person to decide',
     description:
-      'Ask a person a question the run needs answered (missing information, a choice, a review). The run waits. Every option must say what the platform does when chosen (effect): advance, loop_back, halt, answer, proceed or decline. You cannot offer options the platform does not implement.',
+      'Ask a person a question the run needs answered (missing information, a choice, a review). The run waits. Every option must say what the platform does when chosen (effect): advance, loop_back, halt, answer, proceed or decline. You cannot offer options the platform does not implement. Never ask for the final approval of the run: when it needs one, the platform asks for it once every phase is recorded. Ask everything you need before you record the last phase; one request per question, and the person can skip a question of kind input.',
     input: {
       kind: z.enum(['input', 'review', 'approval']),
       title: z.string().min(1),
@@ -627,6 +632,12 @@ export const TOOLS = [
         )
         .min(1)
         .max(8),
+      separate: z
+        .boolean()
+        .optional()
+        .describe(
+          'Only while the final approval is open: true when this approval is for something else, such as pushing a branch.',
+        ),
       deadline: z.string().datetime().optional(),
       onTimeout: z.enum(['expire', 'escalate', 'auto_approve', 'auto_reject']).optional(),
     },
@@ -637,28 +648,38 @@ export const TOOLS = [
       const artifacts = (await c.ports.artifacts.listByRun(run.id))
         .filter((x) => x.status !== 'superseded' && x.status !== 'rejected')
         .map((x) => x.id);
-      const d = await c.engine.decisions.request({
-        decision: {
-          id: c.ports.ids.next('dec'),
-          kind: a.kind,
-          ...(artifacts.length ? { context: { artifacts } } : {}),
-          runId: run.id,
-          ...(a.phaseId ? { phaseId: a.phaseId } : {}),
-          title: a.title,
-          question: a.question,
-          options: a.options.map((o) => ({
-            id: o.id,
-            label: o.label,
-            style: o.style,
-            ...(o.input ? { input: o.input } : {}),
-          })),
-          ...(a.deadline ? { deadline: a.deadline } : {}),
-          ...(a.onTimeout ? { onTimeout: a.onTimeout } : {}),
-          createdAt: c.ports.clock.now().toISOString(),
-          links: {},
+      const id = c.ports.ids.next('dec');
+      const d = await c.engine.decisions.request(
+        {
+          decision: {
+            id,
+            kind: a.kind,
+            ...(artifacts.length ? { context: { artifacts } } : {}),
+            runId: run.id,
+            ...(a.phaseId ? { phaseId: a.phaseId } : {}),
+            title: a.title,
+            question: a.question,
+            options: a.options.map((o) => ({
+              id: o.id,
+              label: o.label,
+              style: o.style,
+              ...(o.input ? { input: o.input } : {}),
+            })),
+            ...(a.deadline ? { deadline: a.deadline } : {}),
+            ...(a.onTimeout ? { onTimeout: a.onTimeout } : {}),
+            createdAt: c.ports.clock.now().toISOString(),
+            links: {},
+          },
+          effects: Object.fromEntries(a.options.map((o) => [o.id, o.effect])),
         },
-        effects: Object.fromEntries(a.options.map((o) => [o.id, o.effect])),
-      });
+        { fromOrchestrator: true, ...(a.separate ? { separate: true } : {}) },
+      );
+      if (d.id !== id)
+        return {
+          decisionId: d.id,
+          status: d.status,
+          message: `This was not asked. ${FINAL_APPROVAL_ASKED} If it asks for something the final approval does not cover, send it again with \`separate\`: true.`,
+        };
       return {
         decisionId: d.id,
         status: d.status,

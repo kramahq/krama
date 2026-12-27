@@ -79,6 +79,8 @@ const DEFAULT_DELIVERY: DeliveryPolicy = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
+/** The run ended, so nobody will answer what is still being asked in it. */
+const RUN_OVER = new Set<string>(['run.completed', 'run.stopped', 'run.failed']);
 const TERMINAL = new Set<StepStatus>(['completed', 'failed', 'canceled', 'timed_out']);
 
 /** The gateway's own limit on silence from an agent. A runner that is away is silent, so the limit must outlast the grace period. */
@@ -696,7 +698,7 @@ export class StepService {
     const settled = new Promise<'resolved' | 'canceled'>((resolve) => {
       off = c.p.events.subscribe(
         (e) => {
-          if (e.type === 'run.stopped' || e.type === 'run.failed') resolve('canceled');
+          if (RUN_OVER.has(e.type)) resolve('canceled');
           if (
             e.subject.id === decisionId &&
             (e.type === 'decision.resolved' || e.type === 'decision.expired')
@@ -840,7 +842,7 @@ export class StepService {
     const settled = new Promise<'resolved' | 'expired' | 'run_ended'>((resolve) => {
       off = c.p.events.subscribe(
         (e) => {
-          if (e.type === 'run.stopped' || e.type === 'run.failed') resolve('run_ended');
+          if (RUN_OVER.has(e.type)) resolve('run_ended');
           if (e.subject.id === id && e.type === 'decision.resolved') resolve('resolved');
           if (e.subject.id === id && e.type === 'decision.expired') resolve('expired');
         },

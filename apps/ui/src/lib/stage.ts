@@ -1,6 +1,7 @@
 import type { Decision, Pack, Run } from '@kramahq/contract';
 import type { ActivityItem } from '@kramahq/sdk';
 import { shellAction } from './activity';
+import { agentName } from './agent-name';
 
 /**
  * The Live view's story of a run. This turns what the platform recorded (a run, its team, its activity feed and its
@@ -84,12 +85,6 @@ const rec = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 const base = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-
-export const titleCase = (s: string): string =>
-  s
-    .replace(/[_-]+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
 
 /**
  * One line of plain words: no markdown marks, no run of spaces, never JSON. Undefined when nothing readable is left.
@@ -176,7 +171,7 @@ export function teamFromPack(
       out.push({
         id,
         role: lead ? 'orchestrator' : (a.role ?? id),
-        label: lead ? 'Lead' : titleCase(a.role ?? id),
+        label: lead ? 'Lead' : agentName(a.role ?? id),
         lead,
         backend: lead ? run?.orchestrator.backend : undefined,
         model: (lead ? run?.orchestrator.model : undefined) ?? modelOf(a.config),
@@ -199,7 +194,7 @@ export function teamFromPack(
       ...pack.roster.map((r) => ({
         id: r.role,
         role: r.role,
-        label: titleCase(r.role),
+        label: agentName(r.role),
         lead: false,
       })),
     ];
@@ -406,7 +401,7 @@ export function buildStage(input: StageInput): StageModel {
 
   const byId = (id: string) => members.find((m) => m.id === id);
   const add = (id: string, role: string): TeamMember => {
-    const m: TeamMember = { id, role, label: titleCase(role), lead: false };
+    const m: TeamMember = { id, role, label: agentName(role), lead: false };
     members.push(m);
     return m;
   };
@@ -460,7 +455,7 @@ export function buildStage(input: StageInput): StageModel {
     beats.push(b);
     snaps.push({ ...state });
   };
-  const nameOf = (id: string) => (id === YOU ? 'You' : (byId(id)?.label ?? titleCase(id)));
+  const nameOf = (id: string) => (id === YOU ? 'You' : (byId(id)?.label ?? agentName(id)));
   const lastFile = new Map<string, string>();
   let lastDelegate: string | undefined;
   let openDecisions = 0;
