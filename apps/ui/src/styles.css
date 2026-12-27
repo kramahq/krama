@@ -910,6 +910,10 @@
   .live-panel {
     animation: none !important;
   }
+  /* The old sentence only exists to fade away; without the fade it would sit on top of the new one. */
+  .stage-caption-out {
+    display: none;
+  }
   .stage-node[data-state='working'] .stage-halo,
   .stage-node[data-state='waiting'] .stage-halo {
     opacity: 0.4;

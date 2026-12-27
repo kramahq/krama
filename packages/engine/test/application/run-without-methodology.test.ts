@@ -236,3 +236,184 @@ describe('set_plan (M4.9)', () => {
     });
   });
 });
+
+describe('finishing a run while something else is open', () => {
+  const lead = { fromOrchestrator: true };
+  const question = (runId: string, id: string, deadline?: string) => ({
+    decision: {
+      id,
+      kind: 'approval' as const,
+      runId,
+      title: 'Final approval: the fix',
+      question: 'Accept?',
+      options: [
+        { id: 'accept', label: 'Accept', style: 'primary' as const },
+        { id: 'no', label: 'No', style: 'danger' as const },
+      ],
+      ...(deadline ? { deadline } : {}),
+      createdAt: new Date().toISOString(),
+      links: {},
+    },
+    effects: { accept: 'answer' as const, no: 'halt' as const },
+  });
+  type Ask = Parameters<ReturnType<typeof setup>['engine']['decisions']['request']>[0];
+  const ask = (runId: string, id: string, deadline?: string) =>
+    question(runId, id, deadline) as unknown as Ask;
+  const final = async (h: ReturnType<typeof setup>, runId: string) =>
+    (await pending(h, runId)).find((r) => r.decision.title === 'Final approval')!.decision;
+  const statusOf = async (h: ReturnType<typeof setup>, id: string) =>
+    (await h.p.store.decisions.get(id))!.value.decision.status;
+
+  it('"Approve and complete" completes the run and closes the other open question', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    await h.engine.decisions.request(ask(runId, 'dec_other'));
+    const f = await final(h, runId);
+    await h.engine.decisions.resolve(f.id, { optionId: 'approve' }, priya);
+    const run = await runOf(h, runId);
+    expect(run).toMatchObject({ status: 'completed', pendingDecisions: 0 });
+    expect(run.endedAt).toBeDefined();
+    expect(await statusOf(h, 'dec_other')).toBe('canceled');
+  });
+
+  it('completes a run that was paused while it waited for the final approval', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    const f = await final(h, runId);
+    await h.engine.runs.pause(runId, priya);
+    await h.engine.decisions.resolve(f.id, { optionId: 'approve' }, priya);
+    expect((await runOf(h, runId)).status).toBe('completed');
+  });
+
+  it('completes a run that another question blocked when it expired', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    await h.engine.decisions.request(ask(runId, 'dec_other'));
+    await h.engine.decisions.expire('dec_other');
+    expect((await runOf(h, runId)).status).toBe('blocked');
+    await h.engine.decisions.resolve((await final(h, runId)).id, { optionId: 'approve' }, priya);
+    const run = await runOf(h, runId);
+    expect(run.status).toBe('completed');
+    expect(run.statusReason).toBeUndefined();
+  });
+
+  it('resuming a paused run goes back to the one final approval, not a second one', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    const f = await final(h, runId);
+    await h.engine.runs.pause(runId, priya);
+    const run = await h.engine.runs.resume(runId, priya);
+    expect(run.status).toBe('awaiting_decision');
+    expect((await pending(h, runId)).map((r) => r.decision.id)).toEqual([f.id]);
+  });
+
+  it('the orchestrator cannot ask while the final approval is open: it gets that one back', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    const f = await final(h, runId);
+    const got = await h.engine.decisions.request(ask(runId, 'dec_second'), lead);
+    expect(got.id).toBe(f.id);
+    expect(await pending(h, runId)).toHaveLength(1);
+    expect((await runOf(h, runId)).pendingDecisions).toBe(1);
+  });
+
+  it('the orchestrator cannot ask on a run that has ended', async () => {
+    const { h, runId } = await start('autopilot');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    await expect(h.engine.decisions.request(ask(runId, 'dec_late'), lead)).rejects.toThrow(
+      /nothing left to ask/,
+    );
+  });
+
+  const plain = (runId: string, id: string) => {
+    const q = question(runId, id);
+    return {
+      decision: { ...q.decision, kind: 'input', title: 'Which name?' },
+      effects: { accept: 'answer', no: 'answer' },
+    } as unknown as Ask;
+  };
+
+  it('a different question is asked beside the final approval, and an answer withdraws that approval', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    const f = await final(h, runId);
+    const push = await h.engine.decisions.request(ask(runId, 'dec_push'), {
+      ...lead,
+      separate: true,
+    });
+    expect(push.id).toBe('dec_push');
+    expect(await pending(h, runId)).toHaveLength(2);
+
+    await h.engine.decisions.resolve('dec_push', { optionId: 'accept' }, priya);
+    // The orchestrator can act on the answer; what it does may change what there is to approve.
+    expect(await runOf(h, runId)).toMatchObject({ status: 'running', pendingDecisions: 0 });
+    expect(await statusOf(h, f.id)).toBe('canceled');
+    await h.engine.runs.finish(runId);
+    const again = await final(h, runId);
+    expect(again.id).not.toBe(f.id);
+    await h.engine.decisions.resolve(again.id, { optionId: 'approve' }, priya);
+    expect((await runOf(h, runId)).status).toBe('completed');
+  });
+
+  it('a plain question can be skipped, and the final approval stays as it was', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    const f = await final(h, runId);
+    const q = await h.engine.decisions.request(plain(runId, 'dec_name'), lead);
+    expect(q.options.map((o) => o.id)).toEqual(['accept', 'no', 'skip']);
+    await h.engine.decisions.resolve('dec_name', { optionId: 'skip' }, priya);
+    expect((await pending(h, runId)).map((r) => r.decision.id)).toEqual([f.id]);
+    expect((await runOf(h, runId)).status).toBe('awaiting_decision');
+  });
+
+  it('an approval cannot be skipped', async () => {
+    const { h, runId } = await start('review');
+    const q = await h.engine.decisions.request(ask(runId, 'dec_ok'), lead);
+    expect(q.options.map((o) => o.id)).toEqual(['accept', 'no']);
+  });
+
+  it('resuming and finishing read the pack before the transaction, never inside it', async () => {
+    const { h, runId } = await start('autopilot');
+    const { store, packs } = h.p;
+    await h.engine.runs.pause(runId, priya);
+    let open = 0;
+    const transaction = store.transaction.bind(store);
+    store.transaction = async (fn) => {
+      open++;
+      try {
+        return await transaction(fn);
+      } finally {
+        open--;
+      }
+    };
+    const get = packs.get.bind(packs);
+    packs.get = async (...args) => {
+      if (open > 0) throw new Error('pack read inside the open transaction');
+      return get(...args);
+    };
+    expect((await h.engine.runs.resume(runId, priya)).status).toBe('running');
+    expect((await h.engine.runs.finish(runId)).status).toBe('running');
+  });
+
+  it('finish leaves a run with work to do as it is', async () => {
+    const { h, runId } = await start('review');
+    expect((await h.engine.runs.finish(runId)).status).toBe('running');
+    expect(await pending(h, runId)).toHaveLength(0);
+  });
+
+  it('Resume finishes a run that an earlier version left blocked after its final approval', async () => {
+    const { h, runId } = await start('review');
+    await h.engine.runs.recordPhaseOutcome(runId, 'run', ok);
+    const f = (await h.p.store.decisions.get((await final(h, runId)).id))!;
+    await h.p.store.decisions.put(
+      { ...f.value, decision: { ...f.value.decision, status: 'resolved' } },
+      f.version,
+    );
+    const cur = (await h.p.store.runs.get(runId))!;
+    await h.p.store.runs.put(
+      { ...cur.value, finalApproved: true, run: { ...cur.value.run, status: 'blocked' } },
+      cur.version,
+    );
+    expect((await h.engine.runs.resume(runId, priya)).status).toBe('completed');
+  });
+});

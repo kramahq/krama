@@ -51,9 +51,21 @@ export function startReadyPhases(run: Run, now: string): DomainEvent[] {
   return events;
 }
 
+/** Every phase of the run is done: all that is left is to finish it. */
+export const allPhasesDone = (run: Run): boolean => !!run.phases && run.phases.every(isDone);
+
+/** The final approval this run is waiting for, if a person has been asked for one and has not answered. */
+export async function openFinalApproval(
+  tx: Store,
+  runId: string,
+): Promise<DecisionRecord | undefined> {
+  const { items } = await tx.decisions.list({ runId, status: ['pending'] });
+  return items.map((i) => i.value).find((r) => Object.values(r.effects).includes('finalize'));
+}
+
 /** Completes the run when every phase is done. */
 export function completeIfDone(run: Run, now: string): DomainEvent[] {
-  if (!run.phases || !run.phases.every(isDone) || run.status !== 'running') return [];
+  if (!allPhasesDone(run) || run.status !== 'running') return [];
   run.status = transitionRun(run.status, 'complete');
   run.endedAt = now;
   run.currentPhaseIds = [];
@@ -113,8 +125,14 @@ export async function finishRun(
   now: string,
 ): Promise<DomainEvent[]> {
   const run = rec.run;
-  if (!run.phases || !run.phases.every(isDone) || run.status !== 'running') return [];
+  if (!allPhasesDone(run) || run.status !== 'running') return [];
   if (!needsFinalApproval(rec, pack)) return completeIfDone(run, now);
+  if (await openFinalApproval(tx, run.id)) {
+    // Asked already (the run was paused or blocked meanwhile): it goes back to waiting for that one answer.
+    run.status = transitionRun(run.status, 'await_decision');
+    run.currentPhaseIds = [];
+    return [runEvent(run, 'run.updated')];
+  }
   // The exact versions the person is asked about: what was signed off stays known after the files change.
   // Read through `tx`: the catalogue shares the store's database, and a query outside an open transaction waits for it.
   const artifacts = (await tx.artifacts.listByRun(run.id))

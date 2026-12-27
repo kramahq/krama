@@ -1,3 +1,4 @@
+import { SkipsOthers } from '@/components/skips-others';
 import { ChoiceList } from '@/components/ui/choice-list';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/base/textarea';
@@ -296,7 +297,9 @@ function Detail({
         </div>
       )}
 
-      {d.runId && <RunDeliverables runId={d.runId} artifactIds={d.context?.artifacts} />}
+      {d.runId && d.kind !== 'input' && (
+        <RunDeliverables runId={d.runId} artifactIds={d.context?.artifacts} />
+      )}
 
       {d.need > 1 && (
         <Card className="flex flex-col gap-2 p-4">
@@ -337,6 +340,7 @@ function Detail({
         ) : (
           <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
             <legend className="label mb-2 p-0">Your answer</legend>
+            <SkipsOthers decision={d} />
             <ChoiceList
               full
               label="Your answer"

@@ -677,6 +677,98 @@ describe('an agents-only pack completes in both delegation modes (M4.9)', () => 
     await until(async () => (await statusOf(s, runId)) === 'completed');
   });
 
+  it('a lead that asks for the final approval itself is told it was asked, and the run completes', async () => {
+    const s = await make(agentsOnly(), { defaultDelegation: 'native' });
+    const runId = await create(s, 'review');
+    let after: { next?: string } = {};
+    let asked: { message?: string } = {};
+    s.p.gateway.queue(
+      'orchestrator',
+      playOrchestrator(s, async (c) => {
+        after = (
+          await call(c, 'record_phase_outcome', {
+            phaseId: 'run',
+            status: 'success',
+            reason: 'done',
+            gating: 'continue',
+          })
+        ).data;
+        asked = (
+          await call(c, 'request_decision', {
+            kind: 'approval',
+            title: 'Final approval: the fix',
+            question: 'Accept?',
+            options: [{ id: 'accept', label: 'Accept', effect: 'proceed' }],
+          })
+        ).data;
+      }),
+    );
+    await s.runner.start(runId);
+    await until(async () => asked.message !== undefined);
+    expect(after.next).toMatch(/Do not ask for it again/);
+    expect(asked.message).toMatch(/was not asked/);
+    const open = (await s.p.store.decisions.list({ runId, status: ['pending'] })).items;
+    expect(open.map((i) => i.value.decision.title)).toEqual(['Final approval']);
+    await s.engine.decisions.resolve(open[0]!.value.decision.id, { optionId: 'approve' }, user);
+    await until(async () => (await statusOf(s, runId)) === 'completed');
+  });
+
+  it('acts on every answer in one turn, then the final approval is asked for again', async () => {
+    const s = await make(agentsOnly(), { defaultDelegation: 'native' });
+    const runId = await create(s, 'review');
+    const ask = (c: Parameters<typeof call>[0], title: string) =>
+      call(c, 'request_decision', {
+        kind: 'input',
+        title,
+        question: '?',
+        options: [
+          {
+            id: 'say',
+            label: 'Answer',
+            effect: 'answer',
+            input: { required: true, label: 'Answer', kind: 'text' },
+          },
+        ],
+      });
+    s.p.gateway.queue(
+      'orchestrator',
+      playOrchestrator(s, async (c) => {
+        await ask(c, 'Which name?');
+        await ask(c, 'Which colour?');
+        await call(c, 'record_phase_outcome', {
+          phaseId: 'run',
+          status: 'success',
+          reason: 'done',
+          gating: 'continue',
+        });
+      }),
+    );
+    let heard = '';
+    s.p.gateway.queue('orchestrator', (m) => {
+      heard = JSON.stringify(m);
+      return worker('Used both');
+    });
+    const open = async () =>
+      (await s.p.store.decisions.list({ runId, status: ['pending'] })).items.map(
+        (i) => i.value.decision,
+      );
+    await s.runner.start(runId);
+    await until(async () => {
+      const { run } = (await s.p.store.runs.get(runId))!.value;
+      return run.phases![0]!.status === 'completed';
+    });
+    expect(await open()).toHaveLength(2);
+    const asked = await open();
+    const ids = ['Which name?', 'Which colour?'].map((t) => asked.find((d) => d.title === t)!.id);
+    await s.engine.decisions.resolve(ids[0]!, { optionId: 'say', input: 'Ada, in blue' }, user);
+    await s.engine.decisions.resolve(ids[1]!, { optionId: 'skip' }, user);
+    await until(async () => (await open()).some((d) => d.title === 'Final approval'));
+    expect(heard).toContain('Ada, in blue');
+    expect(heard).toContain('may already cover it');
+    await s.engine.decisions.resolve((await open())[0]!.id, { optionId: 'approve' }, user);
+    await until(async () => (await statusOf(s, runId)) === 'completed');
+  });
+
   it('native: the same pack completes, with its agents started up front', async () => {
     const s = await make(agentsOnly(), { defaultDelegation: 'native' });
     const runId = await create(s, 'autopilot');

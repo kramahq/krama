@@ -1,5 +1,6 @@
 import type { ActorRef, Decision, Run } from '@kramahq/contract';
 import {
+  SKIP,
   deferDecision,
   openDecision,
   reassignDecision,
@@ -28,7 +29,14 @@ import {
   type Ctx,
 } from './context.js';
 import { holdForBudget, raisedCap } from './budget-hold.js';
-import { completeIfDone, finishRun, reopenForLoop, startReadyPhases } from './run-ops.js';
+import {
+  allPhasesDone,
+  completeIfDone,
+  finishRun,
+  openFinalApproval,
+  reopenForLoop,
+  startReadyPhases,
+} from './run-ops.js';
 
 export interface ResolveCommand {
   optionId: string;
@@ -39,16 +47,51 @@ export interface ResolveCommand {
 export class DecisionService {
   constructor(private readonly c: Ctx) {}
 
-  /** Raises a decision (input, budget, access, …). If it blocks a running run, the run waits. */
-  async request(input: OpenDecision): Promise<Decision> {
+  /**
+   * Raises a decision (input, budget, access, …). If it blocks a running run, the run waits.
+   *
+   * With `fromOrchestrator` the question is the orchestrator's own. A plain question can be skipped. An approval it asks
+   * for while the final approval is open is taken for the same thing asked twice, so a person is not asked again and the
+   * open one is returned (its id is not the one asked for), unless it says it is `separate`. A run that has ended takes
+   * no question.
+   */
+  async request(
+    input: OpenDecision,
+    opts: { fromOrchestrator?: boolean; separate?: boolean } = {},
+  ): Promise<Decision> {
     const { c } = this;
-    const { record, events } = await c.p.store.transaction(async (tx) => {
+    const { record, events, asked } = await c.p.store.transaction(async (tx) => {
       const record = openDecision(input);
+      if (opts.fromOrchestrator) {
+        record.fromOrchestrator = true;
+        if (record.decision.kind === 'input' && !record.effects[SKIP]) {
+          record.effects[SKIP] = 'answer';
+          record.decision.options = [
+            ...record.decision.options,
+            {
+              id: SKIP,
+              label: 'Skip',
+              style: 'neutral',
+              effect: 'Goes on without an answer to this',
+            },
+          ];
+        }
+      }
       const events: DomainEvent[] = [];
       const runId = record.decision.runId;
       if (runId) {
         const cur = await tx.runs.get(runId);
         if (!cur) throw new DomainError('not_found', `Run ${runId} not found`);
+        if (opts.fromOrchestrator) {
+          if (isTerminalRun(cur.value.run.status))
+            throw new DomainError(
+              'invalid_transition',
+              `The run is ${cur.value.run.status}; there is nothing left to ask`,
+            );
+          const repeat = record.decision.kind === 'approval' && !opts.separate;
+          const open = repeat ? await openFinalApproval(tx, runId) : undefined;
+          if (open) return { record: open, events, asked: false };
+        }
         const rec: RunRecord = structuredClone(cur.value);
         if (rec.run.status === 'running')
           rec.run.status = transitionRun(rec.run.status, 'await_decision');
@@ -73,8 +116,9 @@ export class DecisionService {
         ...(runId ? { runId } : {}),
         data: { kind: record.decision.kind, title: record.decision.title },
       });
-      return { record, events };
+      return { record, events, asked: true };
     });
+    if (!asked) return record.decision;
     // The question put to a person is on record before the person can see it.
     if (record.decision.runId)
       await transcribe(c, {
@@ -434,14 +478,16 @@ export class DecisionService {
     phaseId?: string,
   ): Promise<number> {
     const others = await this.pendingFor(tx, runId, exceptId, phaseId);
-    for (const o of others) {
-      const cur = await tx.decisions.get(o.decision.id);
-      await tx.decisions.put(
-        { ...o, decision: { ...o.decision, status: 'canceled', resolvedAt: nowIso(this.c) } },
-        cur?.version,
-      );
-    }
+    for (const o of others) await this.cancel(tx, o);
     return others.length;
+  }
+
+  private async cancel(tx: Store, o: DecisionRecord): Promise<void> {
+    const cur = await tx.decisions.get(o.decision.id);
+    await tx.decisions.put(
+      { ...o, decision: { ...o.decision, status: 'canceled', resolvedAt: nowIso(this.c) } },
+      cur?.version,
+    );
   }
 
   private async applyEffect(
@@ -530,12 +576,28 @@ export class DecisionService {
       await resume();
     };
 
+    // The orchestrator asked something else while the final approval was open, and got an answer it has to act on. What the
+    // person would approve may change, so that approval is withdrawn; it is asked again once the orchestrator is done.
+    if (rec.fromOrchestrator && effect !== 'halt' && d.resolution?.optionId !== SKIP) {
+      const final = await openFinalApproval(tx, run.id);
+      if (final) await this.cancel(tx, final);
+    }
+
     switch (effect) {
       case 'finalize':
-        // The person who must approve a review-mode run before it completes did so: it completes now.
+        // The person who must approve a review-mode run before it completes did so: it completes now, whatever else was
+        // still being asked and even if the run was paused or blocked meanwhile.
         r.finalApproved = true;
-        await resume();
-        if (run.status === 'running') events.push(...completeIfDone(run, now));
+        if (allPhasesDone(run)) {
+          await this.cancelOthers(tx, run.id, d.id);
+          run.pendingDecisions = 0;
+          delete run.statusReason;
+          delete run.wake;
+          if (run.status === 'awaiting_decision')
+            run.status = transitionRun(run.status, 'decision_resolved');
+          else if (run.status !== 'running') run.status = transitionRun(run.status, 'resume');
+          events.push(...completeIfDone(run, now));
+        } else await resume();
         break;
       case 'advance_autopilot':
         run.mode = 'autopilot';

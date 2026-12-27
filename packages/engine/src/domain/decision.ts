@@ -52,7 +52,12 @@ export const DEFAULT_EFFECTS: Record<DecisionKind, Record<string, EffectKind>> =
 export interface DecisionRecord {
   decision: Decision;
   effects: Record<string, EffectKind>;
+  /** The orchestrator's own question: it is waiting to hear the answer and act on it. */
+  fromOrchestrator?: boolean;
 }
+
+/** The option added to a plain question of the orchestrator: go on without an answer. */
+export const SKIP = 'skip';
 
 export interface OpenDecision {
   decision: Omit<Decision, 'status' | 'need' | 'approvals' | 'resolution' | 'resolvedAt'> & {
