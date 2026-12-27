@@ -108,16 +108,6 @@ export const agentOf = (
 export const roleOf = (outline: StudioOutline, id: string | undefined): string =>
   agentOf(outline, id)?.role || id || '';
 
-/** What the team runs on, in words: the distinct backend labels, in the order the agents come. */
-export function runsOnWords(outline: StudioOutline): string {
-  const labels: string[] = [];
-  for (const a of outline.agents) {
-    const l = a.kind === 'external' ? 'Run by someone else' : a.backend?.label;
-    if (l && !labels.includes(l)) labels.push(l);
-  }
-  return labels.join(', ');
-}
-
 /** The part of an agent or of the pack a problem is about, in words. */
 export const PART_WORDS: Record<NonNullable<StudioIssue['target']>['part'], string> = {
   pack: 'the pack',

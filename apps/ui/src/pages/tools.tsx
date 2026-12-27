@@ -102,9 +102,7 @@ export function ToolsPage() {
 
   return (
     <Page>
-      <PageHeader title="Tools" sub="What the agents here may be given">
-        {admin && addLink}
-      </PageHeader>
+      <PageHeader title="Tools">{admin && addLink}</PageHeader>
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <label className="relative w-full lg:order-2 lg:w-80">

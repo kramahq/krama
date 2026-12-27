@@ -102,14 +102,7 @@ export function RunnersPage() {
   );
   return (
     <Page>
-      <PageHeader
-        title="Machines"
-        sub={
-          admin
-            ? 'Every machine attached to your organisation'
-            : 'The machines your agents can run on'
-        }
-      >
+      <PageHeader title="Machines">
         {runners.data && !unavailable && items.length > 0 && (
           <LinkButton variant="primary">
             <Link to="/runners/connect">
@@ -454,11 +447,7 @@ export function ConnectRunnerPage() {
 
   return (
     <Page width="narrow">
-      <PageHeader
-        title="Connect a machine"
-        sub="Let your agents work on this computer"
-        back={back}
-      />
+      <PageHeader title="Connect a machine" back={back} />
       <div className="flex flex-col gap-4">
         <Card className="flex flex-col gap-3 p-4">
           <StepHeading n={1}>Run this in a terminal on the machine</StepHeading>

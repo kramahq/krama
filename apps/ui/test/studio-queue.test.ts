@@ -184,6 +184,35 @@ describe('the change queue', () => {
     expect(done).toBe(true);
   });
 
+  it('keeps what a person wrote when it is refused, until something newer is sent or it is let go', async () => {
+    const s = server();
+    const q = new ChangeQueue(KEY, s.post);
+    q.attach(handlers());
+    void q.send(describe1('one'), { key: 'd', draft: 'one' });
+    await s.answer(new ApiError('Refused', 422));
+    expect(q.getSnapshot().refusedDrafts.get('d')).toEqual({ draft: 'one', error: 'Refused' });
+    void q.send(describe1('two'), { key: 'd', draft: 'two' });
+    expect(q.getSnapshot().refusedDrafts.size).toBe(0);
+    // A newer text waits already when this one is refused: only the newer one counts.
+    void q.send(describe1('three'), { key: 'd', draft: 'three' });
+    await s.answer(new ApiError('Refused', 422));
+    expect(q.getSnapshot().refusedDrafts.size).toBe(0);
+    await s.answer(new ApiError('Again', 422));
+    expect(q.getSnapshot().refusedDrafts.get('d')).toEqual({ draft: 'three', error: 'Again' });
+    q.forgetRefused('d');
+    expect(q.getSnapshot().refusedDrafts.size).toBe(0);
+  });
+
+  it('keeps a refused text of a tab that was closed before the answer', async () => {
+    const q = new ChangeQueue(KEY, server().post);
+    void q.send(describe1('kept'), { key: 'd', draft: 'kept' });
+    const s2 = server();
+    const q2 = new ChangeQueue(KEY, s2.post);
+    q2.attach(handlers());
+    await s2.answer(new ApiError('Refused', 422));
+    expect(q2.getSnapshot().refusedDrafts.get('d')?.draft).toBe('kept');
+  });
+
   it('tells what to try again from what to drop', () => {
     expect(isRetryable(new ApiError('x', 0))).toBe(true);
     expect(isRetryable(new ApiError('x', 429))).toBe(true);

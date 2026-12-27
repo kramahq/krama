@@ -420,9 +420,6 @@ export function ScheduleForm({
     <Page width="narrow">
       <PageHeader
         title={editing ? 'Edit schedule' : 'New schedule'}
-        sub={
-          editing ? editing.name : 'Start a run by itself, on a timer or when a webhook is called'
-        }
         back={
           <BackLink>
             {editing ? (
@@ -473,12 +470,7 @@ export function ScheduleForm({
           />
         </Field>
 
-        <Field
-          label="Pack"
-          htmlFor="sch-pack"
-          error={errors.pack || undefined}
-          hint="The team that does the work"
-        >
+        <Field label="Pack" htmlFor="sch-pack" error={errors.pack || undefined}>
           {packs.isLoading ? (
             <Skeleton className="h-9 sm:max-w-sm" />
           ) : (
@@ -490,7 +482,7 @@ export function ScheduleForm({
                 touch('pack');
               }}
               className="w-full sm:max-w-sm"
-              {...described('sch-pack', errors.pack, true)}
+              {...described('sch-pack', errors.pack)}
             >
               {installed.length === 0 && !editing && (
                 <option value="">No packs are installed</option>

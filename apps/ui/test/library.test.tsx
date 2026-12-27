@@ -131,10 +131,16 @@ beforeEach(() => {
 async function openPreview() {
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Add pack' }));
-  await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/packs.git');
+  await user.type(screen.getByLabelText('Repository'), 'https://example.com/packs.git');
   await user.click(screen.getByRole('button', { name: 'Preview pack' }));
-  await screen.findByText('Review access');
+  await screen.findByRole('heading', { name: 'Access' });
   return user;
+}
+
+/** The lesser actions of a pack's page are behind one button. */
+async function chooseAction(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(await screen.findByRole('button', { name: 'More actions' }));
+  await user.click(await screen.findByRole('menuitem', { name }));
 }
 
 describe('Packs library', () => {
@@ -147,9 +153,12 @@ describe('Packs library', () => {
     expect(await screen.findByText('No packs match')).toBeTruthy();
     await user.clear(screen.getByRole('searchbox'));
     await user.click(screen.getByRole('link', { name: /Release notes/ }));
-    expect(await screen.findByText('Pinned source')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Source' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'example.com/packs' }).getAttribute('href')).toBe(
+      'https://example.com/packs',
+    );
     expect(screen.getByText('https://example.com/packs.git')).toBeTruthy();
-    expect(screen.getByText('Declared access')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Access' })).toBeTruthy();
   });
   it('requires explicit consent and submits exactly the reviewed preview and permission IDs', async () => {
     calls().previewPack!.mockResolvedValue(operation(ppreview()));
@@ -157,7 +166,7 @@ describe('Packs library', () => {
     const user = await openPreview();
     const install = screen.getByRole('button', { name: 'Install pack' });
     expect((install as HTMLButtonElement).disabled).toBe(true);
-    await user.click(screen.getByRole('checkbox', { name: 'Allow repository (mcp_server)' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Allow: Uses the tool repository' }));
     expect((install as HTMLButtonElement).disabled).toBe(false);
     await user.click(install);
     await waitFor(() =>
@@ -169,7 +178,61 @@ describe('Packs library', () => {
         },
       }),
     );
-    expect(await screen.findByText('Pinned source')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Source' })).toBeTruthy();
+  });
+  it('asks for the default branch as HEAD, and fills the form from the address of a folder', async () => {
+    calls().previewPack!.mockResolvedValue(operation(ppreview()));
+    renderApp('/packs');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Add pack' }));
+    const url = screen.getByLabelText('Repository');
+    await user.click(url);
+    await user.paste('https://example.com/o/packs');
+    await user.click(screen.getByRole('button', { name: 'Preview pack' }));
+    await screen.findByRole('heading', { name: 'Access' });
+    expect(calls().previewPack!.mock.lastCall![0].body.source).toEqual({
+      url: 'https://example.com/o/packs',
+      ref: 'HEAD',
+      path: '',
+    });
+    await user.click(screen.getByRole('button', { name: 'Edit source' }));
+    await user.clear(screen.getByLabelText('Repository'));
+    await user.paste('https://github.com/o/packs/tree/main/tech-debt');
+    expect(screen.getByLabelText('Repository')).toHaveProperty(
+      'value',
+      'https://github.com/o/packs.git',
+    );
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', 'tech-debt');
+    expect(screen.getByLabelText('Branch, tag or commit')).toHaveProperty('value', 'main');
+    await user.click(screen.getByRole('button', { name: 'Preview pack' }));
+    await screen.findByRole('heading', { name: 'Access' });
+    expect(calls().previewPack!.mock.lastCall![0].body.source).toEqual({
+      url: 'https://github.com/o/packs.git',
+      ref: 'main',
+      path: 'tech-debt',
+    });
+  });
+  it('counts what an update changes, and closes a long list', async () => {
+    calls().previewPackUpdate!.mockResolvedValue(
+      operation(
+        ppreview({
+          diff: {
+            added: ['agents.a', 'agents.b', 'agents.c', 'agents.d'],
+            removed: ['agents.e'],
+            changed: [{ path: 'version', summary: '1 to 2' }],
+            permissionChanges: [],
+          },
+        }),
+      ),
+    );
+    renderApp(`/packs/${pack.id}`);
+    const user = userEvent.setup();
+    await chooseAction(user, 'Check for updates');
+    await user.click(screen.getByRole('button', { name: 'Preview update' }));
+    expect(await screen.findByText('4 added, 1 removed, 1 changed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show all 6' }).getAttribute('aria-expanded')).toBe(
+      'false',
+    );
   });
   it('polls a running preview until complete', async () => {
     calls().previewPack!.mockResolvedValue(operation({}, 'running'));
@@ -230,7 +293,7 @@ describe('Packs library', () => {
     );
     renderApp(`/packs/${pack.id}`);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Check for updates' }));
+    await chooseAction(user, 'Check for updates');
     await user.click(screen.getByRole('button', { name: 'Preview update' }));
     expect(await screen.findByText('version: 0.3.0 to 0.4.0')).toBeTruthy();
     await user.click(screen.getByRole('checkbox'));
@@ -255,7 +318,7 @@ describe('Packs library', () => {
     calls().enablePack!.mockResolvedValue(pack);
     renderApp(`/packs/${pack.id}`);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Disable pack' }));
+    await chooseAction(user, 'Disable pack');
     await waitFor(() => expect(calls().disablePack).toHaveBeenCalled());
     expect(screen.queryByRole('alertdialog')).toBeNull();
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
@@ -267,7 +330,7 @@ describe('Packs library', () => {
     calls().uninstallPack!.mockResolvedValue(undefined);
     const { router } = renderApp(`/packs/${pack.id}`);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Remove pack' }));
+    await chooseAction(user, 'Remove pack');
     // No question, back at the list, and nothing sent yet.
     expect(screen.queryByRole('alertdialog')).toBeNull();
     await waitFor(() => expect(router.state.location.pathname).toBe('/packs'));
@@ -283,11 +346,11 @@ describe('Packs library', () => {
     renderApp('/packs');
     const user = userEvent.setup();
     await user.click(await screen.findByText(pack.name));
-    await user.click(await screen.findByRole('button', { name: 'Remove pack' }));
+    await chooseAction(user, 'Remove pack');
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(calls().uninstallPack).not.toHaveBeenCalled();
     await user.click(await screen.findByText(pack.name));
-    await user.click(await screen.findByRole('button', { name: 'Remove pack' }));
+    await chooseAction(user, 'Remove pack');
     await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
     expect(await screen.findByText('1 run is still using this pack')).toBeTruthy();
   });
@@ -296,7 +359,8 @@ describe('Packs library', () => {
     (apiMock.packs as Spies).get!.mockResolvedValue({ ...pack, links: {} });
     renderApp(`/packs/${pack.id}`);
     expect(await screen.findByText(/This pack is provided by the server/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+    expect(screen.queryByText('Check for updates')).toBeNull();
   });
   it('shows a load failure with retry', async () => {
     (apiMock.packs as Spies).list!.mockRejectedValue(new ApiError('Offline', 0));
@@ -317,8 +381,9 @@ describe('Agent pool library', () => {
     renderApp('/agents');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Add agent' }));
-    await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/agents.git');
+    await user.type(screen.getByLabelText('Repository'), 'https://example.com/agents.git');
     await user.type(screen.getByLabelText('Agent ID'), 'reviewer/default');
+    await user.click(screen.getByRole('button', { name: /^More options/ }));
     await user.click(screen.getByRole('button', { name: 'Add binding' }));
     await user.type(screen.getByLabelText('Variable 1'), 'SERVICE_TOKEN');
     await user.type(screen.getByLabelText('Secret reference 1'), 'service-ref');
@@ -336,7 +401,7 @@ describe('Agent pool library', () => {
         }),
       ),
     );
-    expect(await screen.findByText('Pinned source')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Source' })).toBeTruthy();
   });
   it('restores the exact agent digest from history', async () => {
     renderApp('/agents/reviewer%2Fdefault');
@@ -367,6 +432,7 @@ describe('Adding an agent: picking stored keys', () => {
   async function openBinding(user: ReturnType<typeof userEvent.setup>) {
     renderApp('/agents');
     await user.click(await screen.findByRole('button', { name: 'Add agent' }));
+    await user.click(screen.getByRole('button', { name: /^More options/ }));
     await user.click(screen.getByRole('button', { name: 'Add binding' }));
   }
 
@@ -390,7 +456,7 @@ describe('Adding an agent: picking stored keys', () => {
     expect(chosen(picker)).toBe('');
     await choose(user, picker, 'ANTHROPIC_API_KEY');
     expect(screen.getByLabelText('Variable 1')).toHaveProperty('value', 'ANTHROPIC_API_KEY');
-    await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/agents.git');
+    await user.type(screen.getByLabelText('Repository'), 'https://example.com/agents.git');
     await user.type(screen.getByLabelText('Agent ID'), 'reviewer/default');
     await user.click(screen.getByRole('button', { name: 'Preview agent' }));
     await waitFor(() =>
@@ -450,7 +516,7 @@ describe('Adding an agent: picking stored keys', () => {
     const user = userEvent.setup();
     renderApp('/agents');
     await user.click(await screen.findByRole('button', { name: 'Add agent' }));
-    await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/agents.git');
+    await user.type(screen.getByLabelText('Repository'), 'https://example.com/agents.git');
     await user.type(screen.getByLabelText('Agent ID'), 'reviewer/default');
     await user.click(screen.getByRole('button', { name: 'Preview agent' }));
     expect(await screen.findByText(/No stored key is named service-ref/)).toBeTruthy();

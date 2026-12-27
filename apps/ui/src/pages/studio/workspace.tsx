@@ -125,7 +125,6 @@ function DescribeForm({
         <Field
           label="Description"
           htmlFor={`${id}-d`}
-          hint="One or two sentences. It is shown wherever the pack is listed."
           error={error ?? (tried && empty ? 'Say in a sentence what the team is for' : undefined)}
         >
           <Textarea

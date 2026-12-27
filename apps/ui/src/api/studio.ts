@@ -368,12 +368,22 @@ export interface ChangeQueueSnapshot {
   keys: readonly string[];
   /** The queue was found in storage when the page opened, and is still being sent. */
   restored: boolean;
+  /** What a person wrote and the server refused, by key: kept to correct or send again, until it is saved or let go. */
+  refusedDrafts: ReadonlyMap<string, RefusedDraft>;
+}
+
+export interface RefusedDraft {
+  /** What was written, in the shape its field uses (a text, a list of steps). */
+  draft: unknown;
+  /** The server's words. */
+  error: string;
 }
 
 interface Entry {
   id: string;
   key?: string;
   changes: StudioChange[];
+  draft?: unknown;
 }
 
 interface Waiter {
@@ -392,6 +402,8 @@ export interface ChangeQueueHandlers {
 export interface SendOptions {
   /** Replaces a queued entry with the same key that has not been sent yet: one text field, one entry. */
   key?: string;
+  /** What the person wrote (with `key`): kept in `refusedDrafts` when the server refuses it, so it is never lost. */
+  draft?: unknown;
 }
 
 /** The waits between attempts while the server cannot be reached: 1s, 2s, 5s, then every 10s. */
@@ -424,6 +436,7 @@ export class ChangeQueue {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private attempt = 0;
   private refusedWith: string | undefined;
+  private refusedDrafts: ReadonlyMap<string, RefusedDraft> = new Map();
   private lastSavedAt: number | undefined;
   private restored = false;
   private listeners = new Set<() => void>();
@@ -463,9 +476,15 @@ export class ChangeQueue {
     opts: SendOptions = {},
   ): Promise<StudioChangeResult> => {
     const list = Array.isArray(changes) ? changes : [changes];
-    const entry: Entry = { id: localId(), changes: list, ...(opts.key ? { key: opts.key } : {}) };
+    const entry: Entry = {
+      id: localId(),
+      changes: list,
+      ...(opts.key ? { key: opts.key } : {}),
+      ...(opts.draft !== undefined ? { draft: opts.draft } : {}),
+    };
     const carried: Waiter[] = [];
     if (opts.key) {
+      this.setRefused(opts.key, undefined);
       const old = this.entries.find((e) => e.key === opts.key && e.id !== this.inFlight);
       if (old) {
         this.entries = this.entries.filter((e) => e !== old);
@@ -502,6 +521,13 @@ export class ChangeQueue {
     this.emit();
     this.pump();
     return watched;
+  };
+
+  /** Lets go of what was refused for `key`: its field shows what is saved again. */
+  forgetRefused = (key: string): void => {
+    if (!this.refusedDrafts.has(key)) return;
+    this.setRefused(key, undefined);
+    this.emit();
   };
 
   /** Sends what the text fields hold now, then waits until nothing is left to send. */
@@ -555,10 +581,19 @@ export class ChangeQueue {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
     this.entries = [];
+    this.refusedDrafts = new Map();
     this.persist();
   }
 
   // -- how it works --
+
+  private setRefused(key: string, refused: RefusedDraft | undefined): void {
+    if (!refused && !this.refusedDrafts.has(key)) return;
+    const next = new Map(this.refusedDrafts);
+    if (refused) next.set(key, refused);
+    else next.delete(key);
+    this.refusedDrafts = next;
+  }
 
   private get handler(): ChangeQueueHandlers | undefined {
     return this.handlers[this.handlers.length - 1];
@@ -598,6 +633,13 @@ export class ChangeQueue {
         // The change itself is wrong: sending it again would be refused again.
         this.drop(entry);
         this.refusedWith = error instanceof Error ? error.message : String(error);
+        // Something newer from the same field is waiting already: that is the one that counts.
+        if (
+          entry.key &&
+          entry.draft !== undefined &&
+          !this.entries.some((e) => e.key === entry.key)
+        )
+          this.setRefused(entry.key, { draft: entry.draft, error: this.refusedWith });
         if (this.entries.length === 0) this.restored = false;
         const waiters = this.waiters.get(entry.id) ?? [];
         this.waiters.delete(entry.id);
@@ -652,6 +694,7 @@ export class ChangeQueue {
       error: this.refusedWith,
       keys: this.entries.flatMap((e) => (e.key ? [e.key] : [])),
       restored: this.restored,
+      refusedDrafts: this.refusedDrafts,
     };
   }
 
@@ -706,6 +749,8 @@ export interface StudioChanges extends ChangeQueueSnapshot {
   holds: (key: string) => boolean;
   /** For `useQueuedText`: a text field's pending debounce, run on `pagehide` and when the page is hidden. */
   registerDebounce: (flush: () => void) => () => void;
+  /** Lets go of what was refused for a key (see `refusedDrafts`). */
+  forgetRefused: (key: string) => void;
 }
 
 /**
@@ -766,6 +811,7 @@ export function useStudioChanges(name: string): StudioChanges {
       flush: queue.flush,
       holds: (key: string) => snap.keys.includes(key),
       registerDebounce: queue.registerDebounce,
+      forgetRefused: queue.forgetRefused,
     }),
     [queue, snap],
   );
@@ -774,7 +820,7 @@ export function useStudioChanges(name: string): StudioChanges {
 /**
  * A text field saved through the queue: it keeps the person's text while it types, sends it after `delay` (800ms for a
  * short field, 1200ms for instructions) and at once on blur, and follows the document again once nothing for it is
- * queued and the field is not being edited.
+ * queued and the field is not being edited. A text the server refused stays in the field, with why (`refused`).
  *
  * ```tsx
  * const role = useQueuedText({ changes, key: `role:${id}`, value: agent.role,
@@ -801,6 +847,8 @@ export function useQueuedText({
   set: (text: string) => void;
   commit: () => void;
   focus: () => void;
+  /** The server did not take this text: its words, and what to do with the text. */
+  refused: { error: string; retry: () => void; forget: () => void } | undefined;
 } {
   const [local, setLocal] = useState<string | undefined>(undefined);
   const latest = useRef<{ text: string | undefined; sent: string | undefined }>({
@@ -813,7 +861,7 @@ export function useQueuedText({
   useLayoutEffect(() => {
     build.current = change;
   });
-  const { send, registerDebounce, holds } = changes;
+  const { send, registerDebounce, holds, forgetRefused } = changes;
 
   /** Sends the text if it changed; says whether it sent anything. */
   const fire = useCallback((): boolean => {
@@ -824,7 +872,7 @@ export function useQueuedText({
     const c = build.current(text);
     if (!c) return false;
     latest.current.sent = text;
-    void send(c, { key });
+    void send(c, { key, draft: text });
     return true;
   }, [send, key]);
 
@@ -846,8 +894,11 @@ export function useQueuedText({
     }
   }, [local, waiting]);
 
+  const refused = changes.refusedDrafts.get(key);
+  const refusedText = typeof refused?.draft === 'string' ? refused.draft : undefined;
+
   return {
-    value: local ?? value,
+    value: local ?? refusedText ?? value,
     set: (text) => {
       editing.current = true;
       setLocal(text);
@@ -865,6 +916,27 @@ export function useQueuedText({
     focus: () => {
       editing.current = true;
     },
+    refused:
+      refused && refusedText !== undefined
+        ? {
+            error: refused.error,
+            retry: () => {
+              const text = local ?? refusedText;
+              const c = build.current(text);
+              if (!c) return;
+              setLocal(text);
+              latest.current = { text, sent: text };
+              void send(c, { key, draft: text });
+            },
+            forget: () => {
+              if (timer.current !== undefined) clearTimeout(timer.current);
+              timer.current = undefined;
+              latest.current = { text: undefined, sent: undefined };
+              setLocal(undefined);
+              forgetRefused(key);
+            },
+          }
+        : undefined,
   };
 }
 

@@ -5,6 +5,7 @@ import {
   CircleAlert,
   Info,
   Loader2,
+  Minus,
   TriangleAlert,
 } from 'lucide-react';
 import {
@@ -697,9 +698,9 @@ export function Field({
         </p>
       ) : (
         hint && (
-          <p id={`${htmlFor}-hint`} className="m-0 text-[13px] text-ink3">
+          <div id={`${htmlFor}-hint`} className="text-[13px] text-ink3">
             {hint}
-          </p>
+          </div>
         )
       )}
     </div>
@@ -826,24 +827,33 @@ export function Kbd({ children }: { children: ReactNode }) {
   );
 }
 
-/** The kit's own checkbox needs a 3D library; this one has its colours and corners, and speaks the native `onChange`. */
+/**
+ * The kit's own checkbox needs a 3D library; this one has its colours and corners, and speaks the native `onChange`.
+ * `mixed` is for one that stands for several of which some are on: pressing it turns all of them on.
+ */
 export function Checkbox({
   checked,
   onChange,
   ...rest
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onChange' | 'type' | 'value' | 'className'> & {
-  checked?: boolean | undefined;
+  checked?: boolean | 'mixed' | undefined;
   onChange?: (e: { target: { checked: boolean } }) => void;
 }) {
   return (
     <CheckboxParts.Root
-      {...(checked === undefined ? {} : { checked })}
+      {...(checked === undefined
+        ? {}
+        : { checked: checked === 'mixed' ? ('indeterminate' as const) : checked })}
       onCheckedChange={(v) => onChange?.({ target: { checked: v === true } })}
-      className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[7px] border border-field bg-raised text-white outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:border-transparent data-[state=checked]:bg-[#007AFF] dark:data-[state=checked]:bg-[#0A84FF]"
+      className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[7px] border border-field bg-raised text-white outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:border-transparent data-[state=checked]:bg-[#007AFF] data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-[#007AFF] dark:data-[state=checked]:bg-[#0A84FF] dark:data-[state=indeterminate]:bg-[#0A84FF]"
       {...rest}
     >
       <CheckboxParts.Indicator className="animate-pop">
-        <Check className="size-3.5" strokeWidth={3} aria-hidden />
+        {checked === 'mixed' ? (
+          <Minus className="size-3.5" strokeWidth={3} aria-hidden />
+        ) : (
+          <Check className="size-3.5" strokeWidth={3} aria-hidden />
+        )}
       </CheckboxParts.Indicator>
     </CheckboxParts.Root>
   );

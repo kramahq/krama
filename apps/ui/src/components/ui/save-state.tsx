@@ -69,7 +69,7 @@ export function SaveState({
           >
             <p className="m-0 break-words">{error}</p>
             <p className="m-0 mt-2 text-[13px] text-ink3">
-              The change was not saved. What you see now is what is saved.
+              The change was not saved. A text you wrote is still in its field.
             </p>
           </Dialog>
         </>

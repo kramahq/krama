@@ -1,43 +1,49 @@
 import { Input } from '@/components/ui/base/input';
 import { Checkbox } from '@/components/ui/primitives';
 import { Textarea } from '@/components/ui/base/textarea';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import type { StudioInputField, StudioOutline, StudioStop } from '@kramahq/contract';
-import { ArrowDown, ArrowUp, ChevronRight, Info, Plus } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
-import type { StudioChanges } from '@/api/studio';
-import { RichText } from '@/components/text';
-import { GrowingTextarea } from '@/components/ui/growing-textarea';
-import { ConfirmDialog, Dialog, Menu } from '@/components/ui/overlay';
+import { ChevronRight, Plus } from 'lucide-react';
 import {
-  Badge,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
+import type { StudioChanges } from '@/api/studio';
+import { GrowingTextarea } from '@/components/ui/growing-textarea';
+import { ConfirmDialog, Dialog, Menu, type MenuItem } from '@/components/ui/overlay';
+import {
   Button,
   Card,
   Chip,
   Disclosure,
   EmptyState,
   Field,
-  IconButton,
   Notice,
   Section,
   Segmented,
   LinkButton,
 } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
-import { inputNameFrom, inputTypeWords, roleOf, studioFieldErrors } from '@/lib/studio';
+import { inputNameFrom, localId, roleOf, studioFieldErrors } from '@/lib/studio';
+import { NotSaved } from './not-saved';
 import type { StudioTabProps } from './types';
+import {
+  InputList,
+  ReviewModeInfo,
+  StepText,
+  StopList,
+  Timeline,
+  TimelineStep,
+  stopTitle,
+} from './work-parts';
 
 /** The longest step the server takes. */
 const STEP_MAX = 4000;
-
-const stepId = (i: number) => `studio-step-${i}`;
-
-/** Takes the person to a step and puts the cursor in it. */
-function showStep(i: number) {
-  const el = document.getElementById(stepId(i));
-  el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-  el?.focus({ preventScroll: true });
-}
 
 /** The step a stop that is not a line of its own belongs to, by its words. */
 function stepOfStop(outline: StudioOutline, stop: StudioStop): number {
@@ -55,174 +61,329 @@ function errorsOf(e: unknown): Errors {
 
 // ---- order of work ---------------------------------------------------------------------------------------------------
 
+interface Row {
+  id: string;
+  text: string;
+}
+const rowsOf = (texts: readonly string[]): Row[] => texts.map((text, i) => ({ id: `s${i}`, text }));
+const textsOf = (rows: readonly Row[]): string[] =>
+  rows.map((r) => r.text.trim()).filter((t) => t !== '');
+const same = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((t, i) => t === b[i]);
+
+const rowId = (id: string) => `studio-step-${id}`;
+const fieldId = (id: string) => `studio-step-field-${id}`;
+
+/**
+ * The steps on their way between the document, the person and the server. What is on the screen is the person's own list
+ * while they change it and until it is saved; a list the server refused stays too, with why.
+ */
+function useSteps(outline: StudioOutline, changes: StudioChanges) {
+  const { holds, send, registerDebounce, forgetRefused } = changes;
+  const saved = outline.steps.map((s) => s.text.trim());
+  const refused = changes.refusedDrafts.get('steps');
+  /** The person's list, and what was saved when they last touched it. */
+  const [local, setMine] = useState<{ rows: Row[]; basis: string[] }>();
+  /** The one step that is a text field now. */
+  const [editing, setEditing] = useState<string>();
+  const sent = useRef<string[]>(undefined);
+  const waiting = holds('steps');
+  const refusedTexts = refused?.draft as string[] | undefined;
+
+  const mine = local && textsOf(local.rows);
+  const landed = !!mine && same(mine, saved);
+  // It is saved: from now on another list in the document is news (the draft was put back, or somebody else wrote).
+  if (local && landed && !same(local.basis, saved)) setMine({ rows: local.rows, basis: saved });
+  // The person's list stays while they write, while it is on its way, and until the document says the same or says
+  // something new. It keeps its rows as they are then, so the focus stays on the step it was on.
+  const own =
+    local &&
+    mine &&
+    (editing !== undefined ||
+      waiting ||
+      landed ||
+      same(refusedTexts ?? saved, refusedTexts ? mine : local.basis))
+      ? local.rows
+      : undefined;
+  const rows = own ?? rowsOf(refusedTexts ?? saved);
+  const setLocal = (list: Row[]) => setMine({ rows: list, basis: saved });
+
+  /** Sends the whole list, without its empty steps, unless it is saved or on its way already. */
+  const commit = (list: readonly Row[]) => {
+    const texts = textsOf(list);
+    if (sent.current && same(texts, sent.current)) return;
+    if (!holds('steps') && same(texts, saved)) {
+      forgetRefused('steps');
+      return;
+    }
+    // A list that was refused is sent again when it changes, or when the person asks.
+    if (!holds('steps') && refusedTexts && same(texts, refusedTexts)) return;
+    sent.current = texts;
+    void send({ op: 'setSteps', steps: texts }, { key: 'steps', draft: texts });
+  };
+
+  // Leaving the page in the middle of a step, or closing it, sends what was written.
+  const flush = useRef<() => void>(() => undefined);
+  useLayoutEffect(() => {
+    flush.current = () => {
+      if (local && editing !== undefined) commit(local.rows);
+    };
+  });
+  useEffect(() => {
+    const off = registerDebounce(() => flush.current());
+    return () => {
+      off();
+      flush.current();
+    };
+  }, [registerDebounce]);
+
+  return {
+    rows,
+    editing,
+    change: (list: Row[]) => {
+      if (!waiting) sent.current = undefined;
+      setLocal(list);
+      commit(list);
+    },
+    write: (id: string, text: string) =>
+      setLocal(rows.map((r) => (r.id === id ? { ...r, text } : r))),
+    commit: () => commit(rows),
+    start: (id: string) => {
+      if (!waiting) sent.current = undefined;
+      setLocal(rows);
+      setEditing(id);
+    },
+    add: () => {
+      if (!waiting) sent.current = undefined;
+      const id = `n${localId()}`;
+      setLocal([...rows, { id, text: '' }]);
+      setEditing(id);
+    },
+    /** Back to reading; a step left empty is dropped. */
+    stop: (id: string) => {
+      setMine(
+        (now) =>
+          now && { ...now, rows: now.rows.filter((r) => r.text.trim() !== '' || r.id !== id) },
+      );
+      setEditing((now) => (now === id ? undefined : now));
+    },
+    refused: refused && {
+      error: refused.error,
+      retry: () => {
+        const texts = textsOf(rows);
+        setLocal(rows);
+        sent.current = texts;
+        void send({ op: 'setSteps', steps: texts }, { key: 'steps', draft: texts });
+      },
+      forget: () => {
+        setEditing(undefined);
+        setMine(undefined);
+        sent.current = undefined;
+        forgetRefused('steps');
+      },
+    },
+  };
+}
+
+/** Whether a pointer is down: what it is over must not move away under it. */
+function usePointerDown() {
+  const down = useRef(false);
+  useEffect(() => {
+    const on = () => (down.current = true);
+    const off = () => (down.current = false);
+    window.addEventListener('pointerdown', on, true);
+    window.addEventListener('pointerup', off, true);
+    window.addEventListener('pointercancel', off, true);
+    return () => {
+      window.removeEventListener('pointerdown', on, true);
+      window.removeEventListener('pointerup', off, true);
+      window.removeEventListener('pointercancel', off, true);
+    };
+  }, []);
+  return down;
+}
+
+interface StepsHandle {
+  /** Opens a step to write in, by its place in the list. */
+  edit: (index: number) => void;
+}
+
 function Steps({
   name,
   outline,
   changes,
-}: Pick<StudioTabProps, 'name' | 'changes'> & { outline: StudioOutline }) {
-  const fromDocument = outline.steps.map((s) => s.text);
-  // The person's list while they edit it or while it is on its way; the document's otherwise.
-  const [local, setLocal] = useState<string[]>();
-  const editing = useRef(false);
-  /** The step to put the cursor in once it is drawn (one just added). */
-  const focusNext = useRef<number | undefined>(undefined);
-  const [removing, setRemoving] = useState<number>();
-  const steps = local ?? fromDocument;
-  const waiting = changes.holds('steps');
+  ref,
+}: Pick<StudioTabProps, 'name' | 'changes'> & { outline: StudioOutline; ref: Ref<StepsHandle> }) {
+  const steps = useSteps(outline, changes);
+  const { rows, editing } = steps;
+  const [removing, setRemoving] = useState<string>();
+  const [said, setSaid] = useState('');
+  const pointerDown = usePointerDown();
+  /** Where the focus goes once the list is drawn again. */
+  const focusNext = useRef<string>(undefined);
   const lead = outline.lead ?? outline.agents.find((a) => a.lead)?.id;
 
+  // The field takes the cursor, at the end of what it holds.
   useEffect(() => {
-    if (local !== undefined && !waiting && !editing.current) setLocal(undefined);
-  }, [local, waiting]);
-
+    if (editing === undefined) return;
+    const el = document.getElementById(fieldId(editing)) as HTMLTextAreaElement | null;
+    el?.focus({ preventScroll: true });
+    el?.setSelectionRange(el.value.length, el.value.length);
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [editing]);
   useEffect(() => {
     if (focusNext.current === undefined) return;
-    document.getElementById(stepId(focusNext.current))?.focus();
+    document
+      .querySelector<HTMLElement>(`#${rowId(focusNext.current)} button[aria-haspopup]`)
+      ?.focus();
     focusNext.current = undefined;
   });
 
-  /** Sends the whole list, without its empty steps, when it differs from what is saved. */
-  const commit = (list: string[]) => {
-    const clean = list.map((s) => s.trim()).filter(Boolean);
-    if (
-      clean.length === fromDocument.length &&
-      clean.every((s, i) => s === fromDocument[i]?.trim())
-    )
-      return;
-    void changes.send({ op: 'setSteps', steps: clean }, { key: 'steps' });
-  };
+  useImperativeHandle(ref, () => ({
+    edit: (index) => {
+      const row = rows[index];
+      if (row) steps.start(row.id);
+    },
+  }));
 
   const move = (i: number, by: -1 | 1) => {
-    const list = [...steps];
+    const list = [...rows];
     const j = i + by;
     if (j < 0 || j >= list.length) return;
     [list[i], list[j]] = [list[j]!, list[i]!];
-    setLocal(list);
-    commit(list);
+    focusNext.current = list[j]!.id;
+    setSaid(`Step ${i + 1} is now step ${j + 1}`);
+    steps.change(list);
   };
 
-  const add = () => {
-    // The new row is being edited from now: it stays while it is empty, until the cursor leaves it.
-    editing.current = true;
-    setLocal([...steps, '']);
-    focusNext.current = steps.length;
+  const done = (id: string) => {
+    steps.commit();
+    focusNext.current = id;
+    steps.stop(id);
   };
 
-  if (steps.length === 0)
+  if (rows.length === 0)
     return (
-      <Card>
-        <EmptyState
-          title="No steps are written down"
-          action={
-            <>
-              <Button onClick={add}>
-                <Plus className="size-4" aria-hidden />
-                Add a step
-              </Button>
-              {lead && (
-                <LinkButton variant="ghost">
-                  <Link to="/studio/p/$name/agent/$agentId" params={{ name, agentId: lead }}>
-                    Open the lead's instructions
-                  </Link>
-                </LinkButton>
-              )}
-            </>
-          }
-        >
-          The lead's instructions do not list the order of the work. Add the first step, or write
-          the instructions yourself.
-        </EmptyState>
-      </Card>
+      <>
+        <NotSaved refused={steps.refused} />
+        <Card>
+          <EmptyState
+            title="No steps are written down"
+            action={
+              <>
+                <Button onClick={steps.add}>
+                  <Plus className="size-4" aria-hidden />
+                  Add a step
+                </Button>
+                {lead && (
+                  <LinkButton variant="ghost">
+                    <Link to="/studio/p/$name/agent/$agentId" params={{ name, agentId: lead }}>
+                      Open the lead's instructions
+                    </Link>
+                  </LinkButton>
+                )}
+              </>
+            }
+          />
+        </Card>
+      </>
     );
 
+  const gone = rows.findIndex((r) => r.id === removing);
   return (
     <div className="flex flex-col gap-2">
-      <Card className="overflow-hidden">
-        <ol className="m-0 flex list-none flex-col divide-y divide-line p-0">
-          {steps.map((text, i) => {
-            const saved = outline.steps[i];
-            const asks = !!saved?.asks && saved.text === text;
-            const controls = (
-              <div className="flex shrink-0 items-center gap-1">
-                <IconButton
-                  label={`Move step ${i + 1} up`}
-                  disabled={i === 0}
-                  onClick={() => move(i, -1)}
-                >
-                  <ArrowUp />
-                </IconButton>
-                <IconButton
-                  label={`Move step ${i + 1} down`}
-                  disabled={i === steps.length - 1}
-                  onClick={() => move(i, 1)}
-                >
-                  <ArrowDown />
-                </IconButton>
+      <NotSaved refused={steps.refused} />
+      <Timeline>
+        {rows.map((row, i) => {
+          const n = i + 1;
+          const open = row.id === editing;
+          return (
+            <TimelineStep
+              key={row.id}
+              id={rowId(row.id)}
+              number={n}
+              last={i === rows.length - 1}
+              asks={!!outline.steps.find((s) => s.text.trim() === row.text.trim())?.asks}
+              menu={
                 <Menu
-                  label={`More for step ${i + 1}`}
-                  items={[{ label: 'Remove step', danger: true, onSelect: () => setRemoving(i) }]}
+                  label={`More for step ${n}`}
+                  items={[
+                    // After the menu has closed and given the focus back, or it would take it from the field.
+                    { label: 'Edit', onSelect: () => void setTimeout(() => steps.start(row.id)) },
+                    { label: 'Move up', disabled: i === 0, onSelect: () => move(i, -1) },
+                    {
+                      label: 'Move down',
+                      disabled: i === rows.length - 1,
+                      onSelect: () => move(i, 1),
+                    },
+                    { label: 'Remove step', danger: true, onSelect: () => setRemoving(row.id) },
+                  ]}
                 />
-              </div>
-            );
-            return (
-              <li key={i} className="flex items-start gap-2 p-3 md:gap-3 md:p-4">
-                <span className="measured w-5 shrink-0 pt-2.5 text-right text-sm text-ink3">
-                  {i + 1}
-                </span>
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
+              }
+            >
+              {open ? (
+                <>
                   <GrowingTextarea
-                    id={stepId(i)}
-                    aria-label={`Step ${i + 1}`}
+                    id={fieldId(row.id)}
+                    aria-label={`Step ${n}`}
                     minRows={1}
                     maxLength={STEP_MAX}
-                    value={text}
-                    onFocus={() => {
-                      editing.current = true;
+                    value={row.text}
+                    onChange={(e) => steps.write(row.id, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Escape') return;
+                      e.preventDefault();
+                      done(row.id);
                     }}
-                    onChange={(e) => {
-                      const list = [...steps];
-                      list[i] = e.target.value;
-                      setLocal(list);
-                    }}
-                    onBlur={() => {
-                      editing.current = false;
-                      commit(steps);
-                      // A step left empty is dropped: show the list as it will be saved.
-                      if (!text.trim()) setLocal(steps.filter((s) => s.trim()));
+                    onBlur={(e) => {
+                      steps.commit();
+                      // Another window was chosen: the person comes back to the same field.
+                      if (document.activeElement === e.currentTarget) return;
+                      // The row gets shorter: not before the press that left it has landed on what it was aimed at.
+                      const stop = () => steps.stop(row.id);
+                      if (!pointerDown.current) return stop();
+                      const later = () => void setTimeout(stop);
+                      window.addEventListener('pointerup', later, { once: true });
+                      window.addEventListener('pointercancel', later, { once: true });
                     }}
                     className="min-h-0 text-sm leading-6"
                   />
-                  {/* On a phone the controls sit under the text, so the text keeps the width. */}
-                  <div className="flex min-h-10 items-center justify-between gap-2 md:hidden">
-                    <span>{asks && <Badge tone="info">Asks a person</Badge>}</span>
-                    {controls}
-                  </div>
-                  {asks && (
-                    <Badge tone="info" className="self-start max-md:hidden">
-                      Asks a person
-                    </Badge>
-                  )}
+                  <Button size="sm" className="pointer-coarse:h-11" onClick={() => done(row.id)}>
+                    Done
+                  </Button>
+                </>
+              ) : (
+                // A press on the words is a short way in for a pointer; the keyboard has "Edit" in the menu.
+                <div
+                  className="-mx-2 w-[calc(100%+1rem)] cursor-text rounded-control px-2 pb-1 transition-colors duration-150 hover:bg-hover"
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest('button, a')) return;
+                    if (window.getSelection()?.isCollapsed === false) return;
+                    steps.start(row.id);
+                  }}
+                >
+                  <StepText text={row.text} number={n} />
                 </div>
-                <div className="max-md:hidden">{controls}</div>
-              </li>
-            );
-          })}
-        </ol>
-      </Card>
-      <Button variant="ghost" className="self-start" onClick={add}>
+              )}
+            </TimelineStep>
+          );
+        })}
+      </Timeline>
+      <Button variant="ghost" className="self-start" onClick={steps.add}>
         <Plus className="size-4" aria-hidden />
         Add a step
       </Button>
+      <span className="sr-only" aria-live="polite">
+        {said}
+      </span>
       <ConfirmDialog
-        open={removing !== undefined}
-        title={`Remove step ${(removing ?? 0) + 1}?`}
+        open={gone >= 0}
+        title={`Remove step ${gone + 1}?`}
         confirmLabel="Remove step"
         onCancel={() => setRemoving(undefined)}
         onConfirm={() => {
-          const list = steps.filter((_, j) => j !== removing);
           setRemoving(undefined);
-          setLocal(list);
-          commit(list);
+          steps.change(rows.filter((r) => r.id !== removing));
         }}
       >
         <p className="m-0">
@@ -411,13 +572,17 @@ function Stops({
   name,
   outline,
   changes,
-}: Pick<StudioTabProps, 'name' | 'changes'> & { outline: StudioOutline }) {
+  onEditStep,
+}: Pick<StudioTabProps, 'name' | 'changes'> & {
+  outline: StudioOutline;
+  onEditStep: (index: number) => void;
+}) {
   const toast = useToast();
+  const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<StudioStop>();
   const [removing, setRemoving] = useState<StudioStop>();
   const [busy, setBusy] = useState(false);
-  const uncertain = outline.stops.some((s) => !s.certain);
   const lead = outline.lead ?? outline.agents.find((a) => a.lead)?.id;
 
   async function remove() {
@@ -435,79 +600,43 @@ function Stops({
     }
   }
 
+  /** What can be done about a stop: one of its own line is changed here, one inside a longer text where that text is. */
+  const items = (s: StudioStop): MenuItem[] => {
+    if (s.standalone)
+      return [
+        { label: 'Edit', onSelect: () => setEditing(s) },
+        { label: 'Remove', danger: true, onSelect: () => setRemoving(s) },
+      ];
+    const step = stepOfStop(outline, s);
+    if (step >= 0)
+      return [
+        {
+          label: 'Change it in the steps',
+          onSelect: () => void setTimeout(() => onEditStep(step)),
+        },
+      ];
+    return lead
+      ? [
+          {
+            label: "Open the lead's instructions",
+            onSelect: () =>
+              void navigate({
+                to: '/studio/p/$name/agent/$agentId',
+                params: { name, agentId: lead },
+                hash: 'instructions',
+              }),
+          },
+        ]
+      : [];
+  };
+
   return (
-    <div className="flex flex-col gap-3">
-      {uncertain && (
-        <Notice>
-          These were read from the wording of the instructions. They never name the tool that asks a
-          person, so the lead may not stop.
-        </Notice>
-      )}
-      {outline.stops.length === 0 ? (
-        <p className="m-0 text-sm text-ink2">
-          The lead never stops for a person, except at the end in review mode.
-        </p>
-      ) : (
-        <Card className="overflow-hidden">
-          <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-            {outline.stops.map((s) => {
-              const step = s.standalone ? -1 : stepOfStop(outline, s);
-              return (
-                <li key={s.index} className="flex items-start gap-2 p-3 md:gap-3 md:p-4">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <RichText text={s.text} className="text-sm break-words" />
-                    {(s.section || !s.standalone) && (
-                      <span className="text-xs text-ink3">
-                        {[s.section, s.standalone ? undefined : 'part of a step']
-                          .filter(Boolean)
-                          .join(', ')}
-                      </span>
-                    )}
-                    {!s.standalone &&
-                      (step >= 0 ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="-ml-3 self-start"
-                          onClick={() => showStep(step)}
-                        >
-                          Change it in the steps
-                        </Button>
-                      ) : (
-                        lead && (
-                          <LinkButton variant="ghost" size="sm" className="-ml-3 self-start">
-                            <Link
-                              to="/studio/p/$name/agent/$agentId"
-                              params={{ name, agentId: lead }}
-                              hash="instructions"
-                            >
-                              Open the lead's instructions
-                            </Link>
-                          </LinkButton>
-                        )
-                      ))}
-                  </div>
-                  {s.standalone && (
-                    <Menu
-                      label="More for this place"
-                      items={[
-                        { label: 'Edit', onSelect: () => setEditing(s) },
-                        { label: 'Remove', danger: true, onSelect: () => setRemoving(s) },
-                      ]}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      )}
-      <p className="m-0 flex items-start gap-2 text-[13px] text-ink3">
-        <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        At the end, a person approves the result when a run is started in review mode. That is part
-        of Krama, not of this pack.
-      </p>
-      <Button className="self-start" onClick={() => setAdding(true)}>
+    <div className="flex flex-col gap-2">
+      <StopList
+        outline={outline}
+        menu={(s) => <Menu label={`More for ${stopTitle(s)}`} items={items(s)} />}
+      />
+      <Button variant="ghost" className="self-start" onClick={() => setAdding(true)}>
         <Plus className="size-4" aria-hidden />
         Add a place to ask
       </Button>
@@ -738,39 +867,20 @@ function Inputs({ outline, changes }: { outline: StudioOutline; changes: StudioC
 
   return (
     <div className="flex flex-col gap-2">
-      <Card className="overflow-hidden">
-        <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-          <li className="flex flex-col gap-0.5 p-3 md:p-4">
-            <span className="text-sm">
-              A request, in their own words, and any files they attach
-            </span>
-            <span className="text-xs text-ink3">Always asked</span>
-          </li>
-          {outline.inputs.map((f) => (
-            <li key={f.name} className="flex items-start gap-2 p-3 md:gap-3 md:p-4">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm break-words">{f.label || f.name}</span>
-                  {f.required && <Badge>Required</Badge>}
-                </span>
-                <span className="text-xs break-words text-ink3">
-                  {f.known ? inputTypeWords(f) : 'Set in the pack file'}
-                </span>
-                {f.help && <span className="text-[13px] break-words text-ink2">{f.help}</span>}
-              </div>
-              {f.known && (
-                <Menu
-                  label={`More for ${f.label || f.name}`}
-                  items={[
-                    { label: 'Edit', onSelect: () => setDialog({ editing: f }) },
-                    { label: 'Remove', danger: true, onSelect: () => setRemoving(f) },
-                  ]}
-                />
-              )}
-            </li>
-          ))}
-        </ul>
-      </Card>
+      <InputList
+        outline={outline}
+        menu={(f) =>
+          f.known && (
+            <Menu
+              label={`More for ${f.label || f.name}`}
+              items={[
+                { label: 'Edit', onSelect: () => setDialog({ editing: f }) },
+                { label: 'Remove', danger: true, onSelect: () => setRemoving(f) },
+              ]}
+            />
+          )
+        }
+      />
       <Button
         variant="ghost"
         className="self-start"
@@ -811,24 +921,21 @@ function Inputs({ outline, changes }: { outline: StudioOutline; changes: StudioC
 export function WorkTab({ name, document, changes }: StudioTabProps) {
   const outline = document.outline;
   const lead = outline.lead ?? outline.agents.find((a) => a.lead)?.id;
+  const steps = useRef<StepsHandle>(null);
   return (
-    <div className="flex flex-col gap-10">
-      <Section
-        title="Order of work"
-        sub="The steps the lead follows. They are part of its instructions."
-      >
-        <Steps name={name} outline={outline} changes={changes} />
+    <div className="flex max-w-3xl flex-col gap-10">
+      <Section title="Order of work">
+        <Steps ref={steps} name={name} outline={outline} changes={changes} />
       </Section>
-      <Section
-        title="Where a person is asked"
-        sub="The lead stops here and waits for someone to decide."
-      >
-        <Stops name={name} outline={outline} changes={changes} />
+      <Section title="Where a person is asked" action={<ReviewModeInfo />}>
+        <Stops
+          name={name}
+          outline={outline}
+          changes={changes}
+          onEditStep={(i) => steps.current?.edit(i)}
+        />
       </Section>
-      <Section
-        title="Asked at the start"
-        sub="What a person fills in when they start a run of this pack."
-      >
+      <Section title="Asked at the start">
         <Inputs outline={outline} changes={changes} />
       </Section>
       {lead && (
@@ -838,7 +945,7 @@ export function WorkTab({ name, document, changes }: StudioTabProps) {
           hash="instructions"
           className="flex min-h-11 items-center justify-between gap-3 panel panel-link px-4 py-3 text-sm text-ink no-underline hover:bg-hover"
         >
-          Read or edit the lead's full instructions
+          The lead's full instructions
           <ChevronRight className="size-4 shrink-0 text-ink3" aria-hidden />
         </Link>
       )}

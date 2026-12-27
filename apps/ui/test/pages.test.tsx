@@ -583,7 +583,7 @@ describe('New run', () => {
     renderApp('/runs/new');
     expect(await screen.findByText('$21.40 per run, across 4 runs')).toBeTruthy();
     await user.click(screen.getByLabelText(/Explainer/));
-    expect(await screen.findByText('No history yet, so nothing to compare with.')).toBeTruthy();
+    expect(await screen.findByText('No history yet')).toBeTruthy();
   });
 
   it('rejects a budget that is not a positive number', async () => {

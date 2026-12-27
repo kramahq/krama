@@ -396,17 +396,19 @@ export function NewRunPage() {
 
         {pack && (
           <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6">
-            <TeamPanel pack={pack} />
+            <TeamPanel pack={pack} compact />
             <Card className="flex flex-col gap-2 p-4">
               <div className="label">Typical for this pack</div>
               {typical(pack) ? (
                 <div className="text-sm">{typical(pack)}</div>
               ) : (
-                <div className="text-sm text-ink3">No history yet, so nothing to compare with.</div>
+                <div className="text-sm text-ink3">No history yet</div>
               )}
-              <div className="text-[13px] text-ink3">
-                From past runs only. Cost is shown when the provider reports it
-              </div>
+              {typical(pack) && (
+                <div className="text-[13px] text-ink3">
+                  From past runs only. Cost is shown when the provider reports it
+                </div>
+              )}
               {pack.tags.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {pack.tags.map((t) => (

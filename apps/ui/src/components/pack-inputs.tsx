@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/base/input';
 import { Textarea } from '@/components/ui/base/textarea';
 import { useId, useState } from 'react';
 import type { InputDraft, InputModel } from '@/lib/pack-inputs';
+import { Clamp } from './ui/clamp';
 import { Card, Disclosure, Field, Notice } from './ui/primitives';
 
 export function PackInputs({
@@ -24,12 +25,7 @@ export function PackInputs({
   const jsonTitle = model.wholeJson ? 'Inputs (JSON)' : 'Additional inputs (JSON)';
   return (
     <Card className="flex flex-col gap-4 p-4" onBlur={() => setTouched(true)}>
-      <div className="flex flex-col gap-1">
-        <h2 className="m-0 text-sm font-medium">Pack inputs</h2>
-        <p className="m-0 text-[13px] text-ink2">
-          Details this pack needs alongside your request. Required fields are marked.
-        </p>
-      </div>
+      <h2 className="m-0 text-sm font-medium">Pack inputs</h2>
       {model.problem && <Notice tone="bad">{model.problem}</Notice>}
       {!model.problem &&
         !model.wholeJson &&
@@ -45,7 +41,7 @@ export function PackInputs({
               key={field.name}
               htmlFor={fieldId}
               label={`${field.label}${field.required ? ' (required)' : ''}`}
-              hint={field.description}
+              hint={field.description && <Clamp>{field.description}</Clamp>}
             >
               {options ? (
                 <Select

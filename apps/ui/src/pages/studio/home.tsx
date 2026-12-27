@@ -174,10 +174,7 @@ function StartFrom() {
   const options = useStudioOptions();
   const packs = (options.data?.packs ?? []).filter((p) => !p.studio);
   return (
-    <Section
-      title="Start from a pack"
-      sub="Packs installed here. Reading one never changes it; a copy is yours."
-    >
+    <Section title="Start from a pack">
       {options.isError ? (
         <Notice
           tone="bad"
@@ -200,7 +197,7 @@ function StartFrom() {
           ))}
         </Card>
       ) : packs.length === 0 ? (
-        <p className="m-0 text-sm text-ink3">No packs are installed here.</p>
+        <p className="m-0 text-sm text-ink3">No packs are installed here</p>
       ) : (
         <Card className="overflow-hidden">
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
@@ -248,7 +245,7 @@ function StartFrom() {
 export function StudioHomePage() {
   return (
     <Page>
-      <PageHeader title="Studio" sub="Make a team of agents, try it, and put it to work">
+      <PageHeader title="Studio">
         <LinkButton variant="primary">
           <Link to="/studio/new">
             <Plus className="size-4" aria-hidden />
