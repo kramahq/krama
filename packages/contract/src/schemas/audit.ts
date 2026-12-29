@@ -167,8 +167,9 @@ export const auditBundleVerifyResult = auditVerifyResult.extend({
   anchored: z.boolean(),
   /**
    * A run's bundle only: whether it reaches the seal written when the run ended. `false`: the run had not ended when the
-   * bundle was made, or its end was cut off and the manifest changed to match. Nothing in the bundle tells the two apart,
-   * so `ok` then says only that the records it holds are unchanged and in order.
+   * bundle was made, or ended on a server that wrote no seals (before 0.2.0), or its end was cut off and the manifest
+   * changed to match. Nothing in the bundle tells these apart, so `ok` then says only that the records it holds are
+   * unchanged and in order.
    */
   complete: z.boolean().optional(),
   /** What the check against the server found, when it was made. */

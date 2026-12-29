@@ -12,6 +12,6 @@ The install review shows the host an external agent's calls really go to, when t
 
 The control audit now records role changes, people added or removed at sign-in, changes to identity providers, and every export of a transcript or of the audit itself.
 
-`krama audit verify` no longer passes a transcript that has no seal, because one that was cut short looks the same as one exported while the run was going. Use `--allow-unsealed` for the second. The result and `POST /audit/verify` say it in a new field, `complete`.
+`krama audit verify` no longer passes a transcript that has no seal, because one that was cut short looks the same as one exported while the run was going. Use `--allow-unsealed` for those, and for runs that ended on a version before 0.2.0, which wrote no seals. The result and `POST /audit/verify` say it in a new field, `complete`.
 
 A lead agent can no longer ask for an approval that approves itself when its deadline passes. The server no longer keeps run tokens in memory to mask them.

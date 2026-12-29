@@ -14,7 +14,8 @@ was cut short looks like one exported while the run was going: that is reported,
 Exits 0 when the bundle is whole, 1 when it is not or has no seal, 2 when it could not run.
 
   --json            print the result as JSON
-  --allow-unsealed  pass a transcript with no seal (one you exported before the run ended)
+  --allow-unsealed  pass a transcript with no seal (one you exported before the run ended, or of a run that
+                    ended on a Krama before 0.2.0, which wrote no seals)
 `;
 
 /** `krama audit verify`: a bundle checked on this computer, against itself. */
@@ -75,7 +76,7 @@ export async function auditCommand(argv: string[], io: Io): Promise<number> {
     if (result.ok) {
       io.out(
         unsealed
-          ? `NOT SEALED: the ${result.count} records of ${what} are unchanged and in order${span}, but nothing shows that it ends here. It was exported before the run ended, or its end was removed.\n`
+          ? `NOT SEALED: the ${result.count} records of ${what} are unchanged and in order${span}, but nothing shows that it ends here. Either it was exported before the run ended, or the run ended on a Krama that wrote no seals (before 0.2.0), or its end was removed.\n`
           : `OK: ${what} is whole (${result.count} records${span}).\n`,
       );
       if (result.seal) io.out(`It holds the record its seal names (${result.seal.seq}).\n`);
