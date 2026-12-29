@@ -150,6 +150,34 @@ describe('run bundles', () => {
     expect(r.firstBreak?.seq).toBe(r.bundle!.records.at(-1)!.seq + 1);
   });
 
+  it('a removed tail with the seal taken out too is not called complete, here or by the server', async () => {
+    const { ledger, blobs, rec } = await setup();
+    await rec.closeRun('run_1');
+    const { bytes } = await exportRunBundle(ledger, blobs, 'run_1', meta);
+    expect(verifyBundle(bytes).complete).toBe(true);
+    const cut = rewrite(bytes, (rs, m) => {
+      rs.splice(-2);
+      m['count'] = rs.length;
+      m['last'] = { seq: rs.at(-1)!.seq, hash: rs.at(-1)!.hash };
+      delete m['seal'];
+      delete m['chainHead'];
+    });
+    expect(verifyBundle(cut)).toMatchObject({ ok: true, complete: false });
+    const r = await verifyBundleAgainst(cut, ledger, async () => true);
+    expect(r).toMatchObject({ ok: true, complete: false, anchored: true });
+    expect(r.anchor?.detail).toMatch(/its end is missing/);
+    expect(await verifyBundleAgainst(bytes, ledger, async () => true)).toMatchObject({
+      ok: true,
+      complete: true,
+    });
+  });
+
+  it('a bundle of a run that has not ended is not complete', async () => {
+    const { ledger, blobs } = await setup();
+    const { bytes } = await exportRunBundle(ledger, blobs, 'run_1', meta);
+    expect(verifyBundle(bytes)).toMatchObject({ ok: true, complete: false });
+  });
+
   it('a manifest and seal both rewritten still fails against the server that sealed it', async () => {
     const { ledger, blobs, rec } = await setup();
     await rec.closeRun('run_1');
@@ -212,6 +240,7 @@ describe('control bundles', () => {
     expect(count).toBe(3);
     const r = verifyBundle(bytes);
     expect(r).toMatchObject({ ok: true, kind: 'control', count: 3 });
+    expect(r.complete).toBeUndefined(); // a range has no end to miss
     expect(r.bundle!.manifest).toMatchObject({
       first: { seq: 3, prev: all[1]!.hash },
       requested: { from, to },

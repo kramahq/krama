@@ -1,17 +1,36 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { PermissionRequest } from '@kramahq/contract';
-import type { BackendCatalog } from '@kramahq/engine';
+import { canonicalJson, Redactor, sha256Hex, type BackendCatalog } from '@kramahq/engine';
 import { formatGitSource } from './git-source.js';
 import type { PackLoad, ResolvedAgent } from './load.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const permission = (p: Omit<PermissionRequest, 'id'>): PermissionRequest => ({
-  id: `${p.kind}:${p.subject}:${p.requestedBy}`,
-  ...p,
-});
+type Ask = Omit<PermissionRequest, 'id'>;
+
+/** The part of a permission's id that says who asks for what by name. Until 0.3.2 this was the whole id. */
+export const permissionName = (p: Ask): string => `${p.kind}:${p.subject}:${p.requestedBy}`;
+
+/**
+ * The id also says what exactly is allowed (`what`, or the access as shown), so an answer is good for that and nothing
+ * else: an MCP server that keeps its name but runs another command, or a scope that goes from read to write, is asked
+ * about again.
+ */
+const permission = (p: Ask, what: unknown = p.access ?? null): PermissionRequest => {
+  // Who asks for what is in the hash as separate values: names come from the pack, and two could be written so that the
+  // text before the `#` is the same.
+  const exactly = canonicalJson([p.kind, p.subject, p.requestedBy, what]);
+  return { id: `${permissionName(p)}#${sha256Hex(exactly).slice(0, 32)}`, ...p };
+};
+
+/** Whether an id is of the kind that names no more than who asks for what (`permissionName`). */
+export const isNameOnly = (id: string): boolean => !/#[0-9a-f]{32}$/.test(id);
+
+/** Credentials a pack wrote into a command or an address are not repeated in what is stored and shown to people. */
+const masked = new Redactor();
+const shown = (text: string): string => masked.text(text, new Set());
 
 const hostOf = (url: string): string | undefined => {
   try {
@@ -39,23 +58,31 @@ export async function permissionSurface(
   backends?: BackendCatalog,
 ): Promise<PermissionRequest[]> {
   const out = new Map<string, PermissionRequest>();
-  const add = (p: Omit<PermissionRequest, 'id'>) => {
-    const full = permission(p);
+  const add = (p: Ask, what?: unknown) => {
+    const full = permission(p, what);
     out.set(full.id, full);
   };
   for (const agent of Object.values(load.agents)) {
     if (agent.kind === 'external') {
       const ext = load.file?.agents[agent.id]?.external;
       if (ext) {
-        const host = hostOf(ext.agentCardUrl);
-        add({
-          kind: 'network',
-          subject: host ?? ext.agentCardUrl,
-          access: 'A2A agent',
-          risk: ext.agentCardUrl.startsWith('https:') ? 'medium' : 'high',
-          reason: `Calls the external agent ${ext.name}${ext.agentCardUrl.startsWith('https:') ? '' : ' over plain http'}`,
-          requestedBy: agent.id,
-        });
+        // With an endpoint of its own the calls (and the token) go there, whatever the card's address says.
+        const endpoint = ext.endpointUrlOverride ?? ext.agentCardUrl;
+        const ask = (url: string, access: string, does: string) =>
+          add(
+            {
+              kind: 'network',
+              subject: hostOf(url) ?? url,
+              access,
+              risk: url.startsWith('https:') ? 'medium' : 'high',
+              reason: `${does} the external agent ${ext.name}${url.startsWith('https:') ? '' : ' over plain http'}`,
+              requestedBy: agent.id,
+            },
+            { access, url },
+          );
+        ask(endpoint, 'A2A agent', 'Calls');
+        if (hostOf(ext.agentCardUrl) !== hostOf(endpoint))
+          ask(ext.agentCardUrl, 'A2A agent card', 'Names the card of');
       }
     }
     for (const [name, ref] of Object.entries(agent.secrets))
@@ -82,7 +109,7 @@ export async function permissionSurface(
 
 async function surfaceOfConfig(
   agent: ResolvedAgent,
-  add: (p: Omit<PermissionRequest, 'id'>) => void,
+  add: (p: Ask, what?: unknown) => void,
   backends?: BackendCatalog,
 ): Promise<void> {
   const config = agent.config!;
@@ -91,16 +118,28 @@ async function surfaceOfConfig(
     for (const [name, server] of Object.entries(mcp)) {
       if (!isObject(server)) continue;
       const url = typeof server['url'] === 'string' ? server['url'] : undefined;
-      const command = server['command'];
-      const target = url ?? (Array.isArray(command) ? command.join(' ') : String(command ?? ''));
-      add({
-        kind: 'mcp_server',
-        subject: name,
-        access: url ? `connects to ${target}` : `runs ${target}`,
-        // A server Krama's agent starts as a process can do anything the person can; a remote one only what its API offers.
-        risk: url ? 'medium' : 'high',
-        requestedBy: agent.id,
-      });
+      const words = (v: unknown): string[] =>
+        Array.isArray(v) ? v.map(String) : v === undefined || v === null ? [] : [String(v)];
+      const target = shown(
+        url ?? [...words(server['command']), ...words(server['args'])].join(' '),
+      );
+      // The variables a process is started with can change what it does, so they are named (their values are not shown).
+      const env = ['env', 'environment'].flatMap((k) =>
+        isObject(server[k]) ? Object.keys(server[k]) : [],
+      );
+      add(
+        {
+          kind: 'mcp_server',
+          subject: name,
+          access: url ? `connects to ${target}` : `runs ${target}`,
+          // A server Krama's agent starts as a process can do anything the person can; a remote one only what its API offers.
+          risk: url ? 'medium' : 'high',
+          ...(!url && env.length ? { reason: `Started with ${env.sort().join(', ')} set` } : {}),
+          requestedBy: agent.id,
+        },
+        // All of the entry, so a change to any part of it (an argument, a variable, a header) is asked about.
+        server,
+      );
       const host = url ? hostOf(url) : undefined;
       if (host)
         add({

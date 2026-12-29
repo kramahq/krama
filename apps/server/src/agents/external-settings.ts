@@ -1,4 +1,11 @@
-import type { AgentAuth, CardTrust, GatewayOptions, TlsMaterial } from '@kramahq/gateway';
+import type { ExternalAgent } from '@kramahq/contract';
+import type {
+  A2AGateway,
+  AgentAuth,
+  CardTrust,
+  GatewayOptions,
+  TlsMaterial,
+} from '@kramahq/gateway';
 import { z } from 'zod';
 
 /**
@@ -164,10 +171,41 @@ export async function externalAgentOptions(
   };
 }
 
+/** Where the gateway reads a card, so where the one an agent is given must be for the check to be of the same card. */
+const CARD_PATHS = ['/', '/.well-known/agent-card.json'];
+
+/**
+ * Refuses an external agent whose card is not signed by a key the operator trusts (`cards.requireSigned`). It looks where
+ * the calling agent will: at the endpoint when the pack names one, else at the card's address.
+ */
+export async function requireSignedCard(
+  gateway: Pick<A2AGateway, 'inspect'>,
+  a: ExternalAgent,
+): Promise<void> {
+  const url = a.endpointUrlOverride ?? a.agentCardUrl;
+  const refused = (why: string) =>
+    new ExternalAgentsError(
+      `The external agent ${a.name} cannot be used: this server requires signed agent cards. ${why}`,
+    );
+  const at = new URL(url);
+  if (!CARD_PATHS.includes(at.pathname) || at.search)
+    throw refused(`Its card must be at ${at.origin}/.well-known/agent-card.json to be checked.`);
+  try {
+    await gateway.inspect({ id: a.name, role: a.name, backend: 'a2a', url, external: true });
+  } catch (e) {
+    throw refused(e instanceof Error ? e.message : 'Its card could not be read.');
+  }
+}
+
 /** What the start-up output says about the settings: which origins have which, never a secret or a proxy password. */
-export function externalAgentLines(s: ExternalAgentsSettings | undefined): string[] {
-  if (!s) return [];
+export function externalAgentLines(
+  s: ExternalAgentsSettings | undefined,
+  hosts?: readonly string[],
+): string[] {
   const out: string[] = [];
+  if (hosts)
+    out.push(`External agents: only on ${hosts.length ? hosts.join(', ') : 'this machine'}`);
+  if (!s) return out;
   for (const [origin, o] of Object.entries(s.origins ?? {})) {
     const parts = [
       o.auth && (o.auth.type === 'bearer' ? 'bearer token' : 'OAuth client credentials'),

@@ -197,6 +197,7 @@ export async function verifyBundleAgainst(
   let detail = first ? await mismatch(first.seq, first.hash) : undefined;
   if (!detail && last) detail = await mismatch(last.seq, last.hash);
   let note: string | undefined;
+  let complete = result.complete;
   if (!detail && m.kind === 'run' && m.runId) {
     const seals = await ledger.read('control', { kind: SEAL_KIND, runId: m.runId, limit: 1000 });
     const sealed = (s: { seq: number; hash: string }) =>
@@ -212,14 +213,17 @@ export async function verifyBundleAgainst(
       const at = bundle.records.find((r) => r.seq === seal.seq);
       if (at && at.hash !== seal.hash) detail = `the record at ${seal.seq} is not the one sealed`;
       else if (!at) {
-        if ((last?.seq ?? 0) < seal.seq)
-          note = `the run went on after this bundle was made (sealed at ${seal.seq})`;
-        else detail = `the bundle has no record at the sealed position ${seal.seq}`;
+        if ((last?.seq ?? 0) < seal.seq) {
+          // An older bundle and one whose end was cut off look the same, so it is not called complete.
+          note = `the bundle ends at ${last?.seq ?? 0} and the run was sealed at ${seal.seq}: it was made before the run ended, or its end is missing`;
+          complete = false;
+        } else detail = `the bundle has no record at the sealed position ${seal.seq}`;
       }
     }
   }
   return {
     ...result,
+    ...(complete === undefined ? {} : { complete: complete && !detail }),
     anchored: true,
     anchor: { ok: !detail, ...(detail || note ? { detail: detail ?? note } : {}) },
     ...(detail ? { ok: false } : {}),

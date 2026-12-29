@@ -160,12 +160,25 @@ describe('loadConfig', () => {
     expect(flag.policySources.at(-1)).toBe('command line');
   });
 
-  it('has native delegation, no proxy and no external hosts by default', () => {
+  it('tells an empty list of external hosts from no list, and refuses an entry that could never match', () => {
+    const base = ['--home', tmp(), '--token', TOKEN];
+    const hosts = (env: Record<string, string>, ...argv: string[]) =>
+      loadConfig({ argv: [...base, ...argv], env }).policy.externalHosts;
+    expect(hosts({})).toBeUndefined();
+    expect(hosts({ KRAMA_EXTERNAL_HOSTS: '' })).toEqual([]);
+    expect(hosts({ KRAMA_EXTERNAL_HOSTS: 'a.example, *.b.example:8443' })).toEqual([
+      'a.example',
+      '*.b.example:8443',
+    ]);
+    expect(hosts({}, '--external-hosts', 'a.example')).toEqual(['a.example']);
+    expect(() => hosts({ KRAMA_EXTERNAL_HOSTS: 'https://a.example/' })).toThrow(/no https:\/\//);
+  });
+
+  it('has native delegation, no proxy and no list of external hosts by default', () => {
     const { integrations, ...rest } = resolvePolicy();
     expect(rest).toEqual({
       engine: { defaultDelegation: 'native' },
       delegation: { mode: 'native', proxy: 'off' },
-      externalHosts: [],
       platformAdmins: [],
       officialSource: DEFAULT_OFFICIAL_SOURCE,
     });

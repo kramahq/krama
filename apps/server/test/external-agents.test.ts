@@ -14,6 +14,7 @@ import {
   externalAgentLines,
   externalAgentOptions,
   externalAgentsSettings,
+  requireSignedCard,
 } from '../src/agents/external-settings.js';
 import { policyFile, resolvePolicy } from '../src/api/policy.js';
 import { serve, type RunningServer } from '../src/serve.js';
@@ -108,6 +109,37 @@ describe('the settings for external agents', () => {
     expect(lines).toContain('signed agent cards required');
     expect(lines).toContain('proxy.corp.example:3128');
     for (const v of [...Object.values(SECRETS), 'proxy-pass']) expect(lines).not.toContain(v);
+    expect(externalAgentLines(undefined)).toEqual([]);
+    expect(externalAgentLines(undefined, ['a.example'])).toEqual([
+      'External agents: only on a.example',
+    ]);
+    expect(externalAgentLines(undefined, [])).toEqual(['External agents: only on this machine']);
+  });
+
+  it('checks the card of the address the calls go to, and only where the gateway reads one', async () => {
+    const asked: string[] = [];
+    const gateway = {
+      inspect: async (ref: { url: string; external?: boolean }) => {
+        expect(ref.external).toBe(true);
+        asked.push(ref.url);
+        if (ref.url.includes('unsigned')) throw new Error('the card is not signed');
+        return {} as never;
+      },
+    };
+    const card = (url: string, endpointUrlOverride?: string) =>
+      requireSignedCard(gateway, { name: 'vendor', agentCardUrl: url, endpointUrlOverride });
+    await card('https://ok.example/.well-known/agent-card.json');
+    await expect(card('https://ok.example/', 'https://unsigned.example/')).rejects.toThrow(
+      /vendor cannot be used: this server requires signed agent cards.*not signed/,
+    );
+    expect(asked).toEqual([
+      'https://ok.example/.well-known/agent-card.json',
+      'https://unsigned.example/',
+    ]);
+    // Another path: the gateway would read a different card than the agent does, so it is refused unread.
+    for (const url of ['https://ok.example/mine.json', 'https://ok.example/?card=2'])
+      await expect(card(url)).rejects.toThrow(/must be at https:\/\/ok\.example\/\.well-known/);
+    expect(asked).toHaveLength(2);
   });
 });
 

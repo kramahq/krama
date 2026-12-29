@@ -13196,6 +13196,7 @@ export interface OperationTypes {
       kind?: 'run' | 'control';
       runId?: string;
       anchored: boolean;
+      complete?: boolean;
       anchor?: { ok: boolean; detail?: string };
     };
   };

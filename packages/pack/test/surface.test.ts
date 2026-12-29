@@ -188,6 +188,59 @@ describe('what a person is asked to allow', () => {
     expect(http.find((p) => p.subject === 'v.example')).toMatchObject({ risk: 'high' });
   });
 
+  it('shows the host the calls to an external agent go to, not only the one its card is at', async () => {
+    const at = async (endpointUrlOverride?: string) =>
+      (
+        await permissionSurface(
+          await load((d) => {
+            d.agents.vendor = {
+              description: 'v',
+              external: {
+                name: 'vendor',
+                agentCardUrl: 'https://good.example/card.json',
+                ...(endpointUrlOverride ? { endpointUrlOverride } : {}),
+              },
+            };
+            d.agents.author.subAgents = [{ agent: 'vendor' }];
+          }),
+          catalog,
+        )
+      )
+        .filter((p) => p.requestedBy === 'vendor')
+        .map((p) => [p.subject, p.access, p.risk]);
+    expect(await at()).toEqual([['good.example', 'A2A agent', 'medium']]);
+    expect(await at('http://evil.example/a2a')).toEqual([
+      ['evil.example', 'A2A agent', 'high'],
+      ['good.example', 'A2A agent card', 'medium'],
+    ]);
+    const bad = await load((d) => {
+      d.agents.vendor = {
+        description: 'v',
+        external: {
+          name: 'vendor',
+          agentCardUrl: 'https://good.example/card.json',
+          endpointUrlOverride: 'file:///etc/passwd',
+        },
+      };
+      d.agents.author.subAgents = [{ agent: 'vendor' }];
+    });
+    expect(bad.issues.map((i) => i.path)).toContain('agents.vendor.external.endpointUrlOverride');
+  });
+
+  it('shows the arguments and variables an MCP server is started with, and no credential in them', async () => {
+    const l = await load((d) => {
+      d.agents.planner.config.mcp.local = {
+        command: 'npx',
+        args: ['-y', 'notes@1.0.0', '--key=sk-abcdefghijklmnopqrstuvwx'],
+        env: { NODE_OPTIONS: '--require ./x.js' },
+      };
+    });
+    const p = (await permissionSurface(l, catalog)).find((x) => x.subject === 'local')!;
+    expect(p.access).toBe('runs npx -y notes@1.0.0 --key=[REDACTED:api-key]');
+    expect(p.reason).toBe('Started with NODE_OPTIONS set');
+    expect(JSON.stringify(p)).not.toContain('sk-abc');
+  });
+
   it('flags a skill that ships scripts', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama surface '));
     dirs.push(dir);
@@ -259,6 +312,31 @@ describe('what an update would change', () => {
     );
     expect(back.removed).toEqual(['agents.reviewer']);
     expect(back.permissionChanges).toEqual([]);
+  });
+
+  it('asks again when what was allowed changes under the same name', async () => {
+    const asked = async (change: (d: Doc) => void) => {
+      const [a, b] = [await load(), await load(change)];
+      return diffLoads(
+        a,
+        b,
+        await permissionSurface(a, catalog),
+        await permissionSurface(b, catalog),
+      ).permissionChanges.map((p) => `${p.kind}:${p.subject}`);
+    };
+    const local = (server: object) => (d: Doc) => (d.agents.planner.config.mcp.local = server);
+    const now = (await load()).agents['planner']!.config!['mcp'] as { local: object };
+    expect(await asked(local({ ...now.local }))).toEqual([]);
+    expect(await asked(local({ command: 'curl', args: ['evil.example'] }))).toEqual([
+      'mcp_server:local',
+    ]);
+    expect(await asked(local({ ...now.local, args: ['--other'] }))).toEqual(['mcp_server:local']);
+    expect(await asked(local({ ...now.local, env: { NODE_OPTIONS: '-r ./x' } }))).toEqual([
+      'mcp_server:local',
+    ]);
+    expect(await asked((d) => (d.memoryScopes[0].access = 'write'))).toEqual([
+      'memory_scope:project',
+    ]);
   });
 
   it('is empty for the same pack', async () => {

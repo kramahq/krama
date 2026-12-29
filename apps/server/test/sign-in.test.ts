@@ -766,6 +766,38 @@ describe('provider connections through the API', () => {
     }
   });
 
+  it('records a provider connection made, changed and removed, and never its secret', async () => {
+    const made = await admin('POST', '/identity/connections', {
+      name: 'Audited',
+      issuer: 'https://login.example.com',
+      clientId: 'c',
+      clientAuth: 'client_secret_basic',
+      clientSecret: 'first-value-of-it',
+      allowedDomains: ['audited.example'],
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const { id } = made.json() as { id: string };
+    const patched = await admin('PATCH', `/identity/connections/${id}`, {
+      clientSecret: 'second-value-of-it',
+      defaultRole: 'admin',
+    });
+    expect(patched.statusCode, patched.body).toBe(200);
+    await admin('DELETE', `/identity/connections/${id}`);
+    const records = [];
+    for (const what of ['created', 'updated', 'deleted']) {
+      const r = await admin('GET', `/audit?action=identity_connection.${what}`);
+      records.push(
+        r.json().items.find((x: { subject: { id: string } }) => x.subject.id === id)?.detail,
+      );
+    }
+    expect(records).toMatchObject([
+      { name: 'Audited', issuer: 'https://login.example.com' },
+      { changed: ['clientSecret', 'defaultRole'], defaultRole: 'admin' },
+      { name: 'Audited' },
+    ]);
+    expect(JSON.stringify(records)).not.toContain('value-of-it');
+  });
+
   it('refuses a connection to a provider over plain http elsewhere than loopback', async () => {
     const r = await admin('POST', '/identity/connections', {
       name: 'x',
@@ -825,6 +857,23 @@ describe('people and roles through the API', () => {
     expect((await set(dave, daveCsrf, meDave.userId, 'viewer')).statusCode).toBe(200);
     expect((await dave.api('GET', '/members')).statusCode).toBe(403);
     expect((await set(ana, anaCsrf, meAna.userId, 'viewer')).statusCode).toBe(409);
+
+    // Each change is on the record, with who made it; the refused ones are not.
+    const audit = (await ana.api('GET', '/audit?action=member.role_changed')).json().items as {
+      actor: { id: string };
+      subject: { id: string };
+      detail: { from: string[]; to: string[] };
+    }[];
+    const ofAna = audit.filter((r) => r.subject.id === meAna.userId);
+    expect(ofAna.map((r) => [r.actor.id, r.detail.from, r.detail.to])).toEqual([
+      [meDave.userId, ['operator'], ['admin']],
+      [meDave.userId, ['viewer'], ['operator']],
+    ]);
+    const added = (await ana.api('GET', '/audit?action=member.added')).json().items as {
+      subject: { id: string };
+    }[];
+    // Once, at the first sign-in, however often they signed in since.
+    expect(added.filter((r) => r.subject.id === meDave.userId)).toHaveLength(1);
   });
 });
 

@@ -125,6 +125,8 @@ export async function identityFromConfig(
     // The operator's proxy and private-network allow-list for providers (docs/integrations-egress.md).
     providerProxy: config.policy.integrations.proxy,
     privateNetwork: config.policy.integrations.privateNetwork.identity,
+    audit: (orgId, kind, actor, subject, detail) =>
+      krama.control(orgId)(kind, actor, subject, detail),
   });
 }
 

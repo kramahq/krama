@@ -443,6 +443,18 @@ function checkExternal(id: string, a: AgentEntry, issues: PackIssue[]): void {
       ),
     );
   }
+  if (ext.endpointUrlOverride !== undefined)
+    try {
+      if (!/^https?:$/.test(new URL(ext.endpointUrlOverride).protocol)) throw new Error('not http');
+    } catch {
+      issues.push(
+        error(
+          'bad_external_url',
+          `agents.${id}.external.endpointUrlOverride`,
+          'The endpoint address must be an http or https URL',
+        ),
+      );
+    }
   if (!a.description)
     issues.push(
       error(

@@ -146,7 +146,11 @@ import { outlineAgent, type Obj } from '@kramahq/builder';
 import { KRAMA_VARS } from '@kramahq/pack';
 import { checkKey, openIdentity, type IdentityStorage } from './identity/storage.js';
 import { onPrivateNetwork, providerFetch, type PrivateNetwork } from './identity/egress.js';
-import { externalAgentOptions, type ExternalAgentsSettings } from './agents/external-settings.js';
+import {
+  externalAgentOptions,
+  requireSignedCard,
+  type ExternalAgentsSettings,
+} from './agents/external-settings.js';
 import { OrgSecretService } from './secrets/service.js';
 import { ToolCatalogueService, type AgentToolEntry } from './tools/service.js';
 import { shippedTools } from './tools/shipped.js';
@@ -301,6 +305,8 @@ export interface KramaOptions {
    * that is not set stops the start (`ExternalAgentsError`).
    */
   externalAgents?: ExternalAgentsSettings;
+  /** The hosts external agents may be at (`externalHosts` in the policy). Absent: any that a pack was allowed. */
+  externalHosts?: readonly string[];
   /**
    * How an organisation's external secret manager is reached (ADR-0036). By default through the same guard as identity
    * providers (no private or metadata addresses, no redirects); loopback is let through only when the server itself runs
@@ -1452,6 +1458,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           checkProviderConfig: (d, section) =>
             validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
           allowedBackends: o.policy?.allowedBackends,
+          externalHosts: o.externalHosts,
           trusted: trustedList,
           engineVersion: o.engineVersion ?? '0.0.0',
           builtin: o.packs,
@@ -1645,6 +1652,13 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     await auditDb?.close().catch(() => undefined);
     throw e;
   }
+  const gateway = new A2AGateway({
+    ...externalAgents,
+    tap: createGatewayTap((_runId, orgId) =>
+      orgId && known(orgId as OrgId) ? transcripts.forOrg(orgId as OrgId) : undefined,
+    ),
+    transportFor: runners.transportFor,
+  });
   const tenant: TenantPorts = {
     // With the audit record in its own database a store transaction cannot include it: those writes follow the change instead.
     store: auditDb ? db.store.withoutLedger() : db.store,
@@ -1670,13 +1684,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     auditBlobs,
     transcript: transcripts,
     // What the gateway sees of a run is recorded in the transcript of the organisation the call was made for.
-    gateway: new A2AGateway({
-      ...externalAgents,
-      tap: createGatewayTap((_runId, orgId) =>
-        orgId && known(orgId as OrgId) ? transcripts.forOrg(orgId as OrgId) : undefined,
-      ),
-      transportFor: runners.transportFor,
-    }),
+    gateway,
     backends,
     agents: runtime,
     // Which runners are connected or away: steps wait for an absent runner and the run pauses past the grace period.
@@ -1890,7 +1898,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   });
   const mcp = new OrchestratorMcp({
     forOrg: orgContext,
-    tokens: new TokenRegistry(undefined, (t) => redactor.addValue(t, 'krama-token')),
+    tokens: new TokenRegistry(),
     attachments: { delivery },
     // The agent may be on another machine, so the link names its own stand-in, which its runner resolves to a loopback
     // address (PROTOCOL.md 8.5) and which reaches this server's API with the ticket of the run's organisation. Without a
@@ -1909,7 +1917,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   listening.mcp = mcpBaseUrl;
   const collector = new AgentEventCollector({
     forOrg: orgContext,
-    tokens: new EventTokens(undefined, (t) => redactor.addValue(t, 'krama-token')),
+    tokens: new EventTokens(),
     ...(o.onError ? { onError: (e) => o.onError!(e, 'collector') } : {}),
   });
   await collector.listen();
@@ -1922,6 +1930,16 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     collector,
     ...(replicas ? { ownership: replicas.gate } : {}),
     ...(o.subAgents ? { subAgents: o.subAgents } : {}),
+    external: {
+      hosts: o.externalHosts,
+      // An agent calls an external one itself, so the gateway's own check of the card would never run: it is made here,
+      // before the run is given the address. Only when the operator asks for signed cards.
+      ...(o.externalAgents?.cards?.requireSigned
+        ? {
+            check: (a) => requireSignedCard(gateway, a),
+          }
+        : {}),
+    },
     ...(o.onError ? { onError: o.onError } : {}),
   });
   link.runner = runner;

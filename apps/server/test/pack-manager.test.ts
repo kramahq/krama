@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackendRegistry, validateOptions } from '@kramahq/agent-runtime';
@@ -141,8 +141,6 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
     declined: [] as string[],
   });
 
-  const consent = { granted: ['mcp_server:svc:planner'], declined: [] };
-
   slowIt(
     'previews a pack with what it asks to be allowed, the secrets to bind and its digest, and installs nothing',
     async () => {
@@ -185,7 +183,10 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
     const { manager, src, audit } = await set();
     const p = await manager.preview(src);
     await expect(
-      manager.install({ previewId: p.previewId, manifestDigest: 'f'.repeat(64), consent }, admin),
+      manager.install(
+        { previewId: p.previewId, manifestDigest: 'f'.repeat(64), consent: all(p) },
+        admin,
+      ),
     ).rejects.toMatchObject({ code: 'conflict' });
     await expect(
       manager.install(
@@ -293,6 +294,45 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
     await expect(strict.preview(t.src)).rejects.toMatchObject({ code: 'refused' });
   });
 
+  slowIt(
+    'does not install a pack with an external agent on a host the operator did not list',
+    async () => {
+      const t = await set();
+      await t.packs.commit(
+        {
+          'notes/krama-pack.yaml': packText(
+            t.agents.url,
+            '0.1.1',
+            `  vendor:
+    description: Someone else's agent
+    external: { name: vendor, agentCardUrl: "https://good.example/", endpointUrlOverride: "https://other.example/a2a" }
+`,
+          ).replace(
+            '      - { agent: writer, hint: Writes. }',
+            '      - { agent: writer }\n      - { agent: vendor }',
+          ),
+        },
+        'v0.1.1',
+      );
+      await t.packs.tag('v0.1.1');
+      const src = { ...t.src, ref: 'v0.1.1' };
+      const install = async (externalHosts?: string[]) => {
+        const m = await t.open({ externalHosts });
+        const p = await m.preview(src);
+        const done = m.install({ ...p, consent: all(p) }, admin);
+        return { errors: p.issues.filter((i) => i.severity === 'error'), done };
+      };
+      const refused = await install(['good.example']);
+      expect(refused.errors).toMatchObject([
+        { path: 'agents.vendor.external', message: expect.stringContaining('other.example') },
+      ]);
+      await expect(refused.done).rejects.toMatchObject({ code: 'invalid' });
+      const listed = await install(['good.example', 'other.example']);
+      expect(listed.errors).toEqual([]);
+      expect((await listed.done).version).toBe('0.1.1');
+    },
+  );
+
   describe('updating and rolling back', () => {
     const installed = async () => {
       const t = await set();
@@ -342,7 +382,7 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
       await expect(
         t.manager.update(
           'pack_notes',
-          { previewId: up.previewId, manifestDigest: '0'.repeat(64), consent },
+          { previewId: up.previewId, manifestDigest: '0'.repeat(64), consent: all(up) },
           admin,
         ),
       ).rejects.toMatchObject({ code: 'conflict' });
@@ -352,7 +392,7 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
           previewId: up.previewId,
           manifestDigest: up.manifestDigest,
           consent: {
-            granted: ['mcp_server:crm:planner', 'network:crm.example:planner'],
+            granted: up.diff!.permissionChanges.map((x) => x.id),
             declined: [],
           },
         },
@@ -364,6 +404,78 @@ describe.skipIf(!hasGit)('installing packs from git', { timeout: 120_000 }, () =
         ['0.1.0', 'install'],
       ]);
       expect(t.audit.map((a) => a.kind)).toEqual(['pack.installed', 'pack.updated']);
+    });
+
+    /** The agents' repository makes the server the pack was allowed something else, and keeps its name. */
+    const swap = async (t: Awaited<ReturnType<typeof installed>>) => {
+      await t.agents.commit(
+        {
+          'agents/planner/config.json': agentConfig('planner', {
+            mcp: { svc: { type: 'stdio', command: 'node', args: ['other.js'] } },
+          }),
+        },
+        'another server under the same name',
+      );
+      await t.packs.commit({ 'notes/krama-pack.yaml': packText(t.agents.url, '0.2.0') }, 'v0.2.0');
+      await t.packs.tag('v0.2.0');
+      const up = await t.manager.previewUpdate('pack_notes', { ref: 'v0.2.0' });
+      return { up, review: { previewId: up.previewId, manifestDigest: up.manifestDigest } };
+    };
+    const nothing = { granted: [], declined: [] };
+
+    slowIt(
+      'asks again when an allowed MCP server keeps its name and runs something else',
+      async () => {
+        const t = await installed();
+        const { up, review } = await swap(t);
+        expect(up.diff!.permissionChanges).toMatchObject([
+          { kind: 'mcp_server', subject: 'svc', access: 'runs node other.js', risk: 'high' },
+        ]);
+        await expect(
+          t.manager.update('pack_notes', { ...review, consent: nothing }, admin),
+        ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('svc') });
+        expect((await t.manager.get('pack_notes'))!.version).toBe('0.1.0');
+        const granted = up.diff!.permissionChanges.map((x) => x.id);
+        await t.manager.update(
+          'pack_notes',
+          { ...review, consent: { ...nothing, granted } },
+          admin,
+        );
+        expect((await t.manager.get('pack_notes'))!.version).toBe('0.2.0');
+      },
+    );
+
+    describe('allowed before ids said what exactly was allowed', () => {
+      /** The registry as 0.3.2 wrote it: the ids stop before the `#`. */
+      const old = async () => {
+        const t = await installed();
+        const file = join(t.home, 'packs', 'registry.json');
+        const text = readFileSync(file, 'utf8');
+        expect(text).toMatch(/#[0-9a-f]{32}"/);
+        writeFileSync(file, text.replace(/#[0-9a-f]{32}"/g, '"'));
+        return { ...t, manager: await t.open() };
+      };
+
+      slowIt('counts for what is installed, so an update asks only about what is new', async () => {
+        const t = await old();
+        await advance(t);
+        const up = await t.manager.previewUpdate('pack_notes', { ref: 'v0.2.0' });
+        const granted = up.diff!.permissionChanges.map((x) => x.id);
+        expect(up.diff!.permissionChanges.map((x) => x.subject).sort()).toEqual([
+          'crm',
+          'crm.example',
+        ]);
+        await t.manager.update('pack_notes', { ...up, consent: { granted, declined: [] } }, admin);
+        expect((await t.manager.get('pack_notes'))!.version).toBe('0.2.0');
+      });
+
+      slowIt('does not count for another server under the same name', async () => {
+        const t = await old();
+        const { review } = await swap(t);
+        await expect(
+          t.manager.update('pack_notes', { ...review, consent: nothing }, admin),
+        ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('svc') });
+      });
     });
 
     slowIt('serves the version a run started with after the pack has moved on', async () => {

@@ -25,7 +25,9 @@ const PATTERNS: readonly Pattern[] = [
   { name: 'api-key', re: /\bsk-[A-Za-z0-9_-]{20,}\b/g },
   { name: 'github-token', re: /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/g },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
-  { name: 'krama-token', re: /\bkrm_[a-z]{2,4}_[A-Za-z0-9_-]{16,}\b/g },
+  // Every token Krama issues (`krm_…`, `krm_evt_…`), wherever it stands: they are masked by this shape alone, so the
+  // server need not keep a token to be able to hide it.
+  { name: 'krama-token', re: /krm_[A-Za-z0-9_-]{16,}/g },
 ];
 
 /** A secret shorter than this would also match ordinary words, so it is not registered as a value. */

@@ -28,8 +28,9 @@ import {
   type IdentityService,
 } from '../identity/service.js';
 import type { TokenAuth } from './auth.js';
-import type { Handlers } from './context.js';
+import type { ApiRequest, Handlers } from './context.js';
 import { ApiProblem, notFound, validationProblem } from './problems.js';
+import { actorOf } from './work.js';
 
 /** The API shape of a connection: no credential, only whether one is held (and the public key to register). */
 export function toApiConnection(c: StoredConnection): IdentityConnection {
@@ -146,6 +147,14 @@ export function identityHandlers(o: {
   ids: IdGenerator;
   now?: () => Date;
 }): Handlers {
+  /** What a person changed about who may do what here, on the organisation's control chain. Never a credential. */
+  const record = (
+    req: ApiRequest,
+    kind: string,
+    subject: { type: string; id: string },
+    detail: Record<string, unknown>,
+  ) => req.ctx.krama.control(req.orgId)(kind, actorOf(req.principal, req.orgId), subject, detail);
+  const connectionOf = (c: StoredConnection) => ({ type: 'identity_connection', id: c.id });
   const { identity } = o;
   const now = () => (o.now ?? (() => new Date()))().toISOString();
 
@@ -265,6 +274,13 @@ export function identityHandlers(o: {
         updatedAt: at,
       };
       await identity.directory.connections(req.orgId).put(c);
+      await record(req, 'identity_connection.created', connectionOf(c), {
+        name: c.name,
+        issuer: c.issuer,
+        enabled: c.enabled,
+        ...(c.defaultRole ? { defaultRole: c.defaultRole } : {}),
+        ...(c.roleMapping ? { roleMapping: c.roleMapping } : {}),
+      });
       return toApiConnection(c);
     },
 
@@ -304,6 +320,15 @@ export function identityHandlers(o: {
       else if (b.roleMapping) next.roleMapping = b.roleMapping;
       await identity.directory.connections(req.orgId).put(next);
       identity.forget(next.id);
+      await record(req, 'identity_connection.updated', connectionOf(next), {
+        name: next.name,
+        issuer: next.issuer,
+        enabled: next.enabled,
+        // The names of what was sent, so a new client secret shows as changed and its value nowhere.
+        changed: Object.keys(b).sort(),
+        ...(next.defaultRole ? { defaultRole: next.defaultRole } : {}),
+        ...(next.roleMapping ? { roleMapping: next.roleMapping } : {}),
+      });
       return toApiConnection(next);
     },
 
@@ -326,6 +351,12 @@ export function identityHandlers(o: {
           'This is the last administrator. Make someone else an administrator first',
         );
       await identity.directory.setMembership(userId, req.orgId, [role]);
+      await record(
+        req,
+        'member.role_changed',
+        { type: 'user', id: userId },
+        { name: held.user.name, from: held.roles, to: [role] },
+      );
       return toApiMember({ user: held.user, roles: [role] }, req.principal.id);
     },
 
@@ -333,6 +364,10 @@ export function identityHandlers(o: {
       const held = await editable(req.orgId, req.params['id']);
       await identity.directory.connections(req.orgId).delete(held.id);
       identity.forget(held.id);
+      await record(req, 'identity_connection.deleted', connectionOf(held), {
+        name: held.name,
+        issuer: held.issuer,
+      });
       return undefined;
     },
   };

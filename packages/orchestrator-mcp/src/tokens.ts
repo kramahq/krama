@@ -16,16 +16,13 @@ export interface Scope {
 const hash = (t: string) => createHash('sha256').update(t).digest();
 
 /**
- * Scoped, expiring bearer tokens for MCP callers. Only hashes are kept in memory, so a heap dump or log
- * cannot yield a usable token. A token works for one run; it is revoked when the run ends.
+ * Scoped, expiring bearer tokens for MCP callers. Only hashes are kept in memory, so a heap dump or log cannot yield a
+ * usable token; the redactor knows a token by its `krm_` shape, not by its value. A token works for one run; it is
+ * revoked when the run ends.
  */
 export class TokenRegistry {
   private readonly byHash = new Map<string, Scope>();
-  constructor(
-    private readonly now: () => number = Date.now,
-    /** Told every token the moment it is made, so the platform can keep it out of anything it records. */
-    private readonly onIssue?: (token: string) => void,
-  ) {}
+  constructor(private readonly now: () => number = Date.now) {}
 
   issue(
     runId: string,
@@ -42,7 +39,6 @@ export class TokenRegistry {
       delegation,
       expiresAt: this.now() + ttlMs,
     });
-    this.onIssue?.(token);
     return token;
   }
 

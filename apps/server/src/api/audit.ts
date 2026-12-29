@@ -11,6 +11,7 @@ import type { Principal } from './auth.js';
 import type { ApiContext, Handlers } from './context.js';
 import { ApiProblem } from './problems.js';
 import { bundleBody, exportBundle, exportMeta, ledgerOf } from './transcript.js';
+import { actorOf } from './work.js';
 import { orgOf } from './context.js';
 
 const DEFAULT_LIMIT = 50;
@@ -126,8 +127,15 @@ export function auditHandlers(): Handlers {
           errors: [{ field: 'to', message: '`to` must not be before `from`' }],
         });
       const range = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
-      const { bytes } = await exportBundle(() =>
+      const { bytes, count } = await exportBundle(() =>
         exportControlBundle(ledger, blobs, range, exportMeta(req, ports)),
+      );
+      // Before the bundle leaves: a copy nobody can see was taken is what the record is for.
+      await req.ctx.krama.control(req.orgId)(
+        'audit.exported',
+        actorOf(req.principal, req.orgId),
+        { type: 'audit', id: 'control' },
+        { ...range, count },
       );
       const day = (t?: string) => t?.slice(0, 10) ?? 'all';
       return bundleBody(bytes, `krama-audit-${day(from)}-to-${day(to)}.tar.gz`);
