@@ -81,6 +81,21 @@ describe('wrappers the runner installs for itself', () => {
     expect(readdirSync(root)).toEqual(['a2a-codex@2.3.0']);
   });
 
+  it('says that an install has started and that it is done, and not that a failed one is', async () => {
+    const said = async (npm: CommandRunner) => {
+      const lines: string[] = [];
+      const root = mkdtempSync(join(tmpdir(), 'krama-wrap-'));
+      const w = new Wrappers({ root, platform: 'linux', run: npm, log: (l) => lines.push(l) });
+      await w.ensure(pinnedWrapper(codex)!).catch(() => undefined);
+      return lines;
+    };
+    expect(await said(fakeNpm().run)).toEqual([
+      expect.stringMatching(/^Installing a2a-codex 2\.3\.0 .*can be used meanwhile/),
+      'Installed a2a-codex 2.3.0.',
+    ]);
+    expect(await said(fakeNpm({ code: 1, stderr: 'E404' }).run)).toHaveLength(1);
+  });
+
   it('goes through the command interpreter on Windows, where npm is a .cmd file', async () => {
     const npm = fakeNpm();
     const { w } = make(npm.run, 'win32');
