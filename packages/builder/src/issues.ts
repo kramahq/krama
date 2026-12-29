@@ -12,7 +12,10 @@ export interface LoaderIssue {
 }
 
 const FIX: Record<string, string> = {
-  unbound_variable: 'Say which secret this agent is given for it, under its secrets.',
+  unbound_variable: 'Give it the key under its secrets.',
+  variable_in_address: 'Remove the tool and add it again, with its key sent as a header.',
+  tool_refused:
+    'Remove the tool and add it again. You are then asked whether it may be used without asking.',
   secret_in_config:
     'Take the value out and name a secret instead. A secret is never written in a pack.',
   backend_unknown: 'Choose what this agent runs on.',
@@ -56,14 +59,19 @@ function partOf(path: string, code: string): { agent?: string; part: Part } {
   return { agent, part };
 }
 
-/** A loader's issue as the Studio gives it: the same message, with the thing to open and, when there is one, what to do. */
+/** A loader's issue as the Studio gives it: its message, with the thing to open and, when there is one, what to do. */
 export function toStudioIssue(i: LoaderIssue): StudioIssue {
+  // The loader writes for whoever edits the pack file. In the Studio nobody sees that file, so it is said in plain words.
+  const variable =
+    i.code === 'unbound_variable'
+      ? /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}/.exec(i.message)?.[1]
+      : undefined;
   return {
     severity: i.severity,
     code: i.code,
     path: i.path,
-    message: i.message,
-    target: partOf(i.path, i.code),
+    message: variable ? `It needs the key ${variable} and does not have it yet` : i.message,
+    target: { ...partOf(i.path, i.code), ...(variable ? { variable } : {}) },
     ...(FIX[i.code] ? { fix: FIX[i.code]! } : {}),
   };
 }

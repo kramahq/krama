@@ -1,6 +1,7 @@
 import { Input } from '@/components/ui/base/input';
 import { Textarea } from '@/components/ui/base/textarea';
-import type { AddTool, ToolRisk } from '@kramahq/contract';
+import type { AddTool, ToolKeyAs, ToolRisk } from '@kramahq/contract';
+import { KeyAsFields, keyAsProblem } from '@/components/studio/key-as';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { useMe } from '@/api/queries';
@@ -110,6 +111,7 @@ function AddToolForm() {
   const [url, setUrl] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [tokenVariable, setTokenVariable] = useState('');
+  const [keyAs, setKeyAs] = useState<ToolKeyAs>({ in: 'bearer' });
   const [risk, setRisk] = useState<ToolRisk>();
   const [hosts, setHosts] = useState('');
   const [secrets, setSecrets] = useState('');
@@ -126,6 +128,7 @@ function AddToolForm() {
   });
 
   const id = idText ?? toolIdFrom(name);
+  const sendsKey = where === 'server' && VARIABLE.test(tokenVariable.trim());
   const badHosts = linesOf(hosts).filter((h) => !HOST.test(h));
   const badSecrets = linesOf(secrets).filter((s) => !VARIABLE.test(s));
 
@@ -190,7 +193,7 @@ function AddToolForm() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (Object.values(local).some(Boolean)) {
+    if (Object.values(local).some(Boolean) || (sendsKey && keyAsProblem(keyAs))) {
       if (local.id || local.homepage) setMore(true);
       document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
@@ -220,7 +223,7 @@ function AddToolForm() {
               kind: 'server',
               url: url.trim(),
               version: serverVersion.trim(),
-              ...(tokenVariable.trim() ? { tokenVariable: tokenVariable.trim() } : {}),
+              ...(tokenVariable.trim() ? { tokenVariable: tokenVariable.trim(), keyAs } : {}),
             },
       risk: risk!,
       ...(hostList.length || secretList.length
@@ -385,10 +388,10 @@ function AddToolForm() {
                 />
               </Field>
               <Field
-                label="Variable that holds its token"
+                label="Key it needs"
                 htmlFor="tool-token"
                 optional
-                hint="The name only, like MY_SERVICE_TOKEN. Never the token."
+                hint="Its name only, like MY_SERVICE_TOKEN. Never the key"
                 error={problem('tokenVariable')}
               >
                 <Input
@@ -403,6 +406,14 @@ function AddToolForm() {
                   {...described('tool-token', problem('tokenVariable'), true)}
                 />
               </Field>
+              {sendsKey && (
+                <KeyAsFields
+                  variable={tokenVariable.trim()}
+                  value={keyAs}
+                  onChange={setKeyAs}
+                  tried={tried}
+                />
+              )}
             </div>
           )}
         </div>

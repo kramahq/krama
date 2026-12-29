@@ -32,11 +32,14 @@ export function ToolPicker({
   agent,
   changes,
   onClose,
+  onNeeds,
   onByHand,
 }: {
   agent: StudioOutlineAgent;
   changes: StudioChanges;
   onClose: () => void;
+  /** Told, once it is added, which variables of the tool the agent has no secret for yet. */
+  onNeeds: (variables: string[]) => void;
   /** Opens the hand-written form instead. */
   onByHand: () => void;
 }) {
@@ -61,14 +64,11 @@ export function ToolPicker({
     setRefused(undefined);
     try {
       await changes.send({ op: 'useTool', agent: agent.id, tool: pick.id });
-      const vars = needed(pick);
-      toast.ok(
-        `${pick.name} added`,
-        vars.length
-          ? `It needs ${listWords(vars)}. Choose a secret for each under Secrets.`
-          : undefined,
-      );
+      const given = new Set(agent.secrets.map((s) => s.variable));
+      const vars = needed(pick).filter((v) => !given.has(v));
+      toast.ok(`${pick.name} added`, vars.length ? `It needs ${listWords(vars)}` : undefined);
       onClose();
+      if (vars.length) onNeeds(vars);
     } catch (e) {
       const r = studioFieldErrors(e);
       setRefused(r.other ?? Object.values(r.fields)[0] ?? 'It was not added. Try again.');

@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { PermissionRequest } from '@kramahq/contract';
 import { canonicalJson, Redactor, sha256Hex, type BackendCatalog } from '@kramahq/engine';
+import { toolUse, withoutKeys } from './config-checks.js';
 import { formatGitSource } from './git-source.js';
 import type { PackLoad, ResolvedAgent } from './load.js';
 
@@ -30,7 +31,7 @@ export const isNameOnly = (id: string): boolean => !/#[0-9a-f]{32}$/.test(id);
 
 /** Credentials a pack wrote into a command or an address are not repeated in what is stored and shown to people. */
 const masked = new Redactor();
-const shown = (text: string): string => masked.text(text, new Set());
+const shown = (text: string): string => masked.text(withoutKeys(text), new Set());
 
 const hostOf = (url: string): string | undefined => {
   try {
@@ -113,6 +114,7 @@ async function surfaceOfConfig(
   backends?: BackendCatalog,
 ): Promise<void> {
   const config = agent.config!;
+  const descriptor = backends?.list().find((b) => b.providerKey in config);
   const mcp = config['mcp'];
   if (isObject(mcp))
     for (const [name, server] of Object.entries(mcp)) {
@@ -127,6 +129,11 @@ async function surfaceOfConfig(
       const env = ['env', 'environment'].flatMap((k) =>
         isObject(server[k]) ? Object.keys(server[k]) : [],
       );
+      const unasked = toolUse(config, descriptor, name) === 'unasked';
+      const why = [
+        ...(unasked ? ['Used without asking a person'] : []),
+        ...(!url && env.length ? [`Started with ${env.sort().join(', ')} set`] : []),
+      ];
       add(
         {
           kind: 'mcp_server',
@@ -134,11 +141,12 @@ async function surfaceOfConfig(
           access: url ? `connects to ${target}` : `runs ${target}`,
           // A server Krama's agent starts as a process can do anything the person can; a remote one only what its API offers.
           risk: url ? 'medium' : 'high',
-          ...(!url && env.length ? { reason: `Started with ${env.sort().join(', ')} set` } : {}),
+          ...(why.length ? { reason: why.join('. ') } : {}),
           requestedBy: agent.id,
         },
-        // All of the entry, so a change to any part of it (an argument, a variable, a header) is asked about.
-        server,
+        // All of the entry, so a change to any part of it (an argument, a variable, a header) is asked about, and whether
+        // a person is asked before it is used.
+        [server, unasked],
       );
       const host = url ? hostOf(url) : undefined;
       if (host)
@@ -152,7 +160,6 @@ async function surfaceOfConfig(
     }
 
   // Settings the backend itself marks as risky, when the config sets them away from the default.
-  const descriptor = backends?.list().find((b) => b.providerKey in config);
   const section = descriptor ? config[descriptor.providerKey] : undefined;
   if (descriptor && isObject(section))
     for (const o of descriptor.options)

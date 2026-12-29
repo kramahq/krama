@@ -4,7 +4,14 @@ import type { BackendDescriptor } from '@kramahq/contract';
 import { canonicalJson, sha256Hex, validateAgentGraph, type BackendCatalog } from '@kramahq/engine';
 import { parse as parseYaml } from 'yaml';
 import { filesRoot } from './files.js';
-import { cardSkills, referencedVars, secretValues, sectionIssues } from './config-checks.js';
+import {
+  addressIssues,
+  cardSkills,
+  referencedVars,
+  refusedTools,
+  secretValues,
+  sectionIssues,
+} from './config-checks.js';
 import { formatGitSource, parseGitSource, type GitSource } from './git-source.js';
 import { error, hasErrors, warning, type PackIssue } from './issues.js';
 import { parsePackText, type AgentEntry, type PackFile } from './pack-file.js';
@@ -421,6 +428,12 @@ async function resolveAgent(
   };
 }
 
+/**
+ * The backends whose wrapper fills in a `${VAR}` in the address of an MCP server. The others fill in arguments, variables
+ * and headers only (a2a-wrapper issue 175).
+ */
+const FILLS_ADDRESSES: ReadonlySet<string> = new Set(['a2a-antigravity']);
+
 function checkExternal(id: string, a: AgentEntry, issues: PackIssue[]): void {
   const ext = a.external!;
   if (!/^[A-Za-z0-9_-]+$/.test(ext.name))
@@ -572,6 +585,9 @@ async function checkConfig(
             ),
           );
   }
+
+  issues.push(...addressIssues(config, base, FILLS_ADDRESSES.has(descriptor?.id ?? '')));
+  issues.push(...refusedTools(config, base, descriptor));
 
   // Every ${VAR} is bound, or Krama's own, or a variable the backend takes from the environment.
   const fromBackend = new Set(descriptor?.env.map((e) => e.name) ?? []);

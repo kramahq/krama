@@ -20,6 +20,7 @@ import {
   renderTool,
   toolMatches,
   ToolRenderError,
+  withKey,
   type ToolCatalogueRow,
   type ToolCatalogueStorage,
   type ToolOs,
@@ -116,7 +117,7 @@ function definitionOf(id: string, input: Omit<AddTool, 'id'>): ToolDefinition {
   const secrets = [
     ...(needs.secrets ?? []).filter((s) => s.variable !== token),
     ...(token
-      ? [{ variable: token, description: 'The token this server asks for.', required: true }]
+      ? [{ variable: token, description: 'The key this server asks for.', required: true }]
       : []),
   ];
   return toolDefinition.parse({
@@ -125,9 +126,8 @@ function definitionOf(id: string, input: Omit<AddTool, 'id'>): ToolDefinition {
     runs: 'remote',
     server: {
       kind: 'http',
-      url: src.url,
+      ...(token ? withKey(src.url, token, src.keyAs) : { url: src.url }),
       ...(src.transport ? { transport: src.transport } : {}),
-      ...(token ? { headers: { Authorization: `Bearer \${${token}}` } } : {}),
     },
     needs: {
       ...needs,

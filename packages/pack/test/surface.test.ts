@@ -350,3 +350,69 @@ describe('what an update would change', () => {
     });
   });
 });
+
+describe('tools that would not work, and tools that do not ask', () => {
+  const tool = (over: object = {}) => ({ type: 'http', url: 'https://s.example/mcp', ...over });
+  const withTool = (server: object, config: object = {}, section: object = {}) =>
+    load((d) => {
+      d.agents.planner.config = {
+        agentCard: d.agents.planner.config.agentCard,
+        claude: { model: 'm', ...section },
+        mcp: { search: server },
+        ...config,
+      };
+      d.agents.planner.secrets = { K: 'k' };
+    });
+  const codes = async (l: ReturnType<typeof load>) =>
+    (await l).issues
+      .filter((i) => /tool_refused|address|secret_in/.test(i.code))
+      .map((i) => i.code);
+
+  it('says that Claude refuses a tool nobody allowed and nobody is asked about', async () => {
+    expect(await codes(withTool(tool()))).toEqual(['tool_refused']);
+    expect((await withTool(tool())).ok).toBe(true); // a pack that is installed goes on loading
+    expect(await codes(withTool(tool(), {}, { allowedTools: ['mcp__search'] }))).toEqual([]);
+    expect(await codes(withTool(tool(), {}, { allowedTools: ['mcp__search__find'] }))).toEqual([]);
+    expect(await codes(withTool(tool(), {}, { allowedTools: ['mcp__searching'] }))).toEqual([
+      'tool_refused',
+    ]);
+    expect(await codes(withTool(tool(), { interactions: { mode: 'ask' } }))).toEqual([]);
+  });
+
+  it('says that Codex, which cannot ask, refuses one that is not approved', async () => {
+    const on = (entry: object) =>
+      codes(
+        load((d) => {
+          d.agents.author.config.mcp = { search: tool(entry) };
+        }),
+      );
+    // The planner's own two tools are refused in this pack as well.
+    const planner = (await codes(load())).length;
+    expect((await on({})).length).toBe(planner + 1);
+    expect((await on({ defaultToolsApprovalMode: 'prompt' })).length).toBe(planner + 1);
+    expect((await on({ defaultToolsApprovalMode: 'approve' })).length).toBe(planner);
+  });
+
+  it('warns about a key in an address, written out or as a variable that is not filled in there', async () => {
+    const allowed = { allowedTools: ['mcp__search'] };
+    const at = (url: string) => withTool(tool({ url }), {}, allowed);
+    expect(await codes(at('https://s.example/mcp?apiKey=${K}'))).toEqual(['variable_in_address']);
+    const written = await at('https://s.example/mcp?exampleApiKey=abcdefghijklmnop');
+    expect(await codes(Promise.resolve(written))).toEqual(['secret_in_config']);
+    expect(await codes(at('https://s.example/mcp?mode=fast'))).toEqual([]);
+    // Neither the message nor what is shown for consent repeats the key.
+    const all = JSON.stringify([written.issues, await permissionSurface(written, catalog)]);
+    expect(all).not.toContain('abcdefghijklmnop');
+    expect(all).toContain('exampleApiKey=[REDACTED]');
+  });
+
+  it('says at consent that a tool is used without asking, and asks again when that changes', async () => {
+    const asks = await withTool(tool(), { interactions: { mode: 'ask' } });
+    const free = await withTool(tool(), {}, { allowedTools: ['mcp__search'] });
+    const [a, b] = [await permissionSurface(asks, catalog), await permissionSurface(free, catalog)];
+    const of = (list: typeof a) => list.find((p) => p.subject === 'search')!;
+    expect(of(a).reason).toBeUndefined();
+    expect(of(b).reason).toBe('Used without asking a person');
+    expect(diffLoads(asks, free, a, b).permissionChanges.map((p) => p.subject)).toEqual(['search']);
+  });
+});

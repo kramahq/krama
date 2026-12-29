@@ -73,6 +73,113 @@ export function secretValues(config: Json, base: string): PackIssue[] {
   return issues;
 }
 
+/** A part of an address whose value is a credential by its name: `?tavilyApiKey=…`, `&access_token=…`. */
+const KEY_PARAM = /([?&][A-Za-z0-9_.-]*(?:key|token|secret|password)=)([^&#\s]{12,})/gi;
+
+/** An address or a command as it may be shown: a key written in an address is left out. */
+export const withoutKeys = (text: string): string =>
+  text.replace(KEY_PARAM, (all, name: string, value: string) =>
+    hasRef(value) ? all : `${name}[REDACTED]`,
+  );
+
+/**
+ * Keys in the address of an MCP server. Written out, one is a secret in the pack. As a `${VAR}` it is filled in only by a
+ * backend that does so in an address (`fillsAddresses`); the others send the text as it stands, and the tool refuses it in
+ * the middle of a run. Said before that, with the way that works everywhere. Warnings, because a pack that is installed
+ * with one goes on loading.
+ */
+export function addressIssues(
+  config: Record<string, Json>,
+  base: string,
+  fillsAddresses: boolean,
+): PackIssue[] {
+  const mcp = config['mcp'];
+  if (!isObject(mcp)) return [];
+  const issues: PackIssue[] = [];
+  for (const [name, server] of Object.entries(mcp)) {
+    const url = isObject(server) ? server['url'] : undefined;
+    if (typeof url !== 'string') continue;
+    const path = `${base}.mcp.${name}.url`;
+    const written = [...url.matchAll(KEY_PARAM)].find((m) => !hasRef(m[2]!));
+    if (written)
+      issues.push(
+        warning(
+          'secret_in_config',
+          path,
+          `The address has a key written in it ("${written[1]!.slice(1, -1)}"). Take it out and send the key as a header, \`Authorization: Bearer \${VAR}\`, with the variable bound under \`secrets\`; a secret never goes in a pack.`,
+        ),
+      );
+    if (!fillsAddresses && hasRef(url))
+      issues.push(
+        warning(
+          'variable_in_address',
+          path,
+          'What this agent runs on does not fill in a ${VAR} inside an address, so the tool would get the text and not the value. Send it as a header instead: `Authorization: Bearer ${VAR}`.',
+        ),
+      );
+  }
+  return issues;
+}
+
+/**
+ * What happens when an agent calls a tool of one of its MCP servers: a person is asked, it is used without asking, or the
+ * backend refuses it because nobody can be asked. Claude and Codex were tried with real agents (December 2026); the others
+ * are as their wrappers document it.
+ */
+export function toolUse(
+  config: Record<string, Json>,
+  backend: { id: string; providerKey: string } | undefined,
+  server: string,
+): 'asks' | 'unasked' | 'refused' {
+  const interactions = isObject(config['interactions']) ? config['interactions'] : {};
+  const mode = interactions['mode'];
+  if (mode === 'allow-all') return 'unasked';
+  const section = backend ? config[backend.providerKey] : undefined;
+  const own = isObject(section) ? section : {};
+  if (backend?.id === 'a2a-claude') {
+    const allowed = Array.isArray(own['allowedTools']) ? own['allowedTools'] : [];
+    if (own['permissionMode'] === 'bypassPermissions') return 'unasked';
+    if (
+      allowed.some(
+        (t) =>
+          t === `mcp__${server}` || (typeof t === 'string' && t.startsWith(`mcp__${server}__`)),
+      )
+    )
+      return 'unasked';
+    const answers = interactions['autoAnswer'];
+    return mode === 'ask' || (Array.isArray(answers) && answers.length > 0) ? 'asks' : 'refused';
+  }
+  if (backend?.id === 'a2a-codex') {
+    // Codex runs with nobody to ask, so a tool that has to ask is refused.
+    const mcp = config['mcp'];
+    const entry = isObject(mcp) ? mcp[server] : undefined;
+    const approve = isObject(entry) && entry['defaultToolsApprovalMode'] === 'approve';
+    return approve ? 'unasked' : 'refused';
+  }
+  return mode === 'ask' ? 'asks' : 'unasked';
+}
+
+/** Tools an agent has and can never use. A warning: the rest of the pack works, and an installed one goes on loading. */
+export function refusedTools(
+  config: Record<string, Json>,
+  base: string,
+  backend: { id: string; providerKey: string; label: string } | undefined,
+): PackIssue[] {
+  const mcp = config['mcp'];
+  if (!isObject(mcp) || !backend) return [];
+  return Object.keys(mcp)
+    .filter((name) => toolUse(config, backend, name) === 'refused')
+    .map((name) =>
+      warning(
+        'tool_refused',
+        `${base}.mcp.${name}`,
+        backend.id === 'a2a-codex'
+          ? `${backend.label} refuses every call to the tool ${name}: it would have to ask a person, and it cannot`
+          : `${backend.label} refuses every call to the tool ${name}: it is not allowed beforehand, and the agent does not ask a person`,
+      ),
+    );
+}
+
 export interface SkillLike {
   id?: unknown;
   name?: unknown;

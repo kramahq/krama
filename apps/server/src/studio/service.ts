@@ -51,12 +51,15 @@ import type {
   StudioPublishPreview,
   StudioPublishResult,
   StudioVersion,
+  ToolApproval,
+  ToolServer,
 } from '@kramahq/contract';
 import {
   updateDocument,
   type BackendCatalog,
   type JsonDocument,
   type SecretResolver,
+  renderServer,
 } from '@kramahq/engine';
 import {
   Git,
@@ -948,6 +951,8 @@ export class StudioService {
         const home = this.o.home;
         const ctx = {
           ...(tool ? { tool } : {}),
+          toolEntry: (server: ToolServer, backend: string, approval: ToolApproval) =>
+            renderServer(server, backend, approval).entry,
           ...(catalogueAgent ? { catalogueAgent } : {}),
           ...(home?.configured ? { independent: (agent: string) => kept.get(agent) } : {}),
           inPack: (agent: string) => brought.get(agent),

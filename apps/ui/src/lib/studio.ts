@@ -5,6 +5,7 @@ import {
   type StudioOutline,
   type StudioOutlineAgent,
   type StudioPack,
+  type ToolKeyAs,
 } from '@kramahq/contract';
 import type { Tone } from './status';
 
@@ -208,6 +209,24 @@ export const variableFrom = (secret: string): string =>
     .replace(/^[^A-Za-z_]+/, '')
     .replace(/_+$/, '')
     .toUpperCase();
+
+/** The part of an address that carries a key (`tavilyApiKey`), when it has one: a key does not belong there. */
+export const keyInAddress = (url: string): string | undefined =>
+  /[?&]([A-Za-z0-9_.-]*(?:key|token|secret|password))=[^&#]/i.exec(url)?.[1];
+
+/** The address and headers of a tool whose key is in `variable`, sent the way `as` says (the engine's `withKey`). */
+export function addressWithKey(
+  url: string,
+  variable: string,
+  as: ToolKeyAs,
+): { url: string; headers?: Record<string, string> } {
+  const key = `\${${variable}}`;
+  if (as.in === 'bearer') return { url, headers: { Authorization: `Bearer ${key}` } };
+  if (as.in === 'header') return { url, headers: { [as.name]: `${as.prefix ?? ''}${key}` } };
+  const [address, fragment] = url.split('#', 2);
+  const join = !address!.includes('?') ? '?' : /[?&]$/.test(address!) ? '' : '&';
+  return { url: `${address}${join}${as.name}=${key}${fragment ? `#${fragment}` : ''}` };
+}
 
 /** A local id for something that has not been sent yet. Not `crypto.randomUUID`: plain http on a LAN is not secure. */
 export const localId = (): string => Date.now().toString(36) + Math.random().toString(36).slice(2);

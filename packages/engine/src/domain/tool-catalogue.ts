@@ -2,6 +2,7 @@ import type {
   RenderedTool,
   ToolApproval,
   ToolDefinition,
+  ToolKeyAs,
   ToolOrigin,
   ToolPlace,
   ToolRisk,
@@ -51,6 +52,26 @@ export function approvalOf(
   if (origin === 'krama') return 'unattended';
   if (risk !== 'read') return 'ask';
   return setting === 'ask' ? 'ask' : 'unattended';
+}
+
+/** The address and the headers of a tool that takes the key in `variable` the way `as` says. Never the key itself. */
+export function withKey(
+  url: string,
+  variable: string,
+  as: ToolKeyAs = { in: 'bearer' },
+): { url: string; headers?: Record<string, string> } {
+  const key = `\${${variable}}`;
+  switch (as.in) {
+    case 'bearer':
+      return { url, headers: { Authorization: `Bearer ${key}` } };
+    case 'header':
+      return { url, headers: { [as.name]: `${as.prefix ?? ''}${key}` } };
+    case 'query': {
+      const [address, fragment] = url.split('#', 2);
+      const join = !address!.includes('?') ? '?' : /[?&]$/.test(address!) ? '' : '&';
+      return { url: `${address}${join}${as.name}=${key}${fragment ? `#${fragment}` : ''}` };
+    }
+  }
 }
 
 const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;

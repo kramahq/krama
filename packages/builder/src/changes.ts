@@ -1,4 +1,4 @@
-import type { StudioAgentSource, StudioChange } from '@kramahq/contract';
+import type { StudioAgentSource, StudioChange, ToolApproval, ToolServer } from '@kramahq/contract';
 import { parse as parseYaml } from 'yaml';
 import { applyTextEdits, type Json, type TextEdit } from './edit.js';
 import {
@@ -36,6 +36,64 @@ export interface Expanded {
   text?: string;
 }
 
+/** The tools of an MCP server as Claude's `allowedTools` names them: all of them, or one. */
+const ofServer = (name: string) => (t: unknown) =>
+  t === `mcp__${name}` || (typeof t === 'string' && t.startsWith(`mcp__${name}__`));
+
+const claudeTools = (config: Obj, key: string): unknown[] => {
+  const section = config[key];
+  return isObj(section) && Array.isArray(section['allowedTools']) ? section['allowedTools'] : [];
+};
+
+/**
+ * What lets an agent use a tool it was given. Claude refuses every call to a tool nobody allowed beforehand, and asks a
+ * person only when it is told to: so the tool is allowed, or the agent asks. The other backends have it in the tool's own
+ * entry (Codex) or use a tool without asking, whatever is written.
+ */
+function allowTool(
+  agent: string,
+  config: Obj,
+  backend: BackendInfo | undefined,
+  name: string,
+  approval: ToolApproval,
+): TextEdit[] {
+  if (backend?.id !== 'a2a-claude') return [];
+  const list = claudeTools(config, backend.providerKey);
+  const path = ['agents', agent, 'config', backend.providerKey, 'allowedTools'];
+  if (approval === 'unattended')
+    return list.some((t) => t === `mcp__${name}`)
+      ? []
+      : [{ op: 'set', path, value: [...list, `mcp__${name}`] as Json }];
+  const asks = isObj(config['interactions']) && config['interactions']['mode'] !== undefined;
+  return [
+    ...forgetTool(agent, config, backend, name),
+    ...(asks
+      ? []
+      : [
+          {
+            op: 'set' as const,
+            path: ['agents', agent, 'config', 'interactions', 'mode'],
+            value: 'ask' as Json,
+          },
+        ]),
+  ];
+}
+
+/** Takes a tool off the list of what Claude may use without asking, so a later tool of that name starts with nothing. */
+function forgetTool(
+  agent: string,
+  config: Obj,
+  backend: BackendInfo | undefined,
+  name: string,
+): TextEdit[] {
+  if (backend?.id !== 'a2a-claude') return [];
+  const list = claudeTools(config, backend.providerKey);
+  const left = list.filter((t) => !ofServer(name)(t));
+  if (left.length === list.length) return [];
+  const path = ['agents', agent, 'config', backend.providerKey, 'allowedTools'];
+  return [left.length ? { op: 'set', path, value: left as Json } : { op: 'remove', path }];
+}
+
 export interface ChangeContext {
   /** The pack file as data, as it is before this change. */
   manifest: unknown;
@@ -69,7 +127,16 @@ export interface ChangeContext {
     id: string,
     backend: string,
     name?: string,
-  ) => { name: string; entry: Record<string, unknown> };
+  ) => { name: string; entry: Record<string, unknown>; approval?: ToolApproval };
+  /**
+   * Writes a tool server described by hand the way a backend reads it (they do not share one shape). Absent, or for an
+   * agent with no known backend: the plain MCP shape, which most of them read.
+   */
+  toolEntry?: (
+    server: ToolServer,
+    backend: string,
+    approval: ToolApproval,
+  ) => Record<string, unknown>;
 }
 
 /** What choosing a catalogue agent writes. `embedded` is everything its config is made from, for any backend. */
@@ -756,30 +823,41 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
     }
 
     case 'setTool': {
-      own(change.agent, 'its tools');
+      const { backend, config } = own(change.agent, 'its tools');
+      const approval = change.approval ?? 'ask';
       if (change.name === 'a2a-subagents' || change.name === 'krama')
         throw new ChangeError(`"${change.name}" is a name Krama keeps for itself`, 'name');
       const s = change.server;
-      const value: Obj =
+      const plain: Obj =
         'url' in s
-          ? { type: s.type ?? 'http', url: s.url }
+          ? {
+              type: s.type ?? 'http',
+              url: s.url,
+              ...(s.headers && Object.keys(s.headers).length ? { headers: s.headers } : {}),
+            }
           : {
               type: 'stdio',
               command: s.command,
               ...(s.args?.length ? { args: s.args } : {}),
               ...(s.env && Object.keys(s.env).length ? { env: s.env } : {}),
             };
+      const server: ToolServer =
+        'url' in s
+          ? { kind: 'http', url: s.url, transport: s.type ?? 'http', headers: s.headers }
+          : { kind: 'stdio', command: s.command, args: s.args ?? [], env: s.env };
+      const value = (backend && ctx.toolEntry?.(server, backend.id, approval)) || plain;
       return only([
         {
           op: 'set',
           path: ['agents', change.agent, 'config', 'mcp', change.name],
           value: value as Json,
         },
+        ...allowTool(change.agent, config, backend, change.name, approval),
       ]);
     }
 
     case 'useTool': {
-      const { backend } = own(change.agent, 'its tools');
+      const { backend, config } = own(change.agent, 'its tools');
       if (!ctx.tool)
         throw new ChangeError('This instance has no tool catalogue to choose from', 'tool');
       if (!backend)
@@ -789,7 +867,7 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
         );
       if (change.name === 'a2a-subagents' || change.name === 'krama')
         throw new ChangeError(`"${change.name}" is a name Krama keeps for itself`, 'name');
-      let made: { name: string; entry: Record<string, unknown> };
+      let made: { name: string; entry: Record<string, unknown>; approval?: ToolApproval };
       try {
         made = ctx.tool(change.tool, backend.id, change.name);
       } catch (e) {
@@ -801,17 +879,19 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
           path: ['agents', change.agent, 'config', 'mcp', made.name],
           value: made.entry as Json,
         },
+        ...allowTool(change.agent, config, backend, made.name, made.approval ?? 'ask'),
       ]);
     }
 
     case 'removeTool': {
-      const { config } = own(change.agent, 'its tools');
+      const { config, backend } = own(change.agent, 'its tools');
       const mcp = isObj(config['mcp']) ? config['mcp'] : {};
       if (!(change.name in mcp)) return only([]);
       return only([
         Object.keys(mcp).length === 1
           ? { op: 'remove', path: ['agents', change.agent, 'config', 'mcp'] }
           : { op: 'remove', path: ['agents', change.agent, 'config', 'mcp', change.name] },
+        ...forgetTool(change.agent, config, backend, change.name),
       ]);
     }
 

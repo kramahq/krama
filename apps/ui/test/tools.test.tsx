@@ -224,17 +224,25 @@ describe('Tools, the picker on a Studio agent', () => {
     kind: 'own',
     lead: false,
     tools: [{ name: 'notes', runs: 'local', target: 'npx notes' }],
+    secrets: [],
   } as unknown as StudioOutlineAgent;
 
   function renderPicker(send = vi.fn().mockResolvedValue({})) {
     const changes = { send } as unknown as StudioChanges;
     const onClose = vi.fn();
+    const onNeeds = vi.fn();
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 0 } },
     });
     const root = createRootRoute({
       component: () => (
-        <ToolPicker agent={agent} changes={changes} onClose={onClose} onByHand={vi.fn()} />
+        <ToolPicker
+          agent={agent}
+          changes={changes}
+          onClose={onClose}
+          onNeeds={onNeeds}
+          onByHand={vi.fn()}
+        />
       ),
     });
     const router = createRouter({
@@ -248,7 +256,7 @@ describe('Tools, the picker on a Studio agent', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    return { send, onClose };
+    return { send, onClose, onNeeds };
   }
 
   beforeEach(() => {
@@ -264,7 +272,7 @@ describe('Tools, the picker on a Studio agent', () => {
   });
 
   it('lists only the allowed tools the agent does not have, and adds one from the catalogue', async () => {
-    const { send, onClose } = renderPicker();
+    const { send, onClose, onNeeds } = renderPicker();
     const choice = await screen.findByRole('radio', { name: /Web search/ });
     expect(screen.getAllByRole('radio')).toHaveLength(1);
     expect(screen.queryByRole('radio', { name: /Notes/ })).toBeNull();
@@ -281,10 +289,10 @@ describe('Tools, the picker on a Studio agent', () => {
       expect(send).toHaveBeenCalledWith({ op: 'useTool', agent: 'writer', tool: 'web-search' }),
     );
     expect(await screen.findByText('Web search added')).toBeTruthy();
-    expect(
-      screen.getByText(/It needs SEARCH_API_KEY\. Choose a secret for each under Secrets\./),
-    ).toBeTruthy();
+    expect(screen.getByText('It needs SEARCH_API_KEY')).toBeTruthy();
     expect(onClose).toHaveBeenCalled();
+    // The page then asks for the key, so the person is not left with an error to work out.
+    expect(onNeeds).toHaveBeenCalledWith(['SEARCH_API_KEY']);
   });
 
   it('shows a tool that is not allowed yet, but it cannot be picked', async () => {

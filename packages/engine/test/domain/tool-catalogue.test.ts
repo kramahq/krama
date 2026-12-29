@@ -14,6 +14,7 @@ import {
   TOOL_BACKENDS,
   toolMatches,
   ToolRenderError,
+  withKey,
   type ToolPlaceFacts,
 } from '../../src/index.js';
 
@@ -272,5 +273,19 @@ describe('updates and search', () => {
     expect(toolMatches(search, 'INTERNET')).toBe(true);
     expect(toolMatches(search, 'spreadsheet')).toBe(false);
     expect(toolMatches(search, undefined)).toBe(true);
+  });
+});
+
+describe('how a tool at an address is sent its key', () => {
+  const url = 'https://a.example/mcp';
+  it('is a bearer token, a header or a part of the address, and always by name', () => {
+    expect(withKey(url, 'K')).toEqual({ url, headers: { Authorization: 'Bearer ${K}' } });
+    expect(withKey(url, 'K', { in: 'header', name: 'X-Key', prefix: 'Token ' })).toEqual({
+      url,
+      headers: { 'X-Key': 'Token ${K}' },
+    });
+    expect(withKey(url, 'K', { in: 'query', name: 'k' })).toEqual({ url: `${url}?k=\${K}` });
+    expect(withKey(`${url}?a=1`, 'K', { in: 'query', name: 'k' }).url).toBe(`${url}?a=1&k=\${K}`);
+    expect(withKey(`${url}#x`, 'K', { in: 'query', name: 'k' }).url).toBe(`${url}?k=\${K}#x`);
   });
 });
