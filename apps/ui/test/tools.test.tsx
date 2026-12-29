@@ -308,3 +308,79 @@ describe('Tools, the picker on a Studio agent', () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+describe('Tools, changing one the organisation added', () => {
+  const ours = (over: Record<string, unknown> = {}) =>
+    detail({
+      id: 'tickets',
+      name: 'Tickets',
+      origin: 'org',
+      version: '2026-12-01',
+      runs: 'remote',
+      server: {
+        kind: 'http',
+        url: 'https://tickets.example/mcp',
+        headers: { 'X-API-Key': '${TICKETS_KEY}' },
+      },
+      needs: {
+        secrets: [
+          { variable: 'TICKETS_KEY', description: 'The key', required: true },
+          { variable: 'TICKETS_USER', description: 'Who it acts as', required: false },
+        ],
+        hosts: ['tickets.example', 'files.example'],
+        files: 'Reads nothing',
+        runtime: { binaries: [] },
+      },
+      ...over,
+    });
+
+  it('opens with what is there, and sends the whole description with the change', async () => {
+    calls().getTool!.mockResolvedValue(ours());
+    calls().updateTool!.mockResolvedValue(ours());
+    renderApp('/tools/tickets/edit');
+    const address = (await screen.findByLabelText('Address')) as HTMLInputElement;
+    expect(address.value).toBe('https://tickets.example/mcp');
+    expect((screen.getByLabelText('Header') as HTMLInputElement).value).toBe('X-API-Key');
+    // The host of the address is added by the server, so it is not listed as one a person named.
+    expect((screen.getByLabelText(/Hosts it reaches/) as HTMLTextAreaElement).value).toBe(
+      'files.example',
+    );
+    await userEvent.clear(address);
+    await userEvent.type(address, 'https://eu.tickets.example/mcp');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls().updateTool).toHaveBeenCalledTimes(1));
+    const { params, body } = calls().updateTool!.mock.calls[0]![0];
+    expect(params).toEqual({ id: 'tickets' });
+    expect(body.definition).not.toHaveProperty('id');
+    expect(body.definition).toMatchObject({
+      name: 'Tickets',
+      source: {
+        kind: 'server',
+        url: 'https://eu.tickets.example/mcp',
+        version: '2026-12-01',
+        tokenVariable: 'TICKETS_KEY',
+        keyAs: { in: 'header', name: 'X-API-Key' },
+      },
+      // What the form does not show is kept.
+      needs: {
+        hosts: ['files.example'],
+        secrets: [{ variable: 'TICKETS_USER', description: 'Who it acts as', required: false }],
+        files: 'Reads nothing',
+      },
+    });
+  });
+
+  it('is offered for a tool of the organisation, and not for one that ships with Krama', async () => {
+    calls().getTool!.mockResolvedValue(ours());
+    renderApp('/tools/tickets');
+    await userEvent.click(await screen.findByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Edit' })).toBeTruthy();
+  });
+
+  it('says why when the address is opened for a tool that ships with Krama', async () => {
+    calls().getTool!.mockResolvedValue(detail());
+    renderApp('/tools/web-search/edit');
+    expect(await screen.findByText(/ships with Krama and changes with it/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+});

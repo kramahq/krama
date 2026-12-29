@@ -43,7 +43,9 @@ export interface Rig {
 
 const user = { type: 'user' as const, id: 'u1', name: 'U1' };
 
-export async function rig(opts: { policy?: object; start?: boolean } = {}): Promise<Rig> {
+export async function rig(
+  opts: { policy?: object; start?: boolean; mask?: <T>(args: T) => T } = {},
+): Promise<Rig> {
   const p = createFakePorts([pack()]);
   const engine = createEngine(p, { defaultDelegation: 'krama', ...opts.policy });
   const defs = [def('author', ['write']), def('reviewer', ['review'], 'a2a-claude')];
@@ -61,7 +63,12 @@ export async function rig(opts: { policy?: object; start?: boolean } = {}): Prom
       return !this.unusable.has(b);
     },
   };
-  const mcp = new OrchestratorMcp({ engine, ports: p, directory });
+  const mcp = new OrchestratorMcp({
+    engine,
+    ports: p,
+    directory,
+    ...(opts.mask ? { mask: opts.mask } : {}),
+  });
   const url = await mcp.listen();
   const run = await engine.runs.create(
     { packId: 'pack_demo', input: { text: 'Write the release notes' }, budget: { max: 10 } },

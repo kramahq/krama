@@ -1,4 +1,4 @@
-import { WorkspaceError } from '@kramahq/engine';
+import { Redactor, WorkspaceError } from '@kramahq/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TokenRegistry, mcpEntryFor } from '../src/index.js';
 import { call, connect, rig, type Rig } from './rig.js';
@@ -667,5 +667,32 @@ describe('retries', () => {
     const [ra, rb] = await Promise.all([a, b]);
     expect(sends).toBe(1);
     expect(ra.data.stepId).toBe(rb.data.stepId);
+  });
+});
+
+describe('a key in what a lead says', () => {
+  it('is masked on the run, and left alone in a file it stores', async () => {
+    const redactor = new Redactor();
+    redactor.addValue('zq7-value-of-a-key', 'secret:tavily');
+    const r = await make({ mask: (args) => redactor.redact(args).value });
+    await call(r.client, 'record_phase_outcome', {
+      phaseId: (await call(r.client, 'get_run')).data.phases[0].id,
+      status: 'success',
+      gating: 'continue',
+      reason: 'The tool said zq7-value-of-a-key',
+    });
+    const stored = await call(r.client, 'store_artifact', {
+      name: 'a.md',
+      text: 'zq7-value-of-a-key',
+      summary: 'Has zq7-value-of-a-key',
+    });
+    expect(stored.ok).toBe(true);
+    const run = JSON.stringify((await r.p.store.runs.get(r.runId as never))!.value.run);
+    expect(run).toContain('The tool said [REDACTED:secret:tavily]');
+    expect(run).not.toContain('zq7-value');
+    const [artifact] = await r.p.artifacts.listByRun(r.runId);
+    expect(artifact!.summary).toBe('Has [REDACTED:secret:tavily]');
+    const file = await r.p.artifacts.read(artifact!.id);
+    expect(new TextDecoder().decode(file!.bytes)).toBe('zq7-value-of-a-key');
   });
 });

@@ -1,11 +1,12 @@
 import { Input } from '@/components/ui/base/input';
 import { Textarea } from '@/components/ui/base/textarea';
-import type { AddTool, ToolKeyAs, ToolRisk } from '@kramahq/contract';
+import type { AddTool, Tool, ToolKeyAs, ToolRisk } from '@kramahq/contract';
+import { readServer } from '@/lib/tool-entry';
 import { KeyAsFields, keyAsProblem } from '@/components/studio/key-as';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMe } from '@/api/queries';
-import { useAddTool } from '@/api/tools';
+import { useAddTool, useTool, useUpdateTool } from '@/api/tools';
 import { ChoiceList } from '@/components/ui/choice-list';
 import {
   BackLink,
@@ -77,49 +78,100 @@ const described = (id: string, error: string | undefined, hint?: boolean) => ({
  * is, what it can do and what it reaches. It is a candidate until someone allows it.
  */
 export function ToolNewPage() {
-  const me = useMe();
-  if (!me.data)
-    return (
-      <Page width="narrow">
-        <PageHeader title="Add a tool" back={back} />
-        {me.isError ? (
-          <Notice tone="bad">Who you are did not load. Reload the page to try again.</Notice>
-        ) : (
-          <Skeleton className="h-64 rounded-card" />
-        )}
-      </Page>
-    );
-  if (!isAdmin(me.data.roles))
-    return (
-      <Page width="narrow">
-        <PageHeader title="Add a tool" back={back} />
-        <Notice>Only an administrator can add a tool.</Notice>
-      </Page>
-    );
-  return <AddToolForm />;
+  return <ToolFormPage title="Add a tool" />;
 }
 
-function AddToolForm() {
+/** The same form for a tool the organisation added. What changes is not in use until an administrator allows it again. */
+export function ToolEditPage() {
+  const { id } = useParams({ from: '/tools/$id/edit' });
+  const tool = useTool(id);
+  const read = tool.data && readServer(tool.data.server);
+  const cannot =
+    tool.data &&
+    (tool.data.origin !== 'org'
+      ? `${tool.data.name} ships with Krama and changes with it. Add a tool of your own to describe one differently.`
+      : read
+        ? undefined
+        : `${tool.data.name} has settings this form cannot show. Remove it and add it again.`);
+  return (
+    <ToolFormPage
+      title={tool.data ? `Edit ${tool.data.name}` : 'Edit the tool'}
+      loading={tool.isPending}
+      problem={tool.isError ? 'The tool did not load. Reload the page to try again.' : cannot}
+      edit={tool.data && read ? { tool: tool.data, read } : undefined}
+    />
+  );
+}
+
+type Edit = { tool: Tool; read: NonNullable<ReturnType<typeof readServer>> };
+
+function ToolFormPage({
+  title,
+  loading,
+  problem,
+  edit,
+}: {
+  title: string;
+  loading?: boolean;
+  problem?: string | undefined;
+  edit?: Edit | undefined;
+}) {
+  const me = useMe();
+  const shell = (body: ReactNode) => (
+    <Page width="narrow">
+      <PageHeader title={title} back={back} />
+      {body}
+    </Page>
+  );
+  if (me.isError)
+    return shell(
+      <Notice tone="bad">Who you are did not load. Reload the page to try again.</Notice>,
+    );
+  if (!me.data || loading) return shell(<Skeleton className="h-64 rounded-card" />);
+  if (!isAdmin(me.data.roles))
+    return shell(<Notice>Only an administrator can {edit ? 'change' : 'add'} a tool.</Notice>);
+  if (problem) return shell(<Notice>{problem}</Notice>);
+  return <ToolForm key={edit?.tool.id} title={title} edit={edit} />;
+}
+
+/** The hosts a person named: without the two the server adds by itself. */
+const ownHosts = (tool: Tool | undefined, url: string | undefined): string[] => {
+  const own = url ? new URL(url).hostname : 'registry.npmjs.org';
+  return tool?.needs.hosts.filter((h) => h !== own) ?? [];
+};
+
+function ToolForm({ title, edit }: { title: string; edit?: Edit | undefined }) {
+  const was = edit?.tool;
+  const read = edit?.read;
+  const isPackage = read?.where === 'package' ? read : undefined;
+  const isServer = read?.where === 'server' ? read : undefined;
   const toast = useToast();
   const navigate = useNavigate();
   const add = useAddTool();
-  const [name, setName] = useState('');
-  const [purpose, setPurpose] = useState('');
-  const [where, setWhere] = useState<Where>('package');
-  const [pkg, setPkg] = useState('');
-  const [version, setVersion] = useState('');
-  const [url, setUrl] = useState('');
-  const [serverVersion, setServerVersion] = useState('');
-  const [tokenVariable, setTokenVariable] = useState('');
-  const [keyAs, setKeyAs] = useState<ToolKeyAs>({ in: 'bearer' });
-  const [risk, setRisk] = useState<ToolRisk>();
-  const [hosts, setHosts] = useState('');
-  const [secrets, setSecrets] = useState('');
+  const update = useUpdateTool();
+  const [name, setName] = useState(was?.name ?? '');
+  const [purpose, setPurpose] = useState(was?.purpose ?? '');
+  const [where, setWhere] = useState<Where>(read?.where ?? 'package');
+  const [pkg, setPkg] = useState(isPackage?.pkg ?? '');
+  const [version, setVersion] = useState(isPackage?.version ?? '');
+  const [url, setUrl] = useState(isServer?.url ?? '');
+  const [serverVersion, setServerVersion] = useState(isServer ? (was?.version ?? '') : '');
+  const [tokenVariable, setTokenVariable] = useState(isServer?.keys[0] ?? '');
+  const [keyAs, setKeyAs] = useState<ToolKeyAs>(isServer?.keyAs ?? { in: 'bearer' });
+  const [risk, setRisk] = useState<ToolRisk | undefined>(was?.risk);
+  const [hosts, setHosts] = useState(() => ownHosts(was, isServer?.url).join('\n'));
+  const [secrets, setSecrets] = useState(
+    () =>
+      was?.needs.secrets
+        .map((x) => x.variable)
+        .filter((v) => !isServer?.keys.includes(v))
+        .join('\n') ?? '',
+  );
   const [idText, setIdText] = useState<string>();
-  const [description, setDescription] = useState('');
-  const [words, setWords] = useState('');
-  const [args, setArgs] = useState('');
-  const [homepage, setHomepage] = useState('');
+  const [description, setDescription] = useState(was?.description ?? '');
+  const [words, setWords] = useState(was?.purposes.join(', ') ?? '');
+  const [args, setArgs] = useState(isPackage?.args.join('\n') ?? '');
+  const [homepage, setHomepage] = useState(was?.homepage ?? '');
   const [left, setLeft] = useState<ReadonlySet<FieldName>>(new Set());
   const [tried, setTried] = useState(false);
   const [more, setMore] = useState(false);
@@ -127,7 +179,7 @@ function AddToolForm() {
     fields: {},
   });
 
-  const id = idText ?? toolIdFrom(name);
+  const id = was?.id ?? idText ?? toolIdFrom(name);
   const sendsKey = where === 'server' && VARIABLE.test(tokenVariable.trim());
   const badHosts = linesOf(hosts).filter((h) => !HOST.test(h));
   const badSecrets = linesOf(secrets).filter((s) => !VARIABLE.test(s));
@@ -232,11 +284,15 @@ function AddToolForm() {
               ...(hostList.length ? { hosts: hostList } : {}),
               ...(secretList.length
                 ? {
-                    secrets: secretList.map((variable) => ({
-                      variable,
-                      description: '',
-                      required: true,
-                    })),
+                    // What was said about one that stays is kept.
+                    secrets: secretList.map(
+                      (variable) =>
+                        was?.needs.secrets.find((x) => x.variable === variable) ?? {
+                          variable,
+                          description: '',
+                          required: true,
+                        },
+                    ),
                   }
                 : {}),
             },
@@ -245,16 +301,42 @@ function AddToolForm() {
       ...(homepage.trim() ? { homepage: homepage.trim() } : {}),
     };
     setServer({ fields: {} });
-    add.mutate(body, {
-      onSuccess: (t) => {
-        toast.ok(`${t.name} added`, 'It is not allowed yet.');
-        void navigate({ to: '/tools/$id', params: { id: t.id } });
-      },
-      onError: (err) => {
-        const r = studioFieldErrors(err);
-        setServer({ fields: r.fields, ...(r.other ? { other: r.other } : {}) });
-      },
-    });
+    const done = (t: Tool) => {
+      if (was)
+        toast.ok(
+          `${t.name} saved`,
+          was.status === 'allowed'
+            ? 'Agents are given the one that was allowed until you allow this one.'
+            : undefined,
+        );
+      else toast.ok(`${t.name} added`, 'It is not allowed yet.');
+      void navigate({ to: '/tools/$id', params: { id: t.id } });
+    };
+    const onError = (err: unknown) => {
+      const r = studioFieldErrors(err);
+      // A change comes back under `definition.`; the fields are the same.
+      const fields = Object.fromEntries(
+        Object.entries(r.fields).map(([k, v]) => [k.replace(/^definition\./, ''), v]),
+      );
+      setServer({ fields, ...(r.other ? { other: r.other } : {}) });
+    };
+    if (was) {
+      const definition: Omit<AddTool, 'id'> & { id?: string } = { ...body };
+      delete definition.id;
+      // What the form does not show is kept as it was.
+      const kept = {
+        ...(was.riskNote && risk === was.risk ? { riskNote: was.riskNote } : {}),
+        needs: {
+          ...definition.needs,
+          ...(was.needs.anyHost ? { anyHost: true } : {}),
+          ...(was.needs.files ? { files: was.needs.files } : {}),
+        },
+      };
+      update.mutate(
+        { id: was.id, body: { definition: { ...definition, ...kept } } },
+        { onSuccess: done, onError },
+      );
+    } else add.mutate(body, { onSuccess: done, onError });
   };
 
   const moreSummary = [
@@ -267,13 +349,17 @@ function AddToolForm() {
   return (
     <Page width="narrow">
       <PageHeader
-        title="Add a tool"
-        sub="It is listed here, not allowed yet. An administrator allows it after reading what it can do."
+        title={title}
+        sub={
+          was
+            ? 'What you change is not in use until you allow it.'
+            : 'It is listed here, not allowed yet. An administrator allows it after reading what it can do.'
+        }
         back={back}
       />
       <form noValidate onSubmit={submit} className="panel flex flex-col gap-6 p-4 md:p-6">
         {server.other && (
-          <Notice tone="bad" title="The tool was not added">
+          <Notice tone="bad" title={was ? 'The tool was not saved' : 'The tool was not added'}>
             {server.other}
           </Notice>
         )}
@@ -574,13 +660,19 @@ function AddToolForm() {
           <Button
             type="submit"
             variant="primary"
-            busy={add.isPending}
+            busy={add.isPending || update.isPending}
             className="flex-1 sm:flex-none"
           >
-            Add tool
+            {was ? 'Save' : 'Add tool'}
           </Button>
           <LinkButton variant="ghost">
-            <Link to="/tools">Cancel</Link>
+            {was ? (
+              <Link to="/tools/$id" params={{ id: was.id }}>
+                Cancel
+              </Link>
+            ) : (
+              <Link to="/tools">Cancel</Link>
+            )}
           </LinkButton>
         </div>
       </form>

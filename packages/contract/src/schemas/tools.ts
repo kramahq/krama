@@ -180,10 +180,6 @@ export const toolDetail = tool.extend({
 });
 export type ToolDetail = z.infer<typeof toolDetail>;
 
-/**
- * Adding a tool from outside: a package (started with `npx` on the agent's machine) or a server at an address. The
- * person adding it declares what it reaches and what it can do; it is a candidate until someone allows it.
- */
 /** How a tool at an address takes its key: a bearer token, a header of its own, or a part of its address. */
 export const toolKeyAs = z.discriminatedUnion('in', [
   z.object({ in: z.literal('bearer') }),
@@ -206,6 +202,10 @@ export const toolKeyAs = z.discriminatedUnion('in', [
 ]);
 export type ToolKeyAs = z.infer<typeof toolKeyAs>;
 
+/**
+ * Adding a tool from outside: a package (started with `npx` on the agent's machine) or a server at an address. The
+ * person adding it declares what it reaches and what it can do; it is a candidate until someone allows it.
+ */
 export const addTool = z.object({
   id: toolId,
   name: z.string().min(1).max(80),

@@ -24,7 +24,7 @@ import { GitHomePage } from '@/pages/git-home';
 import { AgentCataloguePage } from '@/pages/agent-catalogue';
 import { AgentCatalogueDetailPage } from '@/pages/agent-catalogue-detail';
 import { ToolDetailPage } from '@/pages/tool-detail';
-import { ToolNewPage } from '@/pages/tool-new';
+import { ToolEditPage, ToolNewPage } from '@/pages/tool-new';
 import { ToolsPage } from '@/pages/tools';
 import { UsagePage } from '@/pages/usage';
 import { StudioAgentPage } from '@/pages/studio/agent';
@@ -179,6 +179,11 @@ const toolNewRoute = createRoute({
   path: '/tools/new',
   component: ToolNewPage,
 });
+const toolEditRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/tools/$id/edit',
+  component: ToolEditPage,
+});
 const toolDetailRoute = createRoute({
   getParentRoute: () => root,
   path: '/tools/$id',
@@ -322,6 +327,7 @@ const tree = root.addChildren([
   agentDetailRoute,
   toolsRoute,
   toolNewRoute,
+  toolEditRoute,
   toolDetailRoute,
   agentCatalogueRoute,
   agentCatalogueDetailRoute,

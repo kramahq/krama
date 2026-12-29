@@ -39,10 +39,14 @@ export function SecretDialog({
   const me = useMe();
   const admin = isAdmin(me.data?.roles);
   const create = useCreateSecret();
-  const known = options.secrets;
+  /** What it is given for this variable now, when it is given something. */
+  const current = agent.secrets.find((s) => s.variable === wanted)?.secret;
+  // One that is no longer in Credentials is still what the pack says, so it is in the list.
+  const known =
+    current && !options.secrets.includes(current) ? [current, ...options.secrets] : options.secrets;
   // Never another key in its place: one that does not fit by name is the person's to choose.
   const [picked, setPicked] = useState(
-    (wanted ? known.find((k) => variableFrom(k) === wanted) : known[0]) ?? NEW,
+    current ?? (wanted ? known.find((k) => variableFrom(k) === wanted) : known[0]) ?? NEW,
   );
   const [typed, setTyped] = useState(wanted ?? '');
   const [value, setValue] = useState('');
@@ -95,7 +99,7 @@ export function SecretDialog({
 
   return (
     <FormDialog
-      title={wanted ? `Give it ${wanted}` : 'Give it a secret'}
+      title={current ? `Change ${wanted}` : wanted ? `Give it ${wanted}` : 'Give it a secret'}
       action={fresh && value.trim() ? 'Save and give it' : 'Give it'}
       busy={send.busy || create.isPending}
       onClose={onClose}

@@ -122,6 +122,11 @@ function ToolView({ tool, admin, author }: { tool: ToolDetail; admin: boolean; a
 
   const menu: MenuItem[] = [];
   if (manage) {
+    if (tool.origin === 'org')
+      menu.push({
+        label: 'Edit',
+        onSelect: () => void navigate({ to: '/tools/$id/edit', params: { id: tool.id } }),
+      });
     if (tool.status === 'allowed' && tool.risk === 'read')
       menu.push(
         tool.approval === 'unattended'

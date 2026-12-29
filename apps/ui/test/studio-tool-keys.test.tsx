@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import type { StudioDocument, StudioIssue, StudioOptions } from '@kramahq/contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressWithKey, keyInAddress } from '@/lib/studio';
+import { readEntry } from '@/lib/tool-entry';
 import { apiMock, resetApi } from './api-mock';
 import { choose } from './choose';
 import { me } from './fixtures';
@@ -43,7 +44,9 @@ const agent = (over: object = {}) => ({
 });
 
 /** Opens the agent's page with these problems, and these keys in Credentials. */
-function open(o: { issues?: StudioIssue[]; secrets?: string[]; agent?: object } = {}) {
+function open(
+  o: { issues?: StudioIssue[]; secrets?: string[]; agent?: object; config?: object } = {},
+) {
   const document = {
     outline: {
       lead: 'lead',
@@ -56,6 +59,7 @@ function open(o: { issues?: StudioIssue[]; secrets?: string[]; agent?: object } 
     files: [],
     text: '',
     issues: o.issues ?? [],
+    manifest: { agents: { writer: { config: o.config ?? {} } } },
     sources: {},
   } as unknown as StudioDocument;
   calls().getStudioDocument = vi.fn().mockResolvedValue(document);
@@ -231,5 +235,132 @@ describe('how a key is written for a tool at an address', () => {
     expect(keyInAddress('https://a.example/mcp?access_token=x')).toBe('access_token');
     expect(keyInAddress('https://a.example/mcp?mode=fast')).toBeUndefined();
     expect(keyInAddress('https://a.example/api-key/mcp')).toBeUndefined();
+  });
+});
+
+describe('Studio: changing what an agent has', () => {
+  const mcp = {
+    search: {
+      type: 'http',
+      url: 'https://api.example.com/mcp',
+      headers: { 'X-API-Key': '${SEARCH_API_KEY}' },
+    },
+    odd: { type: 'http', url: 'https://o.example/mcp', headers: { A: '${K}', B: 'plain' } },
+  };
+  async function openWith() {
+    open({
+      agent: {
+        tools: [
+          { name: 'search', runs: 'remote', target: 'https://api.example.com/mcp' },
+          { name: 'odd', runs: 'remote', target: 'https://o.example/mcp' },
+        ],
+        secrets: [{ variable: 'SEARCH_API_KEY', secret: 'old-key' }],
+      },
+      secrets: ['old-key', 'new-key'],
+      config: { claude: { allowedTools: ['mcp__search'] }, mcp },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: /More options/ }));
+  }
+  const pick = async (menu: string, item: string) => {
+    await userEvent.click(await screen.findByRole('button', { name: menu }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: item }));
+  };
+
+  it('opens a tool as it is and saves only what was changed', async () => {
+    await openWith();
+    await pick('More for search', 'Edit');
+    const dialog = await screen.findByRole('dialog', { name: 'Edit search' });
+    expect((within(dialog).getByLabelText('Header') as HTMLInputElement).value).toBe('X-API-Key');
+    expect(within(dialog).getByRole('radio', { name: /It does not ask/ })).toHaveProperty(
+      'ariaChecked',
+      'true',
+    );
+    const address = within(dialog).getByLabelText('Address');
+    await userEvent.clear(address);
+    await userEvent.type(address, 'https://eu.example.com/mcp');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toEqual({
+      op: 'setTool',
+      agent: 'writer',
+      name: 'search',
+      approval: 'unattended',
+      server: { ...mcp.search, url: 'https://eu.example.com/mcp' },
+    });
+  });
+
+  it('takes the old entry away when the tool gets another name', async () => {
+    await openWith();
+    await pick('More for search', 'Edit');
+    const dialog = await screen.findByRole('dialog', { name: 'Edit search' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), '2');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()).toMatchObject([
+      { op: 'removeTool', name: 'search' },
+      { op: 'setTool', name: 'search2' },
+    ]);
+  });
+
+  it('does not open a tool the form would lose a part of', async () => {
+    await openWith();
+    await pick('More for odd', 'Edit');
+    expect(await screen.findByText('odd has settings the form cannot show')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sent()).toEqual([]);
+  });
+
+  it('changes which key a variable is given', async () => {
+    await openWith();
+    await pick('More for SEARCH_API_KEY', 'Change');
+    const dialog = await screen.findByRole('dialog', { name: 'Change SEARCH_API_KEY' });
+    await choose(userEvent, within(dialog).getByLabelText('Key'), 'new-key');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Give it' }));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({ variable: 'SEARCH_API_KEY', secret: 'new-key' });
+  });
+});
+
+describe('a tool read back into its form', () => {
+  const url = 'https://a.example/mcp';
+  it.each([
+    [{ in: 'bearer' } as const],
+    [{ in: 'header', name: 'X-Key' } as const],
+    [{ in: 'header', name: 'Authorization', prefix: 'Token ' } as const],
+    [{ in: 'query', name: 'k' } as const],
+  ])('gives back what was written: %j', (keyAs) => {
+    for (const at of [url, `${url}?a=1`]) {
+      const written = addressWithKey(at, 'K', keyAs);
+      expect(readEntry({ type: 'http', ...written })).toMatchObject({
+        url: at,
+        keys: ['K'],
+        keyAs,
+      });
+    }
+  });
+
+  it('reads the shapes the backends have, and a key that is first in the address', () => {
+    const cmd = { at: 'command', command: 'npx', args: ['-y', 'p'], keys: ['K'] };
+    const env = { K: '${K}' };
+    expect(readEntry({ type: 'stdio', command: 'npx', args: ['-y', 'p'], env })).toMatchObject(cmd);
+    expect(
+      readEntry({ type: 'local', command: ['npx', '-y', 'p'], environment: env }),
+    ).toMatchObject(cmd);
+    expect(readEntry({ type: 'http', url: `${url}?k=\${K}&a=1` })).toMatchObject({
+      url: `${url}?a=1`,
+    });
+  });
+
+  it('gives nothing for what the form cannot hold', () => {
+    for (const entry of [
+      { type: 'http', url, headers: { A: 'plain' } },
+      { type: 'http', url, headers: { A: '${K}', B: '${L}' } },
+      { type: 'http', url: 'https://${HOST}/mcp' },
+      { type: 'stdio', command: 'npx', env: { K: '${OTHER}' } },
+      { type: 'stdio', command: 'npx', env: { MODE: 'fast' } },
+      { type: 'stdio', command: 'npx', startupTimeoutSec: 5 },
+      undefined,
+    ])
+      expect(readEntry(entry), JSON.stringify(entry)).toBeUndefined();
   });
 });

@@ -11,7 +11,7 @@ import type {
   ToolKeyAs,
 } from '@kramahq/contract';
 import { Pencil, Plus } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useGitHome } from '@/api/git-home';
 import { useMe } from '@/api/queries';
 import {
@@ -60,6 +60,7 @@ import { useToast } from '@/components/ui/toast';
 import { agentName } from '@/lib/agent-name';
 import { pluralise } from '@/lib/format';
 import { isAdmin } from '@/lib/roles';
+import { claudeApproval, configOf, readEntry, type ToolFields } from '@/lib/tool-entry';
 import {
   addressWithKey,
   agentIdProblem,
@@ -879,27 +880,31 @@ function useRemove(changes: StudioChanges) {
 function ToolDialog({
   agent,
   changes,
+  edit,
   onClose,
   onNeeds,
 }: {
   agent: StudioOutlineAgent;
   changes: StudioChanges;
+  /** The tool to change, as it is now. Absent: a new one. */
+  edit?: { name: string; fields: ToolFields; approval: 'ask' | 'unattended' | undefined };
   onClose: () => void;
   /** Told, once it is added, which variables of the tool the agent has no secret for yet. */
   onNeeds: (variables: string[]) => void;
 }) {
   const id = useId();
   const toast = useToast();
-  const [toolName, setToolName] = useState('');
-  const [at, setAt] = useState<'url' | 'command'>('url');
-  const [url, setUrl] = useState('');
-  const [type, setType] = useState<'http' | 'sse'>('http');
-  const [command, setCommand] = useState('');
-  const [args, setArgs] = useState('');
-  const [keys, setKeys] = useState('');
-  const [keyAs, setKeyAs] = useState<ToolKeyAs>({ in: 'bearer' });
+  const [toolName, setToolName] = useState(edit?.name ?? '');
+  const was = edit?.fields;
+  const [at, setAt] = useState<'url' | 'command'>(was?.at ?? 'url');
+  const [url, setUrl] = useState(was?.url ?? '');
+  const [type, setType] = useState<'http' | 'sse'>(was?.type ?? 'http');
+  const [command, setCommand] = useState(was?.command ?? '');
+  const [args, setArgs] = useState(was?.args.join('\n') ?? '');
+  const [keys, setKeys] = useState(was?.keys.join(' ') ?? '');
+  const [keyAs, setKeyAs] = useState<ToolKeyAs>(was?.keyAs ?? { in: 'bearer' });
   /** Chosen by the person, never for them: whether it may be used without asking. Only Claude can ask. */
-  const [approval, setApproval] = useState<'ask' | 'unattended'>();
+  const [approval, setApproval] = useState(edit?.approval);
   const canAsk = agent.backend?.id === 'a2a-claude';
   const [tried, setTried] = useState(false);
   const send = useDialogSend(changes);
@@ -908,7 +913,7 @@ function ToolDialog({
   const local = {
     name: !/^[A-Za-z0-9_-]+$/.test(toolName)
       ? 'Use letters, digits and hyphens'
-      : agent.tools.some((t) => t.name === toolName)
+      : toolName !== edit?.name && agent.tools.some((t) => t.name === toolName)
         ? `It already has a tool called ${toolName}`
         : undefined,
     url:
@@ -937,30 +942,34 @@ function ToolDialog({
       .split('\n')
       .map((a) => a.trim())
       .filter(Boolean);
+    const set: StudioChange = {
+      op: 'setTool',
+      agent: agent.id,
+      name: toolName,
+      approval: canAsk ? approval! : 'unattended',
+      server:
+        at === 'url'
+          ? {
+              ...(variables[0]
+                ? addressWithKey(url.trim(), variables[0], keyAs)
+                : { url: url.trim() }),
+              type,
+            }
+          : {
+              command: command.trim(),
+              ...(list.length ? { args: list } : {}),
+              ...(variables.length
+                ? { env: Object.fromEntries(variables.map((v) => [v, `\${${v}}`])) }
+                : {}),
+            },
+    };
     void send.run(
-      {
-        op: 'setTool',
-        agent: agent.id,
-        name: toolName,
-        approval: canAsk ? approval! : 'unattended',
-        server:
-          at === 'url'
-            ? {
-                ...(variables[0]
-                  ? addressWithKey(url.trim(), variables[0], keyAs)
-                  : { url: url.trim() }),
-                type,
-              }
-            : {
-                command: command.trim(),
-                ...(list.length ? { args: list } : {}),
-                ...(variables.length
-                  ? { env: Object.fromEntries(variables.map((v) => [v, `\${${v}}`])) }
-                  : {}),
-              },
-      },
+      // Under another name it is another entry, so the old one goes in the same save.
+      edit && edit.name !== toolName
+        ? [{ op: 'removeTool', agent: agent.id, name: edit.name }, set]
+        : set,
       () => {
-        toast.ok(`${toolName} added`);
+        toast.ok(edit ? `${toolName} saved` : `${toolName} added`);
         onClose();
         const given = new Set(agent.secrets.map((s) => s.variable));
         const waiting = variables.filter((v) => !given.has(v));
@@ -970,16 +979,17 @@ function ToolDialog({
   };
   return (
     <FormDialog
-      title="Add a tool"
-      action="Add tool"
+      title={edit ? `Edit ${edit.name}` : 'Add a tool'}
+      action={edit ? 'Save' : 'Add tool'}
       busy={send.busy}
       onClose={onClose}
       onSubmit={submit}
       error={send.errors.other}
     >
       <p className="m-0 text-[13px]">
-        A tool server (MCP). Adding one is new access: a person who may allow it is asked when you
-        publish.
+        {edit
+          ? 'What you change is new access: a person who may allow it is asked when you publish.'
+          : 'A tool server (MCP). Adding one is new access: a person who may allow it is asked when you publish.'}
       </p>
       <Field label="Name" htmlFor={`${id}-name`} error={problem('name')}>
         <Input
@@ -1294,6 +1304,23 @@ function MoreOptions(
   const [asking, setAsking] = useState<'lead' | 'remove'>();
   const [busy, setBusy] = useState(false);
   const own = agent.kind === 'own';
+  const config = configOf(document, agent.id);
+  const [editing, setEditing] = useState<ComponentProps<typeof ToolDialog>['edit']>();
+  const editTool = (tool: string) => {
+    const mcp = config?.['mcp'] as Record<string, unknown> | undefined;
+    const fields = readEntry(mcp?.[tool]);
+    // More than the form can hold: opening it here would lose the rest, so the file is where it is changed.
+    if (!fields) {
+      toast.show({
+        tone: 'info',
+        title: `${tool} has settings the form cannot show`,
+        detail: 'Change it in the pack file.',
+      });
+      void navigate({ to: '/studio/p/$name/file', params: { name } });
+      return;
+    }
+    setEditing({ name: tool, fields, approval: claudeApproval(config, tool) });
+  };
   const leadRole = roleOf(document.outline, document.outline.lead);
 
   const summary =
@@ -1366,6 +1393,7 @@ function MoreOptions(
                   <Menu
                     label={`More for ${t.name}`}
                     items={[
+                      { label: 'Edit', onSelect: () => editTool(t.name) },
                       {
                         label: 'Remove',
                         danger: true,
@@ -1452,6 +1480,7 @@ function MoreOptions(
                     <Menu
                       label={`More for ${s.variable}`}
                       items={[
+                        { label: 'Change', onSelect: () => onGive(s.variable) },
                         {
                           label: 'Remove',
                           danger: true,
@@ -1597,6 +1626,16 @@ function MoreOptions(
           agent={agent}
           changes={changes}
           onClose={() => setDialog(undefined)}
+          onNeeds={(variables) => onGive(variables[0])}
+        />
+      )}
+      {editing && (
+        <ToolDialog
+          key={editing.name}
+          agent={agent}
+          changes={changes}
+          edit={editing}
+          onClose={() => setEditing(undefined)}
           onNeeds={(variables) => onGive(variables[0])}
         />
       )}

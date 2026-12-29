@@ -83,6 +83,28 @@ describe('deriveLaunch', () => {
     memory: { instructions: 'memory/instructions.md' },
   };
 
+  it('keeps Krama’s token for the run from the tools a pack brings, and gives it to Krama’s own', () => {
+    const mcp = {
+      theirs: { type: 'stdio', command: 'npx', env: { K: '${K}' } },
+      local: { type: 'local', command: ['npx'] },
+      remote: { type: 'http', url: 'https://a.example/mcp' },
+      needs: { type: 'stdio', command: 'x', env: { KRAMA_MCP_TOKEN: '${KRAMA_MCP_TOKEN}' } },
+    };
+    const runEnv = ['KRAMA_MCP_TOKEN', 'KRAMA_PARENT_AGENT'];
+    const krama = { type: 'stdio', command: 'krama-tools' };
+    const plan = deriveLaunch(fake, { ...own, mcp }, {}, rt({ runEnv, mcp: { krama } }));
+    expect(plan.config.mcp).toEqual({
+      theirs: { type: 'stdio', command: 'npx', env: { KRAMA_MCP_TOKEN: '', K: '${K}' } },
+      local: { type: 'local', command: ['npx'], environment: { KRAMA_MCP_TOKEN: '' } },
+      remote: mcp.remote,
+      // A pack that names it on purpose is asked about when it is installed, so it is left as it says.
+      needs: mcp.needs,
+      krama,
+    });
+    // The pack's own config is not changed.
+    expect(mcp.theirs.env).toEqual({ K: '${K}' });
+  });
+
   it('keeps the agent config as it is and overlays only what belongs to this run', () => {
     const plan = deriveLaunch(fake, own, {}, rt(), {
       subAgents: { agents: [{ name: 'researcher', agentCardUrl: 'http://127.0.0.1:1/card' }] },

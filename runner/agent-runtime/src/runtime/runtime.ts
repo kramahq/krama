@@ -352,6 +352,7 @@ export class ProcessAgentRuntime {
       ...(spec.systemPrompt ? { systemPrompt: spec.systemPrompt } : {}),
       ...(spec.allowedTools ? { allowedTools: spec.allowedTools } : {}),
       ...(spec.mcp ? { mcp: spec.mcp } : {}),
+      runEnv: Object.keys(spec.env ?? {}),
       secretValues,
       ambientEnv: this.o.ambientEnv ?? process.env,
       tmpDir: this.workspaces.tmp(spec.workspace.key),

@@ -15,6 +15,7 @@ export * from './domain/signals.js';
 export * from './domain/audit-chain.js';
 export * from './domain/audit-bundle.js';
 export * from './domain/redactor.js';
+export * from './domain/masked-events.js';
 export * from './domain/organization.js';
 export * from './domain/quotas.js';
 export * from './domain/identity.js';

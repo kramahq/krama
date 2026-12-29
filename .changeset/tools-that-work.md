@@ -15,3 +15,7 @@ A tool that needs a key asks for it. The problem has a "Give it the key" button:
 A tool added by hand, or to the library, can take its key as a bearer token, in a header of its own (with text before the key if it needs some), or in its address; a command takes it as a variable. A key typed into an address is refused, and one already in a pack is not shown when you are asked to allow it. The entry is written the way the agent's backend reads it, which for OpenCode it was not.
 
 Enter sends the forms of the Studio.
+
+You can change what is there, where before you could only remove it: a tool or a key on an agent, a tool in the library (it is used only once an administrator allows it again), and from an installed pack you go straight to editing it, or to a copy of your own.
+
+A key that a tool prints is now masked in the activity of a run and in the live view, as it was in the transcript, and in what a lead writes on the run. A tool that comes with a pack is no longer started with Krama's own token for the run.
