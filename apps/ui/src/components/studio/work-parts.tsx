@@ -104,7 +104,7 @@ export function StopList({
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {outline.stops.map((s) => (
               <li key={s.index} className="flex items-start gap-3 p-3 md:gap-4 md:p-4">
-                <span className={cn(MARK, 'border-accent/45 text-accent')} aria-hidden>
+                <span className={cn(MARK, 'border-mark/45 text-mark')} aria-hidden>
                   <UserRound />
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-1">

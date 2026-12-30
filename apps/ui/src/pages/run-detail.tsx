@@ -95,7 +95,7 @@ const PHASE_ICON: Record<Phase['status'], { icon: typeof Circle; cls: string; la
   completed: { icon: CheckCircle2, cls: 'text-ok', label: 'Done' },
   active: { icon: Loader2, cls: 'text-info animate-spin', label: 'Working' },
   looping: { icon: RefreshCw, cls: 'text-info', label: 'Another round' },
-  awaiting_decision: { icon: CircleDot, cls: 'text-accent', label: 'Waiting for you' },
+  awaiting_decision: { icon: CircleDot, cls: 'text-mark', label: 'Waiting for you' },
   failed: { icon: XCircle, cls: 'text-bad', label: 'Failed' },
   pending: { icon: Circle, cls: 'text-ink3', label: 'Not started' },
   skipped: { icon: MinusCircle, cls: 'text-ink3', label: 'Skipped' },
@@ -483,7 +483,7 @@ function Overview({ run }: { run: Run }) {
   const ds = pending.data?.items ?? [];
   const all = history.data?.items ?? [];
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
+    <div className="grid gap-6 lg:split lg:items-start">
       <div className="flex min-w-0 flex-col gap-6">
         {ds.length > 0 && (
           <Card className="flex flex-col gap-2 p-4 ring-2 ring-accent/45">

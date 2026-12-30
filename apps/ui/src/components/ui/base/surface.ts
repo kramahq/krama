@@ -3,7 +3,7 @@ import type { GlassCardProps } from '@/components/liquid-glass';
 /**
  * The kit's dialog is black glass on a dark page. Here it is grey: what lies on top is brighter than what is under it.
  */
-const ON_TOP = '#2c2c2e';
+const ON_TOP = '#2f2c27';
 export const DIALOG = { frame: false, dark: { tintColor: ON_TOP } };
 
 /**

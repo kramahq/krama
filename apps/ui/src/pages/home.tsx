@@ -274,7 +274,7 @@ export function HomePage() {
         />
       )}
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:gap-6">
+      <div className="grid gap-8 lg:split lg:gap-6">
         <div className="flex min-w-0 flex-col gap-8">
           <Section
             title="Needs you"

@@ -10,65 +10,72 @@
  * colour: --raised is a pane, --panel and --sunk are a part of one set off from the rest, and only --solid hides what
  * is behind it. Each keeps the hue of its theme even when nearly clear: the kit reads the nearest background to choose
  * light or dark glass, and does not look at its opacity.
- * Blue means one thing, "yours to do": the main action, what is chosen, what waits for a person. Indigo is a machine
- * at work, green is done, red is failed, and yellow is kept for a real warning.
+ * The page is warm paper (hue 38) and the action is blue at the opposite side of the wheel (hue 218), so the one thing a
+ * screen asks for stands out most. Blue means one thing, "yours to do": the main action, what is chosen, what waits for
+ * a person. Violet is a machine at work, green is done, red is failed, and yellow is kept for a real warning; it is close
+ * to the hue of the paper, which is why the action is never amber.
+ * --accent is a fill with white on it. --mark is the same blue as an icon or a line on a pane: in dark it is lighter, as
+ * the fill would not be seen there.
  */
 :root {
-  --bg: #eaf0fa;
+  --bg: #f6f1e8;
   --solid: #ffffff;
-  --raised: rgb(255 255 255 / 0.6);
+  --raised: rgb(255 255 255 / 0.62);
   --panel: rgb(255 255 255 / 0.42);
   --sunk: rgb(255 255 255 / 0.42);
-  --hover: rgb(24 28 72 / 0.055);
-  --ink: #0b0b12;
-  --ink2: #32333f;
-  --ink3: #484a56;
-  --line: rgb(24 28 72 / 0.1);
-  --line2: rgb(24 28 72 / 0.22);
-  --field: rgb(24 28 72 / 0.16);
-  --accent: #0068e0;
-  --accent-hover: #005cc7;
+  --hover: rgb(56 44 20 / 0.055);
+  --ink: #17140f;
+  --ink2: #3a352c;
+  --ink3: #544d41;
+  --line: rgb(56 44 20 / 0.1);
+  --line2: rgb(56 44 20 / 0.22);
+  --field: rgb(56 44 20 / 0.16);
+  --accent: #0052e0;
+  --accent-hover: #0047c2;
   --accent-ink: #ffffff;
+  --mark: #0052e0;
   --warn: #7d5a00;
-  --info: #4a45c4;
+  --info: #6d35b8;
   --ok: #14692b;
-  --bad: #c4001a;
-  --focus: #3291ff;
-  --scrim: rgb(16 18 48 / 0.3);
+  --bad: #b80018;
+  --focus: #1f6ff5;
+  --scrim: rgb(38 30 14 / 0.3);
   --rim: rgb(255 255 255 / 0.7);
   --shine: rgb(255 255 255 / 0.9);
-  --shadow-pop: 0 16px 36px rgb(20 24 80 / 0.12), 0 28px 70px rgb(20 24 80 / 0.16);
-  --shadow-panel: 0 1px 2px rgb(20 24 80 / 0.05), 0 14px 36px rgb(20 24 80 / 0.1);
+  --shadow-pop: 0 16px 36px rgb(56 44 20 / 0.12), 0 28px 70px rgb(56 44 20 / 0.16);
+  --shadow-panel: 0 1px 2px rgb(56 44 20 / 0.05), 0 14px 36px rgb(56 44 20 / 0.09);
+  --shadow-tile: 0 2px 6px rgb(56 44 20 / 0.08);
+  /* The corner of sky is what the glass has to frost: white panes on plain paper look like cards. */
   --wallpaper:
-    radial-gradient(60vmax 46vmax at 106% -10%, #e6e2fb 0 44%, transparent 80%),
-    radial-gradient(56vmax 44vmax at 88% 112%, #a6caf8 0 40%, transparent 80%),
-    radial-gradient(60vmax 50vmax at -10% 110%, #9dc2f5 0 44%, transparent 80%),
-    radial-gradient(54vmax 40vmax at 46% 40%, #dfeafa 0 34%, transparent 84%),
-    linear-gradient(160deg, #a9cdf6, #c9dcf7 45%, #cfd6f6);
+    radial-gradient(56vmax 42vmax at 108% -12%, #d5e3fb 0 30%, transparent 78%),
+    radial-gradient(56vmax 44vmax at 88% 112%, #f0dfbd 0 38%, transparent 80%),
+    radial-gradient(60vmax 50vmax at -10% 110%, #f1e2c6 0 44%, transparent 80%),
+    radial-gradient(54vmax 40vmax at 46% 40%, #faf6ee 0 34%, transparent 84%),
+    linear-gradient(160deg, #f2e6cf, #f8f3ea 45%, #f3ece0);
   color-scheme: light;
 }
-/* Dark is black and Apple's neutral greys (28 28 30, 44 44 46, 58 58 60, 72 72 74), with no hue of its own: a coloured
-   wallpaper turned the whole app with it. The wallpaper is soft grey light on black, which is what the glass has to
-   frost, and what lies on top is brighter than what is under it. Light keeps its blue wallpaper: white panes on a grey
-   one have nothing to frost, and look like plain cards. */
+/* Dark is black and greys with only a breath of the same warmth: a coloured wallpaper turned the whole app with it. The
+   wallpaper is soft grey light on black, which is what the glass has to frost, and what lies on top is brighter than
+   what is under it. */
 [data-theme='dark'] {
-  --bg: #000000;
-  --solid: #1c1c1e;
-  --raised: rgb(44 44 46 / 0.55);
-  --panel: rgb(72 72 74 / 0.36);
-  --sunk: rgb(72 72 74 / 0.36);
+  --bg: #0b0a09;
+  --solid: #1e1c19;
+  --raised: rgb(47 44 39 / 0.55);
+  --panel: rgb(76 72 65 / 0.36);
+  --sunk: rgb(76 72 65 / 0.36);
   --hover: rgb(255 255 255 / 0.07);
-  --ink: #f5f5f7;
-  --ink2: #d1d1d6;
-  --ink3: #a6a6ab;
+  --ink: #f7f5f1;
+  --ink2: #d6d2ca;
+  --ink3: #aca69b;
   --line: rgb(255 255 255 / 0.1);
   --line2: rgb(255 255 255 / 0.22);
   --field: rgb(255 255 255 / 0.16);
-  --accent: #0a74e8;
-  --accent-hover: #2b8cf5;
+  --accent: #0d61f2;
+  --accent-hover: #0a55d6;
   --accent-ink: #ffffff;
+  --mark: #3d82fb;
   --warn: #ffd60a;
-  --info: #b0aeff;
+  --info: #c9a9ff;
   --ok: #30d158;
   --bad: #ff7a75;
   --focus: #3291ff;
@@ -77,12 +84,13 @@
   --shine: rgb(255 255 255 / 0.2);
   --shadow-pop: 0 28px 70px rgb(0 0 0 / 0.6);
   --shadow-panel: 0 14px 36px rgb(0 0 0 / 0.35);
+  --shadow-tile: 0 2px 6px rgb(0 0 0 / 0.2);
   --wallpaper:
-    radial-gradient(60vmax 46vmax at 106% -10%, #3a3a3c 0, transparent 78%),
-    radial-gradient(56vmax 44vmax at 88% 112%, #2c2c2e 0, transparent 80%),
-    radial-gradient(60vmax 50vmax at -10% 110%, #3a3a3c 0, transparent 80%),
-    radial-gradient(50vmax 36vmax at 30% -14%, #2c2c2e 0, transparent 80%),
-    linear-gradient(160deg, #161617, #0a0a0b 50%, #111112);
+    radial-gradient(60vmax 46vmax at 106% -10%, #3d3a34 0, transparent 78%),
+    radial-gradient(56vmax 44vmax at 88% 112%, #2e2b27 0, transparent 80%),
+    radial-gradient(60vmax 50vmax at -10% 110%, #3d3a34 0, transparent 80%),
+    radial-gradient(50vmax 36vmax at 30% -14%, #2e2b27 0, transparent 80%),
+    linear-gradient(160deg, #181715, #0c0b0a 50%, #141311);
   color-scheme: dark;
 }
 /* Someone who asked their device for less transparency, or for more contrast, gets solid panes on a plain page. */
@@ -121,6 +129,7 @@
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-ink: var(--accent-ink);
+  --color-mark: var(--mark);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
@@ -272,7 +281,7 @@
     background: var(--raised);
     box-shadow:
       inset 0 1px 0 var(--shine),
-      0 2px 6px rgb(20 24 80 / 0.08);
+      var(--shadow-tile);
     color: var(--ink2);
   }
   /* A row of actions that stays in reach while the page scrolls under it. It lies on a pane, and a blur inside a pane
@@ -282,6 +291,11 @@
     background: color-mix(in srgb, var(--solid) 96%, transparent);
     backdrop-filter: blur(24px) saturate(1.6);
   }
+}
+
+/* A page of two columns where the first leads: 61.8 to 38.2, the golden section. Columns that are equals stay equal. */
+@utility split {
+  grid-template-columns: minmax(0, 1.618fr) minmax(0, 1fr);
 }
 
 @layer utilities {
@@ -614,7 +628,7 @@
   --tone: var(--info);
 }
 .stage-node[data-state='waiting'] {
-  --tone: var(--accent);
+  --tone: var(--mark);
 }
 .stage-node[data-state='sleeping'] {
   --tone: var(--ink3);
@@ -741,7 +755,7 @@
   stroke-width: 1.5;
 }
 .stage-line[data-tone='warn'] {
-  stroke: var(--accent);
+  stroke: var(--mark);
 }
 .stage-line[data-tone='bad'] {
   stroke: var(--bad);
@@ -761,7 +775,7 @@
   fill: var(--info);
 }
 .stage-dot[data-tone='warn'] {
-  fill: var(--accent);
+  fill: var(--mark);
 }
 /* The speaker's words. */
 .stage-bubble {
@@ -773,7 +787,7 @@
   stroke-width: 1.2;
 }
 .stage-bubble[data-tone='warn'] .stage-bubble-box {
-  stroke: var(--accent);
+  stroke: var(--mark);
 }
 .stage-bubble-seam {
   fill: none;

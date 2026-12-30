@@ -203,7 +203,7 @@ export function NewRunPage() {
         title="New run"
         sub="Say what you want done. A team of agents plans it, and you stay in the loop"
       />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
+      <div className="grid gap-4 lg:split lg:items-start">
         <form onSubmit={submit} className="panel flex min-w-0 flex-col gap-6 p-4 md:p-6" noValidate>
           <Field label="What should the team do?" htmlFor={`${id}-text`}>
             <Textarea

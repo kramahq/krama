@@ -63,7 +63,7 @@ export function DecisionCard({ decision: d }: { decision: Decision }) {
       className="flex flex-col gap-3 p-4 ring-2 ring-accent/45"
     >
       <div className="flex items-center gap-2 font-medium">
-        <CircleDot className="size-4 shrink-0 text-accent" aria-hidden />
+        <CircleDot className="size-4 shrink-0 text-mark" aria-hidden />
         {d.title}
       </div>
       {/* The whole question: it is what the person is about to approve, so none of it is clipped. */}

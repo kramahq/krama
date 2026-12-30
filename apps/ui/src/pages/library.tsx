@@ -637,7 +637,7 @@ function DetailSkeleton({ back }: { back: ReactNode }) {
         <Skeleton className="h-8 w-56" />
         <Skeleton className="h-5 w-80 max-w-full" />
       </div>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
+      <div className="grid gap-6 lg:split lg:items-start">
         <div className="flex flex-col gap-3">
           <Skeleton className="h-9 w-64" />
           <Skeleton className="h-40 rounded-card" />
@@ -745,7 +745,7 @@ export function PackDetailPage() {
           />
         )}
       </PageHeader>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
+      <div className="grid gap-6 lg:split lg:items-start">
         <div className="flex min-w-0 flex-col gap-6">
           {officialUpdate && !review && (
             <Notice
@@ -900,7 +900,7 @@ export function AgentDetailPage() {
           </div>
         }
       />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start">
+      <div className="grid gap-6 lg:split lg:items-start">
         <div className="flex min-w-0 flex-col gap-6">
           <div className="flex flex-col gap-4">
             <dl className="m-0 grid gap-3 sm:grid-cols-3">
