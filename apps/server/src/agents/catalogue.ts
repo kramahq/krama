@@ -713,7 +713,7 @@ export class AgentCatalogueService {
           'conflict',
           status === 'blocked'
             ? `${name} is blocked in this organisation.`
-            : `${name} is not allowed here yet. An administrator has to allow it first.`,
+            : `${name} is not allowed here yet. It has to be allowed under Find an agent first, which an administrator can do.`,
         );
       if (e.origin === 'installed') {
         const s = e.agent.definition.source;

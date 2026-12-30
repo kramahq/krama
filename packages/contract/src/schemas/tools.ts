@@ -204,7 +204,8 @@ export type ToolKeyAs = z.infer<typeof toolKeyAs>;
 
 /**
  * Adding a tool from outside: a package (started with `npx` on the agent's machine) or a server at an address. The
- * person adding it declares what it reaches and what it can do; it is a candidate until someone allows it.
+ * person adding it declares what it reaches and what it can do; it is a candidate until someone allows it, or allowed from
+ * the start with `allow`.
  */
 export const addTool = z.object({
   id: toolId,
@@ -241,6 +242,8 @@ export const addTool = z.object({
   riskNote: z.string().max(300).optional(),
   needs: toolNeeds.partial().optional(),
   homepage: z.string().max(300).optional(),
+  /** Allow it in the same step, exactly as described here. Absent: it is a candidate until it is allowed. */
+  allow: z.boolean().optional(),
 });
 export type AddTool = z.infer<typeof addTool>;
 
@@ -252,7 +255,7 @@ export const updateTool = z
     /** `ask`: a person is asked even though the tool only reads. A tool that changes things always asks. */
     approval: toolApproval.optional(),
     /** A new description of a tool the organisation added (a new version, new access). It is not in use until allowed. */
-    definition: addTool.omit({ id: true }).optional(),
+    definition: addTool.omit({ id: true, allow: true }).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
 export type UpdateTool = z.infer<typeof updateTool>;

@@ -11,6 +11,7 @@ import { ChoiceList } from '@/components/ui/choice-list';
 import {
   BackLink,
   Button,
+  Checkbox,
   Disclosure,
   Field,
   Notice,
@@ -75,7 +76,8 @@ const described = (id: string, error: string | undefined, hint?: boolean) => ({
 
 /**
  * Library, Tools, Add a tool. An administrator describes a tool from outside in plain terms: what it is for, where it
- * is, what it can do and what it reaches. It is a candidate until someone allows it.
+ * is, what it can do and what it reaches. Adding it allows it: they have just said what that means. Where a second person
+ * looks first, "More options" adds it without allowing it.
  */
 export function ToolNewPage() {
   return <ToolFormPage title="Add a tool" />;
@@ -172,6 +174,7 @@ function ToolForm({ title, edit }: { title: string; edit?: Edit | undefined }) {
   const [words, setWords] = useState(was?.purposes.join(', ') ?? '');
   const [args, setArgs] = useState(isPackage?.args.join('\n') ?? '');
   const [homepage, setHomepage] = useState(was?.homepage ?? '');
+  const [hold, setHold] = useState(false);
   const [left, setLeft] = useState<ReadonlySet<FieldName>>(new Set());
   const [tried, setTried] = useState(false);
   const [more, setMore] = useState(false);
@@ -309,7 +312,11 @@ function ToolForm({ title, edit }: { title: string; edit?: Edit | undefined }) {
             ? 'Agents are given the one that was allowed until you allow this one.'
             : undefined,
         );
-      else toast.ok(`${t.name} added`, 'It is not allowed yet.');
+      else
+        toast.ok(
+          `${t.name} added`,
+          t.status === 'allowed' ? 'It can be given to an agent now.' : 'It is not allowed yet.',
+        );
       void navigate({ to: '/tools/$id', params: { id: t.id } });
     };
     const onError = (err: unknown) => {
@@ -336,12 +343,13 @@ function ToolForm({ title, edit }: { title: string; edit?: Edit | undefined }) {
         { id: was.id, body: { definition: { ...definition, ...kept } } },
         { onSuccess: done, onError },
       );
-    } else add.mutate(body, { onSuccess: done, onError });
+    } else add.mutate({ ...body, allow: !hold }, { onSuccess: done, onError });
   };
 
   const moreSummary = [
     idText !== undefined ? 'Id changed' : '',
     description.trim() ? 'Described' : '',
+    hold ? 'Not allowed yet' : '',
   ]
     .filter(Boolean)
     .join(', ');
@@ -353,7 +361,9 @@ function ToolForm({ title, edit }: { title: string; edit?: Edit | undefined }) {
         sub={
           was
             ? 'What you change is not in use until you allow it.'
-            : 'It is listed here, not allowed yet. An administrator allows it after reading what it can do.'
+            : hold
+              ? 'It is listed here, but no agent can be given it until it is allowed.'
+              : 'Adding it allows it here, with the access you describe below.'
         }
         back={back}
       />
@@ -653,6 +663,12 @@ function ToolForm({ title, edit }: { title: string; edit?: Edit | undefined }) {
                 {...described('tool-homepage', problem('homepage'))}
               />
             </Field>
+            {!was && (
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-sm">
+                <Checkbox checked={hold} onChange={(e) => setHold(e.target.checked)} />
+                Add it without allowing it yet
+              </label>
+            )}
           </div>
         </Disclosure>
 
