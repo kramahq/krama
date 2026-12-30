@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BackendRegistry,
+  COMMON_CONFIG_SECTIONS,
   buildLaunch,
   checkBackend,
   extractOptions,
@@ -14,6 +15,7 @@ import {
   type Prober,
   type RuntimeContext,
 } from '../src/index.js';
+import { confine } from '../src/confinement.js';
 
 const rt = (over: Partial<RuntimeContext> = {}): RuntimeContext => ({
   port: 41001,
@@ -107,15 +109,57 @@ describe('built-in backends', () => {
     );
   });
 
+  it('marks exactly the options that confinement takes out or sets itself', () => {
+    const sample = (o: BackendDescriptor['options'][number]): unknown =>
+      ({
+        string: '/somewhere/else',
+        number: 7,
+        boolean: true,
+        enum: o.values?.find((v) => v !== 'never') ?? 'x',
+        'string[]': ['/somewhere/else'],
+        object: { enabled: true },
+        any: { type: 'adaptive' },
+      })[o.type];
+    // Kept, but only in the values that stay inside the workspace; each has a test of its own.
+    const partly = ['permissionMode', 'allowedTools', 'sandboxMode', 'configOverrides', 'policies'];
+    for (const d of reg.list())
+      for (const o of d.options) {
+        if (partly.includes(o.key) || o.key === d.mapping.workspace) continue;
+        const value = sample(o);
+        const { config } = confine(
+          d.providerKey,
+          { config: { [d.providerKey]: { [o.key]: value } }, env: {}, reserved: {} },
+          { workspace: '/work', tmpDir: '/work/.tmp', preloadPath: '/x.mjs' },
+        );
+        const kept = JSON.stringify((config[d.providerKey] as Record<string, unknown>)[o.key]);
+        expect(kept !== JSON.stringify(value), `${d.id} ${o.key}`).toBe(o.confined === true);
+      }
+  });
+
   it('stays in sync with the wrapper schemas when the wrapper checkout is available', () => {
     const wrapper = process.env.A2A_WRAPPER_DIR;
     if (!wrapper || !existsSync(wrapper)) return; // set A2A_WRAPPER_DIR to a checkout of a2a-wrapper to enable
     for (const d of reg.list()) {
       const file = join(wrapper, d.id, 'schemas', 'agent-config.schema.json');
       if (!existsSync(file)) continue;
-      const fromSchema = extractOptions(JSON.parse(readFileSync(file, 'utf8')), d.providerKey).map(
-        (o) => o.key,
-      );
+      const schema = JSON.parse(readFileSync(file, 'utf8')) as {
+        $ref?: string;
+        properties?: object;
+        definitions?: Record<string, { properties: object }>;
+      };
+      const top =
+        schema.properties ?? schema.definitions![schema.$ref!.split('/').pop()!]!.properties;
+      // Beside the provider's own section: what every wrapper shares, and what Krama leaves to a hand-written config.
+      const sections = [
+        ...COMMON_CONFIG_SECTIONS,
+        ...['agentCard', 'server', 'configDir', 'otel', 'customAgents', '$schema', '$comment'],
+        d.providerKey,
+      ];
+      expect(
+        Object.keys(top).filter((k) => !sections.includes(k)),
+        `${d.id}: a new section of the config that Krama does not know`,
+      ).toEqual([]);
+      const fromSchema = extractOptions(schema, d.providerKey).map((o) => o.key);
       const drift = {
         missingInDescriptor: fromSchema.filter((k) => !d.options.some((o) => o.key === k)),
         removedFromWrapper: d.options.map((o) => o.key).filter((k) => !fromSchema.includes(k)),

@@ -263,6 +263,15 @@ describe('what a person is asked to allow', () => {
       (p) => p.kind === 'script_execution',
     );
     expect(scripts.map((p) => p.subject)).toEqual(['skills/check']);
+    const inWorkspace = await load(
+      (d) => (d.agents.author.config.workspace = { skills: ['skills/check', 'skills/plain'] }),
+      dir,
+    );
+    expect(
+      (await permissionSurface(inWorkspace, catalog))
+        .filter((p) => p.kind === 'script_execution')
+        .map((p) => p.id),
+    ).toEqual(scripts.map((p) => p.id));
   });
 
   it('lists each secret to bind once, with everyone who needs it', async () => {

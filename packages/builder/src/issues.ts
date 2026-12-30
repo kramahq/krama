@@ -23,6 +23,9 @@ const FIX: Record<string, string> = {
   cannot_orchestrate:
     'Run the lead on a backend that can lead a team, or make another agent the lead.',
   unreachable_agent: 'Say who calls it, or remove it.',
+  skill_from_git:
+    'Remove it here, then add it again with Add a skill, From a repository. That copies it into the pack.',
+  workspace_and_memory: 'Move what is under memory into workspace, in the pack file.',
   file_missing: 'Add the file to the pack, or remove the reference to it.',
   invalid_skill: 'A skill is a folder with a SKILL.md that has a name and a description.',
   external_needs_description: 'Say what this agent does, so its callers know when to use it.',
@@ -49,7 +52,8 @@ function partOf(path: string, code: string): { agent?: string; part: Part } {
   else if (rest[0] === 'git' || rest[0] === 'external') part = 'source';
   else if (rest[0] === 'config') {
     if (rest[1] === 'mcp') part = 'tools';
-    else if (rest[1] === 'memory') part = rest[2] === 'skills' ? 'skills' : 'instructions';
+    else if (rest[1] === 'workspace' || rest[1] === 'memory')
+      part = rest[2] === 'skills' ? 'skills' : 'instructions';
     else if (rest[1] === 'agentCard') part = code === 'no_skills' ? 'calls' : 'team';
     else if (/prompt|instruction/i.test(rest.at(-1) ?? '')) part = 'instructions';
     else part = 'runs_on';

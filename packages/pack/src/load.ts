@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { BackendDescriptor } from '@kramahq/contract';
+import { agentBlock, agentBlockProblems, type BackendDescriptor } from '@kramahq/contract';
 import { canonicalJson, sha256Hex, validateAgentGraph, type BackendCatalog } from '@kramahq/engine';
 import { parse as parseYaml } from 'yaml';
 import { filesRoot } from './files.js';
@@ -290,15 +290,14 @@ export async function loadAgentDir(
     );
   }
   if (agent.config) {
-    const memory = agent.config.memory;
-    if (isObject(memory)) {
-      const files: [string, unknown][] = [['memory.instructions', memory.instructions]];
-      if (Array.isArray(memory.skills))
-        memory.skills.forEach((skill, i) => {
-          files.push([`memory.skills[${i}]`, skill]);
-          if (typeof skill === 'string')
-            files.push([`memory.skills[${i}].SKILL.md`, join(skill, 'SKILL.md')]);
-        });
+    const block = agentBlock(agent.config);
+    if (block) {
+      const files: [string, unknown][] = [[`${block.name}.instructions`, block.instructions]];
+      block.skills.forEach((skill, i) => {
+        files.push([`${block.name}.skills[${i}]`, skill]);
+        if (typeof skill === 'string')
+          files.push([`${block.name}.skills[${i}].SKILL.md`, join(skill, 'SKILL.md')]);
+      });
       for (const [field, value] of files)
         if (typeof value === 'string') {
           const valid = await insideSource(resolve(dir, value)).catch(() => true); // Missing files get their normal validation error below.
@@ -626,15 +625,17 @@ async function checkConfig(
   await checkFiles(base, agent, config, issues);
 }
 
-/** `memory.instructions` and each `memory.skills[]` must exist; a skill directory holds a valid SKILL.md. */
+/** The instructions file and each skill folder a config names must exist; a skill folder holds a valid SKILL.md. */
 async function checkFiles(
   base: string,
   agent: ResolvedAgent,
   config: Record<string, unknown>,
   issues: PackIssue[],
 ): Promise<void> {
-  const memory = config['memory'];
-  if (!isObject(memory)) return;
+  for (const p of agentBlockProblems(config))
+    issues.push((p.severity === 'error' ? error : warning)(p.code, `${base}.${p.path}`, p.message));
+  const block = agentBlock(config);
+  if (!block) return;
   const at = (rel: string) =>
     isAbsolute(rel) ? rel : agent.dir ? resolve(agent.dir, rel) : undefined;
   const noDir = (path: string, rel: string) =>
@@ -663,39 +664,38 @@ async function checkFiles(
       );
   };
 
-  const instructions = memory['instructions'];
-  if (typeof instructions === 'string') {
+  const { instructions, skills } = block;
+  if (instructions) {
+    const where = `${base}.${block.name}.instructions`;
     const p = at(instructions);
-    if (!p) noDir(`${base}.memory.instructions`, instructions);
+    if (!p) noDir(where, instructions);
     else if (!(await exists(p)))
       issues.push(
         error(
           'file_missing',
-          `${base}.memory.instructions`,
+          where,
           `${instructions} does not exist (looked in ${agent.dir ?? 'the pack directory'})`,
         ),
       );
-    else await noteOutside(`${base}.memory.instructions`, instructions, p);
+    else await noteOutside(where, instructions, p);
   }
-  const skills = memory['skills'];
-  if (Array.isArray(skills))
-    for (let i = 0; i < skills.length; i++) {
-      const rel = skills[i];
-      const path = `${base}.memory.skills[${i}]`;
-      if (typeof rel !== 'string') continue;
-      const p = at(rel);
-      if (!p) {
-        noDir(path, rel);
-        continue;
-      }
-      if (!(await exists(p, true))) {
-        issues.push(error('file_missing', path, `${rel} is not a directory`));
-        continue;
-      }
-      const why = await skillProblem(join(p, 'SKILL.md'));
-      if (why) issues.push(error('invalid_skill', path, `${rel}: ${why}`));
-      await noteOutside(path, rel, p);
+  for (let i = 0; i < skills.length; i++) {
+    const rel = skills[i];
+    const path = `${base}.${block.name}.skills[${i}]`;
+    if (typeof rel !== 'string' || !rel) continue;
+    const p = at(rel);
+    if (!p) {
+      noDir(path, rel);
+      continue;
     }
+    if (!(await exists(p, true))) {
+      issues.push(error('file_missing', path, `${rel} is not a directory`));
+      continue;
+    }
+    const why = await skillProblem(join(p, 'SKILL.md'));
+    if (why) issues.push(error('invalid_skill', path, `${rel}: ${why}`));
+    await noteOutside(path, rel, p);
+  }
 }
 
 /** A skill is a directory with a `SKILL.md` whose frontmatter has a `name` and a `description` (Agent Skills format). */

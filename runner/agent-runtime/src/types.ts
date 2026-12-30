@@ -42,6 +42,8 @@ export const backendOption = z.object({
   risk: z.enum(['low', 'medium', 'high']).optional(),
   /** The value is a secret: pass it as a secret reference, never in the config file. */
   secret: z.boolean().optional(),
+  /** Taken out of the config while the agent is confined to its run's workspace, because it reaches outside it. */
+  confined: z.boolean().optional(),
 });
 export type BackendOption = z.infer<typeof backendOption>;
 
@@ -286,6 +288,7 @@ export const COMMON_CONFIG_SECTIONS = [
   'timeouts',
   'logging',
   'mcp',
+  'workspace',
   'memory',
   'subAgents',
   'events',

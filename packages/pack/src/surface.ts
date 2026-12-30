@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
-import type { PermissionRequest } from '@kramahq/contract';
+import { agentBlock, skillPaths, type PermissionRequest } from '@kramahq/contract';
 import { canonicalJson, Redactor, sha256Hex, type BackendCatalog } from '@kramahq/engine';
 import { toolUse, withoutKeys } from './config-checks.js';
 import { formatGitSource } from './git-source.js';
@@ -175,10 +175,7 @@ async function surfaceOfConfig(
         });
 
   // A skill that ships a scripts/ directory runs code the first time an agent uses it.
-  const memory = config['memory'];
-  const skills = isObject(memory) && Array.isArray(memory['skills']) ? memory['skills'] : [];
-  for (const rel of skills) {
-    if (typeof rel !== 'string') continue;
+  for (const rel of skillPaths(agentBlock(config))) {
     const dir = isAbsolute(rel) ? rel : agent.dir ? resolve(agent.dir, rel) : undefined;
     if (dir && (await isDir(join(dir, 'scripts'))))
       add({

@@ -8,6 +8,7 @@ import {
   diffPacks,
   outlineOf,
   readProcess,
+  readSkill,
   toStudioIssue,
   type BackendInfo,
 } from '../src/index.js';
@@ -187,7 +188,7 @@ describe('a pack from nothing', () => {
       jira: { type: 'http', url: 'https://jira.example/mcp' },
       browser: { type: 'stdio', command: 'npx', args: ['-y', 'pw'] },
     });
-    expect(p.agents.lead.config.memory.skills).toEqual(['./agents/lead/skills/house-style']);
+    expect(p.agents.lead.config.workspace.skills).toEqual(['./agents/lead/skills/house-style']);
     expect(r.files).toEqual([
       {
         path: 'agents/lead/skills/house-style/SKILL.md',
@@ -205,6 +206,102 @@ describe('a pack from nothing', () => {
     );
     expect(back.agents.lead.config.mcp).toBeUndefined();
     expect(back.agents.lead.secrets).toBeUndefined();
+  });
+
+  it('adds a skill to the block an agent has, and takes the block away with the last one', () => {
+    const old = apply(start, {
+      op: 'set',
+      path: ['agents', 'lead', 'config', 'memory'],
+      value: { instructions: './lead.md', skills: ['./skills/a'] },
+    }).text;
+    const skill = { name: 'b', description: 'When b', body: 'Do b.' };
+    const r = apply(old, { op: 'addSkill', agent: 'lead', ...skill });
+    const { memory, workspace } = pack(r.text).agents.lead.config;
+    // An agent with both names of the block does not start.
+    expect(workspace).toBeUndefined();
+    expect(memory.skills).toEqual(['./skills/a', './agents/lead/skills/b']);
+    const one = apply(start, { op: 'addSkill', agent: 'lead', ...skill }).text;
+    const none = apply(one, { op: 'removeSkill', agent: 'lead', path: './agents/lead/skills/b' });
+    expect(pack(none.text).agents.lead.config.workspace).toBeUndefined();
+  });
+
+  it('writes a skill that is a folder, and refuses one that is not', () => {
+    const main = { path: 'SKILL.md', content: '---\nname: pdf\ndescription: Read PDFs\n---\nHi\n' };
+    const add = (files: { path: string; content: string; encoding?: 'base64' }[], text = start) =>
+      apply(text, { op: 'addSkillFolder', agent: 'lead', name: 'pdf', files });
+    const r = add([main, { path: 'scripts/run.py', content: 'cHJpbnQoMSk=', encoding: 'base64' }]);
+    expect(pack(r.text).agents.lead.config.workspace.skills).toEqual(['./agents/lead/skills/pdf']);
+    expect(r.files).toEqual([
+      { path: 'agents/lead/skills/pdf/SKILL.md', content: main.content },
+      {
+        path: 'agents/lead/skills/pdf/scripts/run.py',
+        content: 'cHJpbnQoMSk=',
+        encoding: 'base64',
+      },
+    ]);
+    expect(() => add([main], r.text)).toThrow(/already has a skill called pdf/);
+    expect(() => add([{ path: 'README.md', content: 'x' }])).toThrow(/SKILL\.md/);
+    expect(() => add([{ path: 'SKILL.md', content: 'no front' }])).toThrow(/two lines of ---/);
+    for (const path of ['../x', '/etc/x', 'C:\\x', 'a/../../x', '.git/config'])
+      expect(() => add([main, { path, content: 'x' }]), path).toThrow(/not a path inside/);
+  });
+
+  it('changes what a skill says and keeps the rest of its file', () => {
+    const text = apply(start, {
+      op: 'set',
+      path: ['agents', 'lead', 'config', 'workspace'],
+      value: { skills: ['./skills/pdf', '../outside'] },
+    }).text;
+    const file =
+      '---\n# ours\nname: pdf\ndescription: Old\nlicense: MIT\nmetadata:\n  version: "1"\n---\n\nOld text\n';
+    const set = (path: string, more = {}) =>
+      applyChanges(
+        text,
+        [
+          {
+            op: 'setSkill',
+            agent: 'lead',
+            path,
+            description: 'New: "x"',
+            body: 'New text',
+            ...more,
+          },
+        ],
+        { backends, packFile: (p) => (p === 'skills/pdf/SKILL.md' ? file : undefined) },
+      );
+    const r = set('./skills/pdf');
+    expect(r.text).toBe(text);
+    expect(r.files[0]).toMatchObject({ path: 'skills/pdf/SKILL.md' });
+    const written = (r.files[0] as { content: string }).content;
+    expect(written).toContain('# ours\nname: pdf\n');
+    expect(written).toContain('license: MIT\nmetadata:\n  version: "1"\n---\n\nNew text\n');
+    expect(readSkill(written)).toEqual({
+      name: 'pdf',
+      description: 'New: "x"',
+      body: 'New text\n',
+    });
+    expect(() => set('../outside')).toThrow(/outside the pack/);
+    expect(() => set('./skills/other')).toThrow(/no skill at/);
+  });
+
+  it('writes the instructions of a workspace block where they are: in its file, or in the block', () => {
+    const withBlock = (instructions: unknown) =>
+      apply(start, {
+        op: 'set',
+        path: ['agents', 'lead', 'config', 'workspace'],
+        value: { instructions } as never,
+      }).text;
+    const say = (text: string) =>
+      apply(text, { op: 'setInstructions', agent: 'lead', text: 'New', where: 'file' });
+    expect(say(withBlock('./lead.md')).files).toEqual([{ path: 'lead.md', content: 'New' }]);
+    const inline = say(withBlock({ text: 'Old' }));
+    expect(inline.files).toEqual([]);
+    expect(pack(inline.text).agents.lead.config.workspace).toEqual({
+      instructions: { text: 'New' },
+    });
+    const lead = outlineOf(pack(inline.text), backends).agents.find((a) => a.id === 'lead')!;
+    expect(lead.playbookText).toBe('New');
+    expect(lead.playbook).toBeUndefined();
   });
 
   it('describes what is asked at the start without losing what it has no control for', () => {

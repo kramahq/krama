@@ -15,20 +15,51 @@ export const AGENT_FILES_DIR = 'agent-files';
 export const MAX_AGENT_FILES = 1000;
 export const MAX_AGENT_FILES_BYTES = 8 * 1024 * 1024;
 
-/** The instruction and skill files a config names, as it writes them: `memory.instructions` and each `memory.skills[]`. */
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Where a config names an agent's own files: `workspace`, or `memory`, its old name. */
+export const AGENT_FILE_BLOCKS = ['workspace', 'memory'] as const;
+
+/** The instruction and skill files a config names, as it writes them, and the block it names them in. */
 export function namedAgentFiles(config: Record<string, unknown>): {
+  block?: (typeof AGENT_FILE_BLOCKS)[number];
   instructions?: string;
   skills: string[];
 } {
-  const memory = config['memory'];
-  if (typeof memory !== 'object' || memory === null) return { skills: [] };
-  const { instructions, skills } = memory as Record<string, unknown>;
+  const block = AGENT_FILE_BLOCKS.find((n) => isObject(config[n]));
+  if (!block) return { skills: [] };
+  const { instructions, skills } = config[block] as Record<string, unknown>;
   return {
+    block,
     ...(typeof instructions === 'string' && instructions ? { instructions } : {}),
     skills: Array.isArray(skills)
       ? skills.filter((s): s is string => typeof s === 'string' && s !== '')
       : [],
   };
+}
+
+/**
+ * Why a config could make a wrapper read something else than the files that came with the agent, or `undefined`. A wrapper
+ * also takes a block kept in another file, a folder to work in and skills it fetches by itself: none of them is in the
+ * bundle, so none was in what a person approved.
+ */
+export function agentBlockRefusal(config: Record<string, unknown>): string | undefined {
+  const block = config['workspace'];
+  if (block === undefined) return undefined;
+  if (config['memory'] !== undefined) return 'it has both `workspace` and `memory`';
+  if (!isObject(block)) return 'its `workspace` is not written in the configuration itself';
+  for (const key of Object.keys(block))
+    if (!['instructions', 'skills', '$comment'].includes(key))
+      return `its \`workspace\` sets \`${key.slice(0, 60)}\``;
+  const { instructions, skills } = block;
+  if (instructions !== undefined && typeof instructions !== 'string')
+    if (!isObject(instructions) || typeof instructions['text'] !== 'string')
+      return 'its instructions are neither a file nor a text';
+  if (skills !== undefined)
+    if (!Array.isArray(skills) || !skills.every((s) => typeof s === 'string' && s !== ''))
+      return 'it has a skill that did not come with it';
+  return undefined;
 }
 
 /** Names Windows opens as devices whatever the directory and extension. */

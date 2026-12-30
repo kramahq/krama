@@ -1,4 +1,5 @@
 import {
+  chmod,
   lstat,
   mkdir,
   readFile,
@@ -19,6 +20,7 @@ import {
   describeChanges,
   diffPacks,
   outlineOf,
+  readSkill,
   toStudioIssue,
   agentsOf,
   backendOf,
@@ -28,31 +30,35 @@ import {
   type FileWrite,
   type Obj,
 } from '@kramahq/builder';
-import type {
-  ActorRef,
-  CreateStudioPack,
-  GitHomeWrite,
-  Pack,
-  PermissionRequest,
-  PublishStudioPack,
-  StudioAuthor,
-  StudioChangeRequest,
-  StudioChangeResult,
-  StudioCheckItem,
-  StudioCheckResult,
-  SystemHealth,
-  StudioDiff,
-  StudioDocument,
-  StudioHistory,
-  StudioIssue,
-  StudioOptions as StudioChoices,
-  StudioOutlineAgent,
-  StudioPack,
-  StudioPublishPreview,
-  StudioPublishResult,
-  StudioVersion,
-  ToolApproval,
-  ToolServer,
+import {
+  agentBlock,
+  mapAgentFiles,
+  type ActorRef,
+  type CreateStudioPack,
+  type FindStudioSkills,
+  type FoundStudioSkills,
+  type GitHomeWrite,
+  type Pack,
+  type PermissionRequest,
+  type PublishStudioPack,
+  type StudioAuthor,
+  type StudioChangeRequest,
+  type StudioChangeResult,
+  type StudioCheckItem,
+  type StudioCheckResult,
+  type SystemHealth,
+  type StudioDiff,
+  type StudioDocument,
+  type StudioHistory,
+  type StudioIssue,
+  type StudioOptions as StudioChoices,
+  type StudioOutlineAgent,
+  type StudioPack,
+  type StudioPublishPreview,
+  type StudioPublishResult,
+  type StudioVersion,
+  type ToolApproval,
+  type ToolServer,
 } from '@kramahq/contract';
 import {
   updateDocument,
@@ -96,18 +102,10 @@ import {
   type Repositories,
 } from '../repositories.js';
 import { isReadOnlySource, readOnlyReason } from '../official-source.js';
+import { StudioError } from './error.js';
+import { copiedSkill, findSkills, type Looked } from './skills.js';
 
-/** Why something in the Studio did not happen, in terms a route can map to a status. */
-export class StudioError extends Error {
-  constructor(
-    readonly code: 'not_found' | 'conflict' | 'invalid' | 'forbidden' | 'precondition',
-    message: string,
-    readonly errors: { field: string; message: string }[] = [],
-  ) {
-    super(message);
-    this.name = 'StudioError';
-  }
-}
+export { StudioError };
 
 /** Who is acting: the record's actor, and the name their saves and versions carry. */
 export interface Who {
@@ -458,6 +456,32 @@ export class StudioService {
     }
   }
 
+  /** What a person is told of a skill whose files are in the pack. Nothing for one that is somewhere else. */
+  private async skillFacts(
+    dir: string,
+    path: string,
+  ): Promise<{ description?: string; scripts?: boolean; editable?: boolean }> {
+    if (/^([a-zA-Z]:)?[\\/]/.test(path)) return {};
+    const at = relative(dir, resolve(dir, path));
+    if (at.split(sep).includes('..') || !(await staysInside(dir, join(at, 'SKILL.md')))) return {};
+    const text = await readFile(join(dir, at, 'SKILL.md'), 'utf8').catch(() => undefined);
+    if (text === undefined || text.length > MAX_TEXT) return {};
+    const read = readSkill(text);
+    const scripts = await stat(join(dir, at, 'scripts')).then(
+      (s) => s.isDirectory(),
+      () => false,
+    );
+    return {
+      ...('problem' in read ? {} : { description: read.description, editable: true }),
+      ...(scripts ? { scripts } : {}),
+    };
+  }
+
+  /** The skills in a repository, to copy one from. */
+  async findSkills(q: FindStudioSkills): Promise<FoundStudioSkills> {
+    return findSkills(this.o.sources, q);
+  }
+
   private async documentOf(
     name: string,
     dir: string,
@@ -473,7 +497,10 @@ export class StudioService {
     const outline = outlineOf(manifest, this.backendInfos(), resolved);
     await this.homeOfAgents(outline.agents);
     for (const agent of outline.agents) {
-      if (!agent.playbook || agent.kind !== 'own') continue;
+      if (agent.kind !== 'own') continue;
+      for (const skill of agent.skills)
+        Object.assign(skill, await this.skillFacts(dir, skill.path));
+      if (!agent.playbook) continue;
       const file = resolve(dir, agent.playbook);
       if (!file.startsWith(resolve(dir) + sep)) continue;
       if (!(await staysInside(dir, relative(dir, file)))) continue;
@@ -922,7 +949,12 @@ export class StudioService {
     return e as Error;
   }
 
-  async change(name: string, req: StudioChangeRequest, who: Who): Promise<StudioChangeResult> {
+  async change(name: string, given: StudioChangeRequest, who: Who): Promise<StudioChangeResult> {
+    // A skill of a repository becomes a change that carries its files, before anything of this pack is held up for it.
+    const req: StudioChangeRequest = { ...given, changes: [] };
+    const looked: Looked = new Map();
+    for (const c of given.changes)
+      req.changes.push(c.op === 'copySkill' ? await copiedSkill(this.o.sources, c, looked) : c);
     return this.alone(name, async () => {
       const repo = await this.repo(name);
       const draft = await this.draft(repo);
@@ -952,7 +984,17 @@ export class StudioService {
         // What each agent brought back into the pack by these changes is made of, read from the commit it pinned.
         const brought = new Map<string, { config: Obj; files: FileWrite[] }>();
         const home = this.o.home;
+        const held = new Map<string, string>();
+        for (const c of req.changes)
+          if (c.op === 'setSkill') {
+            const at = packPath(join(c.path, 'SKILL.md'));
+            const body = (await staysInside(draft.dir, at))
+              ? await readFile(join(draft.dir, at), 'utf8').catch(() => undefined)
+              : undefined;
+            if (body !== undefined) held.set(at, body);
+          }
         const ctx = {
+          packFile: (path: string) => held.get(path),
           ...(tool ? { tool } : {}),
           toolEntry: (server: ToolServer, backend: string, approval: ToolApproval) =>
             renderServer(server, backend, approval).entry,
@@ -1013,10 +1055,10 @@ export class StudioService {
           if ('delete' in f) await rm(target, { force: true });
           else {
             await mkdir(dirname(target), { recursive: true });
-            await writeFile(
-              target,
-              Buffer.from(f.content, f.encoding === 'base64' ? 'base64' : 'utf8'),
-            );
+            const bytes = Buffer.from(f.content, f.encoding === 'base64' ? 'base64' : 'utf8');
+            await writeFile(target, bytes);
+            // A script that says what runs it is one that may be run, as it was where it came from.
+            if (bytes.subarray(0, 2).toString('latin1') === '#!') await chmod(target, 0o755);
           }
         }
         // A credential written into a config is refused like one written into a file, with where it is.
@@ -1056,7 +1098,7 @@ export class StudioService {
           return result;
         }
 
-        const message = req.note?.trim() || describeChanges(req.changes);
+        const message = req.note?.trim() || describeChanges(given.changes);
         const saved = await draft.save(who.person, {
           message,
           ...(req.agent ? { trailers: { [AGENT_TRAILER]: req.agent } } : {}),
@@ -1164,9 +1206,10 @@ export class StudioService {
     };
     const files: { path: string; content: Buffer | string }[] = [];
     const next: Obj = structuredClone(config as Obj);
-    const memory = isObj(next['memory']) ? next['memory'] : undefined;
-    if (memory && typeof memory['instructions'] === 'string') {
-      const from = inPack(memory['instructions']);
+    const block = agentBlock(next);
+    const given = block ? (next[block.name] as Obj) : undefined;
+    if (given && block?.instructions) {
+      const from = inPack(block.instructions);
       const bytes = await read(from);
       if (!bytes)
         refuse(
@@ -1174,12 +1217,12 @@ export class StudioService {
         );
       const to = `instructions/${from.split('/').pop()!}`;
       files.push({ path: to, content: bytes! });
-      memory['instructions'] = `./${to}`;
+      given['instructions'] = `./${to}`;
     }
-    if (memory && Array.isArray(memory['skills'])) {
+    if (given && block?.skills.length) {
       const taken = new Set<string>();
-      memory['skills'] = await Promise.all(
-        (memory['skills'] as unknown[]).map(async (raw) => {
+      given['skills'] = await Promise.all(
+        block.skills.map(async (raw) => {
           if (typeof raw !== 'string') return raw;
           const from = inPack(raw);
           let to = from.split('/').pop()!;
@@ -1292,8 +1335,7 @@ export class StudioService {
     ) as unknown;
     if (!isObj(config)) return refuse(`${agent} has no config.json in its directory`);
     const prefix = `agents/${agent}`;
-    const moved = (raw: unknown): unknown => {
-      if (typeof raw !== 'string') return raw;
+    const moved = (raw: string): string => {
       const clean = raw.replace(/\\/g, '/').replace(/^\.\//, '');
       if (/^([a-zA-Z]:)?\//.test(clean) || clean.split('/').includes('..'))
         refuse(
@@ -1301,12 +1343,7 @@ export class StudioService {
         );
       return `./${prefix}/${clean}`;
     };
-    const next = structuredClone(config);
-    const memory = isObj(next['memory']) ? next['memory'] : undefined;
-    if (memory && typeof memory['instructions'] === 'string')
-      memory['instructions'] = moved(memory['instructions']);
-    if (memory && Array.isArray(memory['skills']))
-      memory['skills'] = (memory['skills'] as unknown[]).map(moved);
+    const next = mapAgentFiles(structuredClone(config), moved);
     const files: FileWrite[] = [];
     for (const f of await this.filesOf(dir)) {
       if (f.path === 'config.json') continue;

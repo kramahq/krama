@@ -45,7 +45,8 @@
     {
       "key": "additionalDirectories",
       "type": "string[]",
-      "description": "Additional directories Claude can access."
+      "description": "Additional directories Claude can access.",
+      "confined": true
     },
     {
       "key": "allowedTools",
@@ -72,7 +73,8 @@
       "key": "dangerouslyAllowBypassPermissions",
       "type": "boolean",
       "description": "Must be true when permissionMode is \"bypassPermissions\".",
-      "risk": "high"
+      "risk": "high",
+      "confined": true
     },
     {
       "key": "disallowedTools",
@@ -88,12 +90,14 @@
     {
       "key": "enabledPlugins",
       "type": "object",
-      "description": "Plugins to enable, keyed `\"<plugin-id>@<marketplace-id>\"`, where the marketplace id must appear in `marketplaces`."
+      "description": "Plugins to enable, keyed `\"<plugin-id>@<marketplace-id>\"`, where the marketplace id must appear in `marketplaces`.",
+      "confined": true
     },
     {
       "key": "executablePathOverride",
       "type": "string",
-      "description": "Override the path to the Claude executable."
+      "description": "Override the path to the Claude executable.",
+      "confined": true
     },
     {
       "key": "fallbackModel",
@@ -103,7 +107,8 @@
     {
       "key": "marketplaces",
       "type": "object",
-      "description": "Plugin marketplaces to register for the session, keyed by marketplace id."
+      "description": "Plugin marketplaces to register for the session, keyed by marketplace id.",
+      "confined": true
     },
     {
       "key": "maxBudgetUsd",
@@ -135,12 +140,14 @@
     {
       "key": "sandbox",
       "type": "object",
-      "description": "Opaque SDK sandbox settings passthrough (OS-level command sandboxing)."
+      "description": "Opaque SDK sandbox settings passthrough (OS-level command sandboxing).",
+      "confined": true
     },
     {
       "key": "settingSources",
       "type": "string[]",
-      "description": "Filesystem settings sources to load."
+      "description": "Filesystem settings sources to load.",
+      "confined": true
     },
     {
       "key": "systemPromptAppend",

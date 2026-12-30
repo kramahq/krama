@@ -1,3 +1,4 @@
+import { AGENT_FILE_BLOCKS } from './agent-files.js';
 import { CONFIG_EXEC_KEYS, findExecLike, type Violation } from './invariants.js';
 
 /**
@@ -5,7 +6,7 @@ import { CONFIG_EXEC_KEYS, findExecLike, type Violation } from './invariants.js'
  *
  * - **The deny-list** (`CONFIG_EXEC_KEYS`, stdio transports) is always enforced. Nothing can allow a program, its
  *   arguments, its environment or working directory, a tool server started as a child process, or an agent's own
- *   instruction and skill files (`memory`), which belong to its bundle.
+ *   instruction and skill files (`workspace`, `memory`), which belong to its bundle.
  * - **The allow-list** names the configuration keys an overlay may set, as dotted paths (`events`, `subAgents`,
  *   `mcp.krama`). `*` allows everything that is not denied, and is the default. An organisation's policy or a runner's
  *   local policy may narrow it; when several apply, the narrowest wins (`narrowOverlayAllow`). `*` never overrides the
@@ -40,12 +41,13 @@ export function overlayConfigViolations(
         'An overlay cannot add a program, its arguments, environment or working directory, or a stdio tool server',
     });
   // The files an agent works by are in its bundle, which a person may have approved: a spawn cannot point it at others.
-  if (config && typeof config === 'object' && 'memory' in config)
-    out.push({
-      rule: 'overlay_not_allowed',
-      path: 'overlay.config.memory',
-      message: "An overlay cannot change an agent's instruction and skill files",
-    });
+  for (const block of AGENT_FILE_BLOCKS)
+    if (config && typeof config === 'object' && block in config)
+      out.push({
+        rule: 'overlay_not_allowed',
+        path: `overlay.config.${block}`,
+        message: "An overlay cannot change an agent's instruction and skill files",
+      });
   if (allow.includes('*')) return out;
   const visit = (v: unknown, path: string): void => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;

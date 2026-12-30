@@ -41,7 +41,8 @@
     {
       "key": "additionalDirectories",
       "type": "string[]",
-      "description": "Additional directories to make accessible to Codex beyond workingDirectory."
+      "description": "Additional directories to make accessible to Codex beyond workingDirectory.",
+      "confined": true
     },
     {
       "key": "approvalPolicy",
@@ -49,7 +50,8 @@
       "values": ["never", "on-failure"],
       "description": "Tool approval policy for shell commands and MCP tool calls.",
       "default": "never",
-      "risk": "high"
+      "risk": "high",
+      "confined": true
     },
     {
       "key": "baseUrl",
@@ -59,7 +61,8 @@
     {
       "key": "codexPathOverride",
       "type": "string",
-      "description": "Override the path to the Codex CLI binary."
+      "description": "Override the path to the Codex CLI binary.",
+      "confined": true
     },
     {
       "key": "configOverrides",

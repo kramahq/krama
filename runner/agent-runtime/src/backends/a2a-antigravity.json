@@ -31,12 +31,14 @@
     {
       "key": "appDataDir",
       "type": "string",
-      "description": "SDK app data directory."
+      "description": "SDK app data directory.",
+      "confined": true
     },
     {
       "key": "bridgePath",
       "type": "string",
-      "description": "Override path to the private bridge.py."
+      "description": "Override path to the private bridge.py.",
+      "confined": true
     },
     {
       "key": "capabilities",
@@ -66,7 +68,8 @@
     {
       "key": "pythonPath",
       "type": "string",
-      "description": "Python executable used for the private bridge."
+      "description": "Python executable used for the private bridge.",
+      "confined": true
     },
     {
       "key": "responseSchema",
@@ -76,12 +79,14 @@
     {
       "key": "saveDir",
       "type": "string",
-      "description": "Persistent SDK save directory."
+      "description": "Persistent SDK save directory.",
+      "confined": true
     },
     {
       "key": "skillsPaths",
       "type": "string[]",
-      "description": "Skill directory paths to pass to Antigravity."
+      "description": "Skill directory paths to pass to Antigravity.",
+      "confined": true
     },
     {
       "key": "systemInstructions",
@@ -96,7 +101,8 @@
     {
       "key": "workspaces",
       "type": "string[]",
-      "description": "Workspace allowlist passed to LocalAgentConfig.workspaces."
+      "description": "Workspace allowlist passed to LocalAgentConfig.workspaces.",
+      "confined": true
     }
   ],
   "env": [

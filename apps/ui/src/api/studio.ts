@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { ApiError } from '@kramahq/sdk';
 import type {
   CreateStudioPack,
+  FindStudioSkills,
+  FoundStudioSkills,
   PublishStudioPack,
   StudioChange,
   StudioChangeResult,
@@ -155,6 +157,13 @@ export const useStudioFile = (name: string, path: string | undefined) =>
         query: { path: path ?? '' },
       }) as unknown as Promise<StudioFileContent>,
     enabled: path !== undefined,
+  });
+
+/** The skills in a repository, to copy one into a pack. */
+export const useFindSkills = () =>
+  useMutation({
+    mutationFn: (body: FindStudioSkills) =>
+      api.api.findStudioSkills({ body }) as Promise<FoundStudioSkills>,
   });
 
 /** The result of the last check of this pack in this session, if there was one. */

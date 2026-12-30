@@ -199,6 +199,27 @@ describe('a runner on a person’s machine asks that person first', () => {
     expect(r.trust.consent.pendingList()[0]!.asks.files).toEqual([{ path: file.path }]);
   });
 
+  it('holds the workspace block to the same rule, and to nothing a person could not be shown', async () => {
+    const file = { path: 'instructions/AGENT.md', data: 'eA==' };
+    const json = (workspace: unknown) => ({ json: { fake: {}, workspace }, files: [file] });
+    for (const [workspace, why] of [
+      [{ instructions: FAKE }, /did not send the instruction or skill files/],
+      ['/home/ana/workspace.json', /not written in the configuration/],
+      [{ directory: '/home/ana' }, /sets `directory`/],
+      [{ skills: [{ git: 'https://example.com/skills' }] }, /did not come with it/],
+    ] as const) {
+      const r = await rig({ baseConfig: json(workspace) });
+      const err = await refusal(r.spawn());
+      expect(err.code).toBe('invalid_params');
+      expect(err.message).toMatch(why);
+      expect(r.trust.consent.pendingList()).toEqual([]);
+    }
+    const r = await rig({
+      baseConfig: json({ instructions: './agent-files/instructions/AGENT.md' }),
+    });
+    expect((await refusal(r.spawn())).code).toBe('consent_required');
+  });
+
   it('takes no other way to a file or a folder of this machine, and shows nothing it did not check', async () => {
     const tried = async (o: Parameters<typeof rig>[0]) => {
       const r = await rig(o);

@@ -37,7 +37,8 @@
     {
       "key": "cliUrl",
       "type": "string",
-      "description": "External Copilot CLI server URL (e.g."
+      "description": "External Copilot CLI server URL (e.g.",
+      "confined": true
     },
     {
       "key": "contextFile",

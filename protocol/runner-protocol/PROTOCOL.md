@@ -351,7 +351,7 @@ There is no separate message for them in this version, so a file attached after 
 workspace with the next spawn.
 
 **An agent's own files** (feature `bundle.files`). An agent's configuration may name an instructions file and skill
-folders (`memory.instructions`, `memory.skills`). The bundle of such an agent carries them: `baseConfig.files`, each with
+folders (`workspace.instructions` and `workspace.skills`, or the same two in `memory`, the block's old name). The bundle of such an agent carries them: `baseConfig.files`, each with
 `path`, `data` (base64) and, for a script, `executable`. The configuration in the bundle names them under
 `./agent-files/`, and the runner writes them there, next to the configuration, at every start. Rules, checked by the
 runner before it writes anything:
@@ -364,9 +364,11 @@ runner before it writes anything:
   case, also not a file and a folder.
 
 The files are part of the bundle's bytes, so the digest covers them and a changed instruction asks for approval again. For
-the same reason a spawn's overlay may not set `memory`. The control plane sends only files from inside the agent's source.
+the same reason a spawn's overlay may not set `workspace` or `memory`. The control plane sends only files from inside the agent's source.
 It does not start an agent that has files on a runner that has not turned the feature on. A runner of kind `client` or
-`hosted` does not start an agent whose configuration names a file that did not come with it. Examples are in
+`hosted` does not start an agent whose configuration names a file that did not come with it, or whose `workspace` block
+holds anything but instructions and skill folders: a folder to work in, a block kept in another file or a skill to fetch
+from a repository is not in the bundle, so nobody approved it. Examples are in
 `fixtures/agent-files`.
 
 Spawn errors a control plane must expect: `consent_required` (the digest is not approved on that machine; the error carries `digest` and `consent`: the

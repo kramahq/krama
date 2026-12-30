@@ -1,8 +1,10 @@
-import type {
-  BackendDescriptor,
-  StudioInputField,
-  StudioOutline,
-  StudioOutlineAgent,
+import {
+  agentBlock,
+  skillPaths,
+  type BackendDescriptor,
+  type StudioInputField,
+  type StudioOutline,
+  type StudioOutlineAgent,
 } from '@kramahq/contract';
 import { readProcess } from './process.js';
 
@@ -117,7 +119,7 @@ export function outlineAgent(
     model = isObj(model) ? model[k] : undefined;
   const key = backend ? promptKey(section, backend) : undefined;
   const text = key ? str(section?.[key]) : undefined;
-  const memory = isObj(config?.['memory']) ? (config!['memory'] as Obj) : undefined;
+  const block = agentBlock(config);
   const mcp = isObj(config?.['mcp']) ? (config!['mcp'] as Obj) : {};
   const subs = Array.isArray(entry['subAgents']) ? entry['subAgents'] : [];
   const auth = isObj(external?.['auth']) ? str((external!['auth'] as Obj)['mode']) : undefined;
@@ -131,7 +133,8 @@ export function outlineAgent(
     ...(backend && key && text !== undefined
       ? { instructions: { key: `${backend.providerKey}.${key}`, text } }
       : {}),
-    ...(str(memory?.['instructions']) ? { playbook: str(memory!['instructions'])! } : {}),
+    ...(block?.instructions ? { playbook: block.instructions } : {}),
+    ...(block?.text !== undefined ? { playbookText: block.text } : {}),
     tools: Object.entries(mcp).flatMap(([name, raw]) => {
       if (!isObj(raw)) return [];
       const url = str(raw['url']);
@@ -148,9 +151,7 @@ export function outlineAgent(
         },
       ];
     }),
-    skills: (Array.isArray(memory?.['skills']) ? memory!['skills'] : [])
-      .filter((p): p is string => typeof p === 'string')
-      .map((path) => ({ path, name: basename(path) })),
+    skills: skillPaths(block).map((path) => ({ path, name: basename(path) })),
     secrets: Object.entries(isObj(entry['secrets']) ? entry['secrets'] : {}).map(
       ([variable, secret]) => ({ variable, secret: String(secret) }),
     ),

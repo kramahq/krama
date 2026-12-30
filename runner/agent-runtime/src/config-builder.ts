@@ -197,6 +197,8 @@ function finish(
   env: Record<string, string>,
 ): Pick<BuiltLaunch, 'config' | 'env' | 'notes' | 'files'> {
   withholdTokens(config, rt);
+  // Where an agent works is the run's to say, and it is said in the wrapper's own section: two that differ stop the start.
+  if (isPlain(config.workspace)) delete config.workspace.directory;
   const section = config[descriptor.providerKey];
   // A run's workspace is not a Git repository, and Codex refuses to start outside one unless told otherwise.
   if (descriptor.providerKey === 'codex' && isPlain(section)) section.skipGitRepoCheck ??= true;

@@ -141,6 +141,7 @@ const CLASSIFIED: Record<string, Entry> = {
   renderTool: TOOLS,
   // The Studio: packs are named by their own name, which two organisations may both use, so the sweep by id does not fit.
   getStudioOptions: STUDIO,
+  findStudioSkills: STUDIO,
   listStudioPacks: STUDIO,
   createStudioPack: STUDIO,
   getStudioPack: STUDIO,

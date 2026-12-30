@@ -22,6 +22,7 @@ import {
   agentFiles,
   BACKENDS_CHECK_FEATURE,
   BUNDLE_FILES_FEATURE,
+  agentBlockRefusal,
   namedAgentFiles,
   OVERLAY_ALLOW_ALL,
   RELAY_AGENT_FEATURE,
@@ -991,6 +992,12 @@ export class LinkedRunner {
       throw new RunnerError(
         'invalid_params',
         `The files of ${name} cannot be used, so it was not started: ${usable.error.issues[0]!.message}`,
+      );
+    const refusal = agentBlockRefusal(configOf(bundle));
+    if (refusal)
+      throw new RunnerError(
+        'invalid_params',
+        `The configuration of ${name} asks for more than the files that came with it, so it was not started: ${refusal}.`,
       );
     const { instructions, skills } = namedAgentFiles(configOf(bundle));
     const came = new Set(files.map((f) => `./${AGENT_FILES_DIR}/${f.path}`));
