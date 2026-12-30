@@ -1,6 +1,6 @@
 import type { BackendDescriptor } from '@kramahq/contract';
 import { useBackends, useCapabilities } from '@/api/queries';
-import { ProductLinks, QUIET_LINK, REPOSITORY } from '@/components/product-links';
+import { ProductLinks, REPOSITORY } from '@/components/product-links';
 import {
   Button,
   Card,
@@ -145,7 +145,12 @@ export function AboutPage() {
 
         <p className="m-0 text-xs text-ink3">
           Created and maintained by Shashi Kanth G S.{' '}
-          <a href={CONTRIBUTING} target="_blank" rel="noopener" className={QUIET_LINK}>
+          <a
+            href={CONTRIBUTING}
+            target="_blank"
+            rel="noopener"
+            className="underline underline-offset-4"
+          >
             Contributions are open
           </a>
           , under the{' '}
@@ -153,7 +158,7 @@ export function AboutPage() {
             href={`${REPOSITORY}/blob/main/LICENSE`}
             target="_blank"
             rel="noopener"
-            className={QUIET_LINK}
+            className="underline underline-offset-4"
           >
             Apache 2.0 licence
           </a>
