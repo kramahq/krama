@@ -428,12 +428,6 @@ async function resolveAgent(
   };
 }
 
-/**
- * The backends whose wrapper fills in a `${VAR}` in the address of an MCP server. The others fill in arguments, variables
- * and headers only (a2a-wrapper issue 175).
- */
-const FILLS_ADDRESSES: ReadonlySet<string> = new Set(['a2a-antigravity']);
-
 function checkExternal(id: string, a: AgentEntry, issues: PackIssue[]): void {
   const ext = a.external!;
   if (!/^[A-Za-z0-9_-]+$/.test(ext.name))
@@ -586,7 +580,7 @@ async function checkConfig(
           );
   }
 
-  issues.push(...addressIssues(config, base, FILLS_ADDRESSES.has(descriptor?.id ?? '')));
+  issues.push(...addressIssues(config, base));
   issues.push(...refusedTools(config, base, descriptor));
 
   // Every ${VAR} is bound, or Krama's own, or a variable the backend takes from the environment.

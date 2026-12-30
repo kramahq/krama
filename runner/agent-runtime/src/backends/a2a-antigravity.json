@@ -6,10 +6,10 @@
   "package": {
     "name": "a2a-antigravity",
     "bin": "a2a-antigravity",
-    "install": "npm i -g a2a-antigravity@1.3.0",
+    "install": "npm i -g a2a-antigravity@1.3.1",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "version": "1.3.0",
-    "minVersion": "1.3.0",
+    "version": "1.3.1",
+    "minVersion": "1.3.1",
     "setup": ["setup"]
   },
   "signIn": {
@@ -131,10 +131,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-antigravity", "--version"],
-        "expect": "^1\\.3\\.0$"
+        "expect": "^1\\.3\\.1$"
       },
       "install": {
-        "any": "npm i -g a2a-antigravity@1.3.0"
+        "any": "npm i -g a2a-antigravity@1.3.1"
       }
     },
     {

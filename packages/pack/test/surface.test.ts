@@ -393,10 +393,10 @@ describe('tools that would not work, and tools that do not ask', () => {
     expect((await on({ defaultToolsApprovalMode: 'approve' })).length).toBe(planner);
   });
 
-  it('warns about a key in an address, written out or as a variable that is not filled in there', async () => {
+  it('warns about a key written out in an address, and takes one that is named', async () => {
     const allowed = { allowedTools: ['mcp__search'] };
     const at = (url: string) => withTool(tool({ url }), {}, allowed);
-    expect(await codes(at('https://s.example/mcp?apiKey=${K}'))).toEqual(['variable_in_address']);
+    expect(await codes(at('https://s.example/mcp?apiKey=${K}'))).toEqual([]);
     const written = await at('https://s.example/mcp?exampleApiKey=abcdefghijklmnop');
     expect(await codes(Promise.resolve(written))).toEqual(['secret_in_config']);
     expect(await codes(at('https://s.example/mcp?mode=fast'))).toEqual([]);

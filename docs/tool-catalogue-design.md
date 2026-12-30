@@ -106,10 +106,9 @@ value.
 ## 7. Open questions
 
 **Does the wrapper expand a variable inside a URL?** Checked in the wrapper's config loaders: no, not everywhere.
-Claude, Codex, Copilot and OpenCode expand `${VAR}` in arguments, `env` and `headers` only. Antigravity also expands
-`url`. So `${KRAMA_MCP_URL}` in a pack would not work today on four of five. A small generic wrapper change is needed
-(expand `${VAR}` in an MCP `url` in every loader). Until then nothing breaks: Krama writes its own entry into the derived
-config it makes at spawn, with the real address, as it already does.
+Every wrapper expands `${VAR}` in arguments, `env`, `headers` and `url` (in `url` since a2a-claude 1.5.0, a2a-codex 2.4.0,
+a2a-copilot 3.3.0 and a2a-opencode 2.4.0; URL-encoded in the query string). Krama installs these
+versions, so a key can be part of an address in a pack.
 
 **Does the pack YAML need its own base-endpoint field?** Recommendation: no. The instance setting decides, so an imported
 pack needs nothing rewritten. Not built in this version.
