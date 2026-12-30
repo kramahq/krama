@@ -32,6 +32,18 @@ describe('withAbsolutePaths', () => {
     expect(out.agentCard).toEqual({ name: 'a' });
   });
 
+  it('does the same for the workspace block, and leaves instructions written in it alone', () => {
+    const at = (workspace: unknown) =>
+      withAbsolutePaths({ workspace }, dir) as { workspace: Record<string, unknown> };
+    expect(at({ instructions: './a.md', skills: ['./s'] }).workspace).toEqual({
+      instructions: resolve(dir, 'a.md'),
+      skills: [resolve(dir, 's')],
+    });
+    expect(at({ instructions: { text: 'Be brief.' } }).workspace).toEqual({
+      instructions: { text: 'Be brief.' },
+    });
+  });
+
   it('does not change its input, and passes a config without files through', () => {
     withAbsolutePaths(config, dir);
     expect(config.memory.instructions).toBe('./agents/a/memory/instructions.md');

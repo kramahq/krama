@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   MAX_AGENT_FILES,
+  agentBlockRefusal,
   agentFilePathProblem,
   agentFiles,
   namedAgentFiles,
@@ -53,10 +54,33 @@ describe('the files of an agent (feature `bundle.files`)', () => {
 
   it('reads the files a config names, and nothing from one that names none', () => {
     expect(namedAgentFiles({ memory: { instructions: 'a.md', skills: ['s', 1, ''] } })).toEqual({
+      block: 'memory',
       instructions: 'a.md',
       skills: ['s'],
     });
+    expect(namedAgentFiles({ workspace: { instructions: { text: 'x' }, skills: ['s'] } })).toEqual({
+      block: 'workspace',
+      skills: ['s'],
+    });
     for (const memory of [undefined, null, 'x', { enabled: false }, { instructions: '' }])
-      expect(namedAgentFiles({ memory })).toEqual({ skills: [] });
+      expect(namedAgentFiles({ memory })).toMatchObject({ skills: [] });
+  });
+
+  it('says what in a workspace block did not come with the agent', () => {
+    const why = (workspace: unknown, more = {}) => agentBlockRefusal({ workspace, ...more });
+    for (const fine of [
+      undefined,
+      {},
+      { instructions: './agent-files/a.md', skills: ['./agent-files/s'] },
+      { instructions: { text: 'Be brief.' } },
+    ])
+      expect(why(fine)).toBeUndefined();
+    expect(agentBlockRefusal({ memory: { skills: [] } })).toBeUndefined();
+    expect(why('/etc/agent.json')).toMatch(/not written in the configuration/);
+    expect(why({ directory: '/home/ana' })).toMatch(/sets `directory`/);
+    expect(why({ skills: [{ git: 'https://example.com/x' }] })).toMatch(/did not come with it/);
+    expect(why({ skills: '/home/ana/skill' })).toMatch(/did not come with it/);
+    expect(why({ instructions: { file: '/etc/passwd' } })).toMatch(/neither a file nor a text/);
+    expect(why({}, { memory: {} })).toMatch(/both/);
   });
 });

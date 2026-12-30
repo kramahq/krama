@@ -1250,6 +1250,18 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: false,
   },
+  findStudioSkills: {
+    method: 'POST',
+    path: '/studio/skills/find',
+    tag: 'Studio',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: [],
+    idempotent: false,
+    ifMatch: false,
+    cut1: false,
+  },
   listStudioPacks: {
     method: 'GET',
     path: '/studio/packs',
@@ -8657,6 +8669,25 @@ export interface OperationTypes {
       may: { edit: boolean; publish: boolean; allow: boolean };
     };
   };
+  /** POST /studio/skills/find: The skills in a repository */
+  findStudioSkills: {
+    params: undefined;
+    query: undefined;
+    body: { git: string; ref?: string; path?: string };
+    response: {
+      git: string;
+      commit: string;
+      skills: {
+        path: string;
+        name: string;
+        description: string;
+        files: number;
+        scripts: boolean;
+        problem?: string;
+      }[];
+      more: boolean;
+    };
+  };
   /** GET /studio/packs: Packs made here */
   listStudioPacks: {
     params: undefined;
@@ -8933,7 +8964,13 @@ export interface OperationTypes {
           playbook?: string;
           playbookText?: string;
           tools: { name: string; runs: 'remote' | 'local'; target: string }[];
-          skills: { path: string; name: string }[];
+          skills: {
+            path: string;
+            name: string;
+            description?: string;
+            scripts?: boolean;
+            editable?: boolean;
+          }[];
           secrets: { variable: string; secret: string }[];
           source?: string;
           home?: { agent: string; repository: string; newest: string; behind: boolean };
@@ -9075,6 +9112,19 @@ export interface OperationTypes {
         | { op: 'useTool'; agent: string; tool: string; name?: string }
         | { op: 'removeTool'; agent: string; name: string }
         | { op: 'addSkill'; agent: string; name: string; description: string; body: string }
+        | {
+            op: 'addSkillFolder';
+            agent: string;
+            name: string;
+            files: { path: string; content: string; encoding?: 'utf8' | 'base64' }[];
+          }
+        | {
+            op: 'copySkill';
+            agent: string;
+            from: { git: string; ref: string; path: string };
+            name?: string;
+          }
+        | { op: 'setSkill'; agent: string; path: string; description: string; body: string }
         | { op: 'removeSkill'; agent: string; path: string }
         | { op: 'setSecret'; agent: string; variable: string; secret: string }
         | { op: 'removeSecret'; agent: string; variable: string }
@@ -9131,7 +9181,13 @@ export interface OperationTypes {
             playbook?: string;
             playbookText?: string;
             tools: { name: string; runs: 'remote' | 'local'; target: string }[];
-            skills: { path: string; name: string }[];
+            skills: {
+              path: string;
+              name: string;
+              description?: string;
+              scripts?: boolean;
+              editable?: boolean;
+            }[];
             secrets: { variable: string; secret: string }[];
             source?: string;
             home?: { agent: string; repository: string; newest: string; behind: boolean };
@@ -9279,7 +9335,13 @@ export interface OperationTypes {
             playbook?: string;
             playbookText?: string;
             tools: { name: string; runs: 'remote' | 'local'; target: string }[];
-            skills: { path: string; name: string }[];
+            skills: {
+              path: string;
+              name: string;
+              description?: string;
+              scripts?: boolean;
+              editable?: boolean;
+            }[];
             secrets: { variable: string; secret: string }[];
             source?: string;
             home?: { agent: string; repository: string; newest: string; behind: boolean };
@@ -10446,7 +10508,13 @@ export interface OperationTypes {
           playbook?: string;
           playbookText?: string;
           tools: { name: string; runs: 'remote' | 'local'; target: string }[];
-          skills: { path: string; name: string }[];
+          skills: {
+            path: string;
+            name: string;
+            description?: string;
+            scripts?: boolean;
+            editable?: boolean;
+          }[];
           secrets: { variable: string; secret: string }[];
           source?: string;
           home?: { agent: string; repository: string; newest: string; behind: boolean };
@@ -11067,6 +11135,7 @@ export interface OperationTypes {
           env?: string;
           risk?: 'low' | 'medium' | 'high';
           secret?: boolean;
+          confined?: boolean;
         }[];
         env: {
           name: string;
@@ -11158,6 +11227,7 @@ export interface OperationTypes {
         env?: string;
         risk?: 'low' | 'medium' | 'high';
         secret?: boolean;
+        confined?: boolean;
       }[];
       env: {
         name: string;

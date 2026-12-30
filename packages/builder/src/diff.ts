@@ -1,4 +1,4 @@
-import type { StudioDiffEntry } from '@kramahq/contract';
+import { AGENT_BLOCKS, type StudioDiffEntry } from '@kramahq/contract';
 import { sameJson } from './edit.js';
 import { isObj, outlineOf, str, type BackendInfo, type Obj } from './outline.js';
 
@@ -189,11 +189,14 @@ export function diffPacks(
     const strip = (c: Obj): Obj => {
       const copy: Obj = { ...c };
       delete copy['mcp'];
-      if (isObj(copy['memory'])) {
-        const m = { ...copy['memory'] };
-        delete m['skills'];
-        copy['memory'] = m;
-      }
+      for (const name of AGENT_BLOCKS)
+        if (isObj(copy[name])) {
+          const m = { ...copy[name] };
+          delete m['skills'];
+          // Skills are told apart above; a block that held nothing else is no difference of its own.
+          if (Object.keys(m).length) copy[name] = m;
+          else delete copy[name];
+        }
       if (provider && isObj(copy[provider])) {
         const s = { ...(copy[provider] as Obj) };
         delete s['model'];

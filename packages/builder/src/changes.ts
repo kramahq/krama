@@ -1,4 +1,11 @@
-import type { StudioAgentSource, StudioChange, ToolApproval, ToolServer } from '@kramahq/contract';
+import {
+  agentBlock,
+  type AgentBlock,
+  type StudioAgentSource,
+  type StudioChange,
+  type ToolApproval,
+  type ToolServer,
+} from '@kramahq/contract';
 import { parse as parseYaml } from 'yaml';
 import { applyTextEdits, type Json, type TextEdit } from './edit.js';
 import {
@@ -11,6 +18,7 @@ import {
   type BackendInfo,
   type Obj,
 } from './outline.js';
+import { newSkill, readSkill, rewriteSkill } from './skill-file.js';
 import { ProcessError, addStop, removeStop, setStop, writeSteps } from './process.js';
 
 /** A change that cannot be made, said so a person can do something about it. `field` is the part of the change at fault. */
@@ -35,6 +43,43 @@ export interface Expanded {
   /** The whole pack file, when the change replaces it. */
   text?: string;
 }
+
+/** Where a skill of an agent is kept in its pack. */
+const skillDir = (agent: string, name: string): string => `./agents/${agent}/skills/${name}`;
+
+/**
+ * Names a skill in the agent's config: in the block it has, and in `workspace` when it has none yet. An agent with both
+ * names of the block would not start, so the old name is added to where it is in use.
+ */
+const giveSkill = (agent: string, block: AgentBlock | undefined, dir: string): TextEdit[] =>
+  block?.skills.includes(dir)
+    ? []
+    : [
+        {
+          op: 'insert',
+          path: ['agents', agent, 'config', block?.name ?? 'workspace', 'skills'],
+          value: dir,
+        },
+      ];
+
+const fromBase64 = (text: string): Uint8Array =>
+  Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** What a skill copied from a repository is called when nobody says: its folder, or the repository when it is all of it. */
+export const skillNameOf = (from: { git: string; path: string }): string =>
+  (
+    from.path.replace(/\/+$/, '').split('/').pop() ||
+    from.git
+      .replace(/(\.git)?\/*$/, '')
+      .split(/[/:]/)
+      .pop()!
+  )
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+/** An address without a name or password in it: what is said of a change is kept in the pack's history. */
+const withoutLogin = (url: string): string => url.replace(/^([a-z]+:\/\/)[^/@]*@/i, '$1');
 
 /** The tools of an MCP server as Claude's `allowedTools` names them: all of them, or one. */
 const ofServer = (name: string) => (t: unknown) =>
@@ -119,6 +164,8 @@ export interface ChangeContext {
    * Nothing for an agent that was not read. Absent: this instance cannot read it.
    */
   inPack?: (agent: string) => { config: Record<string, unknown>; files: FileWrite[] } | undefined;
+  /** What a file of the pack says, by path, for changing a part of it. Nothing for one that is not there. */
+  packFile?: (path: string) => string | undefined;
   /**
    * Writes a catalogue tool for a backend: the name of the entry and the entry itself. It throws, with words for a
    * person, when there is no such tool or it is not allowed. Absent: this instance has no catalogue to choose from.
@@ -720,12 +767,22 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
 
     case 'setInstructions': {
       const { config } = own(change.agent, 'its instructions');
-      const file = isObj(config['memory']) ? str(config['memory']['instructions']) : undefined;
+      const block = agentBlock(config);
+      const file = block?.instructions;
       const known = backendOf(config, ctx.backends);
       const sec =
         known && isObj(config[known.providerKey]) ? (config[known.providerKey] as Obj) : {};
       const inline = known ? typeof sec[promptKey(sec, known)] === 'string' : false;
-      if (change.where === 'file' || (change.where === undefined && file && !inline)) {
+      const beside = file !== undefined || block?.text !== undefined;
+      if (change.where === 'file' || (change.where === undefined && beside && !inline)) {
+        if (block?.text !== undefined)
+          return only([
+            {
+              op: 'set',
+              path: ['agents', change.agent, 'config', block.name, 'instructions', 'text'],
+              value: change.text,
+            },
+          ]);
         if (!file)
           throw new ChangeError(`${change.agent} has no file of instructions to write`, 'where');
         if (/^([a-zA-Z]:)?[\\/]/.test(file) || file.split(/[\\/]/).includes('..'))
@@ -897,43 +954,78 @@ export function expandChange(change: StudioChange, ctx: ChangeContext): Expanded
 
     case 'addSkill': {
       const { config } = own(change.agent, 'its skills');
-      const dir = `./agents/${change.agent}/skills/${change.name}`;
-      const memory = isObj(config['memory']) ? config['memory'] : {};
-      const have = Array.isArray(memory['skills']) ? memory['skills'] : [];
-      const file = [
-        '---',
-        `name: ${change.name}`,
-        `description: ${JSON.stringify(change.description)}`,
-        '---',
-        '',
-        change.body.replace(/\s+$/, ''),
-        '',
-      ].join('\n');
+      const dir = skillDir(change.agent, change.name);
+      return only(giveSkill(change.agent, agentBlock(config), dir), [
+        { path: `${dir.slice(2)}/SKILL.md`, content: newSkill(change) },
+      ]);
+    }
+
+    case 'addSkillFolder': {
+      const { config } = own(change.agent, 'its skills');
+      const block = agentBlock(config);
+      const dir = skillDir(change.agent, change.name);
+      if (block?.skills.includes(dir))
+        throw new ChangeError(`${change.agent} already has a skill called ${change.name}`, 'name');
+      const main = change.files.find((f) => f.path === 'SKILL.md');
+      if (!main) throw new ChangeError('A skill is a folder with a file named SKILL.md', 'files');
+      const text =
+        main.encoding === 'base64'
+          ? new TextDecoder().decode(fromBase64(main.content))
+          : main.content;
+      const read = readSkill(text);
+      if ('problem' in read)
+        throw new ChangeError(`SKILL.md cannot be used: ${read.problem}`, 'files');
       return only(
-        have.includes(dir)
-          ? []
-          : [
-              {
-                op: 'insert',
-                path: ['agents', change.agent, 'config', 'memory', 'skills'],
-                value: dir,
-              },
-            ],
-        [{ path: `${dir.slice(2)}/SKILL.md`, content: file }],
+        giveSkill(change.agent, block, dir),
+        change.files.map((f) => {
+          if (
+            /^([a-zA-Z]:)?[\\/]/.test(f.path) ||
+            f.path.split(/[\\/]/).some((p) => p === '..' || p === '.git')
+          )
+            throw new ChangeError(`${f.path} is not a path inside the skill's folder`, 'files');
+          return {
+            path: `${dir.slice(2)}/${f.path.replace(/\\/g, '/')}`,
+            content: f.content,
+            ...(f.encoding ? { encoding: f.encoding } : {}),
+          };
+        }),
       );
+    }
+
+    case 'copySkill':
+      // Reading a repository is the server's: it puts the folder in its place before the changes are applied.
+      throw new ChangeError('A skill of a repository cannot be copied here', 'from');
+
+    case 'setSkill': {
+      const { config } = own(change.agent, 'its skills');
+      if (!agentBlock(config)?.skills.includes(change.path))
+        throw new ChangeError(`${change.agent} has no skill at ${change.path}`, 'path');
+      if (/^([a-zA-Z]:)?[\\/]/.test(change.path) || change.path.split(/[\\/]/).includes('..'))
+        throw new ChangeError(
+          `The skill at ${change.path} is outside the pack, so it cannot be changed here`,
+          'path',
+        );
+      const file = `${change.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')}/SKILL.md`;
+      const now = ctx.packFile?.(file);
+      if (now === undefined)
+        throw new ChangeError(`${file} is not in the pack, so it cannot be changed`, 'path');
+      const next = rewriteSkill(now, change);
+      if ('problem' in next)
+        throw new ChangeError(`${file} cannot be changed: ${next.problem}`, 'path');
+      return only([], [{ path: file, content: next.text }]);
     }
 
     case 'removeSkill': {
       const { config } = own(change.agent, 'its skills');
-      const memory = isObj(config['memory']) ? config['memory'] : {};
-      const have = Array.isArray(memory['skills']) ? memory['skills'] : [];
+      const block = agentBlock(config);
+      const have = block?.skills ?? [];
       const at = have.indexOf(change.path);
-      if (at < 0) return only([]);
-      const base = ['agents', change.agent, 'config', 'memory'];
+      if (!block || at < 0) return only([]);
+      const base = ['agents', change.agent, 'config', block.name];
       const edit: TextEdit =
         have.length > 1
           ? { op: 'remove', path: [...base, 'skills', at] }
-          : Object.keys(memory).length === 1
+          : Object.keys(config[block.name] as Obj).length === 1
             ? { op: 'remove', path: base }
             : { op: 'remove', path: [...base, 'skills'] };
       // The skill's files stay: another agent may use them, and removing a reference loses nothing.
@@ -1131,6 +1223,12 @@ export function describeChange(c: StudioChange): string {
       return `Take the tool ${c.name} from ${c.agent}`;
     case 'addSkill':
       return `Give ${c.agent} the skill ${c.name}`;
+    case 'addSkillFolder':
+      return `Give ${c.agent} the skill ${c.name}`;
+    case 'copySkill':
+      return `Give ${c.agent} the skill ${c.name ?? skillNameOf(c.from)} from ${withoutLogin(c.from.git)}@${c.from.ref.slice(0, 12)}`;
+    case 'setSkill':
+      return `Edit the skill ${c.path.split('/').pop()} of ${c.agent}`;
     case 'removeSkill':
       return `Take a skill from ${c.agent}`;
     case 'setSecret':
@@ -1232,7 +1330,14 @@ export function applyChanges(
       throw new ChangeError(
         'The pack file cannot be read as it is, so it cannot be changed piece by piece. Open the pack file and fix it there first.',
       );
-    const e = expandChange(change, { ...ctx, manifest });
+    const packFile = (path: string): string | undefined => {
+      // What an earlier change of the same step wrote comes before what the pack holds.
+      const w = files.findLast((f) => f.path === path);
+      if (!w) return ctx.packFile?.(path);
+      if ('delete' in w) return undefined;
+      return w.encoding === 'base64' ? new TextDecoder().decode(fromBase64(w.content)) : w.content;
+    };
+    const e = expandChange(change, { ...ctx, manifest, packFile });
     if (e.text !== undefined) current = e.text;
     if (e.edits.length) {
       const r = applyTextEdits(current, e.edits);

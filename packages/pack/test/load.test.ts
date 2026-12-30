@@ -364,6 +364,39 @@ describe('files a pack points at', () => {
     expect(errors(await loadPackText(text, dir, env()))).toEqual([]);
   });
 
+  it('checks the workspace block like the old one, and says what a pack may not put in it', async () => {
+    const dir = tmp();
+    const load = (workspace: unknown, more = {}) =>
+      loadPackText(withFiles({ workspace, ...more }), dir, env());
+    const at = 'agents.author.config.workspace';
+    expect(errors(await load({ instructions: 'a.md', skills: ['s'] }))).toEqual([
+      `file_missing @ ${at}.instructions`,
+      `file_missing @ ${at}.skills[0]`,
+    ]);
+    writeFileSync(join(dir, 'a.md'), 'Be brief.');
+    mkdirSync(join(dir, 's'));
+    writeFileSync(join(dir, 's/SKILL.md'), '---\nname: s\ndescription: S\n---\n');
+    expect(errors(await load({ instructions: 'a.md', skills: ['s'] }))).toEqual([]);
+    expect(errors(await load({ instructions: { text: 'Be brief.' } }))).toEqual([]);
+
+    // Each of these the wrapper would either refuse at the start, or read after the pack was allowed.
+    for (const [workspace, wrong] of [
+      ['./shared.json', `workspace_invalid @ ${at}`],
+      [{ skill: ['s'] }, `workspace_invalid @ ${at}.skill`],
+      [{ instructions: { file: 'a.md' } }, `workspace_invalid @ ${at}.instructions`],
+      [{ skills: ['s', { git: 'https://example.com/x' }] }, `skill_from_git @ ${at}.skills[1]`],
+      [{ skills: [7] }, `workspace_invalid @ ${at}.skills[0]`],
+    ] as const)
+      expect(errors(await load(workspace))).toEqual([wrong]);
+    expect(errors(await load({ skills: ['s'] }, { memory: { skills: ['s'] } }))).toEqual([
+      'workspace_and_memory @ agents.author.config.memory',
+    ]);
+    // Where the agent works is the run's to say: left out, and said, but no reason to refuse a pack.
+    const elsewhere = await load({ directory: '/srv/app', skills: ['s'] });
+    expect(errors(elsewhere)).toEqual([]);
+    expect(elsewhere.issues.map((i) => i.code)).toContain('workspace_directory');
+  });
+
   it('wants a skill directory to hold a SKILL.md with a name and a description', async () => {
     const dir = tmp();
     const text = withFiles({ memory: { skills: ['skills/checklist'] } });

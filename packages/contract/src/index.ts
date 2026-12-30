@@ -1,4 +1,5 @@
 export { API_VERSION } from './version.js';
+export * from './agent-block.js';
 export * from './schemas/common.js';
 export * from './schemas/organization.js';
 export * from './schemas/identity.js';

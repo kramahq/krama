@@ -1,6 +1,7 @@
 import type {
   ActorRef,
   CreateStudioPack,
+  FindStudioSkills,
   PublishStudioPack,
   StudioChangeRequest,
   StudioTrial,
@@ -44,6 +45,7 @@ export function studioHandlers(): Handlers {
 
   return {
     getStudioOptions: async (req) => (await studio(req)).options(may(req)),
+    findStudioSkills: async (req) => (await studio(req)).findSkills(req.body as FindStudioSkills),
     listStudioPacks: async (req) => {
       const items = await (await studio(req)).list();
       return { items, total: items.length };

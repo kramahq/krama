@@ -66,6 +66,8 @@ import {
   studioDiff,
   studioDocument,
   studioHistory,
+  findStudioSkills,
+  foundStudioSkills,
   studioOptions,
   studioPack,
   studioPublishPreview,
@@ -1000,6 +1002,12 @@ const asyncOp: Opts = { status: 202, response: operation };
     response: studioOptions,
     description:
       'The backends and models an agent can run on, the agents in the pool, the names of the secrets, the packs that can be opened or copied, and what the caller may do.',
+  });
+  d('POST', '/studio/skills/find', 'findStudioSkills', 'The skills in a repository', 'author', {
+    body: findStudioSkills,
+    response: foundStudioSkills,
+    description:
+      'Reads a repository at one commit and lists the skill folders in it, to copy one into a pack with `copySkill`. Nothing is kept and nothing of the repository is run. The same rules hold as for an agent taken from a repository: which hosts may be reached, and signed sources where they are required.',
   });
   d('GET', '/studio/packs', 'listStudioPacks', 'Packs made here', 'viewer', {
     response: page(studioPack),

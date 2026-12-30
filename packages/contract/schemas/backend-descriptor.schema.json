@@ -219,6 +219,9 @@
           },
           "secret": {
             "type": "boolean"
+          },
+          "confined": {
+            "type": "boolean"
           }
         },
         "required": ["key", "type", "description"]

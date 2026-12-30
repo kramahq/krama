@@ -24,6 +24,7 @@ import {
 import { AgentDisc } from '@/components/agent-disc';
 import { GitHomeUpdateDialog } from '@/components/git-home-update-dialog';
 import { Markdown } from '@/components/markdown';
+import { AgentSettings } from '@/components/studio/agent-settings';
 import { AddAgentDialog } from '@/components/studio/add-agent-dialog';
 import { ConnectionDialog } from '@/components/studio/connection-dialog';
 import { FormDialog, useDialogSend } from '@/components/studio/form-dialog';
@@ -32,6 +33,7 @@ import { MakeIndependentDialog } from '@/components/studio/make-independent-dial
 import { ModelPicker } from '@/components/studio/model-picker';
 import { NotSaved } from '@/components/studio/not-saved';
 import { SecretDialog } from '@/components/studio/secret-dialog';
+import { SkillDialog, SkillEditDialog } from '@/components/studio/skill-dialog';
 import { ToolPicker } from '@/components/studio/tool-picker';
 import { RichText } from '@/components/text';
 import { ChoiceList } from '@/components/ui/choice-list';
@@ -73,7 +75,7 @@ import {
 import { LoadError } from '../errors';
 
 /** The parts of the agent page that live inside "More options": a link to one of them opens it. */
-const IN_MORE = ['tools', 'skills', 'secrets', 'source'];
+const IN_MORE = ['tools', 'skills', 'secrets', 'settings', 'source'];
 
 /** Everything a part of the agent page is given. */
 interface Part {
@@ -1104,92 +1106,6 @@ function ToolDialog({
   );
 }
 
-function SkillDialog({
-  agent,
-  changes,
-  onClose,
-}: {
-  agent: StudioOutlineAgent;
-  changes: StudioChanges;
-  onClose: () => void;
-}) {
-  const id = useId();
-  const toast = useToast();
-  const [skill, setSkill] = useState('');
-  const [when, setWhen] = useState('');
-  const [body, setBody] = useState('');
-  const [tried, setTried] = useState(false);
-  const send = useDialogSend(changes);
-  const local = {
-    name: !/^[a-z0-9][a-z0-9-]*$/.test(skill)
-      ? 'Use lowercase letters, digits and hyphens'
-      : undefined,
-    description: !when.trim() ? 'Say when the agent should use it' : undefined,
-  };
-  const problem = (f: keyof typeof local) =>
-    send.errors.fields[f] ?? (tried ? local[f] : undefined);
-  const submit = () => {
-    setTried(true);
-    if (Object.values(local).some(Boolean)) return;
-    void send.run(
-      { op: 'addSkill', agent: agent.id, name: skill, description: when.trim(), body },
-      () => {
-        toast.ok(`${skill} added`);
-        onClose();
-      },
-    );
-  };
-  return (
-    <FormDialog
-      title="Add a skill"
-      action="Add skill"
-      busy={send.busy}
-      onClose={onClose}
-      onSubmit={submit}
-      error={send.errors.other}
-    >
-      <Field label="Name" htmlFor={`${id}-name`} error={problem('name')}>
-        <Input
-          id={`${id}-name`}
-          value={skill}
-          data-autofocus
-          placeholder="check-sources"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          onChange={(e) => setSkill(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
-          aria-invalid={!!problem('name')}
-          className="measured w-full"
-        />
-      </Field>
-      <Field label="When to use it" htmlFor={`${id}-when`} error={problem('description')}>
-        <Input
-          id={`${id}-when`}
-          value={when}
-          maxLength={1000}
-          onChange={(e) => setWhen(e.target.value)}
-          aria-invalid={!!problem('description')}
-          className="w-full"
-        />
-      </Field>
-      <Field
-        label="What it says"
-        htmlFor={`${id}-body`}
-        hint="Markdown is fine."
-        error={send.errors.fields.body}
-      >
-        <Textarea
-          id={`${id}-body`}
-          rows={10}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          className="w-full"
-        />
-      </Field>
-    </FormDialog>
-  );
-}
-
 function RenameDialog({ name, agent, document, changes, onClose }: Part & { onClose: () => void }) {
   const id = useId();
   const toast = useToast();
@@ -1283,6 +1199,7 @@ function MoreOptions(
   const own = agent.kind === 'own';
   const config = configOf(document, agent.id);
   const [editing, setEditing] = useState<ComponentProps<typeof ToolDialog>['edit']>();
+  const [skill, setSkill] = useState<StudioOutlineAgent['skills'][number]>();
   const editTool = (tool: string) => {
     const mcp = config?.['mcp'] as Record<string, unknown> | undefined;
     const fields = readEntry(mcp?.[tool]);
@@ -1400,12 +1317,22 @@ function MoreOptions(
                 {agent.skills.map((s) => (
                   <li key={s.path} className="flex items-start gap-2 p-3 md:p-4">
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="text-sm break-words">{s.name}</span>
-                      <span className="measured text-xs break-all text-ink3">{s.path}</span>
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-sm break-words">{s.name}</span>
+                        {s.scripts && <Badge tone="warn">Has scripts</Badge>}
+                      </span>
+                      {s.description ? (
+                        <Clamp of={`when to use ${s.name}`}>
+                          <span className="text-[13px] break-words text-ink2">{s.description}</span>
+                        </Clamp>
+                      ) : (
+                        <span className="measured text-xs break-all text-ink3">{s.path}</span>
+                      )}
                     </div>
                     <Menu
                       label={`More for ${s.name}`}
                       items={[
+                        ...(s.editable ? [{ label: 'Edit', onSelect: () => setSkill(s) }] : []),
                         {
                           label: 'Remove',
                           danger: true,
@@ -1479,6 +1406,11 @@ function MoreOptions(
               <Plus className="size-4" aria-hidden />
               Give it a secret
             </Button>
+          </Sub>
+        )}
+        {own && (
+          <Sub id="settings" title="Settings">
+            <AgentSettings name={name} agent={agent} config={config} changes={changes} />
           </Sub>
         )}
         {!own && (
@@ -1618,6 +1550,15 @@ function MoreOptions(
       )}
       {dialog === 'skill' && (
         <SkillDialog agent={agent} changes={changes} onClose={() => setDialog(undefined)} />
+      )}
+      {skill && (
+        <SkillEditDialog
+          pack={name}
+          agent={agent}
+          skill={skill}
+          changes={changes}
+          onClose={() => setSkill(undefined)}
+        />
       )}
       {dialog === 'rename' && <RenameDialog {...part} onClose={() => setDialog(undefined)} />}
       {dialog === 'independent' && (

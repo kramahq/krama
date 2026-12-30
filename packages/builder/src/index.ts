@@ -5,3 +5,4 @@ export * from './outline.js';
 export * from './changes.js';
 export * from './diff.js';
 export * from './issues.js';
+export * from './skill-file.js';

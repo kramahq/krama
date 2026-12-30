@@ -23,8 +23,8 @@ export interface CarriedConfig {
 }
 
 /**
- * What a wrapper reads of a skill's folder: `SKILL.md` and these folders beside it (the Agent Skills format). Anything else
- * there is left out, as it is for an agent on the server itself.
+ * What a wrapper reads of the folder of a skill named in `memory`: `SKILL.md` and these folders beside it. Anything else
+ * there is left out, as it is for an agent on the server itself. Of one named in `workspace` it reads the whole folder.
  */
 const SKILL_FILE = 'SKILL.md';
 const SKILL_FOLDERS = ['assets', 'references', 'scripts'];
@@ -33,7 +33,7 @@ const SKILL_FOLDERS = ['assets', 'references', 'scripts'];
 const MAX_VISITED = 5 * MAX_AGENT_FILES;
 
 /**
- * Reads the files an agent's config names (`memory.instructions`, the folder of each `memory.skills[]`) so that they
+ * Reads the files an agent's config names (its instructions file and the folder of each of its skills) so that they
  * travel with it, and points the config at where the runner puts them. `undefined` when it names none. Only files inside
  * `root`, the source the agent was read from, are sent, links followed: a config cannot make this machine hand out
  * anything else it holds. Two servers that read the same source produce the same result, wherever they keep it.
@@ -42,15 +42,15 @@ export async function carryAgentFiles(
   json: Record<string, unknown>,
   root: string | undefined,
 ): Promise<CarriedConfig | undefined> {
-  const { instructions, skills } = namedAgentFiles(json);
-  if (!instructions && skills.length === 0) return undefined;
+  const { block, instructions, skills } = namedAgentFiles(json);
+  if (!block || (!instructions && skills.length === 0)) return undefined;
   if (!root)
     throw new AgentFilesError(
       'Its instruction or skill files are not in a folder this server knows, so they cannot be sent to another machine.',
     );
 
   const c = new Collector(await realpath(root), root);
-  const next: Record<string, unknown> = { ...(json['memory'] as Record<string, unknown>) };
+  const next: Record<string, unknown> = { ...(json[block] as Record<string, unknown>) };
   if (instructions) {
     const at = `instructions/${basename(instructions)}`;
     await c.file(resolve(root, instructions), at, instructions);
@@ -62,7 +62,7 @@ export async function carryAgentFiles(
       // Not the folder this server keeps the source in, which is another one on every server.
       const name = basename(relative(root, resolve(root, skill))) || 'skill';
       const at = `skills/${i + 1}/${name}`;
-      await c.skill(resolve(root, skill), at, skill);
+      await c.skill(resolve(root, skill), at, skill, block === 'workspace');
       moved.push(`./${AGENT_FILES_DIR}/${at}`);
     }
     next['skills'] = moved;
@@ -73,7 +73,7 @@ export async function carryAgentFiles(
     throw new AgentFilesError(
       `"${clash.split('/').slice(1).join('/')}" differs from another file or folder only in upper and lower case, which not every system can hold.`,
     );
-  return { json: { ...json, memory: next }, files: c.files };
+  return { json: { ...json, [block]: next }, files: c.files };
 }
 
 class Collector {
@@ -137,12 +137,13 @@ class Collector {
   }
 
   /** The parts of a skill's folder that a wrapper reads. */
-  async skill(path: string, at: string, named: string): Promise<void> {
+  async skill(path: string, at: string, named: string, whole: boolean): Promise<void> {
     const { real, entries } = await this.list(path, named);
     if (!entries.includes(SKILL_FILE))
       throw new AgentFilesError(
         `${this.show(named)} has no file named exactly ${SKILL_FILE}. Some systems tell upper and lower case apart.`,
       );
+    if (whole) return this.folder(real, at, named);
     await this.file(join(real, SKILL_FILE), `${at}/${SKILL_FILE}`, join(named, SKILL_FILE));
     for (const name of SKILL_FOLDERS)
       if (entries.includes(name) && (await this.isFolder(join(real, name), join(named, name))))

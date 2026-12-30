@@ -338,6 +338,19 @@ describe('spawning from an agent config', () => {
     expect(written.filter((f) => /ok\.md|evil/.test(f))).toEqual([]);
   });
 
+  it('says itself where an agent works, whatever its workspace block says', () => {
+    const d = BackendRegistry.withBuiltins().get('a2a-claude')!;
+    const base = { claude: {}, workspace: { directory: '/srv/app', skills: ['/packs/s'] } };
+    for (const confine of [true, false]) {
+      const out = deriveLaunch(d, base, {}, rt({ confine }));
+      expect(out.config.workspace).toEqual({ skills: ['/packs/s'] });
+      expect((out.config.claude as { workingDirectory: string }).workingDirectory).toBe(
+        rt().workspace,
+      );
+    }
+    expect(base.workspace.directory).toBe('/srv/app');
+  });
+
   it('does not start an agent whose instructions or skills are not on this machine', async () => {
     const rtm = runtime();
     const gone = join(tmp(), 'server', 'instructions.md');

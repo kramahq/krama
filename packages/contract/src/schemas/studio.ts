@@ -235,6 +235,53 @@ export const studioChange = z.discriminatedUnion('op', [
     description: z.string().min(1).max(1000),
     body: z.string().max(200_000),
   }),
+  /**
+   * Gives the agent a skill that is a folder already: its `SKILL.md` and the files beside it, with paths inside that
+   * folder. They are written into the pack.
+   */
+  z.object({
+    op: z.literal('addSkillFolder'),
+    agent: z.string(),
+    name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+    files: z
+      .array(
+        z.object({
+          path: z.string().min(1).max(400),
+          content: z.string().max(2_000_000),
+          encoding: z.enum(['utf8', 'base64']).optional(),
+        }),
+      )
+      .min(1)
+      .max(200),
+  }),
+  /**
+   * Copies a skill of a repository into the pack, as it is at one commit, and gives it to the agent. It is a copy: what
+   * changes in the repository later does not reach the pack. `POST /studio/skills/find` says what a repository has.
+   */
+  z.object({
+    op: z.literal('copySkill'),
+    agent: z.string(),
+    from: z.object({
+      git: z.string().min(1).max(500),
+      /** A commit, tag or branch. */
+      ref: z.string().min(1).max(200),
+      /** The skill's folder in the repository. Empty: the repository itself. */
+      path: z.string().max(400),
+    }),
+    /** What it is called here. Absent: the name of its folder. */
+    name: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]*$/)
+      .optional(),
+  }),
+  /** Changes what a skill of the pack says. Its name, its other files and whatever else its `SKILL.md` sets stay. */
+  z.object({
+    op: z.literal('setSkill'),
+    agent: z.string(),
+    path: z.string(),
+    description: z.string().min(1).max(1000),
+    body: z.string().max(200_000),
+  }),
   z.object({ op: z.literal('removeSkill'), agent: z.string(), path: z.string() }),
   z.object({
     op: z.literal('setSecret'),
@@ -358,13 +405,27 @@ export const studioOutlineAgent = z.object({
   model: z.string().optional(),
   /** Its instructions, and the key of its config that holds them (`claude.systemPromptAppend`). */
   instructions: z.object({ key: z.string(), text: z.string() }).optional(),
-  /** A file of instructions it also reads, by path in the pack, and what the file says when it could be read. */
+  /**
+   * A file of instructions it also reads, by path in the pack, and what the file says when it could be read. Written in
+   * the config itself (`workspace.instructions.text`) there is a text and no path.
+   */
   playbook: z.string().optional(),
   playbookText: z.string().optional(),
   tools: z.array(
     z.object({ name: z.string(), runs: z.enum(['remote', 'local']), target: z.string() }),
   ),
-  skills: z.array(z.object({ path: z.string(), name: z.string() })),
+  skills: z.array(
+    z.object({
+      path: z.string(),
+      name: z.string(),
+      /** What its `SKILL.md` says of when to use it, when it could be read. */
+      description: z.string().optional(),
+      /** It brings scripts, which the agent can run. */
+      scripts: z.boolean().optional(),
+      /** Its files are in this pack, so it can be changed here. */
+      editable: z.boolean().optional(),
+    }),
+  ),
   /** Environment variable to the secret it is given, by name. */
   secrets: z.array(z.object({ variable: z.string(), secret: z.string() })),
   /** `repo@ref#dir` for an agent from git. */
@@ -735,6 +796,39 @@ export const studioPushResult = z.object({
   upToDate: z.array(z.string()),
   rejected: z.array(z.object({ ref: z.string(), reason: z.string() })),
 });
+
+/** A repository to look for skills in. */
+export const findStudioSkills = z.object({
+  /** Its address (`https://`, `ssh://`, `git@host:owner/repo`), or `owner/repo` for one on GitHub. */
+  git: z.string().min(1).max(500),
+  /** A tag, branch or commit. Absent: the default branch. */
+  ref: z.string().max(200).optional(),
+  /** Look in this folder only. */
+  path: z.string().max(400).optional(),
+});
+export type FindStudioSkills = z.infer<typeof findStudioSkills>;
+
+/** The skills of a repository at one commit, to choose from. */
+export const foundStudioSkills = z.object({
+  git: z.string(),
+  /** The commit that was read. A copy is made from this one, whatever the branch names by then. */
+  commit: z.string(),
+  skills: z.array(
+    z.object({
+      /** Its folder in the repository. */
+      path: z.string(),
+      name: z.string(),
+      description: z.string(),
+      files: z.number().int(),
+      scripts: z.boolean(),
+      /** Why it cannot be copied, when it cannot. */
+      problem: z.string().optional(),
+    }),
+  ),
+  /** There are more than were listed: name a folder to see them. */
+  more: z.boolean(),
+});
+export type FoundStudioSkills = z.infer<typeof foundStudioSkills>;
 
 /** What a person, or an agent, can choose from while building here. */
 export const studioOptions = z.object({

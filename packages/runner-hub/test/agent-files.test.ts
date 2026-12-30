@@ -55,6 +55,35 @@ function source(instructions = 'Write the smallest change.') {
 }
 
 describe('carryAgentFiles', () => {
+  it('does the same for the workspace block, and sends the whole folder of its skills', async () => {
+    const { root, skill, json } = source();
+    writeFileSync(join(skill, 'forms.md'), 'More to read');
+    const { memory, ...rest } = json;
+    const { instructions, skills } = memory;
+    const c = (await carryAgentFiles({ ...rest, workspace: { instructions, skills } }, root))!;
+    expect(c.files.map((f) => f.path)).toEqual([
+      'instructions/instructions.md',
+      'skills/1/fix-bug/SKILL.md',
+      'skills/1/fix-bug/forms.md',
+      'skills/1/fix-bug/scripts/run.sh',
+    ]);
+    expect(c.json).toEqual({
+      ...rest,
+      workspace: {
+        instructions: './agent-files/instructions/instructions.md',
+        skills: ['./agent-files/skills/1/fix-bug'],
+      },
+    });
+    // Of a skill named the old way, a wrapper reads only the folders it knows.
+    expect((await carryAgentFiles(json, root))!.files.map((f) => f.path)).not.toContain(
+      'skills/1/fix-bug/forms.md',
+    );
+    // Instructions written in the block are in the config already.
+    expect(
+      await carryAgentFiles({ workspace: { instructions: { text: 'Hi' } } }, root),
+    ).toBeUndefined();
+  });
+
   it('reads the files a config names, and points the config at where a runner puts them', async () => {
     const { root, json } = source();
     const before = structuredClone(json);

@@ -1,4 +1,11 @@
-import type { BackendDescriptor, Pack, StudioIssue, StudioOutline } from '@kramahq/contract';
+import {
+  agentBlock,
+  skillPaths,
+  type BackendDescriptor,
+  type Pack,
+  type StudioIssue,
+  type StudioOutline,
+} from '@kramahq/contract';
 import { agentName } from './agent-name';
 import { agentSetup, type SetupDefinition } from './agent-setup';
 import { asObject } from './pack-inputs';
@@ -66,7 +73,7 @@ export function teamOfPack(
           (a.definition ? `Agent catalogue, ${a.definition}` : a.config && 'Written in this pack')),
       calls: a.subAgents ?? [],
       tools: count(a.config?.['mcp']),
-      skills: count(asObject(a.config?.['memory'])?.['skills']),
+      skills: skillPaths(agentBlock(a.config)).length,
       external: !!a.external,
     };
   });
