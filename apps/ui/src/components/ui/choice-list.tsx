@@ -57,7 +57,7 @@ export function ChoiceList<T extends string>({
             )}
           >
             <RadioGroup.Item
-              className="mt-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-full border border-field bg-solid outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 data-[state=checked]:border-transparent data-[state=checked]:bg-[#007AFF] dark:data-[state=checked]:bg-[#0A84FF]"
+              className="mt-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-full border border-field bg-solid outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 data-[state=checked]:border-transparent data-[state=checked]:bg-accent"
               value={o.value}
               disabled={o.disabled ?? false}
               aria-labelledby={`${id}-${n}`}

@@ -37,8 +37,8 @@ import type { Tone } from '@/lib/status';
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
-/** The kit's main action: Apple's blue, as tinted glass. */
-const SOLID = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
+/** The main action, as tinted glass. The glass makes the colour a little brighter or darker; white stays readable on it. */
+const SOLID = 'bg-accent text-accent-ink';
 const TOUCH: Record<ButtonSize, string> = {
   sm: 'pointer-coarse:h-10!',
   md: 'pointer-coarse:h-11!',
@@ -50,7 +50,7 @@ const PLAIN_SIZE: Record<ButtonSize, string> = {
   lg: 'h-12 gap-2 px-5 text-[15px] [&_svg]:size-[18px]',
 };
 const PLAIN =
-  'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full font-semibold whitespace-nowrap no-underline outline-none transition-[background-color,scale] duration-150 select-none hover:bg-current/10 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40 motion-reduce:active:scale-100 [&_svg]:shrink-0';
+  'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full font-semibold whitespace-nowrap no-underline outline-none transition-[background-color,scale] duration-150 select-none hover:bg-current/10 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40 motion-reduce:active:scale-100 [&_svg]:shrink-0';
 
 const isGlass = (v: ButtonVariant) => v === 'primary' || v === 'secondary';
 const plain = (v: ButtonVariant, s: ButtonSize, className?: string) =>
@@ -334,7 +334,7 @@ export function Section({
     <section className={cn('flex flex-col gap-3', className)}>
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <h2 className="m-0 text-[19px] font-semibold tracking-[-0.02em]">{title}</h2>
+          <h2 className="m-0 text-[20px] font-semibold tracking-[-0.02em]">{title}</h2>
           {sub && <div className="text-[13px] text-ink2">{sub}</div>}
         </div>
         {action}
@@ -442,7 +442,11 @@ export function Segmented<T extends string>({
 }) {
   const row = useSwipe(value, options.length);
   return (
-    <div ref={row} className={cn(SWIPE, 'shrink-0', className)}>
+    <div
+      ref={row}
+      // The kit writes the views that are not chosen in a grey too pale for their size on a light page.
+      className={cn(SWIPE, 'shrink-0 [&_[aria-checked=false]:not(:hover)]:text-ink3!', className)}
+    >
       <GlassTabs
         aria-label={label}
         value={value}
@@ -522,7 +526,7 @@ export function Tabs<T extends string>({
             className={
               phone
                 ? pill(o.value === value)
-                : 'relative inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] dark:text-neutral-400 dark:hover:text-white dark:data-[state=active]:text-white pointer-coarse:h-10'
+                : 'relative inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-focus dark:text-neutral-400 dark:hover:text-white dark:data-[state=active]:text-white pointer-coarse:h-10'
             }
             // The panel is the screen's own, so there is no other one to point at.
             aria-controls={undefined}
@@ -532,7 +536,7 @@ export function Tabs<T extends string>({
               <span
                 aria-hidden
                 data-glass-highlight=""
-                className="absolute inset-0 rounded-full bg-black/[0.075] dark:bg-[#636366] [[data-glass-moving]_&]:opacity-0"
+                className="absolute inset-0 rounded-full bg-black/[0.075] dark:bg-[#67625a] [[data-glass-moving]_&]:opacity-0"
               />
             )}
             <span className="relative z-20 inline-flex items-center gap-1.5">
@@ -780,7 +784,7 @@ export function Disclosure({
 }
 
 const NOTICE: Record<'info' | 'warn' | 'bad', { icon: typeof Info; look: string; mark: string }> = {
-  info: { icon: Info, look: '', mark: 'text-accent' },
+  info: { icon: Info, look: '', mark: 'text-mark' },
   warn: { icon: TriangleAlert, look: '', mark: 'text-warn' },
   bad: { icon: CircleAlert, look: 'border-bad/35', mark: 'text-bad' },
 };
@@ -845,7 +849,7 @@ export function Checkbox({
         ? {}
         : { checked: checked === 'mixed' ? ('indeterminate' as const) : checked })}
       onCheckedChange={(v) => onChange?.({ target: { checked: v === true } })}
-      className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[7px] border border-field bg-raised text-white outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:border-transparent data-[state=checked]:bg-[#007AFF] data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-[#007AFF] dark:data-[state=checked]:bg-[#0A84FF] dark:data-[state=indeterminate]:bg-[#0A84FF]"
+      className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[7px] border border-field bg-raised text-white outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:border-transparent data-[state=checked]:bg-accent data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-accent"
       {...rest}
     >
       <CheckboxParts.Indicator className="animate-pop">

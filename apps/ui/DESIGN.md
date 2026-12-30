@@ -17,17 +17,20 @@ When you add a control, ask which of the two needs it. If only the second, it go
 
 ## 2. Look
 
-One wallpaper behind the whole app, with panes of frosted glass on it. Glass only shows where there is something behind it to frost. In light that is a soft blue wallpaper; on a grey one the white panes look like plain cards. In dark it is grey light on black, in Apple's neutral greys: a coloured one turns the whole app its colour. In dark, what lies on top is brighter than what is under it. What a person reads lies on a pane, and the controls that float over the page are the kit's own liquid glass.
+One wallpaper behind the whole app, with panes of frosted glass on it. Glass only shows where there is something behind it to frost. In light that is warm paper (hue 38) with a corner of sky; on a plain one the white panes look like cards. In dark it is grey light on black, with only a breath of the same warmth: a coloured one turns the whole app its colour. In dark, what lies on top is brighter than what is under it. What a person reads lies on a pane, and the controls that float over the page are the kit's own liquid glass.
 
 | Colour | Token                                  | Means                                                                                                  |
 | ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Blue   | `accent`, tone `you`                   | Yours to do. The main action of a screen, what is chosen, "needs you", a step that waits for a person. |
-| Indigo | `info`                                 | An agent or the system. Working, running.                                                              |
+| Blue   | `accent`, `mark`, tone `you`           | Yours to do. The main action of a screen, what is chosen, "needs you", a step that waits for a person. |
+| Violet | `info`                                 | An agent or the system. Working, running.                                                              |
 | Green  | `ok`                                   | It worked.                                                                                             |
 | Red    | `bad`                                  | It failed, it is overdue, or it destroys something.                                                    |
 | Yellow | `warn`                                 | A real warning: a budget nearly used up, a risk to read about. Never for "waiting for you".            |
 | Ink    | `ink`, `ink2`, `ink3`, `line`, `line2` | Everything else. Icons are ink: an icon is not a state.                                                |
 
+- The action is the opposite of the page: blue at hue 218 on paper at hue 38. That is why it stands out, and why it is never amber: amber is next to the paper and next to the yellow of a warning.
+- `accent` is a fill with white text on it (at least 4.5 to 1 as it is drawn, glass included). `mark` is the same blue for an icon or a line on a pane (at least 3 to 1). They differ in dark, so do not use one for the other.
+- "Yours to do" and "an agent is working" are read side by side in the Live view. If either colour changes, check that blue and violet are still far apart, also for a person who cannot tell red from green.
 - Surfaces are veils, not colours. `.panel` (or `Card`) is a pane. A `.panel` inside a `.panel`, `.well` and `bg-panel` are a part of a pane set off from the rest: glass is never stacked on glass. `bg-solid` hides what is behind it, for a drawing or a document. `.tile` is the square an icon sits on. `.dock` is a row of actions that stays in reach while the page scrolls under it.
 - The kit reads the nearest background colour to choose light or dark glass, and does not look at its opacity. So a veil keeps the hue of its theme: nearly clear white on a light page, never nearly clear black.
 - Do not put a kit control (`Segmented`, a glass `Button`) inside a popover or a menu, which are glass already. Use a plain control there.
@@ -42,7 +45,7 @@ One wallpaper behind the whole app, with panes of frosted glass on it. Glass onl
 
 - **Geist** for everything a person reads: 400 and 500 for text, 600 for headings and buttons, 700 for the title of a page.
 - **Geist Mono** (class `measured`) only for what the system measured or wrote: an id, a version, a hash, a cost, a count, a time, a command, code. Never for a label, a heading or a button.
-- Sizes: page title 32px, section title 19px, body `text-sm` (14px), support `text-[13px]`, small label and meta `text-xs` (12px). Nothing below 12px except the 11px names on the navigation rail.
+- Sizes: page title 32px, section title 20px, body `text-sm` (14px), support `text-[13px]`, small label and meta `text-xs` (12px). Small label, section title and page title (12, 20, 32) step by about the golden ratio; the sizes between them are for reading and do not. Nothing below 12px except the 11px names on the navigation rail.
 - Sentence case everywhere. No capitals for labels, no letter spacing on small text (large titles are set a little tighter), no italics for emphasis. A small label is the class `label`.
 - Numbers that sit in a column use `measured` so they line up.
 
@@ -69,6 +72,7 @@ Every screen is a `Page`:
 ```
 
 - `Page` gives the side padding and the width cap. Do not add `px-4 md:px-7` or a `max-w-*` to a screen yourself. The header and the body always share a left edge.
+- Two columns where the first leads are split 61.8 to 38.2 with `lg:split`. Columns that are equals (two fields, two choices) stay equal, and a list beside what it opens keeps a fixed width.
 - A list page is `wide`. A form or a page read top to bottom is `narrow`. A screen with its own panes (the Inbox, a run's Live view) is `full` and manages its own height with `h-full min-h-0`.
 - A detail page has a `BackLink` to its list in the header. One style of back link, everywhere.
 - The frame is a floating sidebar that only holds places, and a toolbar over the page with what a person does: jump to anything, start a run, their account. On a phone both become a floating bar along the bottom and its menu.

@@ -207,7 +207,7 @@ function AgentRow({
 
 const CHECK_ICON = {
   ok: { icon: CheckCircle2, tone: 'text-ok' },
-  problem: { icon: CircleAlert, tone: 'text-accent' },
+  problem: { icon: CircleAlert, tone: 'text-mark' },
   pending: { icon: CircleDashed, tone: 'text-ink3' },
   unknown: { icon: CircleHelp, tone: 'text-ink3' },
 } as const;

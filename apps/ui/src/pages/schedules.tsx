@@ -426,7 +426,7 @@ export function ScheduleDetailPage() {
           <Skeleton className="h-8 w-72 max-w-full" />
           <Skeleton className="h-5 w-96 max-w-full" />
         </div>
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="grid gap-6 lg:split">
           <Skeleton className="h-48" />
           <Skeleton className="h-48" />
         </div>
@@ -453,7 +453,7 @@ export function ScheduleDetailPage() {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
+      <div className="grid gap-6 lg:split lg:items-start">
         <div className="flex min-w-0 flex-col gap-8">
           <Card className="p-4">
             <dl className="m-0 grid gap-x-6 gap-y-4 sm:grid-cols-2">
