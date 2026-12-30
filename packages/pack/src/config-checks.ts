@@ -83,16 +83,10 @@ export const withoutKeys = (text: string): string =>
   );
 
 /**
- * Keys in the address of an MCP server. Written out, one is a secret in the pack. As a `${VAR}` it is filled in only by a
- * backend that does so in an address (`fillsAddresses`); the others send the text as it stands, and the tool refuses it in
- * the middle of a run. Said before that, with the way that works everywhere. Warnings, because a pack that is installed
- * with one goes on loading.
+ * Keys written out in the address of an MCP server: a secret in the pack. As a `${VAR}` one is filled in when the agent
+ * starts. A warning, because a pack that is installed with one goes on loading.
  */
-export function addressIssues(
-  config: Record<string, Json>,
-  base: string,
-  fillsAddresses: boolean,
-): PackIssue[] {
+export function addressIssues(config: Record<string, Json>, base: string): PackIssue[] {
   const mcp = config['mcp'];
   if (!isObject(mcp)) return [];
   const issues: PackIssue[] = [];
@@ -106,15 +100,7 @@ export function addressIssues(
         warning(
           'secret_in_config',
           path,
-          `The address has a key written in it ("${written[1]!.slice(1, -1)}"). Take it out and send the key as a header, \`Authorization: Bearer \${VAR}\`, with the variable bound under \`secrets\`; a secret never goes in a pack.`,
-        ),
-      );
-    if (!fillsAddresses && hasRef(url))
-      issues.push(
-        warning(
-          'variable_in_address',
-          path,
-          'What this agent runs on does not fill in a ${VAR} inside an address, so the tool would get the text and not the value. Send it as a header instead: `Authorization: Bearer ${VAR}`.',
+          `The address has a key written in it ("${written[1]!.slice(1, -1)}"). Write \`\${VAR}\` in its place, with the variable bound under \`secrets\`; a secret never goes in a pack.`,
         ),
       );
   }

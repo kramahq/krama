@@ -13,7 +13,6 @@ export interface LoaderIssue {
 
 const FIX: Record<string, string> = {
   unbound_variable: 'Give it the key under its secrets.',
-  variable_in_address: 'Remove the tool and add it again, with its key sent as a header.',
   tool_refused:
     'Remove the tool and add it again. You are then asked whether it may be used without asking.',
   secret_in_config:

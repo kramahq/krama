@@ -6,10 +6,10 @@
   "package": {
     "name": "a2a-copilot",
     "bin": "a2a-copilot",
-    "install": "npm i -g a2a-copilot@3.2.0",
+    "install": "npm i -g a2a-copilot@3.3.0",
     "docs": "https://a2a-wrapper.allsrc.dev",
-    "version": "3.2.0",
-    "minVersion": "3.2.0"
+    "version": "3.3.0",
+    "minVersion": "3.3.0"
   },
   "providerCli": {
     "name": "GitHub Copilot CLI",
@@ -119,10 +119,10 @@
       "kind": "binary",
       "check": {
         "command": ["a2a-copilot", "--version"],
-        "expect": "^3\\.2\\.0$"
+        "expect": "^3\\.3\\.0$"
       },
       "install": {
-        "any": "npm i -g a2a-copilot@3.2.0"
+        "any": "npm i -g a2a-copilot@3.3.0"
       }
     },
     {
@@ -164,5 +164,5 @@
       }
     ]
   },
-  "models": ["gpt-4.1", "claude-sonnet-4.5", "claude-opus-4.6"]
+  "models": ["auto", "gpt-4.1", "claude-sonnet-4.5", "claude-opus-4.6"]
 }
