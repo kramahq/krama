@@ -13472,6 +13472,7 @@ export interface OperationTypes {
         prebaked?: boolean;
       };
       homepage?: string;
+      allow?: boolean;
     };
     response: {
       id: string;

@@ -3,10 +3,11 @@ import { Checkbox } from '@/components/ui/primitives';
 import type { RenderedTool, ToolDetail } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import { useMe } from '@/api/queries';
 import { useRemoveTool, useRenderTool, useTool, useUpdateTool } from '@/api/tools';
-import { ConfirmDialog, Dialog, Menu, type MenuItem } from '@/components/ui/overlay';
+import { ToolAllowDialog } from '@/components/tool-allow-dialog';
+import { ConfirmDialog, Menu, type MenuItem } from '@/components/ui/overlay';
 import {
   BackLink,
   Badge,
@@ -162,8 +163,9 @@ function ToolView({ tool, admin, author }: { tool: ToolDetail; admin: boolean; a
           )}
           {tool.status === 'candidate' && (
             <Notice>
-              Not allowed here yet. An administrator has to allow it before it can be added to an
-              agent.
+              {admin
+                ? "You haven't allowed this tool yet. Once you do, it can be added to an agent."
+                : 'Not allowed here yet. An administrator has to allow it before it can be added to an agent.'}
             </Notice>
           )}
           {tool.status === 'blocked' && (
@@ -354,7 +356,7 @@ function ToolView({ tool, admin, author }: { tool: ToolDetail; admin: boolean; a
         <Details tool={tool} author={author} />
       </div>
 
-      <AllowDialog
+      <ToolAllowDialog
         tool={tool}
         open={asking === 'allow'}
         busy={update.isPending}
@@ -396,89 +398,6 @@ function ToolView({ tool, admin, author }: { tool: ToolDetail; admin: boolean; a
         </p>
       </ConfirmDialog>
     </Page>
-  );
-}
-
-/** What an administrator agrees to, put in front of them before a tool is allowed. */
-function AllowDialog({
-  tool,
-  open,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  tool: ToolDetail;
-  open: boolean;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const risk = RISK[tool.risk];
-  const hosts = [...tool.needs.hosts, ...(tool.update?.newHosts ?? [])].filter(
-    (h, i, all) => all.indexOf(h) === i,
-  );
-  const secrets = [
-    ...tool.needs.secrets.map((s) => s.variable),
-    ...(tool.update?.newSecrets ?? []),
-  ].filter((s, i, all) => all.indexOf(s) === i);
-  const row = (label: string, body: ReactNode) => (
-    <div className="flex flex-col gap-0.5">
-      <dt className="label">{label}</dt>
-      <dd className="m-0 text-sm break-words text-ink">{body}</dd>
-    </div>
-  );
-  return (
-    <Dialog
-      open={open}
-      onClose={onCancel}
-      title={`Allow ${tool.name}?`}
-      footer={
-        <>
-          <Button onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <Button variant="primary" busy={busy} onClick={onConfirm}>
-            Allow tool
-          </Button>
-        </>
-      }
-    >
-      <dl className="m-0 flex flex-col gap-3 pb-2">
-        {row(
-          'What it can do',
-          <>
-            {risk.sentence}
-            {tool.riskNote && <> {tool.riskNote}</>}
-            {tool.update?.riskRaised && <> It can do more than before.</>}
-          </>,
-        )}
-        {row(
-          'What it reaches',
-          <>
-            {hosts.length > 0 && <span className="measured break-all">{hosts.join(', ')}</span>}
-            {hosts.length > 0 && tool.needs.anyHost && <br />}
-            {tool.needs.anyHost && 'Any website the agent sends it to'}
-            {hosts.length === 0 && !tool.needs.anyHost && 'Nothing over the network'}
-          </>,
-        )}
-        {row(
-          'What it needs',
-          secrets.length > 0 ? (
-            <span className="measured break-all">{listWords(secrets)}</span>
-          ) : (
-            'No key or password'
-          ),
-        )}
-        {row('Where it runs', RUNS[tool.runs])}
-        {row(
-          'Version',
-          <span className="measured break-all">{tool.update?.version ?? tool.version}</span>,
-        )}
-      </dl>
-      <p className="m-0 pb-2 text-[13px] text-ink3">
-        This version is kept. A newer one is never taken without being allowed again.
-      </p>
-    </Dialog>
   );
 }
 

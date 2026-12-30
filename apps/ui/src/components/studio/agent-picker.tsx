@@ -3,9 +3,11 @@ import type { CatalogueAgent } from '@kramahq/contract';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useCatalogueAgents } from '@/api/agent-catalogue';
+import { useMe } from '@/api/queries';
 import { ChoiceList } from '@/components/ui/choice-list';
 import { Badge, Button, Notice, Skeleton } from '@/components/ui/primitives';
 import { AGENT_ORIGIN, AGENT_RISK } from '@/lib/agent-words';
+import { isAdmin } from '@/lib/roles';
 
 const useDebounced = <T,>(value: T, ms: number): T => {
   const [v, setV] = useState(value);
@@ -30,6 +32,7 @@ export function AgentPicker({
   /** What the server or the form said about the choice. */
   error?: string | undefined;
 }) {
+  const admin = isAdmin(useMe().data?.roles);
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 250);
   const agents = useCatalogueAgents({
@@ -98,7 +101,9 @@ export function AgentPicker({
         </p>
       ) : (
         <Notice>
-          No agent is allowed here yet. An administrator allows agents under{' '}
+          {admin
+            ? "You haven't allowed an agent yet. Allow one under "
+            : 'No agent is allowed here yet. An administrator allows agents under '}
           <Link to="/agent-catalogue">Find an agent</Link>.
         </Notice>
       )}

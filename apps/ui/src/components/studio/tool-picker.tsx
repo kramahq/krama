@@ -2,12 +2,15 @@ import { Input } from '@/components/ui/base/input';
 import type { StudioOutlineAgent, Tool } from '@kramahq/contract';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
+import { useMe } from '@/api/queries';
 import type { StudioChanges } from '@/api/studio';
-import { useTools } from '@/api/tools';
+import { useTools, useUpdateTool } from '@/api/tools';
+import { ToolAllowDialog } from '@/components/tool-allow-dialog';
 import { ChoiceList } from '@/components/ui/choice-list';
 import { Dialog } from '@/components/ui/overlay';
 import { Badge, Button, Notice, Skeleton } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
+import { isAdmin } from '@/lib/roles';
 import { studioFieldErrors } from '@/lib/studio';
 import { APPROVAL, RISK, listWords } from '@/lib/tool-words';
 
@@ -26,7 +29,8 @@ const needed = (t: Tool): string[] =>
 
 /**
  * "Add a tool" on an agent: the tools allowed here, found by what they are for, added with one tap. Krama writes the
- * entry for the agent's backend from the catalogue. Writing one by hand stays one step away.
+ * entry for the agent's backend from the catalogue. An administrator allows one that is not allowed yet right here; other
+ * people are told to ask. Writing one by hand stays one step away.
  */
 export function ToolPicker({
   agent,
@@ -50,6 +54,10 @@ export function ToolPicker({
   const [chosen, setChosen] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string>();
+  const me = useMe();
+  const admin = isAdmin(me.data?.roles);
+  const update = useUpdateTool();
+  const [allowing, setAllowing] = useState<Tool>();
 
   const items = tools.data?.items ?? [];
   const has = new Set(agent.tools.map((t) => t.name));
@@ -57,6 +65,23 @@ export function ToolPicker({
   const offered = allowed.filter((t) => !has.has(t.id));
   const waiting = items.filter((t) => t.status === 'candidate');
   const pick = offered.find((t) => t.id === chosen);
+
+  const allow = (t: Tool) => {
+    setRefused(undefined);
+    update.mutate(
+      { id: t.id, body: { status: 'allowed' } },
+      {
+        onSuccess: () => {
+          toast.ok(`${t.name} is allowed`);
+          // It moves up into the list, already chosen: allowing it here is on the way to adding it.
+          if (!has.has(t.id)) setChosen(t.id);
+        },
+        onError: (e) =>
+          setRefused(e instanceof Error ? e.message : 'It was not allowed. Try again.'),
+        onSettled: () => setAllowing(undefined),
+      },
+    );
+  };
 
   const add = async () => {
     if (!pick || busy) return;
@@ -182,24 +207,46 @@ export function ToolPicker({
           </p>
         ) : (
           <div className="flex flex-col items-center gap-1 py-4 text-center">
-            <p className="m-0 text-sm font-medium text-ink">No tool is allowed here yet</p>
-            <Link to="/tools" className="text-[13px]">
-              See the tools
-            </Link>
+            <p className="m-0 text-sm font-medium text-ink">
+              {admin && waiting.length > 0
+                ? 'Allow a tool below to add it'
+                : 'No tool is allowed here yet'}
+            </p>
+            {!(admin && waiting.length > 0) && (
+              <Link to="/tools" className="text-[13px]">
+                See the tools
+              </Link>
+            )}
           </div>
         )}
 
         {!tools.isPending && !tools.isError && waiting.length > 0 && (
           <section className="flex flex-col gap-2" aria-labelledby="tool-picker-waiting">
             <h3 id="tool-picker-waiting" className="m-0 text-sm font-medium text-ink">
-              Not allowed here yet
+              {admin ? "You haven't allowed these yet" : 'Not allowed here yet'}
             </h3>
             <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-control border border-line p-0">
               {waiting.map((t) => (
                 <li key={t.id} className="flex items-center gap-3 px-3 py-2">
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm break-words text-ink">{t.name}</span>
-                    <span className="text-[13px] text-ink3">An administrator has to allow it</span>
+                    {admin ? (
+                      <>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="text-sm break-words text-ink">{t.name}</span>
+                          <Badge tone={RISK[t.risk].tone}>{RISK[t.risk].label}</Badge>
+                        </span>
+                        <span className="text-[13px] break-words text-ink2">{t.purpose}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-sm break-words text-ink">{t.name}</span>
+                        {me.data && (
+                          <span className="text-[13px] text-ink3">
+                            An administrator has to allow it
+                          </span>
+                        )}
+                      </>
+                    )}
                   </div>
                   <Link
                     to="/tools/$id"
@@ -209,6 +256,17 @@ export function ToolPicker({
                   >
                     See it
                   </Link>
+                  {admin && (
+                    <Button
+                      size="sm"
+                      className="shrink-0 pointer-coarse:h-11"
+                      aria-label={`Allow ${t.name}`}
+                      disabled={busy || update.isPending}
+                      onClick={() => setAllowing(t)}
+                    >
+                      Allow
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -224,6 +282,15 @@ export function ToolPicker({
           </Link>
         </div>
       </div>
+      {allowing && (
+        <ToolAllowDialog
+          tool={allowing}
+          open
+          busy={update.isPending}
+          onCancel={() => !update.isPending && setAllowing(undefined)}
+          onConfirm={() => allow(allowing)}
+        />
+      )}
     </Dialog>
   );
 }

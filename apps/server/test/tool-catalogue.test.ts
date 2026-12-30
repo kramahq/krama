@@ -282,6 +282,29 @@ describe('the tool catalogue', () => {
     expect(again.needs.hosts).toContain('uploads.acme.example');
   });
 
+  it('allows a tool in the step that adds it when the administrator says so, and records both', async () => {
+    const desk = { ...internal, id: 'desk-now', name: 'Desk now', allow: true };
+    // It is no way round the role: whoever may not add a tool may not add an allowed one.
+    for (const who of ['vic', 'art'])
+      expect((await call(who, 'POST', '/tools', desk)).status).toBe(403);
+    const made = await call<Tool>('ann', 'POST', '/tools', desk);
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ status: 'allowed', allowedBy: 'u_ann', addedBy: 'u_ann' });
+    // It still asks a person before each use: allowing says it may be given to an agent, not that it may act alone.
+    expect(made.body.approval).toBe('ask');
+    expect(made.body).not.toHaveProperty('allow');
+    await ok<RenderedTool>('art', 'POST', '/tools/desk-now/render', { backend: 'a2a-codex' });
+
+    // What was allowed is pinned as for any other: a change waits, and cannot allow itself.
+    const { id: _id, ...rest } = desk;
+    void _id;
+    const changed = await ok<Tool>('ann', 'PATCH', '/tools/desk-now', {
+      definition: { ...rest, source: { ...internal.source, version: '2027-02-01' } },
+    });
+    expect(changed).toMatchObject({ version: '2026-12-01', update: { version: '2027-02-01' } });
+    expect((await call('ann', 'DELETE', '/tools/desk-now')).status).toBe(204);
+  });
+
   it('refuses a version that is not exact and an address that holds a credential', async () => {
     const loose = await call('ann', 'POST', '/tools', {
       id: 'loose',

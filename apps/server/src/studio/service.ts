@@ -512,7 +512,7 @@ export class StudioService {
           path: `agents.${b.agent}.config.mcp.${b.name}`,
           message: `${b.tool.name} is blocked in this organisation, and ${b.agent} has it.`,
           target: { agent: b.agent, part: 'tools' },
-          fix: `Take ${b.name} from ${b.agent}, or ask an administrator to allow it again.`,
+          fix: `Take ${b.name} from ${b.agent}, or allow it again under Tools, which an administrator can do.`,
         });
     }
     return {

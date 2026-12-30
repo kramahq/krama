@@ -41,7 +41,8 @@ row = { id, definition?  (latest description, org tools only),
 Allowing pins the description as it is at that moment. What is written into agents is always the pinned one. A newer
 description (a new Krama release for a reviewed tool, an edit for an org tool) shows as an `update` with the hosts and
 secrets it newly asks for and whether its risk rose, and is used only after someone allows again. A reviewed tool is a
-candidate in each organisation until an administrator there allows it.
+candidate in each organisation until an administrator there allows it. An administrator who adds a tool may allow it in the
+same step (`allow` on `POST /tools`): they have just declared what it reaches. The chain still gets both entries.
 
 ## 3. How a tool declares what it needs, and its risk
 
@@ -88,14 +89,14 @@ started or probed.
 
 The web app and the builder agent use the same routes (`/api/v1`).
 
-| Route                           | Who    | What                                                                                                     |
-| ------------------------------- | ------ | -------------------------------------------------------------------------------------------------------- |
-| `GET /tools?q=&status=&origin=` | viewer | List and search by purpose. An empty answer means no tool fits.                                          |
-| `GET /tools/{id}`               | viewer | One tool, with `places` (can it run here) and `usedBy`.                                                  |
-| `POST /tools`                   | admin  | Add from a source: a package at an exact version, or a server at an address. Result: a candidate.        |
-| `PATCH /tools/{id}`             | admin  | `status` (allow, block, back to candidate), `approval`, `definition` (a new description of an org tool). |
-| `DELETE /tools/{id}`            | admin  | Remove an org tool. Reviewed tools are blocked, not removed. Krama's own: neither.                       |
-| `POST /tools/{id}/render`       | author | The entry for one backend, the secrets to bind, the approval, notes. Only for an allowed tool.           |
+| Route                           | Who    | What                                                                                                                       |
+| ------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `GET /tools?q=&status=&origin=` | viewer | List and search by purpose. An empty answer means no tool fits.                                                            |
+| `GET /tools/{id}`               | viewer | One tool, with `places` (can it run here) and `usedBy`.                                                                    |
+| `POST /tools`                   | admin  | Add from a source: a package at an exact version, or a server at an address. Result: a candidate, or allowed with `allow`. |
+| `PATCH /tools/{id}`             | admin  | `status` (allow, block, back to candidate), `approval`, `definition` (a new description of an org tool).                   |
+| `DELETE /tools/{id}`            | admin  | Remove an org tool. Reviewed tools are blocked, not removed. Krama's own: neither.                                         |
+| `POST /tools/{id}/render`       | author | The entry for one backend, the secrets to bind, the approval, notes. Only for an allowed tool.                             |
 
 In the Studio, `{ op: 'useTool', agent, tool }` on `POST /studio/packs/{name}/changes` writes that entry into the agent
 for the backend it runs on. A tool that is blocked shows on each agent that has it as the Studio issue `tool_blocked`.

@@ -69,7 +69,7 @@ export interface ToolCatalogueOptions {
 }
 
 /** The description the organisation's people wrote when they added a tool, as one definition. */
-function definitionOf(id: string, input: Omit<AddTool, 'id'>): ToolDefinition {
+function definitionOf(id: string, input: Omit<AddTool, 'id' | 'allow'>): ToolDefinition {
   const src = input.source;
   const needs = input.needs ?? {};
   const base = {
@@ -277,17 +277,24 @@ export class ToolCatalogueService {
   async add(orgId: OrgId, by: ActorRef, input: AddTool): Promise<Tool> {
     if ((await this.entries(orgId)).some((e) => e.latest.id === input.id))
       throw new ToolCatalogueError('conflict', `There is already a tool called ${input.id}`);
-    const { id, ...rest } = input;
+    const { id, allow, ...rest } = input;
     const definition = definitionOf(id, rest);
+    const at = this.now().toISOString();
     const row: ToolCatalogueRow = {
       id,
       definition,
       status: 'candidate',
       addedBy: by.id,
-      updatedAt: this.now().toISOString(),
+      updatedAt: at,
+      // Whoever adds a tool may allow one too (the route is an administrator's), and has just described what it reaches.
+      ...(allow
+        ? { status: 'allowed' as const, pinned: definition, allowedBy: by.id, allowedAt: at }
+        : {}),
     };
     await this.o.store.forOrg(orgId).put(row);
-    await this.o.audit(orgId, 'tool.added', by, { type: 'tool', id }, access(definition));
+    // Two decisions, so two entries, even when they are made in one step.
+    for (const kind of allow ? ['tool.added', 'tool.allowed'] : ['tool.added'])
+      await this.o.audit(orgId, kind, by, { type: 'tool', id }, access(definition));
     return this.view({ origin: 'org', required: false, latest: definition, row });
   }
 
@@ -405,7 +412,7 @@ export class ToolCatalogueService {
         'conflict',
         status === 'blocked'
           ? `${e.latest.name} is blocked in this organisation.`
-          : `${e.latest.name} is not allowed here yet. An administrator has to allow it first.`,
+          : `${e.latest.name} is not allowed here yet. It has to be allowed under Tools first, which an administrator can do.`,
       );
     const def = this.current(e);
     try {

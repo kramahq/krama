@@ -139,7 +139,9 @@ describe('Tools, one tool', () => {
     asUser();
     calls().getTool!.mockResolvedValue(detail({ status: 'candidate' }));
     renderApp('/tools/web-search');
-    expect(await screen.findByText(/Not allowed here yet\./)).toBeTruthy();
+    expect(
+      await screen.findByText(/Not allowed here yet\. An administrator has to allow it/),
+    ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Allow/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
   });
@@ -148,6 +150,9 @@ describe('Tools, one tool', () => {
     calls().getTool!.mockResolvedValue(detail({ status: 'candidate' }));
     calls().updateTool!.mockResolvedValue(tool());
     renderApp('/tools/web-search');
+    // The administrator is the one reading: they are not told to ask one.
+    expect(await screen.findByText(/You haven't allowed this tool yet/)).toBeTruthy();
+    expect(screen.queryByText(/An administrator has to/)).toBeNull();
     await userEvent.click(await screen.findByRole('button', { name: 'Allow' }));
     const dialog = screen.getByRole('dialog', { name: 'Allow Web search?' });
     expect(within(dialog).getByText('api.search.example')).toBeTruthy();
@@ -295,10 +300,12 @@ describe('Tools, the picker on a Studio agent', () => {
     expect(onNeeds).toHaveBeenCalledWith(['SEARCH_API_KEY']);
   });
 
-  it('shows a tool that is not allowed yet, but it cannot be picked', async () => {
+  it('tells a person who is not an administrator who can allow a tool, and offers no way to', async () => {
+    asUser();
     const { send } = renderPicker();
     const waiting = (await screen.findByText('Fax sender')).closest('li')!;
-    expect(within(waiting).getByText('An administrator has to allow it')).toBeTruthy();
+    expect(await within(waiting).findByText('An administrator has to allow it')).toBeTruthy();
+    expect(within(waiting).queryByRole('button', { name: /Allow/ })).toBeNull();
     expect(within(waiting).getByRole('link', { name: 'See Fax sender' }).getAttribute('href')).toBe(
       '/tools/fax',
     );
@@ -306,6 +313,90 @@ describe('Tools, the picker on a Studio agent', () => {
     expect(screen.queryByRole('radio', { name: /Fax sender/ })).toBeNull();
     await userEvent.click(within(waiting).getByText('Fax sender'));
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('lets an administrator allow a tool on the spot, after reading what it can do, and then add it', async () => {
+    const { send, onClose } = renderPicker();
+    const waiting = (await screen.findByText('Fax sender')).closest('li')!;
+    const allow = await within(waiting).findByRole('button', { name: 'Allow Fax sender' });
+    expect(within(waiting).getByText('Can send data out')).toBeTruthy();
+    expect(screen.queryByText(/An administrator has to/)).toBeNull();
+    calls().updateTool!.mockImplementation(async () => {
+      const fax = tool({ id: 'fax', name: 'Fax sender', origin: 'org', risk: 'send' });
+      calls().listTools!.mockResolvedValue(page([tool(), fax]));
+      return fax;
+    });
+
+    // Nothing is allowed by the first press: it shows what is agreed to, and that can be left again.
+    await userEvent.click(allow);
+    const ask = await screen.findByRole('dialog', { name: 'Allow Fax sender?' });
+    expect(within(ask).getByText('api.search.example')).toBeTruthy();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Allow Fax sender?' })).toBeNull(),
+    );
+    expect(calls().updateTool).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.click(allow);
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow tool' }));
+    await waitFor(() =>
+      expect(calls().updateTool).toHaveBeenCalledWith({
+        params: { id: 'fax' },
+        body: { status: 'allowed' },
+      }),
+    );
+    const choice = await screen.findByRole('radio', { name: /Fax sender/ });
+    await waitFor(() => expect(choice.getAttribute('aria-checked')).toBe('true'));
+    await userEvent.click(screen.getByRole('button', { name: 'Add tool' }));
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith({ op: 'useTool', agent: 'writer', tool: 'fax' }),
+    );
+  });
+
+  it('says why when a tool could not be allowed, and leaves it waiting', async () => {
+    renderPicker();
+    calls().updateTool!.mockRejectedValue(new Error('The server is away'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow Fax sender' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow tool' }));
+    expect(await screen.findByText('The server is away')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Allow Fax sender' })).toBeTruthy();
+  });
+});
+
+describe('Tools, adding one', () => {
+  const fill = async () => {
+    await userEvent.type(await screen.findByLabelText('Name'), 'Tickets');
+    await userEvent.type(screen.getByLabelText('What it is for'), 'Reads tickets');
+    await userEvent.type(screen.getByLabelText('Package name'), '@acme/tickets');
+    await userEvent.type(screen.getByLabelText('Version'), '1.4.2');
+    await userEvent.click(screen.getByRole('radio', { name: /Only reads/ }));
+  };
+  const sent = () => calls().addTool!.mock.calls[0]![0].body;
+
+  it('allows it in the same step, because the administrator just described it', async () => {
+    calls().addTool!.mockResolvedValue(tool({ id: 'tickets', name: 'Tickets', origin: 'org' }));
+    calls().getTool!.mockResolvedValue(detail({ id: 'tickets', name: 'Tickets', origin: 'org' }));
+    renderApp('/tools/new');
+    await fill();
+    await userEvent.click(screen.getByRole('button', { name: 'Add tool' }));
+    await waitFor(() => expect(calls().addTool).toHaveBeenCalledTimes(1));
+    expect(sent()).toMatchObject({ id: 'tickets', risk: 'read', allow: true });
+    expect(await screen.findByText('It can be given to an agent now.')).toBeTruthy();
+  });
+
+  it('adds it without allowing it when a second person has to look first', async () => {
+    const waiting = { id: 'tickets', name: 'Tickets', origin: 'org', status: 'candidate' };
+    calls().addTool!.mockResolvedValue(tool(waiting));
+    calls().getTool!.mockResolvedValue(detail(waiting));
+    renderApp('/tools/new');
+    await fill();
+    await userEvent.click(screen.getByRole('button', { name: /More options/ }));
+    await userEvent.click(screen.getByLabelText('Add it without allowing it yet'));
+    await userEvent.click(screen.getByRole('button', { name: 'Add tool' }));
+    await waitFor(() => expect(calls().addTool).toHaveBeenCalledTimes(1));
+    expect(sent()).toMatchObject({ allow: false });
+    expect(await screen.findByText('It is not allowed yet.')).toBeTruthy();
   });
 });
 

@@ -180,6 +180,7 @@ export function mockTools(): Record<string, Handler> {
           | { kind: 'package'; package: string; version: string; args?: string[] }
           | { kind: 'server'; url: string; version: string; transport?: 'http' | 'sse' };
         risk: Tool['risk'];
+        allow?: boolean;
       };
       if (tools.some((t) => t.id === b.id))
         throw new ProblemError('conflict', 'Taken', `There is a tool ${b.id} already.`);
@@ -208,10 +209,11 @@ export function mockTools(): Record<string, Handler> {
         needs: { secrets: [], hosts: [], anyHost: false, runtime: {} },
         risk: b.risk,
         origin: 'org',
-        status: 'candidate',
+        status: b.allow ? 'allowed' : 'candidate',
         approval: b.risk === 'read' ? 'unattended' : 'ask',
         required: false,
         addedBy: 'u_priya',
+        ...(b.allow ? { allowedBy: 'u_priya', allowedAt: new Date().toISOString() } : {}),
         updatedAt: new Date().toISOString(),
       } as Tool;
       tools.push(t);

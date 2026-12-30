@@ -1785,7 +1785,7 @@ const asyncOp: Opts = { status: 202, response: operation };
     response: tool,
     status: 201,
     description:
-      'A package at an exact version, or a server at an address, with what it reaches and what it can do as declared by the person adding it. It is a candidate until an administrator allows it. An id that exists is `409`.',
+      'A package at an exact version, or a server at an address, with what it reaches and what it can do as declared by the person adding it. It is a candidate until an administrator allows it; with `allow: true` it is allowed in the same step, as described, and both are recorded. An id that exists is `409`.',
   });
   d('PATCH', '/tools/{id}', 'updateTool', 'Allow, block, or change a tool', 'admin', {
     body: updateTool,

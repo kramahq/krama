@@ -387,13 +387,17 @@ describe('Find an agent, in the Studio', () => {
     expect(screen.getByText(/Agents that are part of another pack are not listed/)).toBeTruthy();
   });
 
-  it('says so when no agent is allowed yet', async () => {
+  it.each([
+    ['an administrator', undefined, /You haven't allowed an agent yet\. Allow one under/],
+    ['anyone else', asUser, /No agent is allowed here yet\. An administrator allows agents under/],
+  ])('says to %s what to do when no agent is allowed yet', async (_who, as, words) => {
+    as?.();
     calls().listCatalogueAgents!.mockResolvedValue(page([]));
     renderDialog();
     await userEvent.click(
       await screen.findByRole('radio', { name: /An agent from the catalogue/ }),
     );
-    expect(await screen.findByText(/No agent is allowed here yet\./)).toBeTruthy();
+    expect(await screen.findByText(words)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Find an agent' }).getAttribute('href')).toBe(
       '/agent-catalogue',
     );
