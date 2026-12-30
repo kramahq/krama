@@ -5,6 +5,7 @@ import {
   createRouter,
   type RouterHistory,
 } from '@tanstack/react-router';
+import { AboutPage } from '@/pages/about';
 import { HomePage } from '@/pages/home';
 import { InboxPage } from '@/pages/inbox';
 import { NewRunPage } from '@/pages/new-run';
@@ -256,6 +257,13 @@ const gitHomeRoute = createRoute({
   component: GitHomePage,
 });
 
+// The version that runs here, and what it runs with.
+const aboutRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/about',
+  component: AboutPage,
+});
+
 // The Studio (UI-SPEC section 2). The tab and the file shown live in the address, so a link keeps them.
 const oneOf =
   <T extends string>(key: string, values: readonly T[]) =>
@@ -342,6 +350,7 @@ const tree = root.addChildren([
   credentialsRoute,
   peopleRoute,
   gitHomeRoute,
+  aboutRoute,
   later(
     '/memory',
     'Memory',

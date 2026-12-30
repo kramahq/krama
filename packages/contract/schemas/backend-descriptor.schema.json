@@ -40,6 +40,15 @@
         "minVersion": {
           "type": "string"
         },
+        "includes": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "setup": {
           "maxItems": 8,
           "type": "array",

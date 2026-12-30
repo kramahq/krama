@@ -25,7 +25,7 @@ import { Menu } from '@ui-sdk/react/menu';
 import { Popover, PopoverTitle } from '@ui-sdk/react/popover';
 import { GlassMenuRadioGroup, GlassMenuRadioItem } from '@/components/liquid-glass/glass-menu';
 import { MenuButton, MenuPane, PopoverButton, PopoverPane } from '@/components/ui/popup';
-import { Credit } from '@/components/credit';
+import { ProductLinks, QUIET_LINK } from '@/components/product-links';
 import { SidePanel } from '@/components/ui/overlay';
 import { Button, IconButton, Kbd, LinkButton } from '@/components/ui/primitives';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -274,7 +274,11 @@ function AccountPanel() {
           </RadioGroup.Item>
         ))}
       </RadioGroup.Root>
-      <Credit className="border-t border-current/10 px-1 pt-3" />
+      <ProductLinks className="border-t border-current/10 px-1 pt-3">
+        <Link to="/about" className={QUIET_LINK}>
+          About Krama
+        </Link>
+      </ProductLinks>
     </div>
   );
 }
@@ -282,6 +286,7 @@ function AccountPanel() {
 /** What floats above every page: find anything, start work, and the person's own menu. On a phone the bottom bar has them. */
 function Toolbar({ onJump }: { onJump: () => void }) {
   const me = useMe();
+  const path = useRouterState({ select: (s) => s.location.pathname });
   return (
     <div className="pointer-events-none z-20 flex items-center gap-3 px-4 pt-3 max-md:justify-center md:absolute md:inset-x-0 md:top-0 md:px-6 lg:px-8 [&>*]:pointer-events-auto">
       <Button
@@ -313,7 +318,8 @@ function Toolbar({ onJump }: { onJump: () => void }) {
         </Link>
       </LinkButton>
       <div className="max-md:hidden">
-        <Popover>
+        {/* A new one for each page: following a link in it closes it. */}
+        <Popover key={path}>
           <PopoverButton
             aria-label="Your account"
             title="Your account"
