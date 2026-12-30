@@ -1,0 +1,7 @@
+{
+  "a2a-antigravity": ["auto", "gemini-3.1-flash-lite"],
+  "a2a-claude": ["auto", "opus", "sonnet", "haiku"],
+  "a2a-codex": ["auto"],
+  "a2a-copilot": ["auto"],
+  "a2a-opencode": ["auto"]
+}

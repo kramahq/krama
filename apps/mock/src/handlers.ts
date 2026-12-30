@@ -30,7 +30,7 @@ import {
   touchRun,
 } from './effects.js';
 import { ProblemError, notFound } from './problems.js';
-import { checkServerHealth, machinesHealth } from './health.js';
+import { backendModels, checkServerHealth, machinesHealth } from './health.js';
 import type { MockState } from './state.js';
 import { rolloutView, rulesOf, runnerWithUpdate, validateSettingsPatch } from './runner-updates.js';
 import { mockCatalog } from './catalog.js';
@@ -1184,6 +1184,8 @@ export function buildHandlers({ state: s, bus, autoProgress }: Ctx): Record<stri
       return orgUsage(s, req.params.orgId!);
     },
     getSystemHealth: () => ({ machines: machinesHealth(s) }),
+    getBackendModels: (req) => backendModels(s, req.params.id!),
+    refreshBackendModels: (req) => backendModels(s, req.params.id!),
     checkSystemHealth: (req) => {
       const body = req.body as CheckMachine;
       const m = machinesHealth(s).find((x) => x.id === body.machineId);

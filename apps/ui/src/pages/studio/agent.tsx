@@ -29,6 +29,7 @@ import { ConnectionDialog } from '@/components/studio/connection-dialog';
 import { FormDialog, useDialogSend } from '@/components/studio/form-dialog';
 import { KeyAsFields, keyAsProblem } from '@/components/studio/key-as';
 import { MakeIndependentDialog } from '@/components/studio/make-independent-dialog';
+import { ModelPicker } from '@/components/studio/model-picker';
 import { NotSaved } from '@/components/studio/not-saved';
 import { SecretDialog } from '@/components/studio/secret-dialog';
 import { ToolPicker } from '@/components/studio/tool-picker';
@@ -507,8 +508,6 @@ function Instructions(part: Part) {
 
 // ---- runs on ----------------------------------------------------------------------------------------------------------
 
-const OTHER = '\u0000other';
-
 function ModelInput({ agent, changes }: { agent: StudioOutlineAgent; changes: StudioChanges }) {
   const model = useQueuedText({
     changes,
@@ -520,7 +519,7 @@ function ModelInput({ agent, changes }: { agent: StudioOutlineAgent; changes: St
     <Input
       aria-label="Name of the model"
       value={model.value}
-      placeholder="claude-opus-5-5"
+      placeholder="The name its provider gives it"
       autoCapitalize="none"
       autoCorrect="off"
       spellCheck={false}
@@ -539,7 +538,6 @@ function RunsOn({ agent, options, changes }: Part) {
   // What the person chose shows until the draft changes (it then says the same, or the change was refused).
   const [pickedBackend, setPickedBackend] = useState<{ to: string; from: string | undefined }>();
   const [pickedModel, setPickedModel] = useState<{ to: string; from: string | undefined }>();
-  const [other, setOther] = useState(false);
   const backendId =
     (pickedBackend && pickedBackend.from === agent.backend?.id ? pickedBackend.to : undefined) ??
     agent.backend?.id ??
@@ -566,8 +564,6 @@ function RunsOn({ agent, options, changes }: Part) {
     );
 
   const backend = options.backends.find((b) => b.id === backendId);
-  const models = backend?.models ?? [];
-  const showInput = models.length === 0 || other;
   const oldLabel = agent.backend?.label ?? 'the one it runs on now';
   const newLabel = options.backends.find((b) => b.id === asking)?.label ?? asking ?? '';
 
@@ -577,7 +573,6 @@ function RunsOn({ agent, options, changes }: Part) {
     setBusy(true);
     setPickedBackend({ to, from: agent.backend?.id });
     setPickedModel(undefined);
-    setOther(false);
     try {
       await changes.send({ op: 'setBackend', agent: agent.id, backend: to });
       setAsking(undefined);
@@ -591,11 +586,6 @@ function RunsOn({ agent, options, changes }: Part) {
   }
 
   function chooseModel(v: string) {
-    if (v === OTHER) {
-      setOther(true);
-      return;
-    }
-    setOther(false);
     setPickedModel({ to: v, from: agent.model });
     changes
       .send({ op: 'setModel', agent: agent.id, model: v }, { key: `model:${agent.id}` })
@@ -630,26 +620,13 @@ function RunsOn({ agent, options, changes }: Part) {
           })}
         </Select>
       </div>
-      <div className="flex min-w-0 flex-col gap-2">
-        {models.length > 0 && (
-          <Select
-            aria-label="Model"
-            value={showInput ? OTHER : model}
-            onChange={(e) => chooseModel(e.target.value)}
-            className="measured w-full"
-          >
-            {!model && <option value="">Its default model</option>}
-            {model && !models.includes(model) && <option value={model}>{model}</option>}
-            {models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-            <option value={OTHER}>Another model…</option>
-          </Select>
-        )}
-        {showInput && <ModelInput agent={agent} changes={changes} />}
-      </div>
+      {backend ? (
+        <ModelPicker key={backend.id} backend={backend} model={model} onChoose={chooseModel}>
+          <ModelInput agent={agent} changes={changes} />
+        </ModelPicker>
+      ) : (
+        <ModelInput agent={agent} changes={changes} />
+      )}
       <ConfirmDialog
         open={asking !== undefined}
         tone="primary"

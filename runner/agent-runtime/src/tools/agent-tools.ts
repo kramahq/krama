@@ -4,6 +4,7 @@ import { checkBackend, nodeProber, type Prober } from '../doctor.js';
 import { AgentStartError, agentEnv } from '../runtime/runtime.js';
 import type { BackendDescriptor, RuntimeSpawnSpec } from '../types.js';
 import { runCommand, type CommandRunner } from './exec.js';
+import { ModelLists, type ModelCredentials, type ModelsReport } from './models.js';
 import { pinnedWrapper, Wrappers, type PinnedWrapper } from './wrappers.js';
 
 /**
@@ -35,6 +36,17 @@ export interface BackendReport {
   cli?: { name: string; version?: string; minimum?: string };
   checks?: BackendCheck[];
   checkedAt?: string;
+  /** The models its provider lists here. Absent: the wrapper is not there yet, or cannot list them. */
+  models?: ModelsReport;
+}
+
+export interface ReportOptions {
+  /** What an agent of the backend signs in with. Default: what the machine has. */
+  credentials?: (d: BackendDescriptor) => Promise<ModelCredentials> | ModelCredentials;
+  /** Ask the providers for their models again, whatever they said before. */
+  freshModels?: boolean;
+  /** Whose credentials they are (an organisation), when several share this machine. */
+  scope?: string;
 }
 
 const VERSION_IN_TEXT = /\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?/;
@@ -103,6 +115,8 @@ export interface AgentToolsOptions {
   /** Something a person may like to know (a wrapper is being installed). */
   log?: (line: string) => void;
   now?: () => Date;
+  /** How long a look at a backend waits for its models (tests). */
+  modelsPatienceMs?: number;
   /** Told when what this machine can run changed without being asked: a wrapper was installed, or could not be. */
   onChange?: (ids: string[]) => void;
 }
@@ -128,6 +142,7 @@ export class AgentTools {
   private readonly failed = new Map<string, string>();
   private readonly signedInUntil = new Map<string, number>();
   private readonly closing = new AbortController();
+  private readonly models: ModelLists;
 
   constructor(private readonly o: AgentToolsOptions = {}) {
     this.env = o.env ?? process.env;
@@ -135,6 +150,13 @@ export class AgentTools {
     const run = o.run ?? runCommand;
     this.run = (command, args, options) =>
       run(command, args, { ...options, signal: this.closing.signal });
+    this.models = new ModelLists({
+      run: this.run,
+      env: this.env,
+      platform: this.platform,
+      now: () => o.now?.() ?? new Date(),
+      ...(o.modelsPatienceMs !== undefined ? { patienceMs: o.modelsPatienceMs } : {}),
+    });
     // `KRAMA_WRAPPERS=path`: the wrappers are the ones on this machine's PATH (an image that carries them, no npm, a developer).
     this.wrappers =
       o.root && this.env['KRAMA_WRAPPERS'] !== 'path'
@@ -248,12 +270,15 @@ export class AgentTools {
     });
   }
 
-  /** Looks at each backend: this starts the provider's tools for a moment (their `--version` and sign-in status). */
-  report(catalog: readonly BackendDescriptor[]): Promise<BackendReport[]> {
-    return Promise.all(catalog.map((d) => this.reportOne(d)));
+  /**
+   * Looks at each backend: this starts the provider's tools for a moment (their `--version`, sign-in status and, now and
+   * then, their list of models).
+   */
+  report(catalog: readonly BackendDescriptor[], o: ReportOptions = {}): Promise<BackendReport[]> {
+    return Promise.all(catalog.map((d) => this.reportOne(d, o)));
   }
 
-  private async reportOne(d: BackendDescriptor): Promise<BackendReport> {
+  private async reportOne(d: BackendDescriptor, o: ReportOptions): Promise<BackendReport> {
     const wrapper = await this.wrapperCheck(d);
     const program = this.program(d, wrapper.managed && wrapper.installed);
     const [tool, needs] = await Promise.all([
@@ -261,6 +286,18 @@ export class AgentTools {
       this.needs(d, wrapper.installed),
     ]);
     const login = await this.signInCheck(d, program, wrapper);
+    const models = wrapper.installed
+      ? await this.models.of(
+          d,
+          { ...this.resolve(d), ...(wrapper.version ? { version: wrapper.version } : {}) },
+          {
+            credentials: await o.credentials?.(d),
+            signedIn: login.signedIn,
+            scope: o.scope ?? '',
+            fresh: o.freshModels === true,
+          },
+        )
+      : undefined;
     const checks = [wrapper.check, ...(tool.check ? [tool.check] : []), ...needs, login.check];
     const first = checks.find((c) => c.state === 'problem') ?? checks.find((c) => c.detail);
     const cli = d.providerCli;
@@ -283,6 +320,7 @@ export class AgentTools {
         : {}),
       checks: checks.map(clipped),
       checkedAt: (this.o.now?.() ?? new Date()).toISOString(),
+      ...(models ? { models } : {}),
     };
   }
 

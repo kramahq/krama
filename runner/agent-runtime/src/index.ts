@@ -16,4 +16,5 @@ export * from './runtime/runtime.js';
 export { CONFINEMENT_VAR, confinementEnabled } from './confinement.js';
 export * from './tools/exec.js';
 export * from './tools/wrappers.js';
+export type { ListedModel, ModelCredentials, ModelsReport } from './tools/models.js';
 export * from './tools/agent-tools.js';

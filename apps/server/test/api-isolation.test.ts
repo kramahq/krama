@@ -402,6 +402,9 @@ const CLASSIFIED: Record<string, Entry> = {
   // Backends: the catalogue of the platform
   listBackends: ORGLESS('the platform`s backend catalogue: the same for every organisation'),
   getBackend: ORGLESS('the platform`s backend catalogue: the same for every organisation'),
+  // The path names a backend of the platform. The answer is of the organisation: its machines, and the account they use.
+  getBackendModels: LIST,
+  refreshBackendModels: LIST,
   checkBackend: ORGLESS('a check of the platform`s own backend binaries: no organisation data'),
   // Agents: running processes
   listAgents: LIST,

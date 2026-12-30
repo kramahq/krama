@@ -415,7 +415,8 @@ export const SERVER_METHODS = {
    * Feature `backends.check`: look at the backends of this machine again (all of them, or the named ones) and answer with
    * what was found; `runner.capabilities` follows. It names backends the runner knows and nothing else: which programs
    * are asked, and how, is the runner's own knowledge. `install` also puts the wrapper of a backend in place now and not
-   * at first use; a runner on a person's machine refuses that (`forbidden`).
+   * at first use; a runner on a person's machine refuses that (`forbidden`). With `models` the providers are asked for
+   * their models again, whatever they said before; an older runner ignores it.
    */
   'backends.check': {
     params: z.object({
@@ -425,6 +426,7 @@ export const SERVER_METHODS = {
         .max(64)
         .optional(),
       install: z.boolean().default(false),
+      models: z.boolean().optional(),
     }),
     result: z.object({ backends: z.array(runnerBackend) }),
   },

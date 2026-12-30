@@ -1,22 +1,31 @@
-import type { BackendDescriptor, BackendRegistry } from '@kramahq/agent-runtime';
+import type { BackendDescriptor, BackendRegistry, ModelCredentials } from '@kramahq/agent-runtime';
 import type {
   AgentCheck,
   AgentHealth,
+  BackendModel,
+  BackendModels,
   CheckMachine,
   MachineHealth,
+  MachineModels,
   OrgId,
   SystemHealth,
 } from '@kramahq/contract';
 import type { RunnerRecord } from '@kramahq/engine';
 import type { RunnerHub, RunnerInfo } from '@kramahq/runner-hub';
-import { BACKENDS_CHECK_FEATURE } from '@kramahq/runner-protocol';
+import {
+  BACKENDS_CHECK_FEATURE,
+  compareVersions,
+  type RunnerBackendModels,
+} from '@kramahq/runner-protocol';
 
 type Backend = RunnerInfo['capabilities']['backends'][number];
 
 /** How long what this server's own runner said is shown without asking it again: it is asked when a person looks. */
 const FRESH_MS = 15_000;
-/** Looking at a machine starts a few programs there; each has ten seconds. */
-const CHECK_MS = 45_000;
+/** Looking at a machine starts a few programs there; each has ten seconds, and a list of models thirty-five. */
+const CHECK_MS = 75_000;
+/** After this a list of models is asked for again, while the one there is shown. */
+const MODELS_FRESH_MS = 60 * 60_000;
 /** npm and a wrapper's own setup have five minutes each. */
 const INSTALL_MS = 11 * 60_000;
 
@@ -35,8 +44,8 @@ export interface MachineHealthOptions {
   backends: BackendRegistry;
   allowedBackends?: readonly string[] | undefined;
   records: (orgId: OrgId) => Promise<readonly RunnerRecord[]>;
-  /** Whether the organisation has a credential saved under this name. */
-  hasSecret: (orgId: OrgId, name: string) => Promise<boolean>;
+  /** The credential the organisation saved under this name. */
+  secret: (orgId: OrgId, name: string) => Promise<string | undefined>;
   /** Whether more than one person uses this server: its own runner then never uses the machine's login. */
   sharedServer: (orgId: OrgId) => Promise<boolean>;
   now?: () => Date;
@@ -131,12 +140,113 @@ export class MachineHealthService {
 
   /** Whether an agent on the server's own runner has a saved credential to use, whatever the machine's login says. */
   async savedKey(orgId: OrgId, backendId: string): Promise<string | undefined> {
+    const saved = await this.saved(orgId, backendId);
+    return saved && Object.keys(saved)[0];
+  }
+
+  /** What an agent on the server's own runner signs in with, for asking its provider the way that agent would. */
+  async credentialsFor(orgId: OrgId, backendId: string): Promise<ModelCredentials> {
+    const saved = await this.saved(orgId, backendId);
+    return saved ?? ((await this.o.sharedServer(orgId)) ? 'none' : undefined);
+  }
+
+  /** The credentials saved for the first way to sign in that has all of its own. */
+  private async saved(
+    orgId: OrgId,
+    backendId: string,
+  ): Promise<Record<string, string> | undefined> {
     for (const m of this.o.backends.get(backendId)?.auth?.modes ?? []) {
       if (!m.env.length) continue;
-      const has = await Promise.all(m.env.map((name) => this.o.hasSecret(orgId, name)));
-      if (has.every(Boolean)) return m.env[0];
+      const values = await Promise.all(m.env.map((name) => this.o.secret(orgId, name)));
+      if (values.every((v) => v !== undefined))
+        return Object.fromEntries(m.env.map((name, i) => [name, values[i]!]));
     }
     return undefined;
+  }
+
+  // ---- models ---------------------------------------------------------------------------
+
+  /** What the provider listed last on the server's own machine: for a choice or a check that must not wait. */
+  listed(orgId: OrgId, backendId: string): RunnerBackendModels | undefined {
+    return this.o.hub
+      .runners({ orgId })
+      .find((i) => i.kind === 'inprocess')
+      ?.capabilities.backends.find((b) => b.id === backendId)?.models;
+  }
+
+  /**
+   * The models a backend can use, on the server and on the machines this person's agents can run on. A machine is waited
+   * for when it has no list yet, or a person asks for it `again`; else its last list is shown and renewed behind it.
+   */
+  async models(
+    orgId: OrgId,
+    viewer: Viewer,
+    backendId: string,
+    again = false,
+  ): Promise<BackendModels> {
+    const d = this.shown().find((x) => x.id === backendId);
+    if (!d) throw new MachineHealthError('not_found', `No agent backend ${backendId}`);
+    const records = new Map(
+      (await this.o.records(orgId))
+        .filter(
+          (r) =>
+            r.kind === 'client' && r.status === 'active' && (r.ownerId === viewer.id || r.shared),
+        )
+        .map((r) => [r.id as string, r]),
+    );
+    const seen = this.o.hub
+      .runners({ orgId, connected: true })
+      .filter((i) => i.kind === 'inprocess' || records.has(i.runnerId))
+      .sort((a, b) => Number(b.kind === 'inprocess') - Number(a.kind === 'inprocess'));
+    await Promise.all(seen.map((i) => this.renewModels(i, d, again)));
+
+    const models = new Map<string, BackendModel>();
+    const machines: MachineModels[] = [];
+    let auto: string | undefined;
+    for (const { runnerId, kind } of seen) {
+      const b = this.o.hub.runner(runnerId)?.capabilities.backends.find((x) => x.id === backendId);
+      const problem = b?.models?.problem ?? (b?.models ? undefined : noModels(d, b));
+      machines.push({
+        id: runnerId,
+        name: records.get(runnerId)?.name ?? 'This server',
+        kind: kind === 'inprocess' ? 'server' : 'connected',
+        ...(b?.models?.items.length ? { at: b.models.at } : {}),
+        ...(problem ? { problem: { code: problem.code, message: problem.message } } : {}),
+      });
+      auto ??= b?.models?.default;
+      for (const m of b?.models?.items ?? []) {
+        const known = models.get(m.id);
+        if (known) known.machines.push(runnerId);
+        else models.set(m.id, { ...m, machines: [runnerId] });
+      }
+    }
+    return {
+      backend: d.id,
+      ...(models.size
+        ? { source: 'provider', models: [...models.values()] }
+        : {
+            source: 'suggested',
+            models: d.models.filter((id) => id !== 'auto').map((id) => ({ id, machines: [] })),
+          }),
+      ...(d.models.includes('auto') ? { auto: auto ? { model: auto } : {} } : {}),
+      machines,
+    };
+  }
+
+  private async renewModels(i: RunnerInfo, d: BackendDescriptor, again: boolean): Promise<void> {
+    if (!this.o.hub.supports(i.runnerId, BACKENDS_CHECK_FEATURE)) return;
+    const b = i.capabilities.backends.find((x) => x.id === d.id);
+    const now = (this.o.now?.() ?? new Date()).getTime();
+    const age = (at: string | undefined) => now - (at ? Date.parse(at) : 0);
+    // What is known stays when a machine does not answer.
+    const ask = (models: boolean) =>
+      this.ask(i.runnerId, [d.id], false, models).catch(() => undefined);
+    if (again) return void (await ask(true));
+    if (!d.listsModels || age(b?.checkedAt) <= FRESH_MS) return;
+    const known = b?.models && (b.models.items.length > 0 || b.models.problem?.code === 'empty');
+    // Nobody signed in, or nothing installed: that may just have changed.
+    if (!known) await ask(true);
+    else if (age(b.models!.at) > MODELS_FRESH_MS) void ask(false);
   }
 
   // ---- asking a runner ------------------------------------------------------------------
@@ -150,15 +260,20 @@ export class MachineHealthService {
   }
 
   /** One question at a time to a machine about the same thing: people who look together share the answer. */
-  private ask(runnerId: string, ids: string[] | undefined, install: boolean): Promise<Backend[]> {
-    const key = `${runnerId} ${ids?.join(',') ?? '*'} ${install}`;
+  private ask(
+    runnerId: string,
+    ids: string[] | undefined,
+    install: boolean,
+    models = false,
+  ): Promise<Backend[]> {
+    const key = `${runnerId} ${ids?.join(',') ?? '*'} ${install} ${models}`;
     let job = this.asking.get(key);
     if (!job) {
       job = this.o.hub
         .request(
           runnerId,
           'backends.check',
-          { ...(ids ? { backends: ids } : {}), install },
+          { ...(ids ? { backends: ids } : {}), install, ...(models ? { models } : {}) },
           { deadlineMs: install ? INSTALL_MS : CHECK_MS },
         )
         .then((r) => r.backends)
@@ -279,6 +394,28 @@ export class MachineHealthService {
         fix: 'Add a key under Credentials, or run the agent on a machine of your own.',
       };
   }
+}
+
+/** Why a machine says nothing about the models of a backend. */
+function noModels(d: BackendDescriptor, b: Backend | undefined): { code: string; message: string } {
+  if (!d.listsModels)
+    return { code: 'unsupported', message: `${d.label} has no list of its models to ask for.` };
+  if (!b?.installed)
+    return {
+      code: 'not-installed',
+      message: b?.onDemand
+        ? `Krama installs ${d.label} the first time an agent needs it, and can ask for its models then.`
+        : `${d.label} is not installed on this machine.`,
+    };
+  if (b.version && compareVersions(b.version, d.listsModels.since) < 0)
+    return {
+      code: 'too-old',
+      message: `${d.package.name} ${b.version} on this machine cannot list models. Version ${d.listsModels.since} can.`,
+    };
+  return {
+    code: 'too-old',
+    message: 'The Krama on this machine did not say which models it has. Update it, or restart it.',
+  };
 }
 
 const OS_NAME = { macos: 'macOS', windows: 'Windows', linux: 'Linux' } as const;

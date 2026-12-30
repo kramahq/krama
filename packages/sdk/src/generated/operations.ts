@@ -1718,6 +1718,30 @@ export const OPERATIONS = {
     ifMatch: false,
     cut1: true,
   },
+  getBackendModels: {
+    method: 'GET',
+    path: '/backends/{id}/models',
+    tag: 'Backends',
+    perm: 'viewer',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
+  refreshBackendModels: {
+    method: 'POST',
+    path: '/backends/{id}/models/refresh',
+    tag: 'Backends',
+    perm: 'author',
+    kind: 'json',
+    status: 200,
+    params: ['id'],
+    idempotent: false,
+    ifMatch: false,
+    cut1: true,
+  },
   checkBackend: {
     method: 'POST',
     path: '/backends/{id}/check',
@@ -11077,6 +11101,7 @@ export interface OperationTypes {
         };
         sessionState?: { paths: string[]; restorable: boolean };
         models: string[];
+        listsModels?: { since: string };
         origin?: 'builtin' | 'user' | 'pack';
       }[];
       nextCursor?: string;
@@ -11167,7 +11192,46 @@ export interface OperationTypes {
       };
       sessionState?: { paths: string[]; restorable: boolean };
       models: string[];
+      listsModels?: { since: string };
       origin?: 'builtin' | 'user' | 'pack';
+    };
+  };
+  /** GET /backends/{id}/models: The models an agent can use */
+  getBackendModels: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      backend: string;
+      source: 'provider' | 'suggested';
+      models: { id: string; name?: string; resolvesTo?: string; machines: string[] }[];
+      auto?: { model?: string };
+      machines: {
+        id: string;
+        name: string;
+        kind: 'server' | 'connected';
+        at?: string;
+        problem?: { code: string; message: string };
+      }[];
+    };
+  };
+  /** POST /backends/{id}/models/refresh: Ask the provider for its models again */
+  refreshBackendModels: {
+    params: { id: string };
+    query: undefined;
+    body: undefined;
+    response: {
+      backend: string;
+      source: 'provider' | 'suggested';
+      models: { id: string; name?: string; resolvesTo?: string; machines: string[] }[];
+      auto?: { model?: string };
+      machines: {
+        id: string;
+        name: string;
+        kind: 'server' | 'connected';
+        at?: string;
+        problem?: { code: string; message: string };
+      }[];
     };
   };
   /** POST /backends/{id}/check: Run the backend prerequisite checks (krama doctor) */

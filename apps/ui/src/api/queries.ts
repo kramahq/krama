@@ -431,6 +431,27 @@ export function useCheckMachine() {
   });
 }
 
+const backendModelsKey = (id: string) => ['backend-models', id] as const;
+
+/** The models an agent of this kind can use, as its provider lists them now. The server remembers the answer. */
+export const useBackendModels = (id: string) =>
+  useQuery({
+    queryKey: backendModelsKey(id),
+    queryFn: () => api.api.getBackendModels({ params: { id } }),
+    enabled: id !== '',
+    staleTime: 60_000,
+    retry: false,
+  });
+
+/** Has the provider asked again; the answer takes the place of the list. */
+export function useRefreshBackendModels(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.api.refreshBackendModels({ params: { id } }),
+    onSuccess: (models) => qc.setQueryData(backendModelsKey(id), models),
+  });
+}
+
 export function useRevokeRunner() {
   const qc = useQueryClient();
   return useMutation({

@@ -46,6 +46,37 @@ export const runnerBackendCheck = z.object({
 });
 export type RunnerBackendCheck = z.infer<typeof runnerBackendCheck>;
 
+/**
+ * The models a backend can use on this machine: what its provider lists for the account agents run with there. A runner
+ * asks the wrapper (`models --json`), which sends nothing to a model.
+ */
+export const runnerBackendModels = z.object({
+  items: z
+    .array(
+      z.object({
+        /** The name the wrapper's `model` setting takes. */
+        id: z.string().min(1).max(200),
+        /** The provider's name for people. */
+        name: z.string().max(200).optional(),
+        /** For a name that moves with the provider's releases (`sonnet`): the model it stands for today. */
+        resolvesTo: z.string().max(200).optional(),
+      }),
+    )
+    .max(1000),
+  /** The model that `auto` is now, when the provider says. */
+  default: z.string().max(200).optional(),
+  /**
+   * Why there is no list, or why the one here could not be asked for again. `code` is one of the wrapper's
+   * (`signed-out`, `empty`, `unreachable`, `unsupported`, `failed`), and more can come.
+   */
+  problem: z
+    .object({ code: z.string().regex(/^[a-z][a-z-]{0,31}$/), message: z.string().max(500) })
+    .optional(),
+  /** When the provider gave this list, or did not. */
+  at: iso,
+});
+export type RunnerBackendModels = z.infer<typeof runnerBackendModels>;
+
 /** One wrapper as the runner found it on its machine. */
 export const runnerBackend = z.object({
   /** Backend id from the registry, e.g. `a2a-codex`. */
@@ -81,6 +112,11 @@ export const runnerBackend = z.object({
   /** What was looked at, when the runner looked. Behind nothing: an old control plane ignores it. */
   checks: z.array(runnerBackendCheck).max(16).optional(),
   checkedAt: iso.optional(),
+  /**
+   * The models its provider lists. Absent: the wrapper is not there, or cannot list them (an older runner or wrapper).
+   * Behind nothing: an old control plane ignores it.
+   */
+  models: runnerBackendModels.optional(),
 });
 export type RunnerBackend = z.infer<typeof runnerBackend>;
 

@@ -23,5 +23,11 @@ export function systemHealthHandlers(): Handlers {
       req.ctx.krama.machineHealth
         .check(req.orgId, viewer(req), req.body as CheckMachine)
         .catch(problem),
+    getBackendModels: (req) =>
+      req.ctx.krama.machineHealth.models(req.orgId, viewer(req), req.params['id']!).catch(problem),
+    refreshBackendModels: (req) =>
+      req.ctx.krama.machineHealth
+        .models(req.orgId, viewer(req), req.params['id']!, true)
+        .catch(problem),
   };
 }

@@ -90,3 +90,50 @@ export const checkMachine = z
     path: ['backend'],
   });
 export type CheckMachine = z.infer<typeof checkMachine>;
+
+// ---- The models an agent can use -----------------------------------------------------
+//
+// Providers release models all the time, so Krama keeps no list of them. The machine an agent runs on asks the provider,
+// with the sign-in the agent would use.
+
+/** One model, by the name an agent's `model` takes. */
+export const backendModel = z.object({
+  id: z.string(),
+  /** The provider's name for people. */
+  name: z.string().optional(),
+  /** For a name that moves with the provider's releases (`sonnet`): the model it stands for today. */
+  resolvesTo: z.string().optional(),
+  /** The machines that list it (`machines[].id`). Empty for a suggestion. */
+  machines: z.array(z.string()),
+});
+export type BackendModel = z.infer<typeof backendModel>;
+
+/** What one machine says about the models of a backend. */
+export const machineModels = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(['server', 'connected']),
+  /** When the provider last answered there. */
+  at: iso.optional(),
+  /**
+   * Why there is no list, or why it could not be asked for again. `code`: `signed-out`, `empty` (the account has no list),
+   * `unsupported` (the provider has no way to list), `unreachable`, `failed`, `not-installed` or `too-old`. More can come.
+   */
+  problem: z.object({ code: z.string(), message: z.string() }).optional(),
+});
+export type MachineModels = z.infer<typeof machineModels>;
+
+export const backendModels = z.object({
+  backend: z.string(),
+  /** `provider`: what the provider lists. `suggested`: no machine has a list, so these are names that should work. */
+  source: z.enum(['provider', 'suggested']),
+  models: z.array(backendModel),
+  /**
+   * Present when the model `auto` leaves the choice to the provider. It is not one of `models`. `model` is the one it is
+   * now, when the provider says.
+   */
+  auto: z.object({ model: z.string().optional() }).optional(),
+  /** The machines that were asked: the server's own first, then those the caller connected. */
+  machines: z.array(machineModels),
+});
+export type BackendModels = z.infer<typeof backendModels>;

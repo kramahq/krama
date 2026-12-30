@@ -84,6 +84,7 @@ import {
 } from '@kramahq/pack';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { cleanPath, homeAgentId, sameRepo } from '../agents/catalogue.js';
+import { lists, modelNames, type ListedModels } from '../agents/models.js';
 import type { AgentPool } from '../agents/pool.js';
 import { GitHomeError, homeAgentDir, homePackDir, type GitHome } from '../git-home/service.js';
 import type { PackManager } from '../packs/manager.js';
@@ -141,6 +142,8 @@ export interface StudioServiceOptions {
   backends: BackendCatalog;
   /** Which agents the machine this server runs on can run (see `MachineHealthService`). */
   machine?: () => Promise<SystemHealth> | undefined;
+  /** The models a provider listed last on that machine, when it did. */
+  models?: (backendId: string) => ListedModels | undefined;
   allowedBackends?: readonly string[] | undefined;
   checkProviderConfig?: PackLoadEnv['checkProviderConfig'];
   secrets: SecretResolver;
@@ -1807,14 +1810,14 @@ export class StudioService {
         });
     }
     for (const a of reachable) {
-      const known = a.backend ? (this.o.backends.get(a.backend.id)?.models ?? []) : [];
-      if (a.model && known.length && !known.includes(a.model))
+      const listed = a.backend ? this.o.models?.(a.backend.id) : undefined;
+      if (a.model && listed?.items.length && !lists(listed, a.model))
         items.push({
           kind: 'model',
           agent: a.id,
           subject: a.model,
           status: 'skipped',
-          message: `${a.model} is not one of the models this instance lists for ${a.backend!.label}. It may still work; it was not checked.`,
+          message: `${a.backend!.label} does not list ${a.model} for the account agents use on this server. It may still work; it was not tried.`,
         });
     }
     for (const a of document.outline.agents.filter((x) => x.depth >= 0))
@@ -2051,7 +2054,7 @@ export class StudioService {
       backends: this.backendInfos().map((b) => ({
         id: b.id,
         label: b.label,
-        models: b.models,
+        models: modelNames(b.models, this.o.models?.(b.id)),
         canLead: b.capabilities.canOrchestrate,
         allowed: this.allowed(b.id),
       })),

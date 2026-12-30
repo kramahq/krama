@@ -1,6 +1,11 @@
 import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
-import type { AgentTools, BackendRegistry, RuntimeOptions } from '@kramahq/agent-runtime';
+import type {
+  AgentTools,
+  BackendRegistry,
+  ModelCredentials,
+  RuntimeOptions,
+} from '@kramahq/agent-runtime';
 import { resolveSandbox, type SandboxPlace } from '@kramahq/engine';
 import type { PackSandboxSetting } from '@kramahq/contract';
 import type {
@@ -102,6 +107,8 @@ export function createAgentRunners(o: {
    * Absent where the caller sees to them (tests, the demo): every backend then counts as there.
    */
   tools?: AgentTools;
+  /** What an agent of a backend signs in with on this machine, so its provider is asked for models as that agent would. */
+  modelCredentials?: (orgId: string, backendId: string) => Promise<ModelCredentials>;
   /** The base URLs of the orchestrator's MCP endpoint and the event sink, once they listen. */
   endpoints: () => {
     mcp?: string | undefined;
@@ -321,12 +328,18 @@ export function createAgentRunners(o: {
       ...(tools
         ? {
             backends: {
-              check: async (ids, { install }) => {
+              check: async (ids, { install, models }) => {
                 const named = o.backends.list().filter((d) => !ids || ids.includes(d.id));
                 // What went wrong with an install is in the report that follows.
                 if (install)
                   await Promise.all(named.map((d) => tools.prepare(d).catch(() => undefined)));
-                return (await tools.report(named)) as never;
+                return (await tools.report(named, {
+                  freshModels: models,
+                  scope: orgId,
+                  ...(o.modelCredentials
+                    ? { credentials: (d) => o.modelCredentials!(orgId, d.id) }
+                    : {}),
+                })) as never;
               },
             },
           }
