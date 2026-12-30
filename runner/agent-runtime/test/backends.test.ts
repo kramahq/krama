@@ -136,6 +136,29 @@ describe('built-in backends', () => {
       }
   });
 
+  it('names what is inside each wrapper as the images install it', () => {
+    const lock = JSON.parse(
+      readFileSync(
+        new URL('../../../deploy/images/standalone/wrappers/package-lock.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { packages: Record<string, { version: string }> };
+    const core = '@a2a-wrapper/core';
+    for (const d of reg.list()) {
+      const own = lock.packages[`node_modules/${d.id}/node_modules/${core}`];
+      const shared = lock.packages[`node_modules/${core}`];
+      expect(d.package.includes?.[core], d.id).toBe((own ?? shared)!.version);
+      expect(d.package.includes?.['a2a-mcp-skillmap'], d.id).toMatch(/^\d+\.\d+\.\d+$/);
+    }
+    // The bridge is not in the lock file: a wrapper names its version in its code and starts it when it is needed.
+    const wrapper = process.env.A2A_WRAPPER_DIR;
+    if (!wrapper || !existsSync(wrapper)) return;
+    const said = /SKILLMAP_PACKAGE_VERSION = "([^"]+)"/.exec(
+      readFileSync(join(wrapper, 'packages/core/src/sub-agents/version.ts'), 'utf8'),
+    )?.[1];
+    for (const d of reg.list()) expect(d.package.includes?.['a2a-mcp-skillmap'], d.id).toBe(said);
+  });
+
   it('stays in sync with the wrapper schemas when the wrapper checkout is available', () => {
     const wrapper = process.env.A2A_WRAPPER_DIR;
     if (!wrapper || !existsSync(wrapper)) return; // set A2A_WRAPPER_DIR to a checkout of a2a-wrapper to enable

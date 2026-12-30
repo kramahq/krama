@@ -10,6 +10,7 @@
     "docs": "https://a2a-wrapper.allsrc.dev",
     "version": "1.4.0",
     "minVersion": "1.4.0",
+    "includes": { "@a2a-wrapper/core": "3.7.0", "a2a-mcp-skillmap": "1.0.1" },
     "setup": ["setup"]
   },
   "signIn": {

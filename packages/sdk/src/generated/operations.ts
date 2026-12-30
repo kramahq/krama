@@ -11102,6 +11102,7 @@ export interface OperationTypes {
           version?: string;
           integrity?: string;
           minVersion?: string;
+          includes?: { [key: string]: string };
           setup?: string[];
         };
         providerCli?: {
@@ -11195,6 +11196,7 @@ export interface OperationTypes {
         version?: string;
         integrity?: string;
         minVersion?: string;
+        includes?: { [key: string]: string };
         setup?: string[];
       };
       providerCli?: {

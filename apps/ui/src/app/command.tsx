@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { Package, Play, Plus, type LucideIcon } from 'lucide-react';
+import { Info, Package, Play, Plus, type LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useCapabilities, useMe, usePacks, useRuns } from '@/api/queries';
 import {
@@ -52,6 +52,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         icon: i.icon,
         go: () => void navigate({ to: i.to }),
       })),
+      {
+        id: 'about',
+        label: 'About Krama',
+        kind: 'Screen',
+        icon: Info,
+        go: () => void navigate({ to: '/about' }),
+      },
     ];
     const runEntries: Entry[] = (runs.data?.items ?? []).map((r) => ({
       id: `run:${r.id}`,

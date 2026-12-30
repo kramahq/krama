@@ -1,5 +1,5 @@
 import logo from '@/assets/logo.svg';
-import { Credit } from '@/components/credit';
+import { ProductLinks } from '@/components/product-links';
 import { Input } from '@/components/ui/base/input';
 import { ApiError } from '@kramahq/sdk';
 import { useState, type FormEvent } from 'react';
@@ -183,7 +183,7 @@ export function SignInPage({
             )}
           </form>
         </section>
-        <Credit className="items-center text-ink2" />
+        <ProductLinks className="justify-center text-ink2" />
       </div>
     </main>
   );

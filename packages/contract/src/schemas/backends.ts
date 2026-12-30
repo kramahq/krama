@@ -165,6 +165,11 @@ export const backendDescriptor = z.object({
     integrity: z.string().optional(),
     minVersion: z.string().optional(),
     /**
+     * Packages that version brings and that people ask about by name, each at its exact version (`{ "@a2a-wrapper/core":
+     * "3.7.0" }`). Shown on the About page; nothing is installed from it.
+     */
+    includes: z.record(z.string(), z.string()).optional(),
+    /**
      * Arguments the wrapper's own command is run with once, after it was installed, when it has more to fetch
      * (`["setup"]`: the Python environment of a2a-antigravity).
      */
