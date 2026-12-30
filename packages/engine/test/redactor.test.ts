@@ -29,6 +29,7 @@ describe('Redactor', () => {
       ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk', 'jwt'],
       ['-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----', 'private-key'],
       ['krm_evt_AbCdEfGhIjKlMnOpQrStUvWxYz012345', 'krama-token'],
+      ['krm_AbCdEfGh-jKlMnOpQrStUv_xYz0123456789abcde-', 'krama-token'],
     ];
     for (const [text, rule] of cases) {
       const { value, rules } = r.redact({ text });

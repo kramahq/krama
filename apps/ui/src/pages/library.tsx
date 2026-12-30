@@ -677,6 +677,8 @@ export function PackDetailPage() {
   const pack = query.data;
   const managed = !!pack.links?.update;
   const notInstalled = pack.status === 'available';
+  /** The pack's name in the Studio, when it was made there. */
+  const madeHere = /^krama-studio:\/\/([a-z0-9-]+)$/.exec(pack.source.url ?? '')?.[1];
   const usable = !notInstalled && pack.status !== 'disabled' && pack.status !== 'draft';
   const author = canAuthor(me.data?.roles);
   const status = statusOf(pack.status);
@@ -707,6 +709,19 @@ export function PackDetailPage() {
             <Link to="/runs/new" search={{ pack: pack.id }}>
               Start a run
             </Link>
+          </LinkButton>
+        )}
+        {!notInstalled && author && (
+          <LinkButton>
+            {madeHere ? (
+              <Link to="/studio/p/$name" params={{ name: madeHere }}>
+                Edit
+              </Link>
+            ) : (
+              <Link to="/studio/new" search={{ from: pack.id }}>
+                Make my own copy
+              </Link>
+            )}
           </LinkButton>
         )}
         {notInstalled ? (

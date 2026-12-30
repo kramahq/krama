@@ -639,7 +639,8 @@ export const TOOLS = [
           'Only while the final approval is open: true when this approval is for something else, such as pushing a branch.',
         ),
       deadline: z.string().datetime().optional(),
-      onTimeout: z.enum(['expire', 'escalate', 'auto_approve', 'auto_reject']).optional(),
+      // Not `auto_approve`: an agent must not be able to ask for an approval that gives itself.
+      onTimeout: z.enum(['expire', 'escalate', 'auto_reject']).optional(),
     },
     run: async (c, a) => {
       const run = await loadRun(c);

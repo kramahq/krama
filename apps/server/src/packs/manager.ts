@@ -5,7 +5,9 @@ import { remoteAllowed, type LockEntry, type SourceRef, type Sources } from '@kr
 import {
   diffLoads,
   engineCompatible,
+  isNameOnly,
   loadPackDir,
+  permissionName,
   permissionSurface,
   secretRefs,
   toPack,
@@ -18,6 +20,7 @@ import {
 import type { ActorRef, Pack, PackPreview, PermissionRequest } from '@kramahq/contract';
 import {
   LiveDocument,
+  externalHostProblem,
   retryOnConflict,
   type BackendCatalog,
   type JsonDocument,
@@ -127,6 +130,8 @@ export interface PackManagerOptions {
   /** The provider-config check the pack loader runs (the agents package's `validateOptions`). */
   checkProviderConfig?: PackLoadEnv['checkProviderConfig'];
   allowedBackends?: readonly string[] | undefined;
+  /** The hosts external agents may be at. Absent: the operator set no list. */
+  externalHosts?: readonly string[] | undefined;
   /** Remotes whose packs are `trusted`; anything else installs as `untrusted`. */
   trusted?: readonly string[] | undefined;
   /** The Krama version, for each pack's `engine` range. */
@@ -634,6 +639,15 @@ export class PackManager implements PackRepository {
         path: 'engine',
       });
 
+    // Said at the preview, so nobody installs a team that cannot run here. A run checks it again when it starts.
+    const notAllowed = Object.entries(load.file?.agents ?? {}).flatMap(([id, a]) => {
+      const message = a.external && externalHostProblem(a.external, this.o.externalHosts);
+      return message
+        ? [{ severity: 'error' as const, message, path: `agents.${id}.external` }]
+        : [];
+    });
+    issues.push(...notAllowed);
+
     const manifest = load.ok
       ? toPack(load, {
           source: { ...src, sha: peeked.sha },
@@ -681,7 +695,9 @@ export class PackManager implements PackRepository {
       ...(against ? { updates: against.id } : {}),
       compatible,
       permissions,
-      ...(load.ok ? {} : { errors: issues.filter((i) => i.severity === 'error') }),
+      ...(load.ok && notAllowed.length === 0
+        ? {}
+        : { errors: issues.filter((i) => i.severity === 'error') }),
       expiresAt,
     };
     return { preview, held };
@@ -828,11 +844,7 @@ export class PackManager implements PackRepository {
       if (held.packId !== id)
         throw new PackError('conflict', `That commit holds ${held.packId}, not ${id}`);
       // What was allowed before stays allowed; only what is new has to be answered.
-      const consent = consentFor(
-        held.permissions,
-        req.consent,
-        new Set(e.current.consent?.granted),
-      );
+      const consent = consentFor(held.permissions, req.consent, await this.allowed(e, [e.current]));
       const { version } = await this.pin(held);
       if (version.sha === e.current.sha && version.digest === e.current.digest)
         throw new PackError('conflict', 'That is what is installed already');
@@ -889,9 +901,7 @@ export class PackManager implements PackRepository {
         throw new PackError('engine_incompatible', 'This pack needs a different version of Krama');
       // Everything any version of it was ever allowed here: going back to one needs no second answer.
       const tried = c.trials.get(packId)?.versions ?? [];
-      const already = new Set(
-        [...(existing?.history ?? []), ...tried].flatMap((v) => v.consent?.granted ?? []),
-      );
+      const already = await this.allowed(existing, [...(existing?.history ?? []), ...tried]);
       const fresh = held.permissions.filter((p) => !already.has(p.id));
       const answered = new Set(req.granted);
       if (fresh.length > 0 && (!req.mayAllow || !fresh.every((p) => answered.has(p.id))))
@@ -941,10 +951,28 @@ export class PackManager implements PackRepository {
     const { held } = await this.build(src);
     const existing = this.entries.get(held.packId);
     const tried = this.trials.get(held.packId)?.versions ?? [];
-    const already = new Set(
-      [...(existing?.history ?? []), ...tried].flatMap((v) => v.consent?.granted ?? []),
-    );
+    const already = await this.allowed(existing, [...(existing?.history ?? []), ...tried]);
     return held.permissions.filter((p) => !already.has(p.id));
+  }
+
+  /**
+   * What the given versions were allowed. A consent given before ids said what exactly was allowed (until 0.3.2) names
+   * only the server, host or key: it counts for what the installed version does under that name today, and for nothing a
+   * new version changes about it.
+   */
+  private async allowed(
+    entry: Entry | undefined,
+    versions: readonly PackVersion[],
+  ): Promise<Set<string>> {
+    const granted = new Set(versions.flatMap((v) => v.consent?.granted ?? []));
+    const byName = new Set(entry?.current.consent?.granted.filter(isNameOnly));
+    if (entry && byName.size > 0) {
+      // One that cannot be read any more tells nothing, so all of it is asked about again.
+      const now = await this.loadInstalled(entry).catch(() => undefined);
+      for (const p of now ? await permissionSurface(now.load, this.o.backends) : [])
+        if (byName.has(permissionName(p))) granted.add(p.id);
+    }
+    return granted;
   }
 
   /** Puts an earlier version back: the pack's own commit and every pin the version used (its agents too). */

@@ -9,6 +9,7 @@ import type { ApiRequest, Handlers } from './context.js';
 import { ApiProblem, notFound } from './problems.js';
 import { RawBody } from './raw.js';
 import { orgOf } from './context.js';
+import { actorOf } from './work.js';
 
 /** The chain that holds everything said and done in one run (ADR-0013). */
 export const transcriptChain = (runId: string): string => `run:${runId}`;
@@ -149,8 +150,14 @@ export function transcriptHandlers(): Handlers {
       const runId = req.params['id']!;
       if (!(await ports.store.runs.get(runId))) throw notFound('Run', runId);
       const { ledger, blobs } = ledgerOf(ports);
-      const { bytes } = await exportBundle(() =>
+      const { bytes, count } = await exportBundle(() =>
         exportRunBundle(ledger, blobs, runId, exportMeta(req, ports)),
+      );
+      await req.ctx.krama.control(req.orgId)(
+        'transcript.exported',
+        actorOf(req.principal, req.orgId),
+        { type: 'run', id: runId },
+        { count },
       );
       return bundleBody(bytes, `krama-${runId}-transcript.tar.gz`);
     },

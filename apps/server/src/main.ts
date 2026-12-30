@@ -57,7 +57,8 @@ try {
       `Identity key: ${key.keyId}; KRAMA_IDENTITY_KEY_PREVIOUS can be removed once every replica runs this key`,
     );
   for (const l of integrationLines(s.config.policy.integrations)) console.log(l);
-  for (const l of externalAgentLines(s.config.policy.externalAgents)) console.log(l);
+  for (const l of externalAgentLines(s.config.policy.externalAgents, s.config.policy.externalHosts))
+    console.log(l);
   if (s.config.tokenGenerated)
     console.log(`A new access token was written to ${s.config.home}/token`);
   const stop = () => void s.close().finally(() => process.exit(0));

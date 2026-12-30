@@ -224,17 +224,25 @@ describe('Tools, the picker on a Studio agent', () => {
     kind: 'own',
     lead: false,
     tools: [{ name: 'notes', runs: 'local', target: 'npx notes' }],
+    secrets: [],
   } as unknown as StudioOutlineAgent;
 
   function renderPicker(send = vi.fn().mockResolvedValue({})) {
     const changes = { send } as unknown as StudioChanges;
     const onClose = vi.fn();
+    const onNeeds = vi.fn();
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 0 } },
     });
     const root = createRootRoute({
       component: () => (
-        <ToolPicker agent={agent} changes={changes} onClose={onClose} onByHand={vi.fn()} />
+        <ToolPicker
+          agent={agent}
+          changes={changes}
+          onClose={onClose}
+          onNeeds={onNeeds}
+          onByHand={vi.fn()}
+        />
       ),
     });
     const router = createRouter({
@@ -248,7 +256,7 @@ describe('Tools, the picker on a Studio agent', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    return { send, onClose };
+    return { send, onClose, onNeeds };
   }
 
   beforeEach(() => {
@@ -264,7 +272,7 @@ describe('Tools, the picker on a Studio agent', () => {
   });
 
   it('lists only the allowed tools the agent does not have, and adds one from the catalogue', async () => {
-    const { send, onClose } = renderPicker();
+    const { send, onClose, onNeeds } = renderPicker();
     const choice = await screen.findByRole('radio', { name: /Web search/ });
     expect(screen.getAllByRole('radio')).toHaveLength(1);
     expect(screen.queryByRole('radio', { name: /Notes/ })).toBeNull();
@@ -281,10 +289,10 @@ describe('Tools, the picker on a Studio agent', () => {
       expect(send).toHaveBeenCalledWith({ op: 'useTool', agent: 'writer', tool: 'web-search' }),
     );
     expect(await screen.findByText('Web search added')).toBeTruthy();
-    expect(
-      screen.getByText(/It needs SEARCH_API_KEY\. Choose a secret for each under Secrets\./),
-    ).toBeTruthy();
+    expect(screen.getByText('It needs SEARCH_API_KEY')).toBeTruthy();
     expect(onClose).toHaveBeenCalled();
+    // The page then asks for the key, so the person is not left with an error to work out.
+    expect(onNeeds).toHaveBeenCalledWith(['SEARCH_API_KEY']);
   });
 
   it('shows a tool that is not allowed yet, but it cannot be picked', async () => {
@@ -298,5 +306,81 @@ describe('Tools, the picker on a Studio agent', () => {
     expect(screen.queryByRole('radio', { name: /Fax sender/ })).toBeNull();
     await userEvent.click(within(waiting).getByText('Fax sender'));
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('Tools, changing one the organisation added', () => {
+  const ours = (over: Record<string, unknown> = {}) =>
+    detail({
+      id: 'tickets',
+      name: 'Tickets',
+      origin: 'org',
+      version: '2026-12-01',
+      runs: 'remote',
+      server: {
+        kind: 'http',
+        url: 'https://tickets.example/mcp',
+        headers: { 'X-API-Key': '${TICKETS_KEY}' },
+      },
+      needs: {
+        secrets: [
+          { variable: 'TICKETS_KEY', description: 'The key', required: true },
+          { variable: 'TICKETS_USER', description: 'Who it acts as', required: false },
+        ],
+        hosts: ['tickets.example', 'files.example'],
+        files: 'Reads nothing',
+        runtime: { binaries: [] },
+      },
+      ...over,
+    });
+
+  it('opens with what is there, and sends the whole description with the change', async () => {
+    calls().getTool!.mockResolvedValue(ours());
+    calls().updateTool!.mockResolvedValue(ours());
+    renderApp('/tools/tickets/edit');
+    const address = (await screen.findByLabelText('Address')) as HTMLInputElement;
+    expect(address.value).toBe('https://tickets.example/mcp');
+    expect((screen.getByLabelText('Header') as HTMLInputElement).value).toBe('X-API-Key');
+    // The host of the address is added by the server, so it is not listed as one a person named.
+    expect((screen.getByLabelText(/Hosts it reaches/) as HTMLTextAreaElement).value).toBe(
+      'files.example',
+    );
+    await userEvent.clear(address);
+    await userEvent.type(address, 'https://eu.tickets.example/mcp');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls().updateTool).toHaveBeenCalledTimes(1));
+    const { params, body } = calls().updateTool!.mock.calls[0]![0];
+    expect(params).toEqual({ id: 'tickets' });
+    expect(body.definition).not.toHaveProperty('id');
+    expect(body.definition).toMatchObject({
+      name: 'Tickets',
+      source: {
+        kind: 'server',
+        url: 'https://eu.tickets.example/mcp',
+        version: '2026-12-01',
+        tokenVariable: 'TICKETS_KEY',
+        keyAs: { in: 'header', name: 'X-API-Key' },
+      },
+      // What the form does not show is kept.
+      needs: {
+        hosts: ['files.example'],
+        secrets: [{ variable: 'TICKETS_USER', description: 'Who it acts as', required: false }],
+        files: 'Reads nothing',
+      },
+    });
+  });
+
+  it('is offered for a tool of the organisation, and not for one that ships with Krama', async () => {
+    calls().getTool!.mockResolvedValue(ours());
+    renderApp('/tools/tickets');
+    await userEvent.click(await screen.findByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Edit' })).toBeTruthy();
+  });
+
+  it('says why when the address is opened for a tool that ships with Krama', async () => {
+    calls().getTool!.mockResolvedValue(detail());
+    renderApp('/tools/web-search/edit');
+    expect(await screen.findByText(/ships with Krama and changes with it/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

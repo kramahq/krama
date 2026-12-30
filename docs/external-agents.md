@@ -51,6 +51,22 @@ setting, in the policy file's `externalAgents` section.
 - **`cards`**: the public keys (JWKs by `kid`) that may sign a card, `requireSigned` (refuse an unsigned or
   unverifiable card), and `allowJku` (also accept a key fetched from the signature's `jku`; off by default).
 
+## Which hosts (`externalHosts`)
+
+`externalHosts` in the policy file, `KRAMA_EXTERNAL_HOSTS` or `--external-hosts` lists the hosts external agents may be
+at: `host`, `host:port` or `*.domain`. An agent anywhere else is an error in the install preview, and a run that has one
+does not start. Both addresses count: the card's, and `endpointUrlOverride`, which is where the calls go when a pack
+names one. This machine itself is always allowed.
+
+Without the setting there is no list: a person allows each host when they install the pack. An empty list allows none.
+
+## Signed cards
+
+An external agent is called by the agent that delegates to it, not by the gateway. So with `requireSigned` the server
+reads and checks the card itself before a run is given the agent's address, and refuses the run when the card is
+unsigned, not signed by a trusted key, or cannot be read. The card must be at `/.well-known/agent-card.json`. The calling
+agent reads the card again, so this proves who runs the agent when the run starts, not what it answers later.
+
 Limits, as before:
 
 - Signed cards are checked on the v1 card only.

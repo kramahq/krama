@@ -2,17 +2,20 @@ import type {
   AgentDefinition,
   BackendAuthMode,
   DelegationMode,
+  ExternalAgent,
   Pack,
   PackAgent,
   Run,
 } from '@kramahq/contract';
 import {
   DomainError,
+  requireExternalHost,
   resolveAgentGraph,
   resolveRoster,
   type AgentGraph,
   type AgentGraphInput,
   type AgentRef,
+  type ExternalHosts,
   type Ports,
   type ResolvedRole,
   type SpawnSpec,
@@ -111,6 +114,13 @@ export const graphOf = (plan: GraphPlan): AgentGraph => {
   return resolveAgentGraph(input);
 };
 
+export interface ExternalAgentRules {
+  /** The hosts they may be at (`externalHosts`). */
+  hosts?: ExternalHosts;
+  /** A check of the agent itself before a run is given its address, such as its card's signature. Throws to refuse it. */
+  check?: ((agent: ExternalAgent) => Promise<void>) | undefined;
+}
+
 export interface GraphEnv {
   ports: Ports;
   directory: AgentDirectory;
@@ -124,6 +134,8 @@ export interface GraphEnv {
   events?: { url: string; issue(claims: EventClaims): string } | undefined;
   /** Gives a worker the tools that fetch the run's attached files (only when it has any). */
   workerAccess?: WorkerAccess | undefined;
+  /** What the operator allows of agents Krama did not start. Absent: whatever the pack was allowed at its install. */
+  external?: ExternalAgentRules | undefined;
   /** How attached files reach agents, to say where they are in a worker's prompt. */
   attachments?: AttachmentSettings | undefined;
   /**
@@ -164,6 +176,7 @@ export function childrenOf(
   for (const ref of graph.children[parent] ?? []) {
     const child = plan.agents[ref.agent]!;
     if (child.external) {
+      requireExternalHost(child.external, env.external?.hosts);
       const { name, agentCardUrl, endpointUrlOverride, auth } = child.external;
       out.entries.push({
         name,
@@ -707,6 +720,13 @@ export async function startWorkers(
 ): Promise<Started> {
   const agents = new Map<string, AgentRef>();
   const stale = new Set<string>();
+  // Before anything starts: an agent the operator does not allow stops the run, rather than half a team working on.
+  for (const id of graph.order) {
+    const external = plan.agents[id]!.external;
+    if (!external) continue;
+    requireExternalHost(external, env.external?.hosts);
+    await env.external?.check?.(external);
+  }
   for (const id of graph.order) {
     if (id === graph.orchestrator || plan.agents[id]!.external) continue;
     const children = childrenOf(env, plan, graph, id, agents);

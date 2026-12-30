@@ -370,6 +370,18 @@ describe('issues', () => {
       target: { agent: 'qa', part: 'secrets' },
       fix: expect.stringContaining('secret'),
     });
+    // What the loader says to whoever edits the file is said in plain words, with the variable for a program to use.
+    expect(
+      toStudioIssue({
+        severity: 'error',
+        code: 'unbound_variable',
+        path: 'agents.qa.config.mcp.jira.env.TOKEN',
+        message: '${JIRA_TOKEN} is not bound: add JIRA_TOKEN under `secrets` for this agent',
+      }),
+    ).toMatchObject({
+      message: 'It needs the key JIRA_TOKEN and does not have it yet',
+      target: { agent: 'qa', part: 'secrets', variable: 'JIRA_TOKEN' },
+    });
     expect(
       toStudioIssue({
         severity: 'error',
@@ -704,5 +716,85 @@ describe('an agent taken from git: a copy, an update and back into the pack', ()
     expect(() =>
       applyChanges(withResearcher, [{ op: 'bringIntoPack', agent: 'lead' }], ctx),
     ).toThrow(/already part of this pack/);
+  });
+});
+
+describe('whether an agent may use a tool it is given', () => {
+  const two = `name: demo
+version: 0.1.0
+agents:
+  lead:
+    config:
+      claude:
+        model: claude-model
+        allowedTools: [Read, mcp__other]
+  helper:
+    config:
+      codex:
+        model: codex-model
+`;
+  const server = { url: 'https://a.example/mcp', headers: { 'X-Key': '${K}' } };
+  const set = (agent: string, approval?: 'ask' | 'unattended'): StudioChange => ({
+    op: 'setTool',
+    agent,
+    name: 'search',
+    server,
+    ...(approval ? { approval } : {}),
+  });
+  type Config = {
+    claude: { allowedTools?: string[] };
+    interactions?: { mode?: string };
+    mcp?: Record<string, object>;
+  };
+  const lead = (text: string) =>
+    (parse(text) as { agents: { lead: { config: Config } } }).agents.lead.config;
+  const run = (text: string, changes: StudioChange[], more: object = {}) =>
+    applyChanges(text, changes, { ...ctx, ...more }).text;
+
+  it('allows it beforehand on Claude, which refuses anything else, and keeps what was allowed', () => {
+    const c = lead(run(two, [set('lead', 'unattended')]));
+    expect(c.claude.allowedTools).toEqual(['Read', 'mcp__other', 'mcp__search']);
+    expect(c.interactions).toBeUndefined();
+    expect(c.mcp!['search']).toEqual({ type: 'http', ...server });
+  });
+
+  it('has Claude ask a person when it has to, which is what it does when nothing is said', () => {
+    for (const c of [set('lead', 'ask'), set('lead')]) {
+      const out = lead(run(two, [c]));
+      expect(out.claude.allowedTools).toEqual(['Read', 'mcp__other']);
+      expect(out.interactions).toEqual({ mode: 'ask' });
+    }
+    // From one to the other, and back.
+    const back = lead(run(run(two, [set('lead', 'unattended')]), [set('lead', 'ask')]));
+    expect(back.claude.allowedTools).toEqual(['Read', 'mcp__other']);
+  });
+
+  it('forgets the permission with the tool, so another of that name starts with none', () => {
+    const with_ = run(two, [set('lead', 'unattended')]);
+    const out = lead(run(with_, [{ op: 'removeTool', agent: 'lead', name: 'search' }]));
+    expect(out.claude.allowedTools).toEqual(['Read', 'mcp__other']);
+    expect(out.mcp).toBeUndefined();
+  });
+
+  it('is written by the host for the backend, with what was chosen', () => {
+    const seen: unknown[] = [];
+    const toolEntry = (s: unknown, backend: string, approval: string) => {
+      seen.push([backend, approval, s]);
+      return { written: backend };
+    };
+    const text = run(two, [set('helper', 'unattended')], { toolEntry });
+    expect(seen).toEqual([
+      ['a2a-codex', 'unattended', { kind: 'http', transport: 'http', ...server }],
+    ]);
+    expect(text).toContain('written: a2a-codex');
+  });
+
+  it('follows the catalogue for a tool chosen from it', () => {
+    const tool = (approval: 'ask' | 'unattended') => () => ({ name: 'web', entry: {}, approval });
+    const use: StudioChange[] = [{ op: 'useTool', agent: 'lead', tool: 'web' }];
+    expect(lead(run(two, use, { tool: tool('unattended') })).claude.allowedTools).toContain(
+      'mcp__web',
+    );
+    expect(lead(run(two, use, { tool: tool('ask') })).interactions).toEqual({ mode: 'ask' });
   });
 });

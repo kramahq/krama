@@ -1,7 +1,15 @@
-import type { BackendDescriptor, Pack, PackAgent } from '@kramahq/contract';
+import { ORG_LOCAL, type BackendDescriptor, type Pack, type PackAgent } from '@kramahq/contract';
 import { StaticSecretResolver } from '@kramahq/engine/testing';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GUIDE_HEADER, renderAgentsSection, resolveGraphBackends } from '../src/index.js';
+import {
+  graphOf,
+  GUIDE_HEADER,
+  renderAgentsSection,
+  resolveGraphBackends,
+  startWorkers,
+  type GraphEnv,
+  type GraphPlan,
+} from '../src/index.js';
 
 /** Every agent Krama starts carries the guide, once. */
 const expectGuideOnce = (specs: readonly { systemPrompt?: string }[]) => {
@@ -103,6 +111,61 @@ const subAgents = (s: System, id: string) =>
       agents: { name: string; agentCardUrl: string; auth?: unknown }[];
     }
   ).agents;
+
+describe('what the operator allows of external agents', () => {
+  const vendor = (over: object = {}) => {
+    const agents = catalogue();
+    Object.assign(agents['vendor']!.external!, over);
+    return graphPack(agents);
+  };
+  const env = (s: System, external: object) =>
+    ({
+      ports: { ...s.p, orgId: ORG_LOCAL },
+      directory: { definitions: () => [] },
+      mcp: {
+        ensureInstance: () => Promise.reject(new Error('an agent was started')),
+        stopInstance: () => Promise.resolve(),
+      },
+      external,
+    }) as unknown as GraphEnv;
+  const start = async (p: Pack, external: object) => {
+    const s = await make(p);
+    const plan = planOf(p);
+    return startWorkers(env(s, external), {} as never, p, plan, graphOf(plan));
+  };
+  const planOf = (p: Pack): GraphPlan => ({
+    orchestrator: p.orchestrator!,
+    agents: p.agents!,
+    overrides: {},
+  });
+
+  it('refuses a host that is not on the list before any agent starts', async () => {
+    await expect(start(vendor(), { hosts: ['other.example'] })).rejects.toMatchObject({
+      code: 'external_host_not_allowed',
+      message: expect.stringContaining('research.example.com'),
+    });
+    await expect(
+      start(vendor({ endpointUrlOverride: 'https://evil.example/' }), {
+        hosts: ['research.example.com'],
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('evil.example') });
+  });
+
+  it('goes on when the host is on the list or there is none', async () => {
+    for (const hosts of [undefined, ['*.example.com']])
+      await expect(start(vendor(), { hosts })).rejects.toThrow('an agent was started');
+  });
+
+  it('asks the check about each external agent the run can reach, and stops when it refuses', async () => {
+    const seen: string[] = [];
+    const check = (a: { name: string }) => {
+      seen.push(a.name);
+      return Promise.reject(new Error('not signed'));
+    };
+    await expect(start(vendor(), { check })).rejects.toThrow('not signed');
+    expect(seen).toEqual(['vendor']);
+  });
+});
 
 describe('a run over an agent graph (native delegation)', () => {
   it('starts leaves first, gives each parent exactly its children, and shares an agent between parents', async () => {

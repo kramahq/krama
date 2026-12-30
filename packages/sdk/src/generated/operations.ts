@@ -8956,6 +8956,7 @@ export interface OperationTypes {
             | 'source'
             | 'inputs'
             | 'file';
+          variable?: string;
         };
         fix?: string;
       }[];
@@ -9043,8 +9044,9 @@ export interface OperationTypes {
             agent: string;
             name: string;
             server:
-              | { url: string; type?: 'http' | 'sse' }
+              | { url: string; type?: 'http' | 'sse'; headers?: { [key: string]: string } }
               | { command: string; args?: string[]; env?: { [key: string]: string } };
+            approval?: 'ask' | 'unattended';
           }
         | { op: 'useTool'; agent: string; tool: string; name?: string }
         | { op: 'removeTool'; agent: string; name: string }
@@ -9152,6 +9154,7 @@ export interface OperationTypes {
               | 'source'
               | 'inputs'
               | 'file';
+            variable?: string;
           };
           fix?: string;
         }[];
@@ -9299,6 +9302,7 @@ export interface OperationTypes {
               | 'source'
               | 'inputs'
               | 'file';
+            variable?: string;
           };
           fix?: string;
         }[];
@@ -9596,6 +9600,7 @@ export interface OperationTypes {
             | 'source'
             | 'inputs'
             | 'file';
+          variable?: string;
         };
         fix?: string;
       }[];
@@ -10464,6 +10469,7 @@ export interface OperationTypes {
             | 'source'
             | 'inputs'
             | 'file';
+          variable?: string;
         };
         fix?: string;
       }[];
@@ -13196,6 +13202,7 @@ export interface OperationTypes {
       kind?: 'run' | 'control';
       runId?: string;
       anchored: boolean;
+      complete?: boolean;
       anchor?: { ok: boolean; detail?: string };
     };
   };
@@ -13384,6 +13391,10 @@ export interface OperationTypes {
             transport?: 'http' | 'sse';
             version: string;
             tokenVariable?: string;
+            keyAs?:
+              | { in: 'bearer' }
+              | { in: 'header'; name: string; prefix?: string }
+              | { in: 'query'; name: string };
           };
       risk: 'read' | 'write' | 'send';
       riskNote?: string;
@@ -13457,6 +13468,10 @@ export interface OperationTypes {
               transport?: 'http' | 'sse';
               version: string;
               tokenVariable?: string;
+              keyAs?:
+                | { in: 'bearer' }
+                | { in: 'header'; name: string; prefix?: string }
+                | { in: 'query'; name: string };
             };
         risk: 'read' | 'write' | 'send';
         riskNote?: string;

@@ -164,6 +164,7 @@ export class Wrappers {
       join(this.dirOf(p), SET_UP),
       JSON.stringify({ args, setUpAt: new Date().toISOString() }),
     );
+    this.o.log?.(`Set up ${p.name} ${p.version}.`);
   }
 
   private async fetch(p: PinnedWrapper): Promise<void> {
@@ -176,7 +177,9 @@ export class Wrappers {
         join(tmp, 'package.json'),
         JSON.stringify({ name: 'krama-wrapper', private: true }),
       );
-      log(`Installing ${p.name} ${p.version} (once, into Krama's own folder)...`);
+      log(
+        `Installing ${p.name} ${p.version} (once, into Krama's own folder). This can take a few minutes; Krama can be used meanwhile.`,
+      );
       // Scripts of the package and of what it depends on are not run: a wrapper needs none, and an install must not run code.
       const args = [
         'install',
@@ -228,6 +231,8 @@ export class Wrappers {
         });
         await rm(tmp, { recursive: true, force: true });
       }
+      // Without it the line above stays the last one on the screen, and looks like an install that hangs.
+      log(`Installed ${p.name} ${p.version}.`);
     } catch (e) {
       // Windows lets go of the files of a program that was ended only a moment after.
       await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(

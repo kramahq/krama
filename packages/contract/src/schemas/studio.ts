@@ -79,10 +79,16 @@ export type StudioAgentSource = z.infer<typeof studioAgentSource>;
 
 /** A tool server (MCP) an agent is given: one it reaches at an address, or one it starts as a command. */
 export const studioTool = z.union([
-  z.object({ url: z.string().min(1), type: z.enum(['http', 'sse']).optional() }),
+  z.object({
+    url: z.string().min(1),
+    type: z.enum(['http', 'sse']).optional(),
+    /** Sent with every call, a key as `${VARIABLE}`: `{ Authorization: 'Bearer ${TAVILY_API_KEY}' }`. */
+    headers: z.record(z.string().max(100), z.string().max(500)).optional(),
+  }),
   z.object({
     command: z.string().min(1),
     args: z.array(z.string()).optional(),
+    /** The variables it is started with, a key as `${VARIABLE}`: `{ TAVILY_API_KEY: '${TAVILY_API_KEY}' }`. */
     env: z.record(z.string(), z.string()).optional(),
   }),
 ]);
@@ -201,6 +207,11 @@ export const studioChange = z.discriminatedUnion('op', [
     agent: z.string(),
     name: z.string().regex(/^[A-Za-z0-9_-]+$/),
     server: studioTool,
+    /**
+     * Whether the agent asks a person before each use (`ask`, the default) or may use it without asking. Written the way
+     * the agent's backend reads it. Only Claude can ask about one tool: see `tool_refused` and `tool_unasked`.
+     */
+    approval: z.enum(['ask', 'unattended']).optional(),
   }),
   /**
    * Gives the agent a tool from the catalogue by its id. The server writes the entry for the backend the agent runs on,
@@ -324,6 +335,8 @@ export const studioIssue = z.object({
         'inputs',
         'file',
       ]),
+      /** The variable that has no secret (`unbound_variable`): what `setSecret` has to name. */
+      variable: z.string().optional(),
     })
     .optional(),
   /** What to do about it, when there is one obvious thing. */

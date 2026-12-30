@@ -25,7 +25,7 @@ async function make(restartOf?: { s: System; redactor: Redactor }) {
   const c = new AgentEventCollector({
     engine: s.engine,
     ports: s.p,
-    tokens: new EventTokens(undefined, (t) => redactor.addValue(t, 'krama-token')),
+    tokens: new EventTokens(),
   });
   const base = await c.listen();
   live.push({ s, c });

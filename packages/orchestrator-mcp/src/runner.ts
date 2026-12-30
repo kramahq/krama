@@ -18,6 +18,7 @@ import {
   planFromRoster,
   specFor,
   startWorkers,
+  type ExternalAgentRules,
   type GraphEnv,
 } from './graph.js';
 import { resolverOf, type OrgAccess, type OrgContext, type OrgResolver } from './orgs.js';
@@ -89,6 +90,8 @@ interface RunnerSettings {
   turnTimeoutMs?: number;
   /** Sub-agent tool timings for `native` delegation (skillmap probe and sync budget). */
   subAgents?: SubAgentsOptions;
+  /** What the operator allows of agents Krama did not start. */
+  external?: ExternalAgentRules;
   /** The event sink for agents Krama does not call itself. Without one, only what reaches the A2A stream is seen. */
   collector?: AgentEventCollector;
   /**
@@ -1007,6 +1010,7 @@ export class OrchestratorRunner implements RunExecutor {
         workerAccess: (r, b) => mcp.workerAccess(r, b, d.org.orgId),
         attachments: mcp.attachments,
         carried,
+        external: this.o.external,
       };
       const { agents, stale } = await startWorkers(env, run, pack, plan, graph);
       if (existing) {

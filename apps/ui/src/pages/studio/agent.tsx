@@ -8,9 +8,10 @@ import type {
   StudioIssue,
   StudioOptions,
   StudioOutlineAgent,
+  ToolKeyAs,
 } from '@kramahq/contract';
 import { Pencil, Plus } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useGitHome } from '@/api/git-home';
 import { useMe } from '@/api/queries';
 import {
@@ -25,13 +26,17 @@ import { GitHomeUpdateDialog } from '@/components/git-home-update-dialog';
 import { Markdown } from '@/components/markdown';
 import { AddAgentDialog } from '@/components/studio/add-agent-dialog';
 import { ConnectionDialog } from '@/components/studio/connection-dialog';
+import { FormDialog, useDialogSend } from '@/components/studio/form-dialog';
+import { KeyAsFields, keyAsProblem } from '@/components/studio/key-as';
 import { MakeIndependentDialog } from '@/components/studio/make-independent-dialog';
 import { NotSaved } from '@/components/studio/not-saved';
+import { SecretDialog } from '@/components/studio/secret-dialog';
 import { ToolPicker } from '@/components/studio/tool-picker';
 import { RichText } from '@/components/text';
+import { ChoiceList } from '@/components/ui/choice-list';
 import { Clamp } from '@/components/ui/clamp';
 import { GrowingTextarea } from '@/components/ui/growing-textarea';
-import { ConfirmDialog, Dialog, Menu } from '@/components/ui/overlay';
+import { ConfirmDialog, Menu } from '@/components/ui/overlay';
 import {
   BackLink,
   Badge,
@@ -55,25 +60,19 @@ import { useToast } from '@/components/ui/toast';
 import { agentName } from '@/lib/agent-name';
 import { pluralise } from '@/lib/format';
 import { isAdmin } from '@/lib/roles';
+import { claudeApproval, configOf, readEntry, type ToolFields } from '@/lib/tool-entry';
 import {
+  addressWithKey,
   agentIdProblem,
   agentOf,
+  keyInAddress,
   roleOf,
   sortIssues,
-  studioFieldErrors,
-  variableFrom,
 } from '@/lib/studio';
 import { LoadError } from '../errors';
 
 /** The parts of the agent page that live inside "More options": a link to one of them opens it. */
 const IN_MORE = ['tools', 'skills', 'secrets', 'source'];
-
-type Errors = { fields: Record<string, string>; other?: string };
-const noErrors: Errors = { fields: {} };
-function errorsOf(e: unknown): Errors {
-  const r = studioFieldErrors(e);
-  return { fields: r.fields, ...(r.other ? { other: r.other } : {}) };
-}
 
 /** Everything a part of the agent page is given. */
 interface Part {
@@ -82,75 +81,6 @@ interface Part {
   document: StudioDocument;
   options: StudioOptions;
   changes: StudioChanges;
-}
-
-/** A dialog with a form, a main button and Cancel; it waits for the change and shows the server's refusal. */
-function FormDialog({
-  title,
-  action,
-  busy,
-  onClose,
-  onSubmit,
-  error,
-  children,
-}: {
-  title: string;
-  action: string;
-  busy: boolean;
-  onClose: () => void;
-  onSubmit: () => void;
-  error: string | undefined;
-  children: ReactNode;
-}) {
-  return (
-    <Dialog
-      open
-      onClose={() => !busy && onClose()}
-      title={title}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button variant="primary" busy={busy} onClick={onSubmit}>
-            {action}
-          </Button>
-        </>
-      }
-    >
-      <form
-        noValidate
-        className="flex flex-col gap-4 pb-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit();
-        }}
-      >
-        {error && <Notice tone="bad">{error}</Notice>}
-        {children}
-      </form>
-    </Dialog>
-  );
-}
-
-/** Sends one change from a dialog: busy while it goes, errors kept for the form, `done` after it is saved. */
-function useDialogSend(changes: StudioChanges) {
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Errors>(noErrors);
-  const run = async (c: StudioChange | StudioChange[], done: () => void) => {
-    if (busy) return;
-    setBusy(true);
-    setErrors(noErrors);
-    try {
-      await changes.send(c);
-      done();
-    } catch (e) {
-      setErrors(errorsOf(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, errors, run };
 }
 
 // ---- the head: who it is ----------------------------------------------------------------------------------------------
@@ -950,29 +880,57 @@ function useRemove(changes: StudioChanges) {
 function ToolDialog({
   agent,
   changes,
+  edit,
   onClose,
+  onNeeds,
 }: {
   agent: StudioOutlineAgent;
   changes: StudioChanges;
+  /** The tool to change, as it is now. Absent: a new one. */
+  edit?: { name: string; fields: ToolFields; approval: 'ask' | 'unattended' | undefined };
   onClose: () => void;
+  /** Told, once it is added, which variables of the tool the agent has no secret for yet. */
+  onNeeds: (variables: string[]) => void;
 }) {
   const id = useId();
   const toast = useToast();
-  const [toolName, setToolName] = useState('');
-  const [at, setAt] = useState<'url' | 'command'>('url');
-  const [url, setUrl] = useState('');
-  const [type, setType] = useState<'http' | 'sse'>('http');
-  const [command, setCommand] = useState('');
-  const [args, setArgs] = useState('');
+  const [toolName, setToolName] = useState(edit?.name ?? '');
+  const was = edit?.fields;
+  const [at, setAt] = useState<'url' | 'command'>(was?.at ?? 'url');
+  const [url, setUrl] = useState(was?.url ?? '');
+  const [type, setType] = useState<'http' | 'sse'>(was?.type ?? 'http');
+  const [command, setCommand] = useState(was?.command ?? '');
+  const [args, setArgs] = useState(was?.args.join('\n') ?? '');
+  const [keys, setKeys] = useState(was?.keys.join(' ') ?? '');
+  const [keyAs, setKeyAs] = useState<ToolKeyAs>(was?.keyAs ?? { in: 'bearer' });
+  /** Chosen by the person, never for them: whether it may be used without asking. Only Claude can ask. */
+  const [approval, setApproval] = useState(edit?.approval);
+  const canAsk = agent.backend?.id === 'a2a-claude';
   const [tried, setTried] = useState(false);
   const send = useDialogSend(changes);
+  const variables = [...new Set(keys.split(/[\s,]+/).filter(Boolean))];
+  const badKey = variables.find((v) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(v));
   const local = {
     name: !/^[A-Za-z0-9_-]+$/.test(toolName)
       ? 'Use letters, digits and hyphens'
-      : agent.tools.some((t) => t.name === toolName)
+      : toolName !== edit?.name && agent.tools.some((t) => t.name === toolName)
         ? `It already has a tool called ${toolName}`
         : undefined,
-    url: at === 'url' && !url.trim() ? 'Give the address of the tool server' : undefined,
+    url:
+      at !== 'url'
+        ? undefined
+        : !url.trim()
+          ? 'Give the address of the tool server'
+          : keyInAddress(url)
+            ? `Take ${keyInAddress(url)} out of the address, and name its key below`
+            : undefined,
+    keys: badKey
+      ? 'Give the name of the key, like TAVILY_API_KEY, and not the key itself'
+      : at === 'url' && variables.length > 1
+        ? 'A tool at an address takes one key'
+        : undefined,
+    keyAs: at === 'url' && variables.length === 1 ? keyAsProblem(keyAs) : undefined,
+    approval: canAsk && !approval ? 'Choose whether it asks' : undefined,
     command: at === 'command' && !command.trim() ? 'Give the command that starts it' : undefined,
   };
   const problem = (f: keyof typeof local) =>
@@ -984,34 +942,54 @@ function ToolDialog({
       .split('\n')
       .map((a) => a.trim())
       .filter(Boolean);
+    const set: StudioChange = {
+      op: 'setTool',
+      agent: agent.id,
+      name: toolName,
+      approval: canAsk ? approval! : 'unattended',
+      server:
+        at === 'url'
+          ? {
+              ...(variables[0]
+                ? addressWithKey(url.trim(), variables[0], keyAs)
+                : { url: url.trim() }),
+              type,
+            }
+          : {
+              command: command.trim(),
+              ...(list.length ? { args: list } : {}),
+              ...(variables.length
+                ? { env: Object.fromEntries(variables.map((v) => [v, `\${${v}}`])) }
+                : {}),
+            },
+    };
     void send.run(
-      {
-        op: 'setTool',
-        agent: agent.id,
-        name: toolName,
-        server:
-          at === 'url'
-            ? { url: url.trim(), type }
-            : { command: command.trim(), ...(list.length ? { args: list } : {}) },
-      },
+      // Under another name it is another entry, so the old one goes in the same save.
+      edit && edit.name !== toolName
+        ? [{ op: 'removeTool', agent: agent.id, name: edit.name }, set]
+        : set,
       () => {
-        toast.ok(`${toolName} added`);
+        toast.ok(edit ? `${toolName} saved` : `${toolName} added`);
         onClose();
+        const given = new Set(agent.secrets.map((s) => s.variable));
+        const waiting = variables.filter((v) => !given.has(v));
+        if (waiting.length) onNeeds(waiting);
       },
     );
   };
   return (
     <FormDialog
-      title="Add a tool"
-      action="Add tool"
+      title={edit ? `Edit ${edit.name}` : 'Add a tool'}
+      action={edit ? 'Save' : 'Add tool'}
       busy={send.busy}
       onClose={onClose}
       onSubmit={submit}
       error={send.errors.other}
     >
       <p className="m-0 text-[13px]">
-        A tool server (MCP). Adding one is new access: a person who may allow it is asked when you
-        publish.
+        {edit
+          ? 'What you change is new access: a person who may allow it is asked when you publish.'
+          : 'A tool server (MCP). Adding one is new access: a person who may allow it is asked when you publish.'}
       </p>
       <Field label="Name" htmlFor={`${id}-name`} error={problem('name')}>
         <Input
@@ -1092,6 +1070,58 @@ function ToolDialog({
             />
           </Field>
         </>
+      )}
+      <Field
+        label="Key it needs"
+        htmlFor={`${id}-keys`}
+        optional
+        hint="Its name, like TAVILY_API_KEY, as the tool’s page says. You give the key itself next"
+        error={problem('keys')}
+      >
+        <Input
+          id={`${id}-keys`}
+          value={keys}
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => setKeys(e.target.value)}
+          aria-invalid={!!problem('keys')}
+          className="measured w-full"
+        />
+      </Field>
+      {at === 'url' && variables.length > 0 && !badKey && (
+        <KeyAsFields variable={variables[0]!} value={keyAs} onChange={setKeyAs} tried={tried} />
+      )}
+      {canAsk ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-[13px] font-medium text-ink">When the agent uses it</span>
+          <ChoiceList
+            label="When the agent uses it"
+            value={approval}
+            onChange={setApproval}
+            options={[
+              {
+                value: 'unattended',
+                title: 'It does not ask',
+                help: 'For a tool that only looks things up, like a web search',
+              },
+              {
+                value: 'ask',
+                title: 'It asks a person each time',
+                help: 'For a tool that changes or sends something',
+              },
+            ]}
+          />
+          {problem('approval') && (
+            <p role="alert" className="m-0 text-[13px] text-bad">
+              {problem('approval')}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="m-0 text-[13px] text-ink2">
+          {agent.backend?.label ?? 'This agent'} uses a tool without asking a person
+        </p>
       )}
     </FormDialog>
   );
@@ -1183,113 +1213,6 @@ function SkillDialog({
   );
 }
 
-function SecretDialog({
-  agent,
-  options,
-  changes,
-  onClose,
-}: {
-  agent: StudioOutlineAgent;
-  options: StudioOptions;
-  changes: StudioChanges;
-  onClose: () => void;
-}) {
-  const id = useId();
-  const toast = useToast();
-  const known = options.secrets;
-  const [picked, setPicked] = useState(known[0] ?? OTHER);
-  const [typed, setTyped] = useState('');
-  const [ownVariable, setOwnVariable] = useState<string>();
-  const [tried, setTried] = useState(false);
-  const send = useDialogSend(changes);
-  const secret = picked === OTHER ? typed.trim() : picked;
-  const variable = ownVariable ?? variableFrom(secret);
-  const local = {
-    secret: !secret ? 'Give the name of the secret' : undefined,
-    variable: !/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)
-      ? 'Use capital letters, digits and underscores, for example GITHUB_TOKEN'
-      : undefined,
-  };
-  const problem = (f: keyof typeof local) =>
-    send.errors.fields[f] ?? (tried ? local[f] : undefined);
-  const submit = () => {
-    setTried(true);
-    if (Object.values(local).some(Boolean)) return;
-    void send.run({ op: 'setSecret', agent: agent.id, variable, secret }, () => {
-      toast.ok(`${variable} is given the secret ${secret}`);
-      onClose();
-    });
-  };
-  return (
-    <FormDialog
-      title="Give it a secret"
-      action="Give the secret"
-      busy={send.busy}
-      onClose={onClose}
-      onSubmit={submit}
-      error={send.errors.other}
-    >
-      <p className="m-0 text-[13px]">
-        Only the secret's name is stored in the pack. Its value stays in{' '}
-        <Link to="/settings/credentials">Credentials</Link>.
-      </p>
-      <Field
-        label="Secret"
-        htmlFor={picked === OTHER && known.length === 0 ? `${id}-typed` : `${id}-secret`}
-        error={problem('secret')}
-      >
-        {known.length > 0 && (
-          <Select
-            id={`${id}-secret`}
-            value={picked}
-            onChange={(e) => setPicked(e.target.value)}
-            className="w-full"
-          >
-            {known.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-            <option value={OTHER}>Another name…</option>
-          </Select>
-        )}
-        {picked === OTHER && (
-          <Input
-            id={`${id}-typed`}
-            aria-label={known.length > 0 ? 'The secret’s name' : undefined}
-            value={typed}
-            data-autofocus
-            placeholder="github-token"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            onChange={(e) => setTyped(e.target.value)}
-            aria-invalid={!!problem('secret')}
-            className="measured w-full"
-          />
-        )}
-      </Field>
-      <Field
-        label="As the variable"
-        htmlFor={`${id}-var`}
-        hint="The name the agent reads it by."
-        error={problem('variable')}
-      >
-        <Input
-          id={`${id}-var`}
-          value={variable}
-          autoCapitalize="characters"
-          autoCorrect="off"
-          spellCheck={false}
-          onChange={(e) => setOwnVariable(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))}
-          aria-invalid={!!problem('variable')}
-          className="measured w-full"
-        />
-      </Field>
-    </FormDialog>
-  );
-}
-
 function RenameDialog({ name, agent, document, changes, onClose }: Part & { onClose: () => void }) {
   const id = useId();
   const toast = useToast();
@@ -1349,14 +1272,28 @@ function RenameDialog({ name, agent, document, changes, onClose }: Part & { onCl
   );
 }
 
-function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { name, agent, document, options, changes } = part;
+/** The variables an agent's tools and settings name that no secret is given for. */
+const missingOf = (issues: readonly StudioIssue[]): string[] => [
+  ...new Set(issues.flatMap((i) => (i.target?.variable ? [i.target.variable] : []))),
+];
+
+function MoreOptions(
+  part: Part & {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    /** The variables it needs and has no secret for. */
+    missing: string[];
+    /** Opens the dialog that gives it a secret, for one variable or for any. */
+    onGive: (variable?: string) => void;
+  },
+) {
+  const { name, agent, document, changes, missing, onGive } = part;
   const toast = useToast();
   const navigate = useNavigate();
   const role = agent.role || agent.id;
   const remove = useRemove(changes);
   const [dialog, setDialog] = useState<
-    'pick' | 'tool' | 'skill' | 'secret' | 'rename' | 'independent' | 'copy'
+    'pick' | 'tool' | 'skill' | 'rename' | 'independent' | 'copy'
   >();
   const [bringing, setBringing] = useState(false);
   const [bringProblem, setBringProblem] = useState<string>();
@@ -1367,6 +1304,23 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
   const [asking, setAsking] = useState<'lead' | 'remove'>();
   const [busy, setBusy] = useState(false);
   const own = agent.kind === 'own';
+  const config = configOf(document, agent.id);
+  const [editing, setEditing] = useState<ComponentProps<typeof ToolDialog>['edit']>();
+  const editTool = (tool: string) => {
+    const mcp = config?.['mcp'] as Record<string, unknown> | undefined;
+    const fields = readEntry(mcp?.[tool]);
+    // More than the form can hold: opening it here would lose the rest, so the file is where it is changed.
+    if (!fields) {
+      toast.show({
+        tone: 'info',
+        title: `${tool} has settings the form cannot show`,
+        detail: 'Change it in the pack file.',
+      });
+      void navigate({ to: '/studio/p/$name/file', params: { name } });
+      return;
+    }
+    setEditing({ name: tool, fields, approval: claudeApproval(config, tool) });
+  };
   const leadRole = roleOf(document.outline, document.outline.lead);
 
   const summary =
@@ -1439,6 +1393,7 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
                   <Menu
                     label={`More for ${t.name}`}
                     items={[
+                      { label: 'Edit', onSelect: () => editTool(t.name) },
                       {
                         label: 'Remove',
                         danger: true,
@@ -1499,8 +1454,23 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
         )}
         {own && (
           <Sub id="secrets" title="Secrets">
-            {agent.secrets.length > 0 && (
+            {agent.secrets.length + missing.length > 0 && (
               <Rows>
+                {missing.map((v) => (
+                  <li key={v} className="flex flex-wrap items-center gap-2 p-3 md:p-4">
+                    <span className="min-w-0 flex-1 text-sm break-words">
+                      <span className="measured break-all">{v}</span> has no secret yet
+                    </span>
+                    <Button
+                      size="sm"
+                      className="pointer-coarse:h-11"
+                      aria-label={`Give it ${v}`}
+                      onClick={() => onGive(v)}
+                    >
+                      Give it the key
+                    </Button>
+                  </li>
+                ))}
                 {agent.secrets.map((s) => (
                   <li key={s.variable} className="flex items-start gap-2 p-3 md:p-4">
                     <span className="min-w-0 flex-1 pt-2 text-sm break-words">
@@ -1510,6 +1480,7 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
                     <Menu
                       label={`More for ${s.variable}`}
                       items={[
+                        { label: 'Change', onSelect: () => onGive(s.variable) },
                         {
                           label: 'Remove',
                           danger: true,
@@ -1527,7 +1498,7 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
                 ))}
               </Rows>
             )}
-            <Button size="sm" className="self-start" onClick={() => setDialog('secret')}>
+            <Button size="sm" className="self-start" onClick={() => onGive()}>
               <Plus className="size-4" aria-hidden />
               Give it a secret
             </Button>
@@ -1646,22 +1617,30 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
           agent={agent}
           changes={changes}
           onClose={() => setDialog(undefined)}
+          onNeeds={(variables) => onGive(variables[0])}
           onByHand={() => setDialog('tool')}
         />
       )}
       {dialog === 'tool' && (
-        <ToolDialog agent={agent} changes={changes} onClose={() => setDialog(undefined)} />
+        <ToolDialog
+          agent={agent}
+          changes={changes}
+          onClose={() => setDialog(undefined)}
+          onNeeds={(variables) => onGive(variables[0])}
+        />
+      )}
+      {editing && (
+        <ToolDialog
+          key={editing.name}
+          agent={agent}
+          changes={changes}
+          edit={editing}
+          onClose={() => setEditing(undefined)}
+          onNeeds={(variables) => onGive(variables[0])}
+        />
       )}
       {dialog === 'skill' && (
         <SkillDialog agent={agent} changes={changes} onClose={() => setDialog(undefined)} />
-      )}
-      {dialog === 'secret' && (
-        <SecretDialog
-          agent={agent}
-          options={options}
-          changes={changes}
-          onClose={() => setDialog(undefined)}
-        />
       )}
       {dialog === 'rename' && <RenameDialog {...part} onClose={() => setDialog(undefined)} />}
       {dialog === 'independent' && (
@@ -1734,15 +1713,31 @@ function MoreOptions(part: Part & { open: boolean; onOpenChange: (open: boolean)
 
 // ---- the page ---------------------------------------------------------------------------------------------------------
 
-function Problems({ issues }: { issues: StudioIssue[] }) {
+function Problems({
+  issues,
+  onGive,
+}: {
+  issues: StudioIssue[];
+  onGive: (variable: string) => void;
+}) {
   const errors = issues.filter((i) => i.severity === 'error');
   const warnings = issues.filter((i) => i.severity !== 'error');
   const list = (items: StudioIssue[]) => (
     <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
       {items.map((i, n) => (
-        <li key={n} className="flex flex-col">
+        <li key={n} className="flex flex-col items-start">
           <span className="text-ink">{i.message}</span>
-          {i.fix && <span>{i.fix}</span>}
+          {i.target?.variable ? (
+            <Button
+              size="sm"
+              className="mt-2 pointer-coarse:h-11"
+              onClick={() => onGive(i.target!.variable!)}
+            >
+              Give it the key
+            </Button>
+          ) : (
+            i.fix && <span>{i.fix}</span>
+          )}
         </li>
       ))}
     </ul>
@@ -1774,6 +1769,8 @@ export function StudioAgentPage() {
   const [moreChosen, setMore] = useState<boolean>();
   const more = moreChosen ?? IN_MORE.includes(hash);
   const ready = !!agent && !!options.data;
+  /** Giving it a secret: for this variable, or for any (`''`). */
+  const [giving, setGiving] = useState<string>();
 
   // A link to a part ("Open" on the Check tab) opens what holds it and takes the person there.
   useEffect(() => {
@@ -1855,7 +1852,7 @@ export function StudioAgentPage() {
         <AgentHead {...part} back={back} startEditing={hash === 'team'} />
       </div>
       <div className="mt-6 flex flex-col gap-10">
-        {issues.length > 0 && <Problems issues={issues} />}
+        {issues.length > 0 && <Problems issues={issues} onGive={setGiving} />}
         <HomeNotices {...part} />
         <div id="instructions" className="scroll-mt-20">
           <Instructions {...part} />
@@ -1871,9 +1868,25 @@ export function StudioAgentPage() {
           </Section>
         </div>
         <div className="border-t border-line pt-4">
-          <MoreOptions {...part} open={more} onOpenChange={setMore} />
+          <MoreOptions
+            {...part}
+            open={more}
+            onOpenChange={setMore}
+            missing={missingOf(issues)}
+            onGive={(v) => setGiving(v ?? '')}
+          />
         </div>
       </div>
+      {giving !== undefined && (
+        <SecretDialog
+          key={giving}
+          agent={part.agent}
+          options={part.options}
+          changes={changes}
+          variable={giving || undefined}
+          onClose={() => setGiving(undefined)}
+        />
+      )}
     </Page>
   );
 }

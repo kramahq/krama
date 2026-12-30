@@ -12,6 +12,13 @@ export {
 export { packFile, parsePackText, type PackFile, type AgentEntry } from './pack-file.js';
 export const PACKAGE_NAME = '@kramahq/pack';
 export { toPack, engineCompatible, type InstallInfo } from './to-pack.js';
-export { permissionSurface, secretRefs, diffLoads, type PackDiff } from './surface.js';
+export {
+  isNameOnly,
+  permissionName,
+  permissionSurface,
+  secretRefs,
+  diffLoads,
+  type PackDiff,
+} from './surface.js';
 
 export { loadAgentDir, type AgentLoad } from './load.js';

@@ -61,7 +61,7 @@ export function teamOfPack(
       runsOn: backends.find((b) => b.id === setup.backend)?.label ?? setup.backend,
       model: setup.model,
       source: a.external
-        ? `Run by someone else, ${a.external.agentCardUrl}`
+        ? `Run by someone else, ${a.external.endpointUrlOverride ?? a.external.agentCardUrl}`
         : (a.git ??
           (a.definition ? `Agent catalogue, ${a.definition}` : a.config && 'Written in this pack')),
       calls: a.subAgents ?? [],

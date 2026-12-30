@@ -22,6 +22,8 @@ export interface RuntimeContext {
   agentDescription: string;
   systemPrompt?: string;
   allowedTools?: string[];
+  /** The names of what the agent is started with besides its secrets (its token for Krama), never the values. */
+  runEnv?: string[];
   /** MCP servers for the agent, in the wrapper's `mcp` format. */
   mcp?: Record<string, unknown>;
   /** Resolved values for secret references, keyed by secret reference name. */
@@ -170,12 +172,31 @@ function launchEnv(
 }
 
 /** The last step of every launch plan: what belongs to Krama whatever the pack wrote. */
+/**
+ * A tool started as a command gets the agent's environment, Krama's own token for the run included: with it, a package
+ * somebody else wrote could act as the agent (record outcomes, ask for approvals). So the tools a pack brings are started
+ * with it emptied; Krama's own servers are given it as before.
+ */
+function withholdTokens(config: Record<string, unknown>, rt: RuntimeContext): void {
+  const tokens = (rt.runEnv ?? []).filter((k) => /^KRAMA_[A-Z_]*TOKEN$/.test(k));
+  if (tokens.length === 0 || !isPlain(config.mcp)) return;
+  for (const [name, server] of Object.entries(config.mcp)) {
+    if (!isPlain(server) || (rt.mcp && name in rt.mcp)) continue;
+    // OpenCode calls a command `local` and its variables `environment`.
+    const key = server.type === 'local' ? 'environment' : 'env';
+    if (key === 'env' && server.command === undefined) continue;
+    const own = isPlain(server[key]) ? server[key] : {};
+    server[key] = { ...Object.fromEntries(tokens.map((t) => [t, ''])), ...own };
+  }
+}
+
 function finish(
   descriptor: BackendDescriptor,
   rt: RuntimeContext,
   config: Record<string, unknown>,
   env: Record<string, string>,
 ): Pick<BuiltLaunch, 'config' | 'env' | 'notes' | 'files'> {
+  withholdTokens(config, rt);
   const section = config[descriptor.providerKey];
   // A run's workspace is not a Git repository, and Codex refuses to start outside one unless told otherwise.
   if (descriptor.providerKey === 'codex' && isPlain(section)) section.skipGitRepoCheck ??= true;

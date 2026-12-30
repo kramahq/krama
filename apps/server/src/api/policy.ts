@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { delegationMode, quotaOverrides, type DelegationMode } from '@kramahq/contract';
-import type { HibernationPolicy, Policy } from '@kramahq/engine';
+import { EXTERNAL_HOST, type HibernationPolicy, type Policy } from '@kramahq/engine';
 import type { ProxyConfig } from '@kramahq/gateway';
 import { z } from 'zod';
 import { PrivateNetwork, PrivateNetworkError } from '../identity/egress.js';
@@ -90,8 +90,20 @@ export const policyFile = z
       })
       .strict()
       .optional(),
-    /** Hosts external agents and webhooks may point at. Absent = none beyond loopback. */
-    externalHosts: z.array(z.string().min(1)).optional(),
+    /**
+     * Hosts external agents may be at: `host`, `host:port` or `*.domain`. Absent: any host a person allowed when they
+     * installed the pack. An empty list: none beyond this machine.
+     */
+    externalHosts: z
+      .array(
+        z
+          .string()
+          .regex(
+            EXTERNAL_HOST,
+            'Write a host, host:port or *.domain, with no https:// and no path',
+          ),
+      )
+      .optional(),
     defaultMaxLoops: z.number().int().min(0).optional(),
     defaultBudgetUsd: z.number().positive().optional(),
     raiseFactor: z.number().gt(1).optional(),
@@ -137,7 +149,8 @@ export type PolicyFile = z.infer<typeof policyFile>;
 export interface ServerPolicy {
   engine: Policy;
   delegation: { mode: DelegationMode; proxy: 'on' | 'off' };
-  externalHosts: readonly string[];
+  /** The hosts external agents may be at. Absent: the operator set no list. */
+  externalHosts?: readonly string[];
   /** Who may set organisations' limits, besides the local token: ids or email addresses. */
   platformAdmins: readonly string[];
   /** Where the reviewed agents and the built-in packs come from. Absent: turned off (`off`). */
@@ -339,7 +352,7 @@ export function resolvePolicy(...layers: (PolicyFile | undefined)[]): ServerPoli
       },
     },
     delegation: { mode: engine.defaultDelegation!, proxy: delegation.proxy ?? 'off' },
-    externalHosts: m.externalHosts ?? [],
+    ...(m.externalHosts ? { externalHosts: m.externalHosts } : {}),
     platformAdmins: m.platformAdmins ?? [],
     ...(official ? { officialSource: official } : {}),
     ...(m.externalAgents ? { externalAgents: m.externalAgents } : {}),

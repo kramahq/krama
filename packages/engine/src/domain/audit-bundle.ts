@@ -230,7 +230,8 @@ export function openBundle(bytes: Uint8Array): ReadBundle | { error: string; seq
 /**
  * Recomputes a bundle: every record's hash, the link from each record to the one before (from the hash the first one
  * follows), positions without gaps, every body against its hash, the manifest against the records, and for a run the
- * seal it carries. Reports the first break by position. This checks the bundle against itself: `anchored` is false.
+ * seal it carries (`complete` says whether it has one). Reports the first break by position. This checks the bundle
+ * against itself: `anchored` is false.
  */
 export function verifyBundle(bytes: Uint8Array): AuditBundleVerifyResult & { bundle?: ReadBundle } {
   const opened = openBundle(bytes);
@@ -283,6 +284,7 @@ export function verifyBundle(bytes: Uint8Array): AuditBundleVerifyResult & { bun
     kind: m.kind,
     ...(m.runId ? { runId: m.runId } : {}),
     ...(m.seal ? { seal: m.seal } : {}),
+    ...(m.kind === 'run' ? { complete: result.ok && !extra && m.seal !== undefined } : {}),
     anchored: false,
     bundle: opened,
   };

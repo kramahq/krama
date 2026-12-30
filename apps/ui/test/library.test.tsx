@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AgentDefinition, AgentPreview, Pack, PackPreview } from '@kramahq/contract';
 import { ApiError } from '@kramahq/sdk';
@@ -353,6 +353,22 @@ describe('Packs library', () => {
     await chooseAction(user, 'Remove pack');
     await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
     expect(await screen.findByText('1 run is still using this pack')).toBeTruthy();
+  });
+  it('leads from a pack to changing it: in the Studio when it was made there, else as a copy', async () => {
+    const get = (apiMock.packs as Spies).get!;
+    renderApp(`/packs/${pack.id}`);
+    const copy = await screen.findByRole('link', { name: 'Make my own copy' });
+    expect(copy.getAttribute('href')).toBe(`/studio/new?from=${pack.id}`);
+    cleanup();
+    get.mockResolvedValue({ ...pack, source: { type: 'git', url: 'krama-studio://notes' } });
+    renderApp(`/packs/${pack.id}`);
+    const edit = await screen.findByRole('link', { name: 'Edit' });
+    expect(edit.getAttribute('href')).toBe('/studio/p/notes');
+    cleanup();
+    (apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({ ...me, roles: ['viewer'] });
+    renderApp(`/packs/${pack.id}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
   });
   it('keeps viewer actions read-only and hides management for server-provided packs', async () => {
     (apiMock.me as ReturnType<typeof vi.fn>).mockResolvedValue({ ...me, roles: ['viewer'] });

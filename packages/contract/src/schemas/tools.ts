@@ -180,6 +180,28 @@ export const toolDetail = tool.extend({
 });
 export type ToolDetail = z.infer<typeof toolDetail>;
 
+/** How a tool at an address takes its key: a bearer token, a header of its own, or a part of its address. */
+export const toolKeyAs = z.discriminatedUnion('in', [
+  z.object({ in: z.literal('bearer') }),
+  z.object({
+    in: z.literal('header'),
+    /** `X-API-Key`. */
+    name: z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/, 'A header name, like X-API-Key'),
+    /** What stands before the key in the header, with its space: `Token `. */
+    prefix: z
+      .string()
+      .max(40)
+      .regex(/^[\x20-\x7e]*$/)
+      .optional(),
+  }),
+  z.object({
+    in: z.literal('query'),
+    /** `apiKey`. */
+    name: z.string().regex(/^[A-Za-z0-9_.~-]{1,100}$/, 'A name in the address, like apiKey'),
+  }),
+]);
+export type ToolKeyAs = z.infer<typeof toolKeyAs>;
+
 /**
  * Adding a tool from outside: a package (started with `npx` on the agent's machine) or a server at an address. The
  * person adding it declares what it reaches and what it can do; it is a candidate until someone allows it.
@@ -209,8 +231,10 @@ export const addTool = z.object({
       transport: z.enum(['http', 'sse']).optional(),
       /** What the person calls this version of it: a date or a number. */
       version: z.string().min(1).max(60),
-      /** The variable that holds its bearer token, when it wants one. */
+      /** The variable that holds its key, when it wants one. */
       tokenVariable: variable.optional(),
+      /** How the key is sent. Absent: as a bearer token (`Authorization: Bearer …`). */
+      keyAs: toolKeyAs.optional(),
     }),
   ]),
   risk: toolRisk,

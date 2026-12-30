@@ -23,6 +23,8 @@ interface McpSettings {
   attachments?: AttachmentSettings;
   /** Makes a one-use download link for an artifact on this deployment's API. Without it `attachment_url` needs a store that can presign. */
   downloadUrl?: DownloadUrl;
+  /** Masks secrets in what an agent sends, before it is acted on or kept. The content of an artifact is left as it is. */
+  mask?: <T>(args: T) => T;
   /** Log sink for unexpected failures (never receives tokens). */
   onError?: (e: unknown, tool: string) => void;
 }
@@ -47,6 +49,19 @@ export class OrchestratorMcp {
   };
   private http: Server | undefined;
   private readonly forOrg: OrgResolver;
+
+  /** What an agent sent, with secrets masked; the bytes of a file it stores are the file, and are not touched. */
+  private masked(tool: string, args: unknown): unknown {
+    const mask = this.o.mask;
+    if (!mask || typeof args !== 'object' || args === null) return args;
+    if (tool !== 'store_artifact') return mask(args);
+    const { text, base64, ...rest } = args as Record<string, unknown>;
+    return {
+      ...mask(rest),
+      ...(text === undefined ? {} : { text }),
+      ...(base64 === undefined ? {} : { base64 }),
+    };
+  }
 
   constructor(private readonly o: OrchestratorMcpOptions) {
     this.forOrg = resolverOf(o);
@@ -101,7 +116,8 @@ export class OrchestratorMcp {
       register(
         t.name,
         { title: t.title, description: t.description, inputSchema: t.input },
-        async (args: unknown) => {
+        async (sent: unknown) => {
+          const args = this.masked(t.name, sent);
           const transcript = org.ports.transcript;
           const actor = {
             type: 'orchestrator' as const,

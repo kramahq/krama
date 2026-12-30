@@ -1,5 +1,12 @@
 import type { webcrypto } from 'node:crypto';
-import { API_BASE_PATH, type OrgId, type OrgMembership, type Principal } from '@kramahq/contract';
+import {
+  API_BASE_PATH,
+  type ActorRef,
+  type OrgId,
+  type OrgMembership,
+  type OrgRole,
+  type Principal,
+} from '@kramahq/contract';
 import {
   emailDomainOf,
   resolveSignIn,
@@ -100,6 +107,16 @@ export interface IdentityServiceOptions {
   providerProxy?: ProxyConfig | undefined;
   /** Private hosts and networks the operator lets provider calls reach (issue #115). Default: none. */
   privateNetwork?: PrivateNetwork | undefined;
+  /** Told when a sign-in gives, changes or takes away a person's roles, for the organisation's audit record. */
+  audit?:
+    | ((
+        orgId: OrgId,
+        kind: string,
+        actor: ActorRef,
+        subject: { type: string; id: string },
+        detail: Record<string, unknown>,
+      ) => Promise<void>)
+    | undefined;
   /** The `fetch` provider calls go through. Default: one with the address guard of `egress.ts`. */
   fetch?: typeof fetch | undefined;
 }
@@ -387,7 +404,10 @@ export class IdentityService {
       : undefined;
     const outcome = resolveSignIn(c, claims, held);
     if (!outcome.ok) {
-      if (outcome.revoke && known) await this.directory.setMembership(known.id, c.orgId, []);
+      if (outcome.revoke && known) {
+        await this.directory.setMembership(known.id, c.orgId, []);
+        if (held?.length) await this.roleRecord(c, 'member.removed', known, held, []);
+      }
       throw new SignInError(outcome.reason);
     }
 
@@ -407,6 +427,10 @@ export class IdentityService {
     };
     await this.directory.putUser(user);
     await this.directory.setMembership(user.id, c.orgId, outcome.roles);
+    // Most sign-ins change nothing, and only a change is on the record.
+    if (!held?.length) await this.roleRecord(c, 'member.added', user, [], outcome.roles);
+    else if ([...held].sort().join() !== [...outcome.roles].sort().join())
+      await this.roleRecord(c, 'member.role_changed', user, held, outcome.roles);
 
     const { cookie, session } = await this.sessions.create({
       userId: user.id,
@@ -415,6 +439,23 @@ export class IdentityService {
       ...(tokens.id_token ? { idToken: tokens.id_token } : {}),
     });
     return { sessionCookie: cookie, session, returnTo: attempt.returnTo };
+  }
+
+  /** The provider's word changed a person's roles: nobody here did, so the server is who the record names. */
+  private async roleRecord(
+    c: StoredConnection,
+    kind: string,
+    user: { id: string; name: string },
+    from: readonly OrgRole[],
+    to: readonly OrgRole[],
+  ): Promise<void> {
+    await this.o.audit?.(
+      c.orgId,
+      kind,
+      { type: 'system', id: 'sign-in' },
+      { type: 'user', id: user.id },
+      { name: user.name, from, to, connection: c.id },
+    );
   }
 
   // ---- Sessions -------------------------------------------------------------------

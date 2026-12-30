@@ -71,6 +71,31 @@ describe('krama audit verify', () => {
     expect(r.out).toContain('fails at record 2 (hash mismatch)');
   });
 
+  it('does not pass a transcript whose end and seal were removed, unless told it has none', async () => {
+    const entries = readTar(gunzipSync(await bundle()));
+    const of = (name: string) => entries.find((e) => e.name === name)!;
+    const text = (name: string) => new TextDecoder().decode(of(name).bytes);
+    const lines = text('transcript.ndjson').trim().split('\n').slice(0, 2);
+    of('transcript.ndjson').bytes = new TextEncoder().encode(`${lines.join('\n')}\n`);
+    const manifest = JSON.parse(text('manifest.json')) as Record<string, unknown>;
+    const last = JSON.parse(lines[1]!) as AuditRecord;
+    manifest['count'] = 2;
+    manifest['last'] = { seq: last.seq, hash: last.hash };
+    delete manifest['seal'];
+    of('manifest.json').bytes = new TextEncoder().encode(JSON.stringify(manifest));
+    const file = join(dir, 'cut.tar.gz');
+    writeFileSync(file, gzipSync(writeTar(entries)));
+    const r = await cli(['audit', 'verify', file]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('NOT SEALED');
+    expect(r.out).not.toContain('OK:');
+    expect(JSON.parse((await cli(['audit', 'verify', file, '--json'])).out)).toMatchObject({
+      ok: true,
+      complete: false,
+    });
+    expect((await cli(['audit', 'verify', file, '--allow-unsealed'])).code).toBe(0);
+  });
+
   it('exits 2 without a file it can read', async () => {
     expect((await cli(['audit', 'verify'])).code).toBe(2);
     expect((await cli(['audit', 'verify', join(dir, 'none')])).code).toBe(2);

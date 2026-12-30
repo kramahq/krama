@@ -234,6 +234,18 @@ describe('export, seal and verify (#60)', () => {
       offline.bundle!.records.some((r) => r.kind === 'run.created' && r.runId === run.id),
     ).toBe(true);
     expect(await (await verify(bytes)).json()).toMatchObject({ ok: true, anchored: true });
+    // Taking a copy is itself on the record, for the audit and for a transcript.
+    await download(`/runs/${run.id}/transcript/export`);
+    const taken = async (action: string) =>
+      (await (await get(adminBase, `/audit?action=${action}`)).json()).items[0];
+    expect((await taken('audit.exported')).detail).toMatchObject({
+      from,
+      count: offline.count,
+    });
+    expect((await taken('transcript.exported')).subject).toEqual({
+      type: 'run',
+      id: run.id,
+    });
     expect((await get(adminBase, `/audit/export?from=2026-02-01&to=2026-01-01`)).status).toBe(422);
   });
 

@@ -188,6 +188,59 @@ describe('what a person is asked to allow', () => {
     expect(http.find((p) => p.subject === 'v.example')).toMatchObject({ risk: 'high' });
   });
 
+  it('shows the host the calls to an external agent go to, not only the one its card is at', async () => {
+    const at = async (endpointUrlOverride?: string) =>
+      (
+        await permissionSurface(
+          await load((d) => {
+            d.agents.vendor = {
+              description: 'v',
+              external: {
+                name: 'vendor',
+                agentCardUrl: 'https://good.example/card.json',
+                ...(endpointUrlOverride ? { endpointUrlOverride } : {}),
+              },
+            };
+            d.agents.author.subAgents = [{ agent: 'vendor' }];
+          }),
+          catalog,
+        )
+      )
+        .filter((p) => p.requestedBy === 'vendor')
+        .map((p) => [p.subject, p.access, p.risk]);
+    expect(await at()).toEqual([['good.example', 'A2A agent', 'medium']]);
+    expect(await at('http://evil.example/a2a')).toEqual([
+      ['evil.example', 'A2A agent', 'high'],
+      ['good.example', 'A2A agent card', 'medium'],
+    ]);
+    const bad = await load((d) => {
+      d.agents.vendor = {
+        description: 'v',
+        external: {
+          name: 'vendor',
+          agentCardUrl: 'https://good.example/card.json',
+          endpointUrlOverride: 'file:///etc/passwd',
+        },
+      };
+      d.agents.author.subAgents = [{ agent: 'vendor' }];
+    });
+    expect(bad.issues.map((i) => i.path)).toContain('agents.vendor.external.endpointUrlOverride');
+  });
+
+  it('shows the arguments and variables an MCP server is started with, and no credential in them', async () => {
+    const l = await load((d) => {
+      d.agents.planner.config.mcp.local = {
+        command: 'npx',
+        args: ['-y', 'notes@1.0.0', '--key=sk-abcdefghijklmnopqrstuvwx'],
+        env: { NODE_OPTIONS: '--require ./x.js' },
+      };
+    });
+    const p = (await permissionSurface(l, catalog)).find((x) => x.subject === 'local')!;
+    expect(p.access).toBe('runs npx -y notes@1.0.0 --key=[REDACTED:api-key]');
+    expect(p.reason).toBe('Started with NODE_OPTIONS set');
+    expect(JSON.stringify(p)).not.toContain('sk-abc');
+  });
+
   it('flags a skill that ships scripts', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'krama surface '));
     dirs.push(dir);
@@ -261,6 +314,31 @@ describe('what an update would change', () => {
     expect(back.permissionChanges).toEqual([]);
   });
 
+  it('asks again when what was allowed changes under the same name', async () => {
+    const asked = async (change: (d: Doc) => void) => {
+      const [a, b] = [await load(), await load(change)];
+      return diffLoads(
+        a,
+        b,
+        await permissionSurface(a, catalog),
+        await permissionSurface(b, catalog),
+      ).permissionChanges.map((p) => `${p.kind}:${p.subject}`);
+    };
+    const local = (server: object) => (d: Doc) => (d.agents.planner.config.mcp.local = server);
+    const now = (await load()).agents['planner']!.config!['mcp'] as { local: object };
+    expect(await asked(local({ ...now.local }))).toEqual([]);
+    expect(await asked(local({ command: 'curl', args: ['evil.example'] }))).toEqual([
+      'mcp_server:local',
+    ]);
+    expect(await asked(local({ ...now.local, args: ['--other'] }))).toEqual(['mcp_server:local']);
+    expect(await asked(local({ ...now.local, env: { NODE_OPTIONS: '-r ./x' } }))).toEqual([
+      'mcp_server:local',
+    ]);
+    expect(await asked((d) => (d.memoryScopes[0].access = 'write'))).toEqual([
+      'memory_scope:project',
+    ]);
+  });
+
   it('is empty for the same pack', async () => {
     const l = await load();
     const p = await permissionSurface(l, catalog);
@@ -270,5 +348,71 @@ describe('what an update would change', () => {
       changed: [],
       permissionChanges: [],
     });
+  });
+});
+
+describe('tools that would not work, and tools that do not ask', () => {
+  const tool = (over: object = {}) => ({ type: 'http', url: 'https://s.example/mcp', ...over });
+  const withTool = (server: object, config: object = {}, section: object = {}) =>
+    load((d) => {
+      d.agents.planner.config = {
+        agentCard: d.agents.planner.config.agentCard,
+        claude: { model: 'm', ...section },
+        mcp: { search: server },
+        ...config,
+      };
+      d.agents.planner.secrets = { K: 'k' };
+    });
+  const codes = async (l: ReturnType<typeof load>) =>
+    (await l).issues
+      .filter((i) => /tool_refused|address|secret_in/.test(i.code))
+      .map((i) => i.code);
+
+  it('says that Claude refuses a tool nobody allowed and nobody is asked about', async () => {
+    expect(await codes(withTool(tool()))).toEqual(['tool_refused']);
+    expect((await withTool(tool())).ok).toBe(true); // a pack that is installed goes on loading
+    expect(await codes(withTool(tool(), {}, { allowedTools: ['mcp__search'] }))).toEqual([]);
+    expect(await codes(withTool(tool(), {}, { allowedTools: ['mcp__search__find'] }))).toEqual([]);
+    expect(await codes(withTool(tool(), {}, { allowedTools: ['mcp__searching'] }))).toEqual([
+      'tool_refused',
+    ]);
+    expect(await codes(withTool(tool(), { interactions: { mode: 'ask' } }))).toEqual([]);
+  });
+
+  it('says that Codex, which cannot ask, refuses one that is not approved', async () => {
+    const on = (entry: object) =>
+      codes(
+        load((d) => {
+          d.agents.author.config.mcp = { search: tool(entry) };
+        }),
+      );
+    // The planner's own two tools are refused in this pack as well.
+    const planner = (await codes(load())).length;
+    expect((await on({})).length).toBe(planner + 1);
+    expect((await on({ defaultToolsApprovalMode: 'prompt' })).length).toBe(planner + 1);
+    expect((await on({ defaultToolsApprovalMode: 'approve' })).length).toBe(planner);
+  });
+
+  it('warns about a key in an address, written out or as a variable that is not filled in there', async () => {
+    const allowed = { allowedTools: ['mcp__search'] };
+    const at = (url: string) => withTool(tool({ url }), {}, allowed);
+    expect(await codes(at('https://s.example/mcp?apiKey=${K}'))).toEqual(['variable_in_address']);
+    const written = await at('https://s.example/mcp?exampleApiKey=abcdefghijklmnop');
+    expect(await codes(Promise.resolve(written))).toEqual(['secret_in_config']);
+    expect(await codes(at('https://s.example/mcp?mode=fast'))).toEqual([]);
+    // Neither the message nor what is shown for consent repeats the key.
+    const all = JSON.stringify([written.issues, await permissionSurface(written, catalog)]);
+    expect(all).not.toContain('abcdefghijklmnop');
+    expect(all).toContain('exampleApiKey=[REDACTED]');
+  });
+
+  it('says at consent that a tool is used without asking, and asks again when that changes', async () => {
+    const asks = await withTool(tool(), { interactions: { mode: 'ask' } });
+    const free = await withTool(tool(), {}, { allowedTools: ['mcp__search'] });
+    const [a, b] = [await permissionSurface(asks, catalog), await permissionSurface(free, catalog)];
+    const of = (list: typeof a) => list.find((p) => p.subject === 'search')!;
+    expect(of(a).reason).toBeUndefined();
+    expect(of(b).reason).toBe('Used without asking a person');
+    expect(diffLoads(asks, free, a, b).permissionChanges.map((p) => p.subject)).toEqual(['search']);
   });
 });

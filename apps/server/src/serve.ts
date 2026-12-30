@@ -89,6 +89,7 @@ export async function serve(input: ServeInput = {}): Promise<RunningServer> {
     recovery: config.recovery,
     // How agents Krama did not start are reached; the secrets they name are resolved when Krama is composed.
     ...(config.policy.externalAgents ? { externalAgents: config.policy.externalAgents } : {}),
+    ...(config.policy.externalHosts ? { externalHosts: config.policy.externalHosts } : {}),
     attachments: config.attachments,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
     ...(config.devRunnerConnect ? { preferClientRunner: true } : {}),
