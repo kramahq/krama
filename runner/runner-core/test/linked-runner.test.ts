@@ -116,7 +116,11 @@ describe('looking at the backends of the machine again', () => {
     });
     const r = await session.request('backends.check', { backends: ['a2a-claude'], install: true });
     expect(r.backends).toEqual([report(true)]);
-    expect(asked).toEqual([[['a2a-claude'], { install: true }]]);
+    await session.request('backends.check', { install: false, models: true });
+    expect(asked).toEqual([
+      [['a2a-claude'], { install: true, models: false }],
+      [undefined, { install: false, models: true }],
+    ]);
     // What the hub keeps of it is told as a notification, tested with the server (system-health.test.ts).
   });
 

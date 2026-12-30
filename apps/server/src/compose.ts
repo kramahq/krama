@@ -707,6 +707,8 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
   const runners: AgentRunners = createAgentRunners({
     orgId: ORG_LOCAL,
     ...(agentTools ? { tools: agentTools } : {}),
+    modelCredentials: async (orgId, id) =>
+      late.machineHealth ? late.machineHealth.credentialsFor(orgId as OrgId, id) : 'none',
     sharedServer,
     updates: runnerUpdates.advisor(),
     backends,
@@ -1519,6 +1521,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
           backends,
           // Late-bound: made with placement, below.
           machine: () => late.machineHealth?.view(orgId, { id: '', admin: true }),
+          models: (backendId) => late.machineHealth?.listed(orgId, backendId),
           allowedBackends: o.policy?.allowedBackends,
           checkProviderConfig: (d, section) =>
             validateOptions(d, section).map((i) => ({ path: i.path, message: i.message })),
@@ -1836,7 +1839,7 @@ export async function createKrama(o: KramaOptions): Promise<Krama> {
     backends,
     allowedBackends: o.policy?.allowedBackends,
     records: (orgId) => identity.runners.forOrg(orgId).list(),
-    hasSecret: async (orgId, name) => (await late.secretStore!(orgId, name)) !== undefined,
+    secret: (orgId, name) => late.secretStore!(orgId, name),
     sharedServer,
   });
   late.machineHealth = machineHealth;

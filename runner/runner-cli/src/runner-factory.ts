@@ -140,7 +140,10 @@ export function createLinkedRunnerHandle(o: CreateRunnerOptions): RunnerHandle {
     },
     ...(o.updates ? { updates: o.updates } : {}),
     // Never installs from here: the runner core refuses that on a person's machine.
-    backends: { check: async (ids) => (await tools.report(named(ids))) as never },
+    backends: {
+      check: async (ids, { models }) =>
+        (await tools.report(named(ids), { freshModels: models })) as never,
+    },
     rescue,
     onError: o.onError,
     onLease: (e) => emit('lease', e),

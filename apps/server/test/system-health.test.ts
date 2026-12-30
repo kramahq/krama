@@ -29,6 +29,7 @@ import type { Capabilities } from '@kramahq/runner-protocol';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MachineHealthService } from '../src/agents/health.js';
+import { lists, modelNames } from '../src/agents/models.js';
 import { DEMO_BACKEND, DEMO_DEFINITIONS, DEMO_PACK } from '../src/demo/pack.js';
 import { buildApi, createKrama, loadConfig, type Krama } from '../src/index.js';
 
@@ -84,6 +85,9 @@ function rig(
     saved?: string[];
     shared?: boolean;
     old?: boolean;
+    anaShares?: boolean;
+    /** How long after `AT` it is now. */
+    later?: number;
   } = {},
 ) {
   const info = (runnerId: string, kind: string, connected: boolean, backends: Backend[]) => ({
@@ -96,7 +100,10 @@ function rig(
     info('rnr_inprocess', 'inprocess', true, o.server ?? [claude()]),
     info('rnr_ana', 'client', true, o.ana ?? [claude()]),
   ];
-  const asked: { runner: string; params: { backends?: string[]; install: boolean } }[] = [];
+  const asked: {
+    runner: string;
+    params: { backends?: string[]; install: boolean; models?: boolean };
+  }[] = [];
   let answer: Backend[] | undefined;
   const hub = {
     runners: (f: { connected?: boolean }) => infos.filter((i) => !f.connected || i.connected),
@@ -113,10 +120,13 @@ function rig(
     hub: hub as never,
     backends: BackendRegistry.withBuiltins(),
     allowedBackends: ['a2a-claude'],
-    records: async () => [record('rnr_ana', 'u_ana'), record('rnr_bob', 'u_bob')],
-    hasSecret: async (_org, name) => (o.saved ?? []).includes(name),
+    records: async () => [
+      { ...record('rnr_ana', 'u_ana'), ...(o.anaShares ? { shared: true } : {}) },
+      record('rnr_bob', 'u_bob'),
+    ],
+    secret: async (_org, name) => ((o.saved ?? []).includes(name) ? `value of ${name}` : undefined),
     sharedServer: async () => o.shared ?? false,
-    now: () => new Date(Date.parse(AT) + 1_000),
+    now: () => new Date(Date.parse(AT) + (o.later ?? 1_000)),
   });
   return { health, asked, answers: (b: Backend[]) => (answer = b) };
 }
@@ -160,6 +170,142 @@ describe('what each person sees', () => {
         message: `No machine ${machineId}`,
       });
     expect(asked).toEqual([]);
+  });
+});
+
+describe('the models an agent can use', () => {
+  const listed = (at: string, ...ids: string[]): Backend['models'] => ({
+    items: ids.map((id) => ({ id })),
+    default: ids[0]!,
+    at,
+  });
+  const names = (m: { models: { id: string }[] }) => m.models.map((x) => x.id);
+
+  it('are what the provider lists, on the server and on the machines a person’s agents can run on', async () => {
+    const o = {
+      server: [claude({ models: listed(AT, 'opus-9', 'sonnet-9') })],
+      ana: [claude({ models: listed(AT, 'opus-9', 'only-ana') })],
+    };
+    const { health, asked } = rig(o);
+    const ofAna = await health.models(ORG, ana, 'a2a-claude');
+    expect(ofAna).toMatchObject({
+      backend: 'a2a-claude',
+      source: 'provider',
+      auto: { model: 'opus-9' },
+      models: [
+        { id: 'opus-9', machines: ['rnr_inprocess', 'rnr_ana'] },
+        { id: 'sonnet-9', machines: ['rnr_inprocess'] },
+        { id: 'only-ana', machines: ['rnr_ana'] },
+      ],
+      machines: [
+        { id: 'rnr_inprocess', name: 'This server', kind: 'server', at: AT },
+        { id: 'rnr_ana', name: 'machine of u_ana', kind: 'connected', at: AT },
+      ],
+    });
+    // Someone else's machine is not where an administrator's agents run, so its account is nobody else's business.
+    expect(names(await health.models(ORG, admin, 'a2a-claude'))).toEqual(['opus-9', 'sonnet-9']);
+    expect(
+      names(await rig({ ...o, anaShares: true }).health.models(ORG, admin, 'a2a-claude')),
+    ).toContain('only-ana');
+    expect(asked).toEqual([]);
+  });
+
+  it('are asked for again only where a person wants it, and that waits for the answer', async () => {
+    const { health, asked, answers } = rig({ server: [claude({ models: listed(AT, 'old') })] });
+    answers([claude({ models: listed(AT, 'new') })]);
+    expect(names(await health.models(ORG, admin, 'a2a-claude'))).toEqual(['old']);
+    expect(names(await health.models(ORG, admin, 'a2a-claude', true))).toEqual(['new']);
+    expect(asked).toEqual([
+      {
+        runner: 'rnr_inprocess',
+        params: { backends: ['a2a-claude'], install: false, models: true },
+      },
+    ]);
+  });
+
+  it('are waited for when there is no list yet, because a person may just have signed in', async () => {
+    const { health, asked, answers } = rig({ server: [signedOut], later: 20_000 });
+    answers([claude({ models: listed(AT, 'opus-9') })]);
+    expect(names(await health.models(ORG, admin, 'a2a-claude'))).toEqual(['opus-9']);
+    expect(asked.map((a) => a.params.models)).toEqual([true]);
+  });
+
+  it('are not asked for at each look where the account has none', async () => {
+    const problem = { code: 'empty', message: 'This account has no list.' };
+    const { health, asked } = rig({
+      server: [claude({ models: { items: [], problem, at: AT } })],
+      later: 20_000,
+    });
+    expect((await health.models(ORG, admin, 'a2a-claude')).machines[0]!.problem).toEqual(problem);
+    expect(asked).toEqual([]);
+  });
+
+  it('that are an hour old are shown at once, and renewed behind that', async () => {
+    const { health, asked } = rig({
+      server: [claude({ models: listed(AT, 'opus-9') })],
+      later: 61 * 60_000,
+    });
+    expect(names(await health.models(ORG, admin, 'a2a-claude'))).toEqual(['opus-9']);
+    expect(asked).toEqual([
+      { runner: 'rnr_inprocess', params: { backends: ['a2a-claude'], install: false } },
+    ]);
+  });
+
+  it('are names that should work where there is no list, with why', async () => {
+    const why = async (server: Backend) => {
+      const m = await rig({ server: [server] }).health.models(ORG, admin, 'a2a-claude');
+      expect(m).toMatchObject({ source: 'suggested', auto: {} });
+      expect(names(m)).toEqual(['opus', 'sonnet', 'haiku']);
+      return m.machines[0]!.problem!;
+    };
+    const problem = { code: 'signed-out', message: 'Claude is not signed in on this machine.' };
+    expect(await why(claude({ models: { items: [], problem, at: AT } }))).toEqual(problem);
+    expect((await why(claude({ installed: false, onDemand: true }))).code).toBe('not-installed');
+    expect(await why(claude({ version: '1.5.0' }))).toMatchObject({
+      code: 'too-old',
+      message: expect.stringContaining('a2a-claude 1.5.0'),
+    });
+    // A runner from before the lists says nothing about them.
+    expect((await why(claude({ version: '1.6.0' }))).message).toMatch(/Update it/);
+  });
+
+  it('are those of an agent this instance allows', async () => {
+    await expect(rig().health.models(ORG, admin, 'a2a-codex')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it('are asked for with what an agent on the server would sign in with', async () => {
+    const as = (o: Parameters<typeof rig>[0]) => rig(o).health.credentialsFor(ORG, 'a2a-claude');
+    expect(await as({ saved: ['ANTHROPIC_API_KEY'] })).toEqual({
+      ANTHROPIC_API_KEY: 'value of ANTHROPIC_API_KEY',
+    });
+    expect(await as({ saved: ['ANTHROPIC_API_KEY'], shared: true })).toHaveProperty(
+      'ANTHROPIC_API_KEY',
+    );
+    // One person's own server uses its login; a shared one never does.
+    expect(await as({})).toBeUndefined();
+    expect(await as({ shared: true })).toBe('none');
+  });
+});
+
+describe('a model an agent names', () => {
+  const listed = {
+    items: [{ id: 'opus', resolvesTo: 'claude-opus-9' }, { id: 'claude-sonnet-8' }],
+    default: 'claude-haiku-9',
+  };
+
+  it('is one of the provider’s by its own name, or by what a moving name stands for', () => {
+    for (const m of ['opus', 'claude-opus-9', 'claude-sonnet-8', 'opus[1m]', 'claude-haiku-9'])
+      expect(lists(listed, m), m).toBe(true);
+    for (const m of ['auto', 'default', '']) expect(lists(listed, m), m).toBe(true);
+    for (const m of ['claude-opus-4', 'sonnet']) expect(lists(listed, m), m).toBe(false);
+  });
+
+  it('is chosen from the provider’s list once there is one', () => {
+    expect(modelNames(['auto', 'sonnet'], undefined)).toEqual(['auto', 'sonnet']);
+    expect(modelNames(['auto', 'sonnet'], { items: [] })).toEqual(['auto', 'sonnet']);
+    expect(modelNames(['auto', 'sonnet'], listed)).toEqual(['auto', 'opus', 'claude-sonnet-8']);
   });
 });
 

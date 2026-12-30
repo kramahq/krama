@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { API_BASE_PATH, jsonSchema, page } from './schemas/common.js';
 import { auditBundleVerifyResult, auditRecord, auditVerifyResult } from './schemas/audit.js';
 import { runChangeSet } from './schemas/changes.js';
-import { checkMachine, machineHealth, systemHealth } from './schemas/system-health.js';
+import {
+  backendModels,
+  checkMachine,
+  machineHealth,
+  systemHealth,
+} from './schemas/system-health.js';
 import { backendCheckResult, backendDescriptor } from './schemas/backends.js';
 import {
   activityItem,
@@ -1304,6 +1309,23 @@ const asyncOp: Opts = { status: 202, response: operation };
   d('GET', '/backends/{id}', 'getBackend', 'Backend descriptor', 'viewer', {
     response: backendDescriptor,
   });
+  d('GET', '/backends/{id}/models', 'getBackendModels', 'The models an agent can use', 'viewer', {
+    response: backendModels,
+    description:
+      'What the provider lists for the account agents run with, as the server and the machines the caller connected found it. Where no machine has a list, names that should work, and why. Any other name the provider accepts works too.',
+  });
+  d(
+    'POST',
+    '/backends/{id}/models/refresh',
+    'refreshBackendModels',
+    'Ask the provider for its models again',
+    'author',
+    {
+      response: backendModels,
+      description:
+        'Has the server and the machines the caller connected ask the provider again now, and answers with what it said. It takes a few seconds, and sends nothing to a model.',
+    },
+  );
   d(
     'POST',
     '/backends/{id}/check',

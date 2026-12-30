@@ -9,7 +9,8 @@
     "method": "backends.check",
     "params": {
       "backends": ["a2a-claude"],
-      "install": false
+      "install": false,
+      "models": true
     }
   }
 }

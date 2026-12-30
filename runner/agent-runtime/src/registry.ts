@@ -6,6 +6,7 @@ import codex from './backends/a2a-codex.json' with { type: 'json' };
 import copilot from './backends/a2a-copilot.json' with { type: 'json' };
 import opencode from './backends/a2a-opencode.json' with { type: 'json' };
 import antigravity from './backends/a2a-antigravity.json' with { type: 'json' };
+import suggestedModels from './backends/models.json' with { type: 'json' };
 
 export interface LoadProblem {
   file: string;
@@ -17,8 +18,18 @@ export interface LoadResult {
   problems: LoadProblem[];
 }
 
-/** Descriptors shipped with Krama. Each is a plain JSON file in `src/backends/`. */
-export const BUILTIN_BACKENDS: readonly unknown[] = [claude, codex, copilot, opencode, antigravity];
+/**
+ * Descriptors shipped with Krama. Each is a plain JSON file in `src/backends/`. The models they suggest are together in
+ * `models.json`, and are only shown until the provider was asked for its own list. So a provider's new model needs no
+ * change there: keep to names that move with the releases (`auto`, `sonnet`).
+ */
+export const BUILTIN_BACKENDS: readonly unknown[] = [
+  claude,
+  codex,
+  copilot,
+  opencode,
+  antigravity,
+].map((d) => ({ ...d, models: suggestedModels[d.id as keyof typeof suggestedModels] }));
 
 /**
  * The set of known backends. Built-ins load first; user and pack descriptors are added from

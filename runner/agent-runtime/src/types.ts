@@ -259,8 +259,20 @@ export const backendDescriptor = z.object({
    * (ADR-0035). Absent: nothing is saved for it, and its agents start afresh after a restore.
    */
   sessionState: backendSessionState.optional(),
-  /** Suggested models for pickers. Any model string the wrapper accepts still works. */
+  /**
+   * Suggested models for pickers, until the provider was asked for its list. The first is what a new agent gets. Any model
+   * string the wrapper accepts still works.
+   */
   models: z.array(z.string()).default([]),
+  /**
+   * The wrapper lists the provider's models with `models --json`, since this version of it. Absent: it has no such command,
+   * and only `models` is offered.
+   */
+  listsModels: z
+    .object({
+      since: z.string().regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$/),
+    })
+    .optional(),
   /** Where this descriptor came from. Set by the loader, not by authors. */
   origin: z.enum(['builtin', 'user', 'pack']).optional(),
 });

@@ -1,4 +1,5 @@
-import type { AgentHealth, CheckMachine, MachineHealth } from '@kramahq/contract';
+import type { AgentHealth, BackendModels, CheckMachine, MachineHealth } from '@kramahq/contract';
+import { notFound } from './problems.js';
 import type { MockState } from './state.js';
 
 /** A machine whose agents are in every state the System health page has. */
@@ -11,7 +12,7 @@ export function serverHealth(at = new Date().toISOString()): AgentHealth[] {
       state: 'ready',
       summary: 'Installed and signed in',
       checks: [
-        { id: 'wrapper', label: wrapper('Claude'), state: 'ok', detail: 'a2a-claude 1.5.0' },
+        { id: 'wrapper', label: wrapper('Claude'), state: 'ok', detail: 'a2a-claude 1.6.0' },
         {
           id: 'program',
           label: 'Claude Code',
@@ -28,7 +29,7 @@ export function serverHealth(at = new Date().toISOString()): AgentHealth[] {
       state: 'needs_sign_in',
       summary: 'Installed, but not signed in',
       checks: [
-        { id: 'wrapper', label: wrapper('Codex'), state: 'ok', detail: 'a2a-codex 2.4.0' },
+        { id: 'wrapper', label: wrapper('Codex'), state: 'ok', detail: 'a2a-codex 2.5.0' },
         {
           id: 'program',
           label: 'Codex',
@@ -73,7 +74,7 @@ export function serverHealth(at = new Date().toISOString()): AgentHealth[] {
       state: 'problem',
       summary: 'Nothing answers at http://localhost:4096',
       checks: [
-        { id: 'wrapper', label: wrapper('OpenCode'), state: 'ok', detail: 'a2a-opencode 2.4.0' },
+        { id: 'wrapper', label: wrapper('OpenCode'), state: 'ok', detail: 'a2a-opencode 2.5.0' },
         {
           id: 'server',
           label: 'A running OpenCode server',
@@ -145,4 +146,36 @@ export function checkServerHealth(s: Pick<MockState, 'health'>, req: CheckMachin
       checkedAt: at,
     };
   });
+}
+
+/** What the provider of a backend lists: a list, and each reason there can be none. */
+export function backendModels(s: Pick<MockState, 'backends'>, id: string): BackendModels {
+  const b = s.backends.find((x) => x.id === id);
+  if (!b) throw notFound('Backend', id);
+  const server = { id: 'rnr_server', name: 'This server', kind: 'server' as const };
+  const on = (models: Omit<BackendModels['models'][number], 'machines'>[]) =>
+    models.map((m) => ({ ...m, machines: [server.id] }));
+  if (id === 'a2a-claude')
+    return {
+      backend: id,
+      source: 'provider',
+      models: on([
+        { id: 'opus', name: 'Opus 5.5', resolvesTo: 'claude-opus-5-5' },
+        { id: 'sonnet', name: 'Sonnet 5.5', resolvesTo: 'claude-sonnet-5-5' },
+        { id: 'claude-opus-5', name: 'Opus 5' },
+      ]),
+      auto: { model: 'claude-opus-5-5' },
+      machines: [{ ...server, at: new Date().toISOString() }],
+    };
+  const problem =
+    id === 'a2a-codex'
+      ? { code: 'signed-out', message: `${b.label} is not signed in on this machine.` }
+      : { code: 'unsupported', message: `${b.label} has no list of its models to ask for.` };
+  return {
+    backend: id,
+    source: 'suggested',
+    models: b.models.filter((m) => m !== 'auto').map((m) => ({ id: m, machines: [] })),
+    auto: {},
+    machines: [{ ...server, problem }],
+  };
 }

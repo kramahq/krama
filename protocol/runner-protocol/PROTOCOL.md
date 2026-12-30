@@ -389,7 +389,10 @@ backends the runner knows and nothing else: which programs are asked, and how, i
 is not a way to run something. With `install` the wrapper of each named backend is put in place now and not at first
 use; a runner on a person's machine answers that with `forbidden`, because there it is the machine's owner who decides
 what is added to it, by approving an agent that needs it. A check says whether a key or a login is there; it never says
-its value, and a path under the home directory is written with `$HOME`.
+its value, and a path under the home directory is written with `$HOME`. A backend can also come with `models`: what its
+provider lists for the account agents run with on that machine, or why it lists none. The runner asks when it first
+looks and now and then after that; with `models` in the request it asks again now. An older runner ignores that and
+answers without a list.
 
 **Snapshots.** A run that waits a long time for a person may be hibernated: its sandbox is released and the run is
 put back in a new one when it carries on (ADR-0035). This is the feature `run.snapshot`. A runner offers it only where the

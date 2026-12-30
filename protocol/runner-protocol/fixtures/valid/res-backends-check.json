@@ -32,7 +32,19 @@
               "command": "claude auth login"
             }
           ],
-          "checkedAt": "2026-12-23T18:05:00Z"
+          "checkedAt": "2026-12-23T18:05:00Z",
+          "models": {
+            "items": [
+              { "id": "sonnet", "name": "Sonnet 5.5", "resolvesTo": "claude-sonnet-5-5" },
+              { "id": "claude-opus-5" }
+            ],
+            "default": "claude-opus-5-5",
+            "problem": {
+              "code": "signed-out",
+              "message": "Claude is not signed in on this machine."
+            },
+            "at": "2026-12-23T17:05:00Z"
+          }
         },
         {
           "id": "a2a-codex",

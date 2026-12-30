@@ -276,10 +276,13 @@ type BackendCapability = RunnerLinkOptions['capabilities']['backends'][number];
 
 /**
  * What the program around a runner knows about the machine's backends. `ids` absent: all of them. `install` is passed on
- * only by a runner that is not on a person's machine.
+ * only by a runner that is not on a person's machine. `models`: ask the providers for their models again.
  */
 export interface BackendHooks {
-  check: (ids: string[] | undefined, o: { install: boolean }) => Promise<BackendCapability[]>;
+  check: (
+    ids: string[] | undefined,
+    o: { install: boolean; models: boolean },
+  ) => Promise<BackendCapability[]>;
 }
 
 export interface LinkedRunnerOptions extends Omit<RunnerCoreOptions, 'upstream'> {
@@ -818,8 +821,8 @@ export class LinkedRunner {
           return await this.updates.available(p);
         }
         case 'backends.check': {
-          const p = params as { backends?: string[]; install: boolean };
-          return { backends: await this.checkBackends(p.backends, p.install) };
+          const p = params as { backends?: string[]; install: boolean; models?: boolean };
+          return { backends: await this.checkBackends(p.backends, p.install, p.models) };
         }
         default:
           throw new ControlFailure({
@@ -837,7 +840,11 @@ export class LinkedRunner {
    * Looks at the named backends again (all of them without names) and tells the control plane what changed. On a
    * person's machine nothing is installed because the control plane says so.
    */
-  async checkBackends(ids?: string[], install = false): Promise<BackendCapability[]> {
+  async checkBackends(
+    ids?: string[],
+    install = false,
+    models = false,
+  ): Promise<BackendCapability[]> {
     if (!this.backendHooks)
       throw new RunnerError('conflict', 'This runner cannot look at its backends again.');
     if (install && this.local)
@@ -845,7 +852,7 @@ export class LinkedRunner {
         'forbidden',
         'Krama installs what an agent needs on this machine when an agent its owner approved starts here, not from afar.',
       );
-    const found = await this.backendHooks.check(ids, { install });
+    const found = await this.backendHooks.check(ids, { install, models });
     await this.updateCapabilities((c) => ({
       ...c,
       backends: [

@@ -418,6 +418,16 @@
         "type": "string"
       }
     },
+    "listsModels": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "type": "string",
+          "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,31})?$"
+        }
+      },
+      "required": ["since"]
+    },
     "origin": {
       "type": "string",
       "enum": ["builtin", "user", "pack"]
